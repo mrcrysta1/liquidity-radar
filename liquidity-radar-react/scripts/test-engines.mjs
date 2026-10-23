@@ -42,7 +42,9 @@ const { buildKagi, kagiYangEnd } = await import(src('features/charts/series/kagi
 const { buildPointFigure, clampPnfReversal, pnfBoxes } = await import(
   src('features/charts/series/pointFigure.ts')
 )
-const { noteLimitResponse, cooldownLeft, isRateLimited } = await import(src('api/rateLimit.ts'))
+const { noteLimitResponse, cooldownLeft, isRateLimited, isBinanceUrl } = await import(
+  src('api/rateLimit.ts')
+)
 const { pfmt, nfmt, cfmt } = await import(src('utils/format.ts'))
 const { VENUES, isUsdQuoted } = await import(src('features/advanced/venues.ts'))
 const { groupAggTrades, autoThreshold, bubbleRadius } = await import(
@@ -578,11 +580,38 @@ const bar = (i, h, l, c) => ({ t: i * 60000, o: c, h, l, c, v: 1 })
   ok('ratelimit: a healthy response changes nothing', isRateLimited())
   noteLimitResponse(418, null, 'IP banned until 1000000000000') // long past
   ok('ratelimit: an expired ban is ignored', cooldownLeft() > 0)
+  // Only Binance's own 429/418 may freeze Binance REST (api/client rawFetch).
+  for (const u of [
+    'https://api.binance.com/api/v3/klines?symbol=BTCUSDT',
+    'https://fapi.binance.com/fapi/v1/openInterest?symbol=BTCUSDT',
+    'https://data-api.binance.vision/api/v3/aggTrades?symbol=BTCUSDT',
+  ]) ok('ratelimit: Binance host trips the guard — ' + new URL(u).host, isBinanceUrl(u))
+  for (const u of [
+    'https://api.coingecko.com/api/v3/global',
+    'https://api.bybit.com/v5/market/kline',
+    'https://www.okx.com/api/v5/market/candles',
+    'https://query1.finance.yahoo.com/v8/finance/chart/GC=F',
+    'https://nfs.faireconomy.media/ff_calendar_thisweek.json',
+    'https://testnet.binancefuture.com/fapi/v1/klines',
+    'https://evil.example/?u=https://api.binance.com',
+    'https://notbinance.com/api',
+    'not a url',
+  ]) ok('ratelimit: non-Binance host never trips the guard — ' + u, !isBinanceUrl(u))
 }
 
 // ----------------------------------------------------------------- format
 {
   eq('fmt: price keeps cents above 100', pfmt(80123.456), '80,123.46')
+  // Pinned outputs that were already right must not move.
+  eq('fmt: pfmt pins', [0, 0.5, 1, 99.99, 1234.5, 65000, 0.00012345, 0.00000401].map(pfmt),
+    ['0.00000000', '0.50000', '1.0000', '99.9900', '1,234.50', '65,000.00', '0.000123', '0.00000401'])
+  // Below a millionth, about four significant digits instead of zeros.
+  eq('fmt: nano prices are not zero', pfmt(3.2e-9), '0.000000003200')
+  eq('fmt: sub-millionth keeps 4 significant digits', pfmt(7.123e-7), '0.0000007123')
+  // Negatives take their decimals from the magnitude.
+  eq('fmt: negative thousands keep cents', pfmt(-1234.5), '-1,234.50')
+  eq('fmt: negative fractions match positives', pfmt(-0.5), '-0.50000')
+  eq('fmt: negative small price', pfmt(-0.00012345), '-0.000123')
   ok('fmt: sub-cent prices keep precision', pfmt(0.00000401).length > 6, pfmt(0.00000401))
   eq('fmt: compact millions', nfmt(2_400_000), '2.40M')
   eq('fmt: money compacts with a symbol', cfmt(2_400_000_000), '$2.40B')
@@ -2012,6 +2041,33 @@ plotchar(bar_index == 5, "c", "x", location.abovebar)`, c)
   const f15 = forecastFrom(cl), f60 = forecastFrom(cl, 60)
   ok('forecast: 1H on 1h candles is one bar ahead (a quarter of the 15m step count)',
     Math.abs((f60.rows[0].pred - cl.at(-1)) * 4 - (f15.rows[0].pred - cl.at(-1))) < 1e-9)
+  // On daily candles 1H is 1/24 of a bar, not 4 bars (4 days) ahead.
+  const f1d = forecastFrom(cl, 1440)
+  ok('forecast: 1H on 1D candles is a 24th of the 24H move',
+    Math.abs((f1d.rows[0].pred - cl.at(-1)) * 24 - (f1d.rows[3].pred - cl.at(-1))) < 1e-9)
+  ok('forecast: 24H on 1D candles is one bar ahead (same drift as 1H on 1h)',
+    Math.abs((f1d.rows[3].pred - cl.at(-1)) - (f60.rows[0].pred - cl.at(-1))) < 1e-9)
+  ok('forecast: a sub-bar horizon has a narrower band than a whole bar',
+    f1d.rows[0].hi - f1d.rows[0].lo < f1d.rows[3].hi - f1d.rows[3].lo)
+  const bad = forecastFrom(cl, 0)
+  ok('forecast: a bad bar size falls back to 15m, never NaN', bad.rows.every((r) => Number.isFinite(r.pred)) &&
+    bad.rows[0].pred === f15.rows[0].pred)
+}
+
+// ---- utils/indicators: RSI edge case, daily volatility by timeframe -----------------
+{
+  const { calcRSI, dailyVolPct } = await import(src('utils/indicators.ts'))
+  eq('rsi: a perfectly flat series is neutral (50), not overbought', calcRSI(Array(30).fill(100)), 50)
+  eq('rsi: only gains is still 100', calcRSI(Array.from({ length: 30 }, (_, i) => 100 + i)), 100)
+  eq('rsi: only losses is still 0', calcRSI(Array.from({ length: 30 }, (_, i) => 100 - i)), 0)
+  // Alternating +1% / -1%: per-bar sd is 1%, whatever the timeframe.
+  const alt = Array.from({ length: 41 }, (_, i) => (i % 2 ? 101 : 100))
+  const sd15 = dailyVolPct(alt) / Math.sqrt(96)
+  near('vol: 15m default keeps the 96-bar day', dailyVolPct(alt, 15), sd15 * Math.sqrt(96), 1e-9)
+  near('vol: 1h candles scale by sqrt(24)', dailyVolPct(alt, 60), sd15 * Math.sqrt(24), 1e-9)
+  near('vol: 1D candles are already daily', dailyVolPct(alt, 1440), sd15, 1e-9)
+  near('vol: 1W candles scale down by sqrt(7)', dailyVolPct(alt, 10080), sd15 / Math.sqrt(7), 1e-9)
+  eq('vol: no returns is zero, not NaN', dailyVolPct([100]), 0)
 }
 
 // ---- assistant: actions it can take in the app --------------------------------------
