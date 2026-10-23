@@ -1,0 +1,59 @@
+# App checks for the React app (liquidity-radar-react): lint, production build
+# (main app + nested pro-terminal), engine tests and a browser smoke test.
+# Runs on every pull request to master and on every push to master.
+# The job "checks" is the one to mark as a required status check.
+name: CI
+
+on:
+  pull_request:
+    branches: [master]
+  push:
+    branches: [master]
+
+# A newer push to the same branch/PR cancels the run still in progress.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: liquidity-radar-react
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          # Node 24 (same as the bot workflows): the tests import .ts files
+          # directly, which needs Node's built-in type stripping.
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            liquidity-radar-react/package-lock.json
+            liquidity-radar-react/pro-terminal/package-lock.json
+      - name: Install dependencies
+        run: npm ci
+      # The build (scripts/build-pro.mjs) also builds the nested Pro Terminal app.
+      - name: Install pro-terminal dependencies
+        run: npm ci --prefix pro-terminal
+      - name: Lint
+        run: npm run lint
+      - name: Build
+        run: npm run build
+      - name: Test
+        run: npm test
+      # Non-blocking: the smoke test serves the built app in headless Chrome and
+      # the app fetches live market data (Binance etc.). GitHub's US runners are
+      # often refused by api.binance.com (HTTP 451), so this step can fail for
+      # reasons unrelated to the code. Check its log, but it does not fail CI.
+      - name: Smoke test (non-blocking)
+        continue-on-error: true
+        env:
+          # Google Chrome is preinstalled on ubuntu-latest runners.
+          CHROME_PATH: /usr/bin/google-chrome
+        run: npm run smoke
