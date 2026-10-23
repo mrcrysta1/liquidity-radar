@@ -28,6 +28,7 @@ const {
   customTfDef,
   isTf,
   createFolder,
+  mergeOlderPage,
 } = await import(src('services/timeframe.ts'))
 const { buildRangeBars, atr, niceRange, autoRangeSize, minSafeRange, MAX_RANGE_BARS } =
   await import(src('features/charts/series/rangeBars.ts'))
@@ -191,6 +192,47 @@ const bar = (i, h, l, c) => ({ t: i * 60000, o: c, h, l, c, v: 1 })
   const jan = Date.UTC(2026, 0, 1)
   eq('bucketEnd: January rolls to February', bucketEnd(jan, tfDef('1M')), Date.UTC(2026, 1, 1))
   ok('bucketIndex: monotonic', bucketIndex(t0 + 1e6, d) > bucketIndex(t0, d))
+}
+
+// ------------------------------------------- older-history paging (resampled)
+// The loaded series usually starts mid-bucket, and a resampled bucket is
+// stamped with its first member's time — so the older page ends with the rest
+// of that same bucket. It must fold into one candle, not draw twice.
+{
+  const def45 = tfDef('45m')
+  const step = 15 * 60000
+  const t0 = Date.UTC(2026, 0, 1)
+  const all = []
+  for (let i = 0; i < 300; i++) all.push({ t: t0 + i * step, o: i, h: i + 1, l: i - 1, c: i + 0.5, v: 1 })
+  // First page from row 100: 100 % 3 = 1, so it opens one bar into a bucket.
+  const shown = resample(all.slice(100), def45)
+  const page = resample(all.filter((r) => r.t < shown[0].t), def45)
+  const naive = page.concat(shown).map((c) => bucketIndex(c.t, def45))
+  ok('paging: the naive prepend repeats a bucket (the bug)', naive.some((b, i) => i > 0 && b === naive[i - 1]))
+  const { candles, added, merged } = mergeOlderPage(page, shown, def45)
+  const ids = candles.map((c) => bucketIndex(c.t, def45))
+  ok('paging: no bucket appears twice', ids.every((b, i) => i === 0 || b !== ids[i - 1]))
+  ok('paging: times strictly ascending', candles.every((c, i) => i === 0 || c.t > candles[i - 1].t))
+  ok('paging: the split bucket was merged', merged)
+  eq('paging: added counts only new buckets', added, page.length - 1)
+  eq('paging: one candle per bucket overall', candles.length, resample(all, def45).length)
+  near('paging: volume preserved', candles.reduce((a, c) => a + c.v, 0), 300)
+  const whole = resample(all, def45)
+  eq('paging: merged bucket equals a clean resample', candles[added], whole[added])
+  eq('paging: merged bucket keeps the shown close', candles[added].c, shown[0].c)
+  eq('paging: newer candles untouched', candles.slice(added + 1), shown.slice(1))
+  // Native interval: nothing to merge, everything older is added.
+  const d15 = tfDef('15m')
+  const n = mergeOlderPage(all.slice(0, 100), all.slice(100), d15)
+  eq('paging: native interval prepends as-is', [n.added, n.merged, n.candles.length], [100, false, 300])
+  // Room cap trims the oldest new candles, never the merge.
+  const capped = mergeOlderPage(page, shown, def45, 5)
+  eq('paging: room caps what is added', [capped.added, capped.merged], [5, true])
+  ok('paging: capped result still ascending', capped.candles.every((c, i) => i === 0 || c.t > capped.candles[i - 1].t))
+  // Overlap and disorder from a provider never leak into the series.
+  const messy = mergeOlderPage([page[2], page[1], page[3], shown[0], shown[1]], shown, def45)
+  ok('paging: overlapping or unsorted page stays strictly ascending', messy.candles.every((c, i) => i === 0 || c.t > messy.candles[i - 1].t))
+  eq('paging: an empty page adds nothing', mergeOlderPage([], shown, def45), { candles: shown, added: 0, merged: false })
 }
 
 // ------------------------------------------------------- custom timeframes
@@ -929,6 +971,28 @@ const bar = (i, h, l, c) => ({ t: i * 60000, o: c, h, l, c, v: 1 })
   eq('fresh: old snapshot, no stream → STALE', klineFreshness({ freshness: 'LIVE', ts: 0 }, 0, 6 * 60_000), 'STALE')
   eq('fresh: cached copy stays STALE', klineFreshness({ freshness: 'STALE', ts: 9000 }, 0, 10_000), 'STALE')
   eq('fresh: nothing at all is OFFLINE', klineFreshness(null, 0, 10_000), 'OFFLINE')
+}
+
+// ---------------------------------------------------------------- LRU caches
+// md.candles and mdCache.data (services/market.ts) are capped this way — the
+// same delete-and-reinsert order as memoryStore above.
+{
+  const { lruSet, lruTouch } = await import(src('utils/lru.ts'))
+  const rec = {}
+  for (let i = 0; i < 5; i++) lruSet(rec, 'S' + i + '|15m', i, 3)
+  eq('lru: keeps the newest max entries', Object.keys(rec), ['S2|15m', 'S3|15m', 'S4|15m'])
+  lruTouch(rec, 'S2|15m')
+  lruSet(rec, 'S5|15m', 5, 3)
+  eq('lru: a touched entry survives over an older one', Object.keys(rec), ['S4|15m', 'S2|15m', 'S5|15m'])
+  lruSet(rec, 'S4|15m', 44, 3)
+  eq('lru: re-setting a key refreshes it without growing', [Object.keys(rec).length, rec['S4|15m']], [3, 44])
+  const keep = (k) => k === 'S2|15m'
+  lruSet(rec, 'S6|15m', 6, 3, keep)
+  lruSet(rec, 'S7|15m', 7, 3, keep)
+  ok('lru: the protected (on-screen) key is never evicted', 'S2|15m' in rec, Object.keys(rec))
+  eq('lru: still capped with a protected key', Object.keys(rec).length, 3)
+  lruTouch(rec, 'missing')
+  ok('lru: touching a missing key adds nothing', !('missing' in rec))
 }
 
 // ---------------------------------------------------------------- pacer + kline rows
@@ -2072,6 +2136,23 @@ plotchar(bar_index == 5, "c", "x", location.abovebar)`, c)
   mc1.replace([])
   if (prevLS) Object.defineProperty(globalThis, 'localStorage', prevLS)
   else delete globalThis.localStorage
+}
+
+// ---- signal analysis: only the newest request may paint ---------------------------
+{
+  const { createLatest } = await import(src('utils/latest.ts'))
+  const run = createLatest()
+  const btc = run.start()
+  const eth = run.start()
+  ok('latest: a superseded run is stale', !run.isCurrent(btc))
+  ok('latest: the newest run is current', run.isCurrent(eth))
+  // BTC resolving after ETH must be dropped.
+  let painted = null
+  const paint = (token, sym) => { if (run.isCurrent(token)) painted = sym }
+  paint(eth, 'ETH')
+  paint(btc, 'BTC')
+  eq('latest: a late answer for an old run does not overwrite', painted, 'ETH')
+  ok('latest: runs are independent', createLatest().isCurrent(1) === false)
 }
 
 // ---- signal scanner: per-timeframe scoring ------------------------------------------
