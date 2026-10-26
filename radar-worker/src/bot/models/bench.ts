@@ -86,7 +86,7 @@ async function funding(sym: string): Promise<Array<{ t: number; rate: number }>>
   return ev
 }
 
-const SPECS: Spec[] = [
+const ALL_SPECS: Spec[] = [
   { label: 'mlp·v1 (current)', kind: 'mlp', features: 'v1' },
   { label: 'logreg·v1', kind: 'logreg', features: 'v1' },
   { label: 'gbdt·v1', kind: 'gbdt', features: 'v1' },
@@ -96,7 +96,8 @@ const SPECS: Spec[] = [
   { label: 'ens·v2 avg+platt', kind: 'ensemble', features: 'v2', opts: { combine: 'avg-platt' } },
   { label: 'ens·v2 stack', kind: 'ensemble', features: 'v2', opts: { combine: 'stack' } },
   { label: 'ens·v1 avg+platt', kind: 'ensemble', features: 'v1', opts: { combine: 'avg-platt' } },
-].filter((s) => !ONLY || ONLY.split(',').some((k) => s.label.startsWith(k)))
+]
+const SPECS = ALL_SPECS.filter((s) => !ONLY || ONLY.split(',').some((k) => s.label.startsWith(k)))
 
 const THRESHOLDS = [0, DEFAULT_WF.minEvR, 0.15]
 const fx = (v: number, d = 3) => (isFinite(v) ? v.toFixed(d) : '∞')
