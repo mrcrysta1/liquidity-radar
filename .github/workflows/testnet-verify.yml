@@ -1,0 +1,100 @@
+# Binance Futures TESTNET verification of the bot's safety paths
+# (radar-worker/src/bot/verify.ts): equity reads, stop placement and repair,
+# duplicate and replacement stops, emergency close, clean-up, and the
+# rate-limit weight header. Practice money only; manual start only.
+#
+#   preflight  read-only (the default). Nothing is sent to Binance but reads,
+#              and nothing is written to the database.
+#   orders     one minimum-size BTCUSDT long and the stop tests, always ending
+#              flat with every BTCUSDT order cancelled.
+#   cleanup    close a leftover BTCUSDT test position and cancel its orders
+#              (refused while the bot has a BTCUSDT trade recorded).
+#
+# orders and cleanup need the approval input set to exactly
+#   I APPROVE TESTNET ORDERS ON BTCUSDT
+# and run in the "testnet-orders" environment: add yourself as a required
+# reviewer there (Settings → Environments) for a second, click-to-approve gate.
+# No step deliberately triggers a 429 or 418.
+name: Testnet verification
+
+on:
+  workflow_dispatch:
+    inputs:
+      phase:
+        description: preflight (read-only) · orders · cleanup
+        type: choice
+        default: preflight
+        options: [preflight, orders, cleanup]
+      approval:
+        description: 'orders / cleanup only — type exactly: I APPROVE TESTNET ORDERS ON BTCUSDT'
+        required: false
+        default: ''
+
+# Shares the self-test's queue: both use the BTCUSDT self-test lock.
+concurrency:
+  group: bot-selftest
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  preflight:
+    if: inputs.phase == 'preflight'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: radar-worker
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: radar-worker/package-lock.json
+      - run: npm ci --omit=dev
+      - name: Read-only preflight
+        run: node src/testnet-verify.ts
+        env:
+          VERIFY_PHASE: preflight
+          FUTURES_BASE: https://testnet.binancefuture.com
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          BINANCE_API_KEY: ${{ secrets.BINANCE_API_KEY }}
+          BINANCE_API_SECRET: ${{ secrets.BINANCE_API_SECRET }}
+
+  orders:
+    if: inputs.phase != 'preflight'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: testnet-orders
+    defaults:
+      run:
+        working-directory: radar-worker
+    steps:
+      - name: Check the approval phrase
+        # Through env, never interpolated into the script.
+        env:
+          APPROVAL: ${{ inputs.approval }}
+        run: |
+          if [ "$APPROVAL" != "I APPROVE TESTNET ORDERS ON BTCUSDT" ]; then
+            echo "::error::Phase ${{ inputs.phase }} places or cancels testnet orders. Set approval to exactly: I APPROVE TESTNET ORDERS ON BTCUSDT"
+            exit 1
+          fi
+        working-directory: .
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: radar-worker/package-lock.json
+      - run: npm ci --omit=dev
+      - name: Verify on the testnet (${{ inputs.phase }})
+        run: node src/testnet-verify.ts
+        env:
+          VERIFY_PHASE: ${{ inputs.phase }}
+          VERIFY_APPROVAL: ${{ inputs.approval }}
+          FUTURES_BASE: https://testnet.binancefuture.com
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          BINANCE_API_KEY: ${{ secrets.BINANCE_API_KEY }}
+          BINANCE_API_SECRET: ${{ secrets.BINANCE_API_SECRET }}

@@ -6,7 +6,7 @@ import { useEffect, useState } from 'react'
 import { SERVER_BOT, STRATEGY_SINCE, loadOutcomes } from '../../features/selflearn/serverBot'
 import { onTrack } from '../../features/selflearn/onTrack'
 import type { OnTrack as Report } from '../../features/selflearn/onTrack'
-import { NnCard } from './parts'
+import { NnCard, PublicDemoNotice } from './parts'
 import { NI } from './icons'
 import './OnTrack.css'
 
@@ -50,7 +50,7 @@ export function OnTrackPanel() {
   if (!SERVER_BOT) return null
   const since = new Date(STRATEGY_SINCE).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
   return (
-    <NnCard title="Is it on track?" icon={NI.target} className="ot" right={<small className="ot-since">since {since} · 4h, real + shadow</small>}>
+    <NnCard title="Is it on track?" icon={NI.target} className="ot" right={<><small className="ot-since">since {since} · 4h, real + shadow</small><PublicDemoNotice compact /></>}>
       {err && <p className="nn-err">{err}</p>}
       {!rep && !err && <p className="nn-empty">Loading the bot’s record…</p>}
       {rep && (

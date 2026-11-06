@@ -2,12 +2,14 @@
 // unrealized P&L, margin and available balance, positions, open orders and
 // fills that the Binance panel shows. The bot (radar-worker) reads them with
 // the exchange keys every 15 seconds and saves a snapshot; this only reads it,
-// through the server endpoint /api/bot-account (the snapshot is not public).
+// through the server endpoint /api/bot-account. PUBLIC TESTNET DEMO: anyone
+// can view these figures (api/bot-account.mjs, README "Public testnet demo").
 import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
 import { SERVER_BOT, loadAccount } from '../../features/selflearn/serverBot'
 import type { AccountView } from '../../features/selflearn/serverBot'
 import { pfmt } from '../../utils/format'
+import { PublicDemoNotice } from './parts'
 
 const usd = (v: number) => (v < 0 ? '-' : '') + '$' + Math.abs(v).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 const signed = (v: number) => (v > 0 ? '+' : '') + usd(v)
@@ -71,6 +73,7 @@ export function BinanceAccount({ children }: { children?: ReactNode }) {
           </a>
         )}
       </header>
+      <PublicDemoNotice />
 
       {err && <p className="nn-err">{err}</p>}
       {!a && d?.unavailable ? (

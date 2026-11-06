@@ -68,6 +68,40 @@ anon key (`radar-worker/sql/009_bot_private.sql`), so the function reads it with
 the Supabase service-role key and returns only the fields the card shows. Same
 origin gate and per-IP rate limit as `/api/chat`.
 
+### Public testnet demo — what anyone can see
+
+The bot dashboard is **intentionally public**. It trades the Binance Futures
+**testnet** (practice funds), and every visitor, signed in or not, can see:
+
+| Data | Where it comes from |
+|---|---|
+| Testnet wallet balance, unrealized P&L, margin, available balance | `/api/bot-account` (no authentication) |
+| Open positions (size, entry, mark, liquidation price, leverage), open orders, last 20 fills | `/api/bot-account` |
+| Trade history (side, entry, exit, size, stop, target, risk, P&L, R) | `bot_trades`, anon key |
+| Equity curve | `bot_equity`, anon key |
+| Strategy behaviour (shadow trades, strategy states, plans, events, metrics) | `bot_shadow_trades`, `bot_events`, `bot_metrics`, `bot_state` public keys, anon key |
+
+Not exposed: the Binance API keys (only in the bot's GitHub secrets, never in
+Supabase or any response) and the Supabase service-role key (Vercel server
+env only). Nothing on the site can place, cancel or close orders: there is no
+trading or order-management endpoint.
+
+**The origin check is not authentication.** `requestAllowed` (`api/chat.mjs`)
+stops other websites from calling the endpoint from a visitor's browser, but
+any script can send an allowed `Origin` header. The per-IP rate limit only
+slows scraping.
+
+The page says so: a **Public Testnet Demo** notice on the account card, and a
+**Public Testnet Demo** label on the planned trades, strategies, "Is it on track?"
+and trade journal cards (Self Learning page).
+
+> **Mandatory before any real-money trading:** owner-only access control —
+> Supabase sign-in plus an owner allow-list, enforced by `/api/bot-account` and
+> by row-level security on every bot table — must be implemented **and
+> verified**. The go-live checklist enforces this: its "Owner-only account
+> access" row fails (NOT READY) until `OWNER_ONLY_ACCESS` in
+> `src/features/selflearn/readiness.ts` is set in that change.
+
 In Vercel → **Project → Settings → Environment Variables** (server-only, never a
 `VITE_` name, never in the browser bundle):
 

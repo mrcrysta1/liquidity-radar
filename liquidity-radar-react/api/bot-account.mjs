@@ -2,6 +2,27 @@
 // GET /api/bot-account → { account } for the Neural Net page's Binance card
 // (components/neural/BinanceAccount.tsx) and Radar AI's bot context.
 //
+// PUBLIC BY DESIGN — PUBLIC TESTNET DEMO. This endpoint has NO authentication:
+// anyone can read the testnet wallet balance, unrealized P&L, margin and
+// available balance, open positions (size, entry, mark, liquidation price,
+// leverage), open orders and the last fills. The bot's trade history, equity
+// curve and events are public too, through the anon-key bot tables
+// (radar-worker/sql/002_bot.sql, 005_bot_learning.sql).
+//
+// The origin check below (requestAllowed) is NOT authentication. It only stops
+// other websites from calling this from a visitor's browser; any script or
+// curl can send an allowed Origin header. The per-IP rate limit is in-memory
+// and per instance: it slows scraping, it is not a quota.
+//
+// What stays private: the Binance API keys (never in Supabase or this
+// response) and the service-role key (server env only). This is read-only:
+// there is no endpoint that places, cancels or closes anything.
+//
+// REQUIRED BEFORE ANY REAL-MONEY TRADING: owner-only access control (Supabase
+// sign-in + an owner allow-list, enforced here and by row-level security on
+// every bot table), implemented and verified. Until then the go-live checklist
+// stays NOT READY (src/features/selflearn/readiness.ts, row 'access').
+//
 // The snapshot (bot_state key 'account', written by radar-worker) is no longer
 // readable with the public anon key (radar-worker/sql/009_bot_private.sql), so
 // it is read here with the service-role key, which stays in the server

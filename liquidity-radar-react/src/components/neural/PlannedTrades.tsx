@@ -8,7 +8,7 @@ import { pfmt } from '../../utils/format'
 import { SERVER_BOT, loadPlans } from '../../features/selflearn/serverBot'
 import type { BotPlan, PlanSize } from '../../features/selflearn/serverBot'
 import { badgeSym, marketLabel } from '../../features/selflearn/perp'
-import { CoinBadge, NnCard } from './parts'
+import { CoinBadge, NnCard, PublicDemoNotice } from './parts'
 import { NI } from './icons'
 import './PlannedTrades.css'
 
@@ -88,7 +88,7 @@ export function PlannedTrades() {
   }, [])
   if (!SERVER_BOT) return null
   return (
-    <NnCard title="Planned trades" icon={NI.target} className="pt" right={<small className="pt-sub">latest bar, every market</small>}>
+    <NnCard title="Planned trades" icon={NI.target} className="pt" right={<><small className="pt-sub">latest bar, every market</small><PublicDemoNotice compact /></>}>
       {err && <p className="nn-err">{err}</p>}
       {!plans && !err && <p className="nn-empty">Loading plans…</p>}
       {plans && !plans.length && <p className="nn-empty">No plan yet: the bot writes one when the next candle closes.</p>}

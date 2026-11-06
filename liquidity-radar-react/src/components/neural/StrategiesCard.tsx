@@ -6,7 +6,7 @@
 import { useEffect, useState } from 'react'
 import { SERVER_BOT, loadStrategies } from '../../features/selflearn/serverBot'
 import type { BotStrategy, BotStrategyState } from '../../features/selflearn/botStrategies'
-import { NnCard } from './parts'
+import { NnCard, PublicDemoNotice } from './parts'
 import { NI } from './icons'
 import './StrategiesCard.css'
 
@@ -73,7 +73,7 @@ export function StrategiesCard() {
   // Nothing to show until the bot runs several strategies (BOT_STRATEGIES).
   if (!SERVER_BOT || (rows && !rows.length && !err)) return null
   return (
-    <NnCard title="Strategies" icon={NI.layers} className="sc" right={<small className="sc-sub">real orders only while live</small>}>
+    <NnCard title="Strategies" icon={NI.layers} className="sc" right={<><small className="sc-sub">real orders only while live</small><PublicDemoNotice compact /></>}>
       {err && <p className="nn-err">{err}</p>}
       {!rows && !err && <p className="nn-empty">Loading strategies…</p>}
       {rows && rows.length > 0 && <div className="sc-grid">{rows.map((s) => <Strategy key={s.id} s={s} />)}</div>}

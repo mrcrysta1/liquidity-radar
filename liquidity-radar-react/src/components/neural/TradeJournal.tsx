@@ -11,7 +11,7 @@ import { SERVER_BOT, loadJournal } from '../../features/selflearn/serverBot'
 import { ALL, filterJournal, journalStats } from '../../features/selflearn/journal'
 import type { JournalFilter, JournalRow } from '../../features/selflearn/journal'
 import { marketLabel } from '../../features/selflearn/perp'
-import { NnCard } from './parts'
+import { NnCard, PublicDemoNotice } from './parts'
 import { NI } from './icons'
 import './TradeJournal.css'
 
@@ -110,7 +110,7 @@ export function TradeJournal() {
     </select>
   )
   return (
-    <NnCard title="Trade journal" icon={NI.book} className="tj" id="tradeJournal" right={<small className="tj-sub">every real and paper trade</small>}>
+    <NnCard title="Trade journal" icon={NI.book} className="tj" id="tradeJournal" right={<><small className="tj-sub">every real and paper trade</small><PublicDemoNotice compact /></>}>
       {err && <p className="nn-err">{err}</p>}
       {!rows && !err && <p className="nn-empty">Loading the journal…</p>}
       {rows && !rows.length && <p className="nn-empty">No trades yet: real and paper trades appear here as the bot takes them.</p>}

@@ -2900,6 +2900,7 @@ plotchar(bar_index == 5, "c", "x", location.abovebar)`, c)
       { id: 'f1', state: 'live', configured: 'live', bands: { roll30P5: -0.33, ddP95: 22.1 } },
       { id: 'c6', state: 'shadow', configured: 'shadow', bands: null },
     ],
+    ownerOnlyAccess: true,
   }
   // An older row without a strategy (a different setup) never counts.
   const legacy = { strategy: null, status: 'closed', opened_at: new Date(t0 - 30 * DAY).toISOString(), closed_at: null, r_multiple: -5, slippage_bps: 90, sl_algo_id: null }
@@ -2949,6 +2950,8 @@ plotchar(bar_index == 5, "c", "x", location.abovebar)`, c)
   eq('readiness: a just-opened trade gets a grace period', st(R.computeReadiness({ ...base, trades: [...trades, { ...openNoStop, opened_at: new Date(now - 60_000).toISOString() }] })).stops, 'pass')
   const prob = R.computeReadiness({ ...base, strategies: [{ ...base.strategies[0], state: 'probation' }] })
   eq('readiness: live strategy on probation fails, so NOT READY', [st(prob).state, prob.ready], ['fail', false])
+  const pub = R.computeReadiness({ ...base, ownerOnlyAccess: undefined })
+  eq('readiness: public demo (no owner-only access) is NOT READY even with a perfect record', [R.OWNER_ONLY_ACCESS, st(pub).access, pub.ready], [false, 'fail', false])
   const none = R.computeReadiness({ ...base, trades: [], strategies: [] })
   eq('readiness: nothing yet → pending, not ready', [none.ready, st(none).weeks, st(none).state, none.winRate, none.daysLeft], [false, 'insufficient', 'insufficient', null, null])
 }

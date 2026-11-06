@@ -38,6 +38,23 @@ export function NnCard({ title, icon, right, className, id, children }: {
 
 export { CoinBadge } from '../common/CoinBadge'
 
+/**
+ * The bot's dashboard is a public testnet demo: anyone can view it (see
+ * api/bot-account.mjs and the README). In full on the account card; as a label
+ * on the bot's planned trades, strategies, on-track and trade journal cards.
+ * Owner-only access is a go-live requirement (readiness.ts, row 'access').
+ */
+export function PublicDemoNotice({ compact }: { compact?: boolean }) {
+  if (compact) return <span className="nn-demo-chip" title="Anyone can view this testnet data">Public Testnet Demo</span>
+  return (
+    <p className="nn-demo" role="note">
+      <b>Public Testnet Demo.</b> This page is public: anyone can see the bot's Binance testnet balances, positions, open
+      orders, fills, trade history, equity curve and strategy behaviour. Practice funds only — no API keys are shown and
+      nothing here can place or cancel orders.
+    </p>
+  )
+}
+
 /** Account growth, compounded; red below the start line. */
 export function EquityCurve({ equity, height = 120 }: { equity: number[]; height?: number }) {
   if (equity.length < 2) return <p className="nn-empty">No trades yet — the curve starts with the first closed trade.</p>

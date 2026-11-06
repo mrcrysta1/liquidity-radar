@@ -109,6 +109,16 @@ confirmation. It uses **fake testnet money only**: `FUTURES_BASE` must be exactl
 `https://demo-fapi.binance.com` or `https://testnet.binancefuture.com`, otherwise the
 bot refuses to start. There is no mainnet override.
 
+**Public testnet demo.** Everything the bot records is public on the website: the
+account snapshot through `/api/bot-account` (no authentication; its origin check is
+not authentication) and the bot tables through the anon key — balances, positions,
+orders, fills, trade history, equity curve and strategy behaviour. The Binance keys
+never leave the bot's environment. **Before any real-money trading, owner-only
+access control (Supabase sign-in + an owner allow-list, enforced by the endpoint and
+by row-level security on every bot table) must be implemented and verified**; the
+go-live checklist fails its "Owner-only account access" row until then. See
+`liquidity-radar-react/README.md` → "Public testnet demo".
+
 **Setup rules** (all must pass before any order; `src/bot/setup.ts`, env in `.env.example`)
 - R:R ≥ 1.5 after estimated fees and slippage, and a round-trip cost ≤ 0.15R.
 - 30 min cooldown on a symbol after a stop-out.
@@ -286,6 +296,23 @@ way the bot does (market entry, exchange-side stop, resting take-profit), checks
 shows on Binance and in the website's account mirror, holds it (`SELFTEST_HOLD_SEC`,
 default 60), closes it and checks the account is flat with fills recorded. On GitHub:
 Actions → "Bot self-test (testnet)" → Run workflow.
+
+**Testnet verification** (`npm run verify`, `src/bot/verify.ts`; on GitHub: Actions →
+"Testnet verification" → Run workflow). Checks the bot's own safety code against the
+real testnet, on BTCUSDT only:
+
+| Phase | Sends to Binance | What it checks |
+|---|---|---|
+| `preflight` (default) | reads only — writes are blocked in code | testnet venue, one-way mode, BTCUSDT flat with no orders or stops, no bot trade or self-test there, equity (`usdtEquity` vs Binance's marginBalance and `/fapi/v2/balance` + isolated P&L), margin for one order, used-weight header |
+| `orders` | one minimum-size long, stops, cancels, a reduce-only close | equity with the position open; `ensureStop` placing a missing stop, repairing a cancelled one, cancelling a duplicate (and whether Binance accepts a second closePosition stop at all), a tighter replacement, a refused replacement keeping the working stop, an emergency close; then clean-up: flat, no orders, no stops |
+| `cleanup` | a reduce-only close and cancels | closes a leftover BTCUSDT test position; refused while the bot has a BTCUSDT trade |
+
+`orders` and `cleanup` need `VERIFY_APPROVAL` (the workflow's approval input) set to
+exactly `I APPROVE TESTNET ORDERS ON BTCUSDT` and run in the `testnet-orders`
+environment (add a required reviewer there). The test trade is never written to the
+bot's journal; the live bot leaves BTCUSDT alone while the self-test lock is held.
+Nothing deliberately triggers a 429 or 418. The refused replacement is simulated in
+the harness (the stop kept is real); every other step uses the real exchange.
 
 ## Development
 

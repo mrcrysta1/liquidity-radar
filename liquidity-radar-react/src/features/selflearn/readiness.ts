@@ -7,11 +7,18 @@
 // (bot_state 'strategy:*' configured = 'live'); its real trades are the
 // bot_trades rows whose strategy column names one of them (rows from before the
 // strategy column existed are a different setup and do not count).
+//
+// Security gate (row 'access'): the dashboard is a PUBLIC testnet demo — the
+// account card (api/bot-account.mjs) and the bot tables are readable by any
+// visitor, and the origin check there is not authentication. Real money stays
+// NOT READY until owner-only access control (Supabase sign-in + an owner
+// allow-list enforced by row-level security and the endpoint) is implemented
+// and verified; only then is OWNER_ONLY_ACCESS set to true.
 
 export type CheckStatus = 'pass' | 'fail' | 'insufficient'
 
 export interface ReadinessCheck {
-  id: 'weeks' | 'trades' | 'expectancy' | 'drawdown' | 'uptime' | 'errors' | 'slippage' | 'stops' | 'state'
+  id: 'weeks' | 'trades' | 'expectancy' | 'drawdown' | 'uptime' | 'errors' | 'slippage' | 'stops' | 'state' | 'access'
   label: string
   status: CheckStatus
   value: string
@@ -63,6 +70,8 @@ export interface ReadinessInput {
   /** bot_state 'heartbeat' t (ms), null when none. */
   heartbeat: number | null
   strategies: ReadinessStrategy[]
+  /** Owner-only access control is in place and verified; default OWNER_ONLY_ACCESS. */
+  ownerOnlyAccess?: boolean
 }
 
 export interface Readiness {
@@ -183,6 +192,13 @@ export function hourlyCoverage(times: number[], now: number, days = READINESS.up
 }
 
 const benign = (msg: string) => BENIGN_ERRORS.some((b) => b.re.test(msg))
+
+/**
+ * False while the dashboard is a public testnet demo. Set true only in the
+ * change that implements owner-only access (sign-in + owner allow-list on the
+ * account endpoint and every bot table) and after it is verified.
+ */
+export const OWNER_ONLY_ACCESS = false
 
 export function computeReadiness(x: ReadinessInput): Readiness {
   const { now } = x
@@ -317,6 +333,16 @@ export function computeReadiness(x: ReadinessInput): Readiness {
     status: !live.length ? 'insufficient' : off.length ? 'fail' : 'pass',
     value: live.length ? live.map((s) => `${s.id.toUpperCase()} ${s.state}`).join(', ') : 'no live strategy',
     target: 'live (not probation or shadow)',
+  })
+
+  // 7. Security: account data private to the owner. Mandatory, never waived by the record.
+  const owner = x.ownerOnlyAccess ?? OWNER_ONLY_ACCESS
+  checks.push({
+    id: 'access',
+    label: 'Owner-only account access',
+    status: owner ? 'pass' : 'fail',
+    value: owner ? 'owner sign-in required' : 'public testnet demo — anyone can view the account',
+    target: 'balances, positions, orders and trades visible to the owner only',
   })
 
   const wins = r.filter((v) => v > 0).length
