@@ -18,6 +18,26 @@ Entry format:
 
 ---
 
+## 2026-11-29 — full-app audit, recommended fixes
+- Asked: full audit; "if you recommend then do this" (approved the
+  recommended subset); 2026-11-30 "continue" → push + PR.
+- Done: branch fix/audit-2026-11-29, 7 commits: docs/env/legacy cleanup
+  (old single-file index.html removed), a11y (contrast, labels, keyboard,
+  focus, targets), per-panel guards + loading states + stale-chunk reload,
+  multichart built on first visit, worker DATABASE_CA_FILE + no persisted
+  git token, lint over api/ + scripts/ with softFail logging, CSP hardening
+  (object-src/base-uri enforced; strict policy Report-Only).
+- Status/numbers: lint, tsc, engine tests, build, smoke 12/12 PASS,
+  worker tests 240/240. smoke:layout / smoke:styles already fail on master
+  (baseline), not re-run here.
+- Open: flip strict CSP to enforcing after checking production console;
+  deferred: Sentry, off-site DB backups, durable rate limit on /api/chat +
+  /api/alert-webhook, API error format, Prettier pass, browser vs server
+  strategy entry mismatch, DISCORD_ALLOWED_USERS in Vercel, CSS split,
+  lazy chart stack, endpoint constants, worker tsc.
+
+---
+
 ## 2026-11-23 — ML retired from paper trading
 - Asked: "1" (retire the old ML from paper trading).
 - Done: backup #2 "ml retired from paper trading (2026-11-23)" 02:39 UTC
