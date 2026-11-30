@@ -648,9 +648,9 @@ export function renderPalettePicker(): void {
     return (
       '<div class="pal-card' +
       (p.id === cur ? ' active' : '') +
-      '" onclick="selectPalette(\'' +
+      '" data-palette="' +
       p.id +
-      '\')">' +
+      '">' +
       '<div class="pal-sw">' +
       p.sw
         .map(function (c) {

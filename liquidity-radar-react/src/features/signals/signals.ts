@@ -457,7 +457,7 @@ function renderSignals(): void {
       ['all', 'All'], ['BUY', 'Buy'], ['SELL', 'Sell'], ['WAIT', 'Watch'],
     ] as Array<[string, string]>).map(function (f) {
       return '<button class="sig-chip ' + f[0].toLowerCase() + (sigFilter === f[0] ? ' on' : '') +
-        '" onclick="setSigFilter(&quot;' + f[0] + '&quot;)">' + f[1] +
+        '" data-sigfilter="' + f[0] + '">' + f[1] +
         '<i>' + (counts[f[0]] || 0) + '</i></button>'
     }).join('')
   }
@@ -548,7 +548,7 @@ function renderSignals(): void {
       + forecastHtml
       + learnHtml
       + '<div class="sc-master"><span class="sc-master-label">Master</span><span class="sc-master-signal" style="color:' + (type === 'BUY' ? 'var(--green)' : type === 'SELL' ? 'var(--red)' : 'var(--amber)') + '">' + type + ' (' + (s.score > 0 ? '+' : '') + s.score + ')</span></div>'
-      + '<div class="sc-actions"><button class="sc-action-btn" onclick="setSymbol(\'' + s.sym + '\');switchTab(\'radar\')">View Chart</button></div>'
+      + '<div class="sc-actions"><button class="sc-action-btn" data-chart-sym="' + s.sym + '">View Chart</button></div>'
       + '</div>'
   }).join('')
 }

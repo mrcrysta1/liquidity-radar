@@ -174,6 +174,23 @@ document.addEventListener('click',e=>{
   const row=e.target.closest('tr[data-sym],.celeb-card[data-sym]');
   if(row)setSymbol(row.dataset.sym);
 });
+// Buttons rendered as HTML strings carry data-* attributes instead of inline
+// onclick handlers, so the page can run under a strict Content-Security-Policy.
+document.addEventListener('click',e=>{
+  const t=e.target;
+  if(!t||!t.closest)return;
+  const chart=t.closest('[data-chart-sym]');
+  if(chart){setSymbol(chart.dataset.chartSym);switchTab('radar');return;}
+  const filt=t.closest('[data-sigfilter]');
+  if(filt){setSigFilter(filt.dataset.sigfilter);return;}
+  const pal=t.closest('.pal-card[data-palette]');
+  if(pal)selectPalette(pal.dataset.palette);
+});
+// A news thumbnail that fails to load is hidden (error events don't bubble: capture).
+document.addEventListener('error',e=>{
+  const t=e.target;
+  if(t&&t.classList&&t.classList.contains('news-thumb'))t.style.display='none';
+},true);
 // Keyboard users reach the same rows with Tab; Enter or Space opens them.
 document.addEventListener('keydown',e=>{
   if(e.key!=='Enter'&&e.key!==' ')return;
