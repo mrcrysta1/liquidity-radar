@@ -22,14 +22,10 @@ import {
   FEE,
   STRATS,
   costR,
-  dataset,
   edgeProven,
   decide,
   levels,
   runBacktest,
-  simulate,
-  stats,
-  trainPair,
 } from './strategy'
 import type { BacktestOpts, BacktestResult, EdgeCheck, Pair, Side, StratId } from './strategy'
 

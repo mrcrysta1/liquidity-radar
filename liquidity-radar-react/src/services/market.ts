@@ -1,4 +1,3 @@
-import type { CandleLike } from '../types/market'
 import { isInstrument } from '../constants/instruments'
 import { state } from './store'
 import { $ } from '../utils/dom'

@@ -9,7 +9,6 @@ import { getNeuralRead, neuralAdjustment, neuralVerdict, setNeuralAllowed, train
 import { instrumentOf, isInstrument } from '../../constants/instruments'
 import { isSynthetic } from '../../services/syntheticSymbol'
 import { loadCandleWindow } from '../../services/marketData'
-import { COINS } from '../../constants/market'
 import { esc, pfmt, cfmt, chgHtml } from '../../utils/format'
 import { safeUrl } from '../../utils/url'
 import { aiComposite, calcATR, forecastFrom } from '../../utils/indicators'

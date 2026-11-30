@@ -1960,7 +1960,7 @@ const bar = (i, h, l, c) => ({ t: i * 60000, o: c, h, l, c, v: 1 })
   eq('graph: a self reference is a cycle', createsCycle(loop, 'c', 'c.v'), true)
   eq('graph: a longer loop is detected', createsCycle([inst('x', 'sma', 'y.v'), inst('y', 'sma', 'z.v'), inst('z', 'sma', 'close')], 'z', 'x.v'), true)
   eq('graph: a plain chain is not a cycle', createsCycle(loop, 'c', 'close'), false)
-  let res = null
+  let res
   try {
     res = computeAll(loop, candles, defOf, base)
   } catch (e) {

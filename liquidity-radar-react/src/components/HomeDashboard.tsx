@@ -14,7 +14,7 @@ import { bookMetrics, fmtUsd, liquidityScore } from '../features/charts/sidePane
 import type { CrossExRow } from '../features/advanced/advancedData'
 import { latestNews, newsLoadPhase, retryNews } from '../features/news/newsFeed'
 import { COINS } from '../constants/market'
-import { baseOf, coinMeta } from '../utils/coins'
+import { baseOf } from '../utils/coins'
 import { cfmt, pfmt } from '../utils/format'
 import { getPinned, useFavorites, watchList } from '../features/favorites/favorites'
 import { useTick } from './useTick'

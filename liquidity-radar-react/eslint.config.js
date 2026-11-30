@@ -22,8 +22,21 @@ export default tseslint.config(
       ...reactHooks.configs.flat.recommended.rules,
       'react-refresh/only-export-components': ['warn', { allowConstantExport: true }],
       '@typescript-eslint/no-explicit-any': 'off',
-      '@typescript-eslint/no-unused-vars': 'off',
+      '@typescript-eslint/no-unused-vars': ['warn', { argsIgnorePattern: '^_', varsIgnorePattern: '^_', caughtErrors: 'none' }],
       '@typescript-eslint/ban-ts-comment': 'off',
+    },
+  },
+  {
+    // Serverless functions and Node scripts.
+    files: ['api/**/*.mjs', 'scripts/**/*.{mjs,js,cjs}'],
+    extends: [js.configs.recommended, prettier],
+    languageOptions: {
+      ecmaVersion: 2023,
+      // Smoke scripts pass callbacks to page.evaluate(), which run in the browser.
+      globals: { ...globals.node, ...globals.browser, ...globals.es2023 },
+    },
+    rules: {
+      'no-unused-vars': ['warn', { argsIgnorePattern: '^_', varsIgnorePattern: '^_', caughtErrors: 'none' }],
     },
   },
 )

@@ -22,6 +22,7 @@ import {
 } from '../utils/indicators'
 import { baseOf, coinMeta } from '../utils/coins'
 import { $, showToast, closeModal } from '../utils/dom'
+import { softFail } from '../utils/log'
 import { computeAnalytics, renderAnalysis } from '../features/analysis'
 import { fetchNews, fetchTrending, fetchBreaking, wireNewsUI, primeNewsCache } from '../features/news/newsFeed'
 
@@ -116,7 +117,7 @@ function setWsStatus(){
   // The stream count still matters when diagnosing, so keep it on hover.
   pill.title=ok?(state.wsOpen+' live stream'+(state.wsOpen===1?'':'s')):'No live streams';
   // secondary: refresh health monitor + pill (non-disruptive augmentation)
-  try{mdPill()}catch(e){}
+  try{mdPill()}catch(e){softFail('mdPill',e)}
 }
 const streamCb={
   onStatus:setWsStatus,
@@ -286,7 +287,7 @@ function init(){
   poll(renderMemeUniverse,20000);
   // The status pill follows the streams within seconds rather than on a 20s
   // poll, so a brief stall neither lingers on "Try" nor recovers late.
-  poll(function(){try{mdPill()}catch(e){}},3000);
+  poll(function(){try{mdPill()}catch(e){softFail('mdPill',e)}},3000);
   poll(fetchNews,300000);
 }
 
