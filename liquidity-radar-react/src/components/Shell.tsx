@@ -356,7 +356,8 @@ export function Shell() {
         </div>
         <div className="card ws-card">
           <Guard name="Workspace header"><WorkspaceHead /></Guard>
-          <Guard name="Chart workspace"><MultiChartGrid /></Guard>
+          {/* The four workspace charts are built on first visit, not at boot. */}
+          <Guard name="Chart workspace"><WhenTab tab="multichart"><MultiChartGrid /></WhenTab></Guard>
         </div>
         <Guard name="Quick tools"><QuickTools /></Guard>
       </section>
