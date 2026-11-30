@@ -12,7 +12,7 @@ export function renderMemeUniverse(): void {
     const base = sym.replace('USDT', '')
     if (!t) return ''
     const sg = sigOf(t.pct)
-    return '<tr data-sym="' + sym + '">'
+    return '<tr tabindex="0" data-sym="' + sym + '">'
       + '<td><div class="coin-cell"><div class="coin-ci" style="color:var(--pink);border-color:rgba(255,64,129,.3)">' + base.charAt(0) + '</div><div class="coin-nm"><div class="cn">' + esc(base) + '</div><div class="cs">' + base + '/USDT</div></div></div></td>'
       + '<td>$' + pfmt(t.last) + '</td>'
       + '<td>' + chgHtml(t.pct) + '</td>'

@@ -153,7 +153,18 @@ export function TradeJournal() {
                   const live = r.status === 'open'
                   return (
                     <Fragment key={r.key}>
-                      <tr className={'tj-row' + (isOpen ? ' on' : '')} onClick={() => setOpen(isOpen ? null : r.key)}>
+                      <tr
+                        className={'tj-row' + (isOpen ? ' on' : '')}
+                        tabIndex={0}
+                        aria-expanded={isOpen}
+                        onClick={() => setOpen(isOpen ? null : r.key)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault()
+                            setOpen(isOpen ? null : r.key)
+                          }
+                        }}
+                      >
                         <td>{when(r.openedAt)}</td>
                         <td>
                           <b>{marketLabel(r.symbol)}</b>

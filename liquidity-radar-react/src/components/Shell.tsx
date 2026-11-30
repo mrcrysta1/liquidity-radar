@@ -119,6 +119,7 @@ export function Shell() {
   return (
     <>
       <Sidebar />
+      <a className="skip-link" href="#main">Skip to content</a>
       <header className="top">
         <div className="top-inner">
           <div className="logo"><LogoMark size={36} animated /><span className="logo-text"><b>LIQUIDITY</b>&nbsp;<span>RADAR</span></span></div>
@@ -137,7 +138,7 @@ export function Shell() {
       </header>
       
       <div className="container">
-      <main>
+      <main id="main" tabIndex={-1}>
       
       <section className="tab-section active" id="tab-home">
         <Guard name="Dashboard hero"><HomeHero /></Guard>
@@ -354,8 +355,8 @@ export function Shell() {
       <section className="tab-section" id="tab-signals">
         <Guard name="Signals header"><SignalsHead /></Guard>
         <div className="sig-mode-tabs">
-          <div className="sig-mode-tab active" data-sigmode="auto" onClick={() => { w.switchSigMode('auto') }}>Auto Scanner</div>
-          <div className="sig-mode-tab" data-sigmode="search" onClick={() => { w.switchSigMode('search') }}>Coin Analysis</div>
+          <div className="sig-mode-tab active" data-sigmode="auto" role="button" tabIndex={0} onClick={() => { w.switchSigMode('auto') }} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); w.switchSigMode('auto') } }}>Auto Scanner</div>
+          <div className="sig-mode-tab" data-sigmode="search" role="button" tabIndex={0} onClick={() => { w.switchSigMode('search') }} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); w.switchSigMode('search') } }}>Coin Analysis</div>
         </div>
       
         <div id="sigAutoView">
@@ -557,7 +558,7 @@ export function Shell() {
         <div className="modal-box" style={{ 'maxWidth': '560px' }}>
           <div className="modal-head">
             <div>Color Themes</div>
-            <button className="modal-x" onClick={() => { w.closeModal('thModal') }}>X</button>
+            <button className="modal-x" aria-label="Close color themes" onClick={() => { w.closeModal('thModal') }}>X</button>
           </div>
           <div className="modal-body">
             <div style={{ 'fontSize': '12px', 'color': 'var(--muted)', 'marginBottom': '4px' }}>Pick a color combo — the whole interface (with dark &amp; light) follows. Your choice is saved automatically.</div>

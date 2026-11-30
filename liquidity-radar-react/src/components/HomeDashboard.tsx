@@ -580,7 +580,7 @@ export function HomeHero() {
         <HomeIcon id="radar" size={30} />
       </span>
       <div className="home-hero-txt">
-        <h2>Dashboard</h2>
+        <h1>Dashboard</h1>
         <p>Every section at a glance — open one to go deeper</p>
       </div>
       <p className="home-hero-tag">

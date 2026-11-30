@@ -173,6 +173,12 @@ document.addEventListener('click',e=>{
   const row=e.target.closest('tr[data-sym],.celeb-card[data-sym]');
   if(row)setSymbol(row.dataset.sym);
 });
+// Keyboard users reach the same rows with Tab; Enter or Space opens them.
+document.addEventListener('keydown',e=>{
+  if(e.key!=='Enter'&&e.key!==' ')return;
+  const row=e.target.closest&&e.target.closest('tr[data-sym],.celeb-card[data-sym]');
+  if(row&&row===e.target){e.preventDefault();setSymbol(row.dataset.sym);}
+});
 $('symSelect').addEventListener('change',e=>setSymbol(e.target.value));
 
 // The <TimeframePicker/> component owns the toolbar UI and state.tf; the

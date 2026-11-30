@@ -206,6 +206,7 @@ function CondRow({
           type="number"
           step="any"
           placeholder="Value"
+          aria-label="Condition value"
           value={num}
           onChange={(e) => set({ [key + 'Num']: e.target.value } as Partial<Row>)}
         />
@@ -450,7 +451,7 @@ export function AlertsModal() {
       <div className="modal-box" style={{ maxWidth: '600px' }} ref={boxRef}>
         <div className="modal-head">
           <div>Alerts</div>
-          <button className="modal-x" onClick={() => closeModal('alModal')}>
+          <button className="modal-x" aria-label="Close alerts" onClick={() => closeModal('alModal')}>
             X
           </button>
         </div>
@@ -559,6 +560,7 @@ export function AlertsModal() {
               {needsValue && (
                 <input
                   id="alPrice"
+                  aria-label="Alert value"
                   className="pf-input"
                   type="number"
                   step="any"
@@ -574,6 +576,7 @@ export function AlertsModal() {
               {hasValue2 && (
                 <input
                   id="alValue2"
+                  aria-label="Second alert value"
                   className="pf-input"
                   type="number"
                   step="any"
