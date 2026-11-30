@@ -8,3 +8,7 @@
 # local archives / scratch artifacts
 *.zip
 aider-autonomy-test.txt
+
+# Claude Code local state (per-machine settings, agent worktrees)
+.claude/settings.local.json
+.claude/worktrees/
