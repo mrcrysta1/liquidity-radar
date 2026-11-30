@@ -6724,3 +6724,4 @@ a:focus-visible,[role="button"]:focus-visible,[tabindex]:not([tabindex="-1"]):fo
   .modal-x,.lk-btn,.cs-wl-acts .chart-tool-btn{min-width:40px;min-height:40px}
   .mc-ind .rc-ind-btn{min-height:40px}
 }
+.tab-loading{padding:28px 16px;text-align:center;color:var(--muted);font-size:13px}

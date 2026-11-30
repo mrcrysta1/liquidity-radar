@@ -225,6 +225,11 @@ function LiquidityTile() {
 }
 
 function MoversTile() {
+  const [slow, setSlow] = useState(false)
+  useEffect(() => {
+    const id = setTimeout(() => setSlow(true), 20000)
+    return () => clearTimeout(id)
+  }, [])
   const tickers = state.tickers as Record<string, { last?: number; pct?: number }>
   // The engine mutates `tickers` in place, so a memo on it would never refresh.
   const rows = Object.keys(tickers)
@@ -232,6 +237,20 @@ function MoversTile() {
     .filter((r) => typeof r.pct === 'number' && r.last)
     .sort((a, b) => Math.abs(b.pct as number) - Math.abs(a.pct as number))
     .slice(0, 5)
+  if (!rows.length && slow)
+    return (
+      <Empty>
+        Market data hasn't arrived yet. The live feed may be blocked or offline —{' '}
+        <button
+          type="button"
+          className="dt-cta"
+          style={{ display: 'inline-flex', verticalAlign: 'middle' }}
+          onClick={() => location.reload()}
+        >
+          Reload
+        </button>
+      </Empty>
+    )
   if (!rows.length)
     return (
       <TileSkeleton shape="list" rows={5}>

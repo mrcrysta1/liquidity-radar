@@ -14,6 +14,15 @@ import { WhaleLegend } from './chart/WhaleLegend'
 import { ChartStylePicker } from './chart/ChartStylePicker'
 import { ChartBottomBar, ChartNavOverlay } from './chart/ScaleNav'
 import { lazy, Suspense } from 'react'
+
+// Shown while a lazy tab's code downloads, so a slow link isn't a blank section.
+function TabLoading() {
+  return (
+    <div className="tab-loading" role="status">
+      Loading…
+    </div>
+  )
+}
 const loadLiqHeatmap = () => import('./analysis/LiqHeatmap')
 const loadCrossExchange = () => import('./analysis/CrossExchangeTable')
 const LiqHeatmap = lazy(() => loadLiqHeatmap().then((m) => ({ default: m.LiqHeatmap })))
@@ -279,7 +288,7 @@ export function Shell() {
 
         <Guard name="Radar lower"><RadarLower /></Guard>
         <WhenTab tab="radar" preload={loadRadarPanels}>
-          <Suspense fallback={null}><RLPolicyPanel /></Suspense>
+          <Guard name="RL policy"><Suspense fallback={<TabLoading />}><RLPolicyPanel /></Suspense></Guard>
         </WhenTab>
         <OBImbalanceGauge />
 
@@ -322,7 +331,7 @@ export function Shell() {
         <div className="desktop-grid grid-2">
           <div className="card">
             <div className="sec-head"><div className="sec-title">Cross-Exchange Radar</div><span className="badge b-cyan" id="advXexBadge">—</span></div>
-            <Guard name="Cross-exchange radar"><WhenTab tab="radar"><Suspense fallback={null}><CrossExchangeTable /></Suspense></WhenTab></Guard>
+            <Guard name="Cross-exchange radar"><WhenTab tab="radar"><Suspense fallback={<TabLoading />}><CrossExchangeTable /></Suspense></WhenTab></Guard>
           </div>
 
           <div className="card">
@@ -386,7 +395,7 @@ export function Shell() {
       
       <section className="tab-section" id="tab-screener">
         <DashHead zone="analytics" name="Screener" sub="Every tracked coin, sortable and filterable, with daily indicators and a technical rating" />
-        <Guard name="Screener"><WhenTab tab="screener" preload={loadScreener}><Suspense fallback={null}><Screener /></Suspense></WhenTab></Guard>
+        <Guard name="Screener"><WhenTab tab="screener" preload={loadScreener}><Suspense fallback={<TabLoading />}><Screener /></Suspense></WhenTab></Guard>
       </section>
 
       <section className="tab-section mk-tab" id="tab-market">
@@ -433,13 +442,13 @@ export function Shell() {
       </section>
       
       <section className="tab-section" id="tab-bubbles">
-        <WhenTab tab="bubbles" preload={loadBubbles}><Suspense fallback={null}><BubblesCanvas /></Suspense></WhenTab>
+        <Guard name="Bubbles"><WhenTab tab="bubbles" preload={loadBubbles}><Suspense fallback={<TabLoading />}><BubblesCanvas /></Suspense></WhenTab></Guard>
       </section>
       
       <section className="tab-section" id="tab-analysis">
         <Guard name="Analysis header"><AnalysisHead /></Guard>
         <div className="an-row an-row-top">
-          <Guard name="Liquidation heatmap"><WhenTab tab="analysis" preload={loadLiqHeatmap}><Suspense fallback={null}><LiqHeatmap /></Suspense></WhenTab></Guard>
+          <Guard name="Liquidation heatmap"><WhenTab tab="analysis" preload={loadLiqHeatmap}><Suspense fallback={<TabLoading />}><LiqHeatmap /></Suspense></WhenTab></Guard>
           <Guard name="Key liquidity zones"><LiqZones /></Guard>
         </div>
         <Guard name="Analysis stats"><AnalysisStats /></Guard>
@@ -489,11 +498,11 @@ export function Shell() {
       </section>
 
       <section className="tab-section" id="tab-neuralnet">
-        <WhenTab tab="neuralnet" preload={loadNeuralNet}><Suspense fallback={null}><NeuralDashboard /></Suspense></WhenTab>
+        <Guard name="Neural dashboard"><WhenTab tab="neuralnet" preload={loadNeuralNet}><Suspense fallback={<TabLoading />}><NeuralDashboard /></Suspense></WhenTab></Guard>
       </section>
 
       <section className="tab-section" id="tab-selflearn">
-        <WhenTab tab="selflearn" preload={loadLab}><Suspense fallback={null}><LearningLab /></Suspense></WhenTab>
+        <Guard name="Learning lab"><WhenTab tab="selflearn" preload={loadLab}><Suspense fallback={<TabLoading />}><LearningLab /></Suspense></WhenTab></Guard>
       </section>
       
       <section className="tab-section" id="tab-news">
@@ -503,7 +512,7 @@ export function Shell() {
           <div id="breakingList"></div>
         </div>
 
-        <Guard name="Economic calendar"><WhenTab tab="news" preload={loadCalendar}><Suspense fallback={null}><EconomicCalendar /></Suspense></WhenTab></Guard>
+        <Guard name="Economic calendar"><WhenTab tab="news" preload={loadCalendar}><Suspense fallback={<TabLoading />}><EconomicCalendar /></Suspense></WhenTab></Guard>
 
         <div className="news-grid">
           <div className="card">
@@ -534,7 +543,7 @@ export function Shell() {
 
       <section className="tab-section" id="tab-settings">
         <DashHead zone="analytics" name="Settings" sub="Learn how every tool and model works, check data sources, and change the look" />
-        <Guard name="Settings"><WhenTab tab="settings" preload={loadSettings}><Suspense fallback={null}><SettingsPage /></Suspense></WhenTab></Guard>
+        <Guard name="Settings"><WhenTab tab="settings" preload={loadSettings}><Suspense fallback={<TabLoading />}><SettingsPage /></Suspense></WhenTab></Guard>
       </section>
 
       <section className="tab-section" id="tab-pro">

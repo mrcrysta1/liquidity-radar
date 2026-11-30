@@ -10,6 +10,29 @@ bootPopout()
 // would open duplicate WebSocket streams and duplicate chart instances.
 createRoot(document.getElementById('root')!).render(<App />)
 
+// A new deploy renames the lazy chunks, so a tab left open from the previous
+// build gets a 404 the first time it opens a lazy panel. Reload once into the
+// new build; the session flag stops a loop if the chunk is missing for real.
+window.addEventListener('vite:preloadError', (e) => {
+  try {
+    if (sessionStorage.getItem('lr-chunk-reload')) return
+    sessionStorage.setItem('lr-chunk-reload', '1')
+  } catch {
+    return
+  }
+  e.preventDefault()
+  location.reload()
+})
+window.addEventListener('load', () => {
+  setTimeout(() => {
+    try {
+      sessionStorage.removeItem('lr-chunk-reload')
+    } catch {
+      /* storage unavailable: nothing to clear */
+    }
+  }, 10000)
+})
+
 // Installable app + offline shell (public/sw.js). Production builds only: in
 // dev a worker would sit between Vite and the browser. It never caches market
 // data, and it does not force a reload when a new version takes over.
