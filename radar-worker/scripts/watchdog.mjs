@@ -4,6 +4,7 @@
 // (default 30). Read-only on the database; it never starts or cancels a bot run.
 // No webhook set: nothing to do.
 //   node scripts/watchdog.mjs
+import { readFileSync } from 'node:fs'
 import pg from 'pg'
 
 const hook = (process.env.BOT_ALERT_WEBHOOK || '').trim()
@@ -28,7 +29,10 @@ async function post(text) {
 let msg = null
 if (!url) msg = '[Trading bot watchdog] DATABASE_URL is not set: cannot check the heartbeat'
 else {
-  const client = new pg.Client({ connectionString: url, ssl: { rejectUnauthorized: false } })
+  // Same TLS rule as src/db.ts: verify the server when a CA file is given.
+  const caFile = process.env.DATABASE_CA_FILE
+  const ssl = caFile ? { ca: readFileSync(caFile, 'utf8') } : { rejectUnauthorized: false }
+  const client = new pg.Client({ connectionString: url, ssl })
   try {
     await client.connect()
     const r = await client.query(`select value, updated from bot_state where key = 'heartbeat'`)

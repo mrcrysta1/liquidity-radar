@@ -35,6 +35,9 @@ jobs:
         working-directory: radar-worker
     steps:
       - uses: actions/checkout@v4
+        with:
+          # The job holds exchange and database secrets; keep the repo token off disk.
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 24
