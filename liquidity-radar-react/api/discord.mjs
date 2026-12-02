@@ -17,6 +17,7 @@
 import { createPublicKey, verify } from 'node:crypto'
 import { buildMessages, createRateLimiter, providerChain, providerRequest } from './chat.mjs'
 import { runAgent } from './_brain.mjs'
+import { readPrivateState } from './bot-account.mjs'
 
 // Both are public by design (the key only verifies Discord's signatures); the
 // env overrides them for another Discord app.
@@ -105,7 +106,13 @@ export async function discordContext(question, now = Date.now()) {
     spot(DEFAULT_COINS),
     // One request per named coin: an unknown ticker must not sink the others.
     Promise.all(extra.map((c) => spot([c]).then((r) => r[0]).catch(() => null))),
-    bot ? db('bot_state?select=key,value&key=in.(heartbeat,account,context:latest,audit:latest,report:daily,ml:eval)') : Promise.reject(new Error('no bot database')),
+    // 'account' is private (radar-worker/sql/013_bot_private.sql): the service-role read adds it.
+    bot
+      ? Promise.all([db('bot_state?select=key,value&key=in.(heartbeat,context:latest,audit:latest,report:daily,ml:eval)'), readPrivateState(['account'])]).then(([rows, priv]) => [
+          ...rows,
+          ...Object.entries(priv).map(([key, value]) => ({ key, value })),
+        ])
+      : Promise.reject(new Error('no bot database')),
     bot ? db('bot_trades?select=symbol,side,status,strategy,opened_at,closed_at,entry,exit,sl,tp,exit_reason,r_multiple&order=opened_at.desc&limit=15') : Promise.reject(new Error('no bot database')),
     bot ? db(`econ_events?select=title,category,impact,event_time,forecast,previous,actual&country=eq.USD&event_time=gte.${iso(now - 6 * 3_600_000)}&event_time=lte.${iso(now + 3 * 86_400_000)}&order=event_time.asc&limit=20`) : Promise.reject(new Error('no bot database')),
   ])
