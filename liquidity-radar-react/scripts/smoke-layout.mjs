@@ -17,7 +17,7 @@ import puppeteer from 'puppeteer-core'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const DIST = resolve(__dirname, '..', 'dist')
-const PORT = 8718
+const PORT = Number(process.env.SMOKE_PORT) || 8718
 const ORIGIN = `http://127.0.0.1:${PORT}`
 const MIME = {
   '.html': 'text/html',
@@ -324,6 +324,8 @@ async function pickCoin(query, sym) {
 async function freshLoad(seed) {
   await page.evaluate((seed) => {
     localStorage.clear()
+    // The first-visit tour (features/onboarding/tour.ts) covers the toolbar.
+    localStorage.setItem('tour:v1', '1')
     for (const [k, v] of Object.entries(seed))
       localStorage.setItem(k, typeof v === 'string' ? v : JSON.stringify(v))
   }, seed)
