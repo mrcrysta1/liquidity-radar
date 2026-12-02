@@ -17,7 +17,10 @@ const env = existsSync(envFile)
   : {}
 const url = process.env.DATABASE_URL || env.DATABASE_URL
 if (!url) throw new Error('DATABASE_URL is not set')
-const client = new pg.Client({ connectionString: url, ssl: { rejectUnauthorized: false } })
+// Same TLS rule as src/db.ts: verify the server when a CA file is given.
+const caFile = process.env.DATABASE_CA_FILE || env.DATABASE_CA_FILE
+const ssl = caFile ? { ca: readFileSync(caFile, 'utf8') } : { rejectUnauthorized: false }
+const client = new pg.Client({ connectionString: url, ssl })
 await client.connect()
 try {
   const risk = (await client.query("select value from bot_state where key = 'risk'")).rows[0]?.value

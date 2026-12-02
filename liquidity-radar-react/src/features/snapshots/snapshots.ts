@@ -112,7 +112,7 @@ export function renderTopCoins(): void {
     const t = state.tickers[c.sym]
     if (!t) return ''
     const mc = state.marketCaps[k]
-    return '<tr data-sym="' + c.sym + '">'
+    return '<tr tabindex="0" data-sym="' + c.sym + '">'
       + '<td class="cmc-rank">' + (i + 1) + '</td>'
       + '<td><div class="coin-cell"><div class="coin-ci cmc-ci" style="color:' + c.color + ';border-color:' + c.color + '44;background:' + c.color + '14">' + c.icon + '</div><div class="coin-nm"><div class="cn">' + esc(c.name) + '</div><div class="cs">' + k + '</div></div></div></td>'
       + '<td class="cmc-price">$' + pfmt(t.last) + '</td>'
@@ -129,7 +129,7 @@ export function renderTopCoins(): void {
     const t = state.tickers[c.sym]
     if (!t) return ''
     const sg = sigOf(t.pct)
-    return '<div class="celeb-card" data-sym="' + c.sym + '">'
+    return '<div class="celeb-card" tabindex="0" role="button" data-sym="' + c.sym + '">'
       + '<div class="celeb-top"><span class="celeb-em">' + c.icon + '</span><span class="badge ' + sg[1] + '">' + sg[0] + '</span></div>'
       + '<div class="celeb-nm">' + esc(c.name) + '</div>'
       + '<div class="celeb-pr">$' + pfmt(t.last) + '</div>'
@@ -174,7 +174,7 @@ export function renderFutures(): void {
     const c = COINS[k]
     const f = state.futures[k]
     if (!f) return ''
-    return '<tr data-sym="' + c.sym + '">'
+    return '<tr tabindex="0" data-sym="' + c.sym + '">'
       + '<td class="cmc-rank">' + (i + 1) + '</td>'
       + '<td><div class="coin-cell"><div class="coin-ci cmc-ci" style="color:' + c.color + ';border-color:' + c.color + '44;background:' + c.color + '14">' + c.icon + '</div><div class="coin-nm"><div class="cn">' + esc(c.name) + '</div><div class="cs">' + k + '-PERP</div></div></div></td>'
       + '<td class="cmc-price">$' + pfmt(f.markPrice) + '</td>'

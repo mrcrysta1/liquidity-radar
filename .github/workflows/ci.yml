@@ -61,5 +61,7 @@ jobs:
         run: npm test
       - name: Build
         run: npm run build
+      - name: Bundle budgets
+        run: npm run check:bundle
       - name: Test pro-terminal
         run: npm test --prefix pro-terminal

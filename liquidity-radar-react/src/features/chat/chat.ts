@@ -6,6 +6,7 @@
 // in ./log (re-exported here) so the engine's welcome line does not pull this
 // module into the first-load bundle.
 import { COINS, HOT_LIST } from '../../constants/market'
+import { softFail } from '../../utils/log'
 import { instrumentOf } from '../../constants/instruments'
 import { latestNews } from '../news/newsFeed'
 import { marketBySymbol, resolveMarket } from '../../services/symbolIndex'
@@ -353,7 +354,7 @@ export async function generateReply(raw: string): Promise<string> {
     for (const k of ['DOGE', 'FLOKI', 'SHIB']) {
       const t = state.tickers[COINS[k].sym]
       let extra = ''
-      try { const d = await safeCtx(k); extra = ' · RSI ' + d.ai.rsi.toFixed(0) } catch (e) { /* ignore */ }
+      try { const d = await safeCtx(k); extra = ' · RSI ' + d.ai.rsi.toFixed(0) } catch (e) { softFail('chat', e) }
       s += '• <b>' + COINS[k].icon + ' ' + k + '</b> ' + (t ? chip('$' + pfmt(t.last)) + chip((t.pct > 0 ? '+' : '') + t.pct.toFixed(2) + '%', t.pct >= 0 ? 'hl-g' : 'hl-r') : '') + extra + '<br>'
     }
     s += '<br>DOGE is the canonical "Elon coin"; FLOKI and SHIB ride the same dog-themed beta. One tweet ≠ due diligence — size accordingly.'
@@ -395,7 +396,7 @@ export async function generateReply(raw: string): Promise<string> {
         else if (indMatch === 'bollinger' || indMatch === 'bb') s += '%B = ' + chip(a.bb.pctB.toFixed(0) + '%') + ' → ' + (a.bb.pctB > 80 ? 'stretched upper' : a.bb.pctB < 20 ? 'stretched lower' : 'mid-range')
         else s += 'ATR(14×15m) context available on the Analysis tab'
       }
-    } catch (e) { /* ignore */ }
+    } catch (e) { softFail('chat', e) }
     return s
   }
 
@@ -425,7 +426,7 @@ export async function generateReply(raw: string): Promise<string> {
       await ensureAnalysis(base)
       const L = (base === baseOf(state.symbol) && state._liq) ? (state._liq as LiqLike) : null
       if (L) return '💥 <b>' + base + ' liquidation clusters (heuristic):</b><br>• Long liqs: ' + chip('$' + pfmt(L.lz.lo) + ' – $' + pfmt(L.lz.hi)) + ' <span class="hl-g">below swing low</span><br>• Short liqs: ' + chip('$' + pfmt(L.sz.lo) + ' – $' + pfmt(L.sz.hi)) + ' <span class="hl-r">above swing high</span><br>• Open interest at play: ' + chip(cfmt(L.oiN)) + '<br><br>Price gravitates toward dense liquidation pools ("liquidity magnets"). Full breakdown: <b>Analysis tab</b>.'
-    } catch (e) { /* ignore */ }
+    } catch (e) { softFail('chat', e) }
     return '💥 Liquidation = forced closure when margin can\'t cover losses. Clusters form where over-leveraged positions sit; price often wicks into them before reversing. See the Analysis tab for estimated zones on the active symbol.'
   }
   if (has('leverage')) {
@@ -445,7 +446,7 @@ export async function generateReply(raw: string): Promise<string> {
       const px = state.tickers[(COINS[base] || {}).sym]
       const last = px ? px.last : (state._ai as AIScore | undefined) ? (state._ai as AIScore).last : null
       return '[LVL] <b>' + base + ' key levels (96x15m structure):</b><br>• Resistance: <span class="hl-r">' + chip('$' + pfmt(sr.res)) + '</span>' + (last ? ' (+' + ((sr.res / last - 1) * 100).toFixed(2) + '%)' : '') + '<br>• Support: <span class="hl-g">' + chip('$' + pfmt(sr.sup)) + '</span>' + (last ? ' (' + ((sr.sup / last - 1) * 100).toFixed(2) + '%)' : '') + '<br><br><b>Breakout playbook:</b> wait for a 15m candle to <i>close</i> beyond the level with expanding volume — wicks through don\'t count. Failed breakdowns that reclaim support are among the highest-probability reversals there are.'
-    } catch (e) { /* ignore */ }
+    } catch (e) { softFail('chat', e) }
     return '[S/R] Support/resistance are zones where pending orders historically absorb flow. Real breakouts need candle-close confirmation + volume expansion. Load a chart on the Radar tab and ask again for exact numbers.'
   }
 
@@ -521,7 +522,7 @@ export async function generateReply(raw: string): Promise<string> {
     try {
       const d = await safeCtx(base)
       return coinBrief(base, d) + '<br><br><span class="hl-a">⚠ Analysis only — never financial advice.</span>'
-    } catch (e) { /* ignore */ }
+    } catch (e) { softFail('chat', e) }
   }
 
   // === CONVERSATION ===
@@ -654,7 +655,7 @@ export async function generateReply(raw: string): Promise<string> {
         s += 'Source: cryptocurrency.cv — updates in real time.'
         return s
       }
-    } catch (e) { /* ignore */ }
+    } catch (e) { softFail('chat', e) }
     return 'News feed temporarily unavailable. Try the <b>News tab</b> for live updates.'
   }
   if (has('forex') || has('forex event') || has('macro event') || has('economic calendar') || has('this week event')) {
@@ -663,7 +664,7 @@ export async function generateReply(raw: string): Promise<string> {
       calData = (await jget2('https://nfs.faireconomy.media/ff_calendar_thisweek.json', { to: 10000, retries: 1, dedup: true })) as Array<{ impact?: string; title?: string; country?: string; date?: string; time?: string }> | null
       if (!calData || !calData.length) throw new Error('empty')
     } catch (e1) {
-      try { calData = (await fetchFromXoomar()) as unknown as Array<{ impact?: string; title?: string; country?: string; date?: string; time?: string }> } catch (e2) { /* ignore */ }
+      try { calData = (await fetchFromXoomar()) as unknown as Array<{ impact?: string; title?: string; country?: string; date?: string; time?: string }> } catch (e2) { softFail('chat', e2) }
     }
     if (calData && calData.length) {
       let s = '<b>This Week\'s Macro Events:</b><br><br>'
@@ -701,7 +702,7 @@ export async function generateReply(raw: string): Promise<string> {
         })
       }
       return s
-    } catch (e) { /* ignore */ }
+    } catch (e) { softFail('chat', e) }
     return 'Market overview temporarily unavailable. Check the Radar tab for live prices.'
   }
   if (has('opinion') || has('your opinion') || has('what do you think')) {

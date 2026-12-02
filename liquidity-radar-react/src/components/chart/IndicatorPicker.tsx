@@ -17,7 +17,6 @@ import {
   INDICATORS,
   INDICATOR_GROUPS,
   SOURCES,
-  indicatorDef,
   instanceLabel,
   takesMtf,
 } from '../../features/charts/indicators/registry'

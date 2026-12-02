@@ -12,13 +12,13 @@ export function renderMemeUniverse(): void {
     const base = sym.replace('USDT', '')
     if (!t) return ''
     const sg = sigOf(t.pct)
-    return '<tr data-sym="' + sym + '">'
+    return '<tr tabindex="0" data-sym="' + sym + '">'
       + '<td><div class="coin-cell"><div class="coin-ci" style="color:var(--pink);border-color:rgba(255,64,129,.3)">' + base.charAt(0) + '</div><div class="coin-nm"><div class="cn">' + esc(base) + '</div><div class="cs">' + base + '/USDT</div></div></div></td>'
       + '<td>$' + pfmt(t.last) + '</td>'
       + '<td>' + chgHtml(t.pct) + '</td>'
       + '<td class="vol-dim">' + cfmt(t.qvol) + '</td>'
       + '<td><span class="badge ' + sg[1] + '">' + sg[0] + '</span></td>'
-      + '<td><button class="sc-action-btn" onclick="setSymbol(\'' + sym + '\');switchTab(\'radar\')" style="font-size:var(--text-xs);padding:3px 8px">Chart</button></td>'
+      + '<td><button class="sc-action-btn" data-chart-sym="' + sym + '" style="font-size:var(--text-xs);padding:3px 8px">Chart</button></td>'
       + '</tr>'
   }).filter(Boolean).join('')
   $('memeBody')!.innerHTML = rows

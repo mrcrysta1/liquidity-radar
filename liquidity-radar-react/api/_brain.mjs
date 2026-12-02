@@ -382,7 +382,7 @@ export const toolDefs = (tools = TOOLS) => Object.entries(tools).map(([name, t])
 export async function runTool(name, args, tools = TOOLS) {
   const t = tools[name]
   if (!t) return JSON.stringify({ error: 'unknown tool ' + name })
-  let a = {}
+  let a
   try {
     a = typeof args === 'string' && args.trim() ? JSON.parse(args) : args || {}
   } catch {

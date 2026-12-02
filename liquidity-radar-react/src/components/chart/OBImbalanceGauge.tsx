@@ -95,6 +95,7 @@ export function OBImbalanceGauge() {
         />
       </div>
       <select
+        aria-label="Depth band"
         value={band}
         onChange={(e) => setBand(Number(e.target.value))}
         className="chart-tool-btn"

@@ -28,7 +28,6 @@ import { fmt, pfmt, priceDecimals } from '../../utils/format'
 import { $ } from '../../utils/dom'
 import {
   barBefore,
-  chartTheme,
   createPriceSeries,
   legendCandles,
   legendExchange,
