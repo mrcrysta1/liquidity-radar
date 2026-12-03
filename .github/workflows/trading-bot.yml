@@ -92,7 +92,7 @@
 # every 20 closed trades. Clear a tripped kill switch with npm run reset-risk.
 # Requires radar-worker/sql/005_bot_learning.sql, 006_bot_journal.sql,
 # 007_bot_trend.sql, 008_bot_strategies.sql, 009_market_context.sql,
-# 010_econ_events.sql and 011_news_signals.sql (all applied by this workflow
+# 010_econ_events.sql, 011_news_signals.sql and 013_bot_private.sql (all applied by this workflow
 # on every run).
 #
 # MARKET CONTEXT (src/context/, research plan P3): every 15 min, in the
@@ -207,6 +207,12 @@ jobs:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
       - name: Apply the news-signals schema (N1, paper only)
         run: node scripts/apply-sql.mjs sql/011_news_signals.sql
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      # Last: narrows what the public anon key may read (private bot_state
+      # keys, model weights). 005 re-creates its own policies on every run.
+      - name: Apply the bot privacy rules
+        run: node scripts/apply-sql.mjs sql/013_bot_private.sql
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
       - run: echo "BOT_STARTED=$(date +%s)" >> "$GITHUB_ENV"
