@@ -20,17 +20,10 @@ import { storageGetRaw, storageSetRaw } from '../../services/storage'
 import { chartTheme, mapCandle } from './chartRender'
 import { chartTzOptions, isDailyTf } from './timezone'
 import { chartPalette, withAlpha } from './chartPalette'
-import {
-  mdCacheGet,
-  mdCachePut,
-  mdDebug,
-  mdFromK,
-  mdHearbeat,
-  mdSym,
-  mdTf,
-  mdVal,
-} from '../../services/market'
-import { fetchKlineRows, klineHub } from '../../services/failover'
+import { mdCacheGet, mdCachePut, mdDebug, mdHearbeat, mdSym, mdTf, mdVal } from '../../services/market'
+import { klineHub } from '../../services/failover'
+import { loadCandleWindow } from '../../services/marketData'
+import { getActiveTab, subscribeActiveTab } from '../actions/userActions'
 import { isInstrument } from '../../constants/instruments'
 import { createIndicatorRenderer } from './indicators/render'
 import type { IndicatorRenderer } from './indicators/render'
@@ -64,11 +57,18 @@ interface McPanel {
   timeLink?: TimeSyncHandle | null
   /** The main chart's drawings for this coin, read-only (./drawings/overlay). */
   drawOv?: DrawingOverlay | null
+  /** A full load is in flight (the refresh leaves the panel to it). */
+  loading?: boolean
+  /** When a live-bar gap last forced a reload (throttle). */
+  gapAt?: number
   [key: string]: Any
 }
 
 /** Live ticks redraw a panel's indicators at most this often. */
 const IND_THROTTLE_MS = 1000
+/** Bars a panel loads, and the most it keeps as live bars arrive. */
+const MC_BARS = 300
+const MC_KEEP = 600
 const slotOf = (p: McPanel) => 'mc' + mcPanels.indexOf(p)
 
 export const MC_INTERVALS = ['1m', '5m', '15m', '1h', '4h', '1d'] as const
@@ -178,8 +178,16 @@ export function initMultiCharts(): void {
   mcAlignLinks()
   changed() // the grid mounts the panels; each body creates its chart
   poll(mcRefreshAll, 15000)
+  if (!tabWatched) {
+    tabWatched = true
+    // The refresh sits out while another tab is open; catch up on return.
+    subscribeActiveTab(() => {
+      if (getActiveTab() === 'multichart') mcRefreshAll()
+    })
+  }
 }
 
+let tabWatched = false
 let linksWatched = false
 const keyOf = (p: McPanel) => 'mc' + mcPanels.indexOf(p)
 
@@ -284,6 +292,8 @@ function mcDropIndicators(p: McPanel): void {
   p.indOff = null
   if (p.indTimer) clearTimeout(p.indTimer)
   p.indTimer = null
+  // Its series, and its Pine listener (which held its candles alive).
+  p.ind?.dispose()
   p.ind = null
 }
 
@@ -332,7 +342,9 @@ function mcUpdateLast(p: McPanel, c: Any): void {
   if (!p.candleSeries) return
   p.candleSeries.update(mapCandle(c))
   p.volSeries.update({ time: Math.floor(c.t / 1000), value: c.v, color: mcVolColor(c.c >= c.o) })
-  const pts = rsiPoints(p.candles.slice(-60))
+  // Over the whole series: a 60-bar Wilder RSI restarts its averages and
+  // disagreed with the line drawn from all of them.
+  const pts = rsiPoints(p.candles)
   if (pts.length) p.rsiSeries?.update(pts[pts.length - 1])
   mcScheduleIndicators(p)
   mcPaintHead(p)
@@ -488,8 +500,15 @@ function mcInitChart(p: McPanel): void {
   })
   rs.priceScale().applyOptions({ scaleMargins: { top: 0.82, bottom: 0.02 }, visible: false })
   c.subscribeCrosshairMove(function (param: Any) {
-    if (!param.time || !param.seriesData || !legEl) return
-    const d = param.seriesData.get(cs)
+    if (!legEl) return
+    // Off the bars: the live bar's values, not the last one hovered.
+    const last = p.candles[p.candles.length - 1]
+    const d =
+      param.time && param.seriesData
+        ? param.seriesData.get(cs)
+        : last
+          ? { open: last.o, high: last.h, low: last.l, close: last.c }
+          : null
     if (d) {
       const up = d.close >= d.open
       legEl.innerHTML =
@@ -559,7 +578,6 @@ function mcInitChart(p: McPanel): void {
  * exactly as it always has.
  */
 function mcBindIndicators(p: McPanel): void {
-  if (p.ind) p.ind.clear()
   mcDropIndicators(p)
   const c = p.chart
   const cs = p.candleSeries
@@ -591,12 +609,18 @@ function mcLoadData(p: McPanel): void {
     iv = mdTf(p.interval)
   // A newer symbol or interval (or the panel's removal) supersedes this request.
   const stale = () => mcPanels.indexOf(p) === -1 || mdSym(p.sym) !== sym || mdTf(p.interval) !== iv
-  fetchKlineRows(sym, iv, 120)
+  p.loading = true
+  // The shared loader: it also prices gold, FX and indices (the kline chain
+  // this used refused them, leaving those panels blank).
+  loadCandleWindow(sym, iv, MC_BARS)
     .then(function (data: Any) {
       if (stale()) return
-      const candles = data.map(mdFromK).filter(Boolean)
+      p.loading = false
+      const candles = data.filter((c: Any) => c && mdVal.candle(c))
       p.candles = candles
-      mdCachePut(sym, iv, candles)
+      // A copy: the cache is shared with the main chart, which must not end
+      // up holding (and trimming) this panel's live array, nor it the main's.
+      mdCachePut(sym, iv, candles.slice())
       if (p.candleSeries) {
         mcSetAll(p)
         p.chart.timeScale().fitContent()
@@ -607,12 +631,14 @@ function mcLoadData(p: McPanel): void {
     })
     .catch(function (e) {
       if (stale()) return
+      p.loading = false
       console.warn('mc load', e)
       const cached = mdCacheGet(sym, iv)
       if (cached && cached.length && p.candleSeries) {
-        p.candles = cached
+        p.candles = cached.slice()
         mcSetAll(p)
       }
+      // Still no bars: the 15 s refresh tries the load again.
       mcConnectWS(p)
     })
 }
@@ -642,13 +668,7 @@ function mcConnectWS(p: McPanel): void {
         const c = { t: k.t, o: +k.o, h: +k.h, l: +k.l, c: +k.c, v: +k.v }
         if (!mdVal.candle(c)) return
         mdHearbeat('ws')
-        const arr = p.candles
-        if (arr.length && arr[arr.length - 1].t === c.t) arr[arr.length - 1] = c
-        else if (arr.length && c.t > arr[arr.length - 1].t) {
-          arr.push(c)
-          if (arr.length > 200) arr.shift()
-        } else return
-        mcUpdateLast(p, c)
+        mcMerge(p, [c])
       } catch (e) {
         mdDebug.log('ws', 'mc handler', e)
       }
@@ -676,32 +696,73 @@ export function mcChangeSymbol(id: number, sym: string): void {
   changed()
 }
 
+/**
+ * Fold fresh bars (oldest first) into the panel. A bar that opens past a hole
+ * (missed while the socket was down) reloads the panel instead of sitting
+ * beside it. Trimming the oldest bar redraws the whole series, so the chart's
+ * bars and the panel's array keep the same indexes (drawings and linked time
+ * ranges map by index).
+ */
+function mcMerge(p: McPanel, bars: Any[]): void {
+  const arr = p.candles
+  if (!arr.length) return
+  let touched = false
+  let trimmed = false
+  for (const c of bars) {
+    const last = arr[arr.length - 1]
+    if (c.t === last.t) arr[arr.length - 1] = c
+    else if (c.t > last.t) {
+      const step = arr.length > 1 ? last.t - arr[arr.length - 2].t : 0
+      if (step > 0 && c.t > last.t + step * 1.5) {
+        if (!p.loading && Date.now() - (p.gapAt || 0) > 60000) {
+          p.gapAt = Date.now()
+          mcLoadData(p)
+        }
+        return
+      }
+      arr.push(c)
+      if (arr.length > MC_KEEP) {
+        arr.shift()
+        trimmed = true
+      }
+    } else continue
+    touched = true
+  }
+  if (!touched) return
+  if (trimmed) mcSetAll(p)
+  else {
+    // A refresh can span a bar close: put down each bar it brought.
+    for (let i = 0; i < bars.length - 1; i++) if (bars[i].t >= arr[0].t) p.candleSeries?.update(mapCandle(bars[i]))
+    mcUpdateLast(p, arr[arr.length - 1])
+  }
+}
+
 function mcRefreshAll(): void {
+  // Nobody is looking at the workspace: no requests, no redraws.
+  if (getActiveTab() !== 'multichart') return
   mcPanels.forEach(function (p) {
-    if (p.candles.length > 0) {
-      const sym = mdSym(p.sym) as string,
-        iv = mdTf(p.interval)
-      fetchKlineRows(sym, iv, 5)
-        .then(function (data: Any) {
-          // The panel's coin or interval changed (or it was removed) while
-          // this was in flight: the bar belongs to another series.
-          if (mcPanels.indexOf(p) === -1 || mdSym(p.sym) !== sym || mdTf(p.interval) !== iv) return
-          if (data && data.length) {
-            const c = mdFromK(data[data.length - 1])
-            if (!c || !mdVal.candle(c)) return
-            const arr = p.candles
-            if (arr.length && arr[arr.length - 1].t === c.t) arr[arr.length - 1] = c
-            else if (arr.length && c.t > arr[arr.length - 1].t) {
-              arr.push(c)
-              if (arr.length > 200) arr.shift()
-            } else return // older than the live bar (or no data yet): nothing to draw
-            mcUpdateLast(p, c)
-          }
-        })
-        .catch(function () {
-          /* ignore */
-        })
+    // A panel whose load failed with nothing cached used to stay blank for
+    // good: load it again.
+    if (!p.candles.length) {
+      if (p.el && !p.loading) mcLoadData(p)
+      return
     }
+    const sym = mdSym(p.sym) as string,
+      iv = mdTf(p.interval)
+    loadCandleWindow(sym, iv, 5)
+      .then(function (data: Any) {
+        // The panel's coin or interval changed (or it was removed) while
+        // this was in flight: the bars belong to another series.
+        if (mcPanels.indexOf(p) === -1 || mdSym(p.sym) !== sym || mdTf(p.interval) !== iv) return
+        const from = p.candles.length ? p.candles[p.candles.length - 1].t : Infinity
+        // Every bar from the live one on, so a bar that closed between polls
+        // gets its final high, low and close (a socket-less panel lives on these).
+        const fresh = (data || []).filter((c: Any) => c && mdVal.candle(c) && c.t >= from)
+        if (fresh.length) mcMerge(p, fresh)
+      })
+      .catch(function () {
+        /* ignore */
+      })
   })
 }
 
@@ -739,7 +800,11 @@ export function mcApplyTheme(): void {
           wickUpColor: th.up,
           wickDownColor: th.dn,
         })
-      if (p.volSeries) p.volSeries.applyOptions({})
+      // Volume colours live in the data, not the series options.
+      if (p.volSeries)
+        p.volSeries.setData(
+          p.candles.map((k: Any) => ({ time: Math.floor(k.t / 1000), value: k.v, color: mcVolColor(k.c >= k.o) })),
+        )
       p.ind?.refreshColors()
     }
   })

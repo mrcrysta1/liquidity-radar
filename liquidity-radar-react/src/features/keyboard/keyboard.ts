@@ -192,7 +192,7 @@ export function initKeyboard(): void {
     }
     // A key pressed while working the chart (focus on one of its controls)
     // must not throw the user onto another page.
-    if (document.activeElement?.closest('#radarChartCard')) return
+    if (document.activeElement?.closest('#radarChartCard, #mcGrid')) return
     if (SHORTCUT_TABS[k]) switchTab(SHORTCUT_TABS[k])
   })
 }

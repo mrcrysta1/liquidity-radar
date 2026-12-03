@@ -180,13 +180,13 @@ function publishFrom(m: TimeSyncMember): void {
 function adoptInto(m: TimeSyncMember): void {
   const gk = groupKey(m)
   if (!gk) return
-  let w = windows.get(gk) || null
-  if (!w) {
-    // Nobody has moved this group yet: line up with its leader.
-    const peers = members.filter((o) => o !== m && groupKey(o) === gk && usable(o))
-    const lead = peers.find((o) => o.primary) || peers[0]
-    w = lead ? windowOf(lead) : null
-  }
+  // The leader's window as it is now: the cached one is from the last
+  // publish, and charts have auto-scrolled with new bars since — a cell
+  // joining later opened hours behind its group. The cache is the fallback
+  // when no peer has bars yet.
+  const peers = members.filter((o) => o !== m && groupKey(o) === gk && usable(o))
+  const lead = peers.find((o) => o.primary) || peers[0]
+  const w = (lead ? windowOf(lead) : null) || windows.get(gk) || null
   if (w) apply(m, w)
 }
 

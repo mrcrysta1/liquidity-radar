@@ -139,6 +139,8 @@ export interface IndicatorRenderer {
   refreshColors(): void
   clear(): void
   blank(): void
+  /** Clear and stop listening for Pine recompiles: the renderer is going away. */
+  dispose(): void
   paneCount(): number
   /** The pane (0 = price) an indicator instance draws in. */
   paneOf(uid: string): number
@@ -214,7 +216,7 @@ export function createIndicatorRenderer(
     mtf: number
     out: Array<Computed<IndicatorInstance>>
   } | null = null
-  subscribePine(() => (memo = null))
+  const offPine = subscribePine(() => (memo = null))
   function computeActive(candles: CandleFlat[]): Array<Computed<IndicatorInstance>> {
     const items = getItems()
     const n = candles.length
@@ -813,6 +815,11 @@ export function createIndicatorRenderer(
     refreshColors: refreshIndicatorColors,
     clear: clearIndicators,
     blank: blankIndicators,
+    dispose() {
+      offPine()
+      memo = null
+      clearIndicators()
+    },
     paneCount: indicatorPaneCount,
     paneOf,
     columns,
