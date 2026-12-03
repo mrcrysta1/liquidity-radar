@@ -48,6 +48,28 @@ Entry format:
 
 ---
 
+## 2026-12-02 — P0 bot safety ported onto master
+- Asked: "check if any pending features or inprogress task or any missing
+  funtionality so you please resolve and finish".
+- Done: PR #154 (fix/bot-p0-safety, open since 2026-11-06) merged onto current
+  master as fix/bot-p0-safety-v2: exchange-stop verify/repair every tick,
+  stop status checked, stale orders cleared, equity with isolated P&L,
+  rate-limit handling, shadow never auto-promoted (eligible flag instead),
+  account snapshot only via /api/bot-account. Migration 009_bot_private →
+  013_bot_private (009–012 taken on master). Its anon allow-list also lets
+  the website's report keys through (context/audit/study/news:study/ml:eval/
+  report:*). Discord /ask and Radar AI read 'account'/'risk' with the
+  service-role key; the status bar reads positions via /api/bot-account.
+  Trend trail keeps master's sized reduce-only stop; stop repair counts a
+  sized reduce-only stop that covers the position.
+- Status/numbers: worker tests 279/279; web lint (0 errors), tsc, engine +
+  API tests (249), build pass. Smoke not run (port shared with main session).
+- Open: owner review + merge (the bot runs from master: next run applies
+  013 and the new stop checks); SUPABASE_SERVICE_ROLE_KEY in Vercel, or the
+  account card / chat account context go blank after 013.
+
+---
+
 ## 2026-11-29 — full-app audit, recommended fixes
 - Asked: full audit; "if you recommend then do this" (approved the
   recommended subset); 2026-11-30 "continue" → push + PR.

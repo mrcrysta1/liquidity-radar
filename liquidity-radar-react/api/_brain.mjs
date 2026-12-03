@@ -20,6 +20,7 @@
 // first word has been sent, a provider that fails is swapped for the next in
 // the chain, as api/chat.mjs always did.
 import { readFileSync } from 'node:fs'
+import { readPrivateState } from './bot-account.mjs'
 import { createSseNormalizer } from './chat.mjs'
 
 // ---------------------------------------------------------------- knowledge
@@ -120,9 +121,16 @@ async function db(path) {
   if (!DB_URL() || !DB_KEY()) throw new Error('the bot database is not configured on this deployment')
   return getJson(DB_URL() + '/rest/v1/' + path, { apikey: DB_KEY(), authorization: 'Bearer ' + DB_KEY() })
 }
+// Not readable with the anon key (radar-worker/sql/013_bot_private.sql): read with the service-role key.
+const PRIVATE_KEYS = ['account', 'risk']
 async function state(keys) {
-  const rows = await db('bot_state?select=key,value&key=in.(' + keys.map(encodeURIComponent).join(',') + ')')
-  return Object.fromEntries(rows.map((r) => [r.key, r.value]))
+  const pub = keys.filter((k) => !PRIVATE_KEYS.includes(k))
+  const priv = keys.filter((k) => PRIVATE_KEYS.includes(k))
+  const [rows, extra] = await Promise.all([
+    pub.length ? db('bot_state?select=key,value&key=in.(' + pub.map(encodeURIComponent).join(',') + ')') : [],
+    readPrivateState(priv),
+  ])
+  return { ...Object.fromEntries(rows.map((r) => [r.key, r.value])), ...extra }
 }
 const iso = (ms) => new Date(ms).toISOString()
 const pair = (s) => {
