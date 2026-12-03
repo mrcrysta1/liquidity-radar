@@ -18,6 +18,21 @@ Entry format:
 
 ---
 
+## 2026-12-02 — pending-work sweep: layout smoke fixed
+- Asked: "check if any pending features or in-progress task or any missing
+  functionality … resolve and finish".
+- Done: smoke:layout / smoke:styles mark the first-visit tour (tour:v1) seen
+  after clearing storage — the tour (3ccd948) covered the chart toolbar, so
+  7/12 layout scenarios failed on master. Optional SMOKE_PORT override.
+  P0 bot safety ported onto master as #201 (supersedes #154).
+- Status/numbers: smoke:layout 12/12 PASS; smoke:styles 10/23 styles clean
+  before the run was stopped (machine low on memory), not fully re-run.
+- Open: merge #201 (+ migration 013, SUPABASE_SERVICE_ROLE_KEY); full
+  smoke:styles run; close #154; owner calls on #127, #4 and the deferred
+  audit items.
+
+---
+
 ## 2026-11-29 — full-app audit, recommended fixes
 - Asked: full audit; "if you recommend then do this" (approved the
   recommended subset); 2026-11-30 "continue" → push + PR.
