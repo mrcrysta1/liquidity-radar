@@ -36,6 +36,9 @@ export interface BotStrategy {
   segN: number | null
   /** Every closed trade as independent decisions (same candle / same day grouped); null on older records. */
   indep: { n: number; candles: number; days: number; eff: number; expR: number | null; lo: number | null; hi: number | null } | null
+  /** Configured shadow and would qualify for live: needs approval in BOT_STRATEGIES (false in older records). */
+  eligible: boolean
+  eligibleReason: string | null
   last: BotStrategyTransition | null
   updated: number | null
 }
@@ -71,6 +74,8 @@ export function normalizeStrategies(values: unknown[]): BotStrategy[] {
       maxDdR: num(s.maxDdR),
       segN: num(s.segN),
       indep: indepOf(s.indep),
+      eligible: x.eligible === true,
+      eligibleReason: typeof x.eligibleReason === 'string' ? x.eligibleReason : null,
       last: h && STATES.includes(h.to as BotStrategyState) ? { t: num(h.t) ?? 0, from: h.from as BotStrategyState, to: h.to as BotStrategyState, reason: String(h.reason ?? '') } : null,
       updated: num(x.updated),
     })
