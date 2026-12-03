@@ -52,6 +52,28 @@ with theme tokens on `:root`).
 Run the smoke scripts one at a time: they use fixed ports. Set `CHROME_PATH` if
 Chrome is not in its default location.
 
+## Bot account view setup
+
+The Neural Net page's Binance account card calls `/api/bot-account`
+(`api/bot-account.mjs`). The account snapshot is not readable with the public
+anon key (`radar-worker/sql/013_bot_private.sql`), so the function reads it with
+the Supabase service-role key and returns only the fields the card shows. Same
+origin gate and per-IP rate limit as `/api/chat`.
+
+In Vercel → **Project → Settings → Environment Variables** (server-only, never a
+`VITE_` name, never in the browser bundle):
+
+| Name | Value |
+|---|---|
+| `SUPABASE_SERVICE_ROLE_KEY` | Supabase *service_role* (or `sb_secret_…`) key |
+| `SUPABASE_URL` | optional; Supabase Project URL, defaults to `VITE_WHALE_DB_URL` |
+
+Then redeploy. Without the key the card says the account view is unavailable;
+the bot's trades and activity still show.
+
+The Discord `/ask` command and Radar AI read the account (and the risk state)
+the same way when the key is set; without it they answer without them.
+
 ## Radar AI setup
 
 The chat panel calls `/api/chat`, which forwards to a free LLM provider. Keys
