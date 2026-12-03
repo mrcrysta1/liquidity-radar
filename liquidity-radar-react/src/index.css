@@ -6269,6 +6269,13 @@ dialog.cset-dialog[open],dialog.kbd-dialog[open]{position:fixed;inset:0;margin:a
 /* The main chart's chip, top right of its plot (clear of the legend and price scale). */
 .rc-link-main{position:absolute;top:6px;right:72px;z-index:6}
 .rc-link-main[hidden]{display:none}
+/* Maximize / restore the active chart of a multi-chart layout. */
+.rc-max{position:absolute;top:4px;right:92px;z-index:6;width:20px;height:20px;padding:0;border-radius:4px;
+  border:1px solid var(--edge,var(--border2));background:var(--sunk-2);color:var(--dim);font-size:13px;line-height:1;cursor:pointer}
+.rc-max:hover,.rc-max[aria-pressed="true"]{color:var(--tv-blue,#2962ff)}
+.rc-max[hidden]{display:none}
+#chartLayout.maxed>.rc-cell{display:none}
+#chartLayout.maxed>#chartWrap{grid-column:1 / -1 !important;grid-row:1 / -1}
 .lk-sync{border-top:0;padding-top:2px}
 .lk-opts{display:inline-flex;align-items:center;gap:3px;padding:3px 6px;border-radius:10px;border:1px solid var(--edge,var(--border2));background:var(--sunk-2);font-size:11px}
 .lk-opts-k{color:var(--muted);margin-right:2px}
