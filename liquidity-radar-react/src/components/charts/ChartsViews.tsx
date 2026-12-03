@@ -6,11 +6,10 @@ import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
 import { state } from '../../services/store'
 import { baseOf } from '../../utils/coins'
-import { pfmt } from '../../utils/format'
 import { useTick, CHART_TABS } from '../useTick'
 import { HomeIcon } from '../home/icons'
 import type { HomeIconId } from '../home/icons'
-import { evidence, pivots } from '../../features/analysis/insights'
+import { evidence } from '../../features/analysis/insights'
 import {
   getConfluenceRows,
   confluenceSummary,
@@ -28,9 +27,8 @@ import {
   mcSetColumns,
   onMcChange,
 } from '../../features/charts/multiCharts'
-import { toggleReplay } from '../../features/charts/replay'
 import { PanelIndicatorButtons } from '../chart/PanelIndicatorButtons'
-import { chartScreenshot } from '../../features/charts/chartRender'
+import { LinkSyncOptions } from '../chart/LinkSyncOptions'
 import { renderAlerts } from '../../features/alerts/alerts'
 import { openModal, showToast } from '../../utils/dom'
 
@@ -79,7 +77,6 @@ const Row = ({
 function Overview() {
   const cs = state.candles as Candle[]
   const st = structure(cs)
-  const p = pivots()
   const closes = cs.map((c) => c.c)
   const rets = closes
     .slice(-97)
@@ -112,22 +109,8 @@ function Overview() {
               : 'No clear swing structure'}
         </span>
       </Row>
-      <Row icon="radar" tone="" title="Key Levels">
-        {p ? (
-          <dl className="ci-kv">
-            <dt className="dn">Resistance</dt>
-            <dd>
-              {pfmt(p.R[0])} – {pfmt(p.R[1])}
-            </dd>
-            <dt className="up">Support</dt>
-            <dd>
-              {pfmt(p.S[0])} – {pfmt(p.S[1])}
-            </dd>
-          </dl>
-        ) : (
-          <span>Waiting for the 24h range…</span>
-        )}
-      </Row>
+      {/* Key Levels lived here too, repeating the Radar tab's Key Levels card
+          and the Structure panel's support / resistance (audit U11). */}
       <Row icon="sentiment" tone="" title={'Volatility (' + rets.length + ' bars)'}>
         <b>{vol != null ? vol.toFixed(2) + '%' : '—'}</b>
         <span className="ci-tag">
@@ -285,24 +268,50 @@ function Insights() {
 
 const TABS = ['Overview', 'Signals', 'AI Insights'] as const
 
+/**
+ * Trend, levels, signals and AI notes for the charted coin. It lives in the
+ * chart's right rail (ChartSidePanel), which supplies the heading; it used to
+ * be a 330px card beside the chart on the Charts tab, competing with the rail.
+ */
 export function ChartIntel() {
   useTick(2000, CHART_TABS)
   useBump(subscribeIndicators)
   const [tab, setTab] = useState<(typeof TABS)[number]>('Overview')
   return (
-    <aside className="card ci" aria-label="Chart intelligence">
-      <header className="ci-head">
-        <HomeIcon id="radar" size={22} />
-        <h3>Chart Intelligence</h3>
-        <span className="ci-sym">{baseOf(state.symbol)}/USDT</span>
-      </header>
-      <div className="ci-tabs" role="tablist">
+    <div className="ci ci-rail" aria-label={'Chart intelligence, ' + baseOf(state.symbol) + '/USDT'}>
+      {/* Roving tabindex: Tab enters the strip once, the arrows (and Home /
+          End) move between tabs, as the ARIA tabs pattern expects. */}
+      <div
+        className="ci-tabs"
+        role="tablist"
+        aria-label="Chart intelligence views"
+        onKeyDown={(e) => {
+          const i = TABS.indexOf(tab)
+          const next =
+            e.key === 'ArrowRight'
+              ? (i + 1) % TABS.length
+              : e.key === 'ArrowLeft'
+                ? (i - 1 + TABS.length) % TABS.length
+                : e.key === 'Home'
+                  ? 0
+                  : e.key === 'End'
+                    ? TABS.length - 1
+                    : -1
+          if (next < 0) return
+          e.preventDefault()
+          setTab(TABS[next])
+          ;(e.currentTarget.children[next] as HTMLElement | undefined)?.focus()
+        }}
+      >
         {TABS.map((t) => (
           <button
             key={t}
             type="button"
             role="tab"
+            id={tabId(t)}
             aria-selected={t === tab}
+            aria-controls="ci-panel"
+            tabIndex={t === tab ? 0 : -1}
             className={t === tab ? 'on' : ''}
             onClick={() => setTab(t)}
           >
@@ -310,26 +319,36 @@ export function ChartIntel() {
           </button>
         ))}
       </div>
-      {tab === 'Overview' ? <Overview /> : tab === 'Signals' ? <Signals /> : <Insights />}
-    </aside>
+      <div id="ci-panel" role="tabpanel" aria-labelledby={tabId(tab)}>
+        {tab === 'Overview' ? <Overview /> : tab === 'Signals' ? <Signals /> : <Insights />}
+      </div>
+    </div>
   )
 }
 
+/** A tab's element id ("AI Insights" has a space, which an id cannot). */
+const tabId = (t: string): string => 'ci-tab-' + t.replace(/\s+/g, '-')
+
 export function WorkspaceHead() {
   useBump(onMcChange)
+  useTick(5000, ['multichart'])
   const cols = mcColumns()
+  // The feed state, not a badge that always said "Live".
+  const live = document.getElementById('statusTxt')?.textContent === 'Live'
   return (
     <div className="ws-head">
+      {/* "Comparison grid": the toolbar's layout picker splits the main chart
+          into cells; this is a separate grid of small charts below it. */}
       <span className="ws-title">
         <HomeIcon id="radar" size={20} />
-        Multi-Chart Workspace
+        Comparison Grid
       </span>
       <label className="ws-ctl">
         <HomeIcon id="overview" size={15} />
         <select
           value={cols}
           onChange={(e) => mcSetColumns(Number(e.target.value))}
-          aria-label="Grid layout"
+          aria-label="Comparison grid columns"
         >
           <option value={2}>Grid · 2 columns</option>
           <option value={3}>Grid · 3 columns</option>
@@ -337,9 +356,10 @@ export function WorkspaceHead() {
         </select>
       </label>
       <span className="ws-ctl ws-count">{mcCount()} Charts</span>
-      <span className="ws-live">
+      <LinkSyncOptions scope="mc" compact />
+      <span className={'ws-live' + (live ? '' : ' off')}>
         <i />
-        Live
+        {live ? 'Live' : 'Connecting'}
       </span>
       {/* Portals the indicators button into every multi-chart panel header
           (this workspace's and the layouts around the main chart). */}
@@ -348,18 +368,11 @@ export function WorkspaceHead() {
   )
 }
 
-function download(canvas: HTMLCanvasElement, name: string) {
-  canvas.toBlob((b) => {
-    if (!b) return
-    const url = URL.createObjectURL(b)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = name
-    a.click()
-    setTimeout(() => URL.revokeObjectURL(url), 2000)
-  }, 'image/png')
-}
-
+/**
+ * Shortcuts the chart's own toolbar does not have. Replay, Indicators, the
+ * grid-column cycle and PNG export were here too, duplicating the toolbar's
+ * replay / indicators / snapshot buttons and the grid select above.
+ */
 export function QuickTools() {
   const now = useTick(5000, ['multichart'])
   const tools: Array<{ title: string; sub: string; icon: HomeIconId; run: () => void }> = [
@@ -372,50 +385,13 @@ export function QuickTools() {
           ? mcAdd(state.symbol, '1h')
           : showToast('The workspace is full — remove a chart first'),
     },
-    { title: 'Replay', sub: 'Step through history', icon: 'calendar', run: () => toggleReplay() },
     {
       title: 'Alerts',
       sub: 'Price alerts',
-      icon: 'star',
+      icon: 'bell',
       run: () => {
         renderAlerts()
         openModal('alModal')
-      },
-    },
-    {
-      title: 'Layouts',
-      sub: 'Cycle 2 · 3 · 4 columns',
-      icon: 'overview',
-      run: () => mcSetColumns(mcColumns() >= 4 ? 2 : mcColumns() + 1),
-    },
-    {
-      title: 'Indicators',
-      sub: 'Add indicators',
-      icon: 'signals',
-      run: () => {
-        document
-          .getElementById('radarChartCard')
-          ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-        ;(document.querySelector('#radarChartCard .ind-open') as HTMLButtonElement | null)?.click()
-      },
-    },
-    {
-      title: 'Export',
-      sub: 'Save the chart as PNG',
-      icon: 'news',
-      run: () => {
-        const c = chartScreenshot()
-        if (c)
-          download(
-            c,
-            baseOf(state.symbol) +
-              '-' +
-              state.tf +
-              '-' +
-              new Date().toISOString().slice(0, 16).replace(':', '') +
-              '.png',
-          )
-        else showToast('Chart is not ready yet')
       },
     },
   ]
@@ -441,7 +417,7 @@ export function QuickTools() {
         <div className="qt-status">
           <span>
             <i className={live ? 'on' : ''} />
-            Market Status <em className={live ? 'up' : 'dn'}>{live ? 'Live' : 'Try'}</em>
+            Market Status <em className={live ? 'up' : 'dn'}>{live ? 'Live' : 'Connecting'}</em>
           </span>
           <small>
             Last update{' '}

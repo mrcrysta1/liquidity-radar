@@ -12,7 +12,19 @@
     "bot": "node src/bot.ts",
     "train": "node src/train.ts",
     "selftest": "node src/selftest.ts",
-    "test": "node --test \"test/**/*.test.ts\""
+    "audit": "node scripts/audit.ts",
+    "study": "node scripts/study.ts",
+    "news-study": "node scripts/news-study.ts",
+    "news": "node scripts/news.ts",
+    "mleval": "node scripts/ml-eval.ts",
+    "reset-risk": "node scripts/reset-risk.mjs",
+    "test": "node --test \"test/**/*.test.ts\"",
+    "backup-models": "node scripts/backup-models.ts",
+    "restore-models": "node scripts/restore-models.ts",
+    "ml-skill": "node scripts/ml-skill.ts",
+    "ml-inputs": "node scripts/ml-inputs.ts",
+    "ml2-eval": "node scripts/ml2-eval.ts",
+    "f1-filter": "node scripts/f1-filter.ts"
   },
   "dependencies": {
     "pg": "^8.23.0"

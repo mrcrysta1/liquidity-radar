@@ -1,9 +1,10 @@
-// Postgres persistence for the bot (schema in sql/002_bot.sql and sql/005_bot_learning.sql).
+// Postgres persistence for the bot (schema in sql/002_bot.sql, sql/005_bot_learning.sql, sql/006_bot_journal.sql, sql/007_bot_trend.sql and sql/008_bot_strategies.sql).
 import type { Db } from '../db.ts'
 import type { Model, Metrics } from './walkforward.ts'
-import type { RiskState } from './risk.ts'
+import type { OpenRisk, RiskState } from './risk.ts'
 import { CAL_PRIOR, featureVector } from './learning.ts'
 import type { Calib, Experience } from './learning.ts'
+import type { Outcome } from './health.ts'
 
 export interface ModelRow {
   id: number
@@ -23,19 +24,30 @@ export interface OpenTrade {
   barTime: number
   entry: number
   qty: number
+  /** The stop in force (a trend trade's trailed stop). */
   sl: number
-  tp: number
+  /** null: no target (trend strategy). */
+  tp: number | null
   riskUsd: number
   tpOrderId: number | null
   slAlgoId: number | null
   /** The market order that opened the trade (null on rows from before it was stored). */
   entryOrderId: number | null
+  /** 'gated' | 'explore' (the model's trades) or 'trend' (strategy F1). */
+  mode: string
+  /** Trend trades (007_bot_trend.sql): the stop at entry, the highest high since entry and the last bar the trail saw. */
+  initialSl: number | null
+  trailHigh: number | null
+  trailBar: number | null
+  /** The strategy that opened it (008_bot_strategies.sql; null on older rows: 'trend' = F1, else the model). */
+  strategy: string | null
 }
 
 export interface NewTrade {
   symbol: string
-  modelId: number
-  mode: 'gated' | 'explore'
+  /** null for a trend trade (made by rules, not by a model). */
+  modelId: number | null
+  mode: 'gated' | 'explore' | 'trend'
   venue: string
   side: 1 | -1
   openedAt: number
@@ -43,11 +55,11 @@ export interface NewTrade {
   entry: number
   qty: number
   sl: number
-  tp: number
+  tp: number | null
   atr: number
   riskUsd: number
-  pWin: number
-  evR: number
+  pWin: number | null
+  evR: number | null
   features: Record<string, number>
   entryOrderId: number
   /** Model probability before calibration (pWin is after). */
@@ -55,26 +67,54 @@ export interface NewTrade {
   regime?: string
   costR?: number
   rrNet?: number
+  /** Journal (006_bot_journal.sql): what was planned, before the fill. */
+  journal?: TradeJournal
+  /** The strategy that made it (008_bot_strategies.sql). */
+  strategy?: string
 }
 
+/** Journal fields recorded at entry, for real and shadow trades alike. */
+export interface TradeJournal {
+  interval?: string
+  modelVersion?: number
+  /** The model's summary at entry. */
+  decision?: string
+  /** Real trades only: the planned entry (decision bar close), stop and target, and the fill's slippage. */
+  plannedEntry?: number
+  plannedSl?: number
+  plannedTp?: number | null
+  slippageBps?: number | null
+}
+
+/** Journal fields recorded when a trade closes. */
+export interface CloseJournal {
+  maeR?: number | null
+  mfeR?: number | null
+  barsHeld?: number | null
+}
+
+/** A shadow trade to record. A rule strategy's has no model, target or time limit (null). */
 export interface NewShadow {
   symbol: string
-  modelId: number
+  modelId: number | null
   side: 1 | -1
   barTime: number
   entry: number
   sl: number
-  tp: number
+  tp: number | null
   atr: number
-  horizon: number
-  pRaw: number
-  pCal: number
-  evR: number
+  horizon: number | null
+  pRaw: number | null
+  pCal: number | null
+  evR: number | null
   costR: number
-  rrNet: number
-  regime: string
+  rrNet: number | null
+  regime: string | null
   rejectReason: string
   features: Record<string, number>
+  journal?: TradeJournal
+  /** The strategy that made it (008_bot_strategies.sql); unset = the model. */
+  strategy?: string
 }
 
 export interface OpenShadow {
@@ -83,8 +123,11 @@ export interface OpenShadow {
   barTime: number
   entry: number
   sl: number
-  tp: number
-  horizon: number
+  /** null on a rule strategy's shadow (no target, no time limit). */
+  tp: number | null
+  horizon: number | null
+  /** 'ml' (also older rows) or a rule strategy's id. */
+  strategy: string
 }
 
 /** A closed trade the calibration has not learned from yet. */
@@ -103,6 +146,8 @@ const ts = (ms: number) => new Date(ms).toISOString()
 
 export class BotStore {
   private db: Db
+  /** Called with every event (alerts.ts); fire-and-forget, never awaited or allowed to throw into the bot. */
+  onEvent: ((level: 'info' | 'warn' | 'error', symbol: string | null, msg: string) => unknown) | null = null
   constructor(db: Db) {
     this.db = db
   }
@@ -169,8 +214,12 @@ export class BotStore {
   async openTrade(symbol: string): Promise<OpenTrade | null> {
     const r = await this.db.query(
       `select id, symbol, side, extract(epoch from opened_at) * 1000 as opened, extract(epoch from bar_time) * 1000 as bar,
-              entry, qty, sl, tp, risk_usd, tp_order_id, sl_algo_id, entry_order_id
-       from bot_trades where symbol = $1 and status = 'open' limit 1`,
+              entry, qty, sl, tp, risk_usd, tp_order_id, sl_algo_id, entry_order_id, mode,
+              -- 007_bot_trend.sql columns, read so that a database without them still works.
+              to_jsonb(t) ->> 'initial_sl' as initial_sl, to_jsonb(t) ->> 'trail_high' as trail_high,
+              extract(epoch from (to_jsonb(t) ->> 'trail_bar')::timestamptz) * 1000 as trail_bar,
+              to_jsonb(t) ->> 'strategy' as strategy
+       from bot_trades t where symbol = $1 and status = 'open' limit 1`,
       [symbol],
     )
     const x = r.rows[0]
@@ -184,19 +233,26 @@ export class BotStore {
       entry: Number(x.entry),
       qty: Number(x.qty),
       sl: Number(x.sl),
-      tp: Number(x.tp),
+      tp: x.tp == null ? null : Number(x.tp),
       riskUsd: Number(x.risk_usd),
       tpOrderId: x.tp_order_id == null ? null : Number(x.tp_order_id),
       slAlgoId: x.sl_algo_id == null ? null : Number(x.sl_algo_id),
       entryOrderId: x.entry_order_id == null ? null : Number(x.entry_order_id),
+      mode: String(x.mode),
+      initialSl: x.initial_sl == null ? null : Number(x.initial_sl),
+      trailHigh: x.trail_high == null ? null : Number(x.trail_high),
+      trailBar: x.trail_bar == null ? null : Math.round(Number(x.trail_bar)),
+      strategy: x.strategy == null ? null : String(x.strategy),
     }
   }
 
   async insertTrade(t: NewTrade): Promise<number> {
     const r = await this.db.query(
       `insert into bot_trades (symbol, model_id, mode, venue, side, status, opened_at, bar_time, entry, qty, sl, tp, atr,
-                               risk_usd, p_win, ev_r, features, entry_order_id, p_raw, regime, cost_r, rr_net)
-       values ($1, $2, $3, $4, $5, 'open', $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21) returning id`,
+                               risk_usd, p_win, ev_r, features, entry_order_id, p_raw, regime, cost_r, rr_net,
+                               interval, model_version, decision, planned_entry, planned_sl, planned_tp, slippage_bps, strategy)
+       values ($1, $2, $3, $4, $5, 'open', $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21,
+               $22, $23, $24, $25, $26, $27, $28, $29) returning id`,
       [
         t.symbol,
         t.modelId,
@@ -219,6 +275,14 @@ export class BotStore {
         t.regime ?? null,
         t.costR ?? null,
         t.rrNet ?? null,
+        t.journal?.interval ?? null,
+        t.journal?.modelVersion ?? null,
+        t.journal?.decision?.slice(0, 2000) ?? null,
+        t.journal?.plannedEntry ?? null,
+        t.journal?.plannedSl ?? null,
+        t.journal?.plannedTp ?? null,
+        t.journal?.slippageBps ?? null,
+        t.strategy ?? null,
       ],
     )
     return Number(r.rows[0].id)
@@ -228,15 +292,23 @@ export class BotStore {
     await this.db.query('update bot_trades set tp_order_id = $2, sl_algo_id = $3 where id = $1', [id, tpOrderId, slAlgoId])
   }
 
+  /** A trend trade's trailing state: the stop in force and its exchange order, the highest high since entry, the last bar seen. */
+  async setTrail(id: number, t: { sl: number; slAlgoId: number | null; high: number | null; bar: number; initialSl?: number }): Promise<void> {
+    await this.db.query(
+      'update bot_trades set sl = $2, sl_algo_id = $3, trail_high = $4, trail_bar = $5, initial_sl = coalesce($6, initial_sl) where id = $1',
+      [id, t.sl, t.slAlgoId, t.high != null && isFinite(t.high) ? t.high : null, ts(t.bar), t.initialSl ?? null],
+    )
+  }
+
   async closeTrade(
     id: number,
-    c: { closedAt: number; exit: number; reason: 'tp' | 'sl' | 'time' | 'manual' | 'error'; pnlUsd: number; feesUsd: number; r: number; status?: 'closed' | 'error'; notes?: string },
+    c: { closedAt: number; exit: number; reason: 'tp' | 'sl' | 'time' | 'manual' | 'error' | 'trail' | 'signal'; pnlUsd: number; feesUsd: number; r: number; status?: 'closed' | 'error'; notes?: string } & CloseJournal,
   ): Promise<void> {
     await this.db.query(
       `update bot_trades set status = $2, closed_at = $3, exit = $4, exit_reason = $5, pnl_usd = $6, fees_usd = $7,
-              r_multiple = $8, notes = coalesce($9, notes)
+              r_multiple = $8, notes = coalesce($9, notes), mae_r = $10, mfe_r = $11, bars_held = $12
        where id = $1`,
-      [id, c.status ?? 'closed', ts(c.closedAt), c.exit, c.reason, c.pnlUsd, c.feesUsd, c.r, c.notes ?? null],
+      [id, c.status ?? 'closed', ts(c.closedAt), c.exit, c.reason, c.pnlUsd, c.feesUsd, c.r, c.notes ?? null, c.maeR ?? null, c.mfeR ?? null, c.barsHeld ?? null],
     )
   }
 
@@ -284,13 +356,27 @@ export class BotStore {
     return { openPositions: Number(x.open), tradesToday: Number(x.today), lastStopAt: x.last_stop == null ? null : Math.round(Number(x.last_stop)) }
   }
 
+  /** Symbols with an open real trade. */
+  async openSymbols(): Promise<string[]> {
+    const r = await this.db.query(`select distinct symbol from bot_trades where status = 'open' order by symbol`)
+    return r.rows.map((x) => String(x.symbol))
+  }
+
+  /** Risk (USDT at the stop) of all open real trades, by direction, across symbols. */
+  async openRisk(): Promise<OpenRisk> {
+    const r = await this.db.query(`select side, coalesce(sum(risk_usd), 0) as risk from bot_trades where status = 'open' group by side`)
+    const out: OpenRisk = { long: 0, short: 0 }
+    for (const x of r.rows) out[Number(x.side) > 0 ? 'long' : 'short'] += Number(x.risk) || 0
+    return out
+  }
+
   // ---- shadow trades ----
 
   async insertShadow(s: NewShadow): Promise<number> {
     const r = await this.db.query(
       `insert into bot_shadow_trades (symbol, model_id, side, status, bar_time, entry, sl, tp, atr, horizon, p_raw, p_cal, ev_r,
-                                      cost_r, rr_net, regime, reject_reason, features)
-       values ($1, $2, $3, 'open', $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17) returning id`,
+                                      cost_r, rr_net, regime, reject_reason, features, interval, model_version, decision, strategy)
+       values ($1, $2, $3, 'open', $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21) returning id`,
       [
         s.symbol,
         s.modelId,
@@ -309,16 +395,22 @@ export class BotStore {
         s.regime,
         s.rejectReason.slice(0, 500),
         JSON.stringify(s.features),
+        s.journal?.interval ?? null,
+        s.journal?.modelVersion ?? null,
+        s.journal?.decision?.slice(0, 2000) ?? null,
+        s.strategy ?? null,
       ],
     )
     return Number(r.rows[0].id)
   }
 
-  async openShadows(symbol: string): Promise<OpenShadow[]> {
+  /** Open shadow trades on a market, oldest first: all, or one strategy's ('ml' includes rows from before strategies were stored). */
+  async openShadows(symbol: string, strategy?: string): Promise<OpenShadow[]> {
     const r = await this.db.query(
-      `select id, side, extract(epoch from bar_time) * 1000 as bar, entry, sl, tp, horizon
-       from bot_shadow_trades where symbol = $1 and status = 'open' order by bar_time`,
-      [symbol],
+      `select id, side, extract(epoch from bar_time) * 1000 as bar, entry, sl, tp, horizon, coalesce(strategy, 'ml') as strategy
+       from bot_shadow_trades where symbol = $1 and status = 'open' and ($2::text is null or coalesce(strategy, 'ml') = $2::text)
+       order by bar_time`,
+      [symbol, strategy ?? null],
     )
     return r.rows.map((x) => ({
       id: Number(x.id),
@@ -326,21 +418,43 @@ export class BotStore {
       barTime: Math.round(Number(x.bar)),
       entry: Number(x.entry),
       sl: Number(x.sl),
-      tp: Number(x.tp),
-      horizon: Number(x.horizon),
+      tp: x.tp == null ? null : Number(x.tp),
+      horizon: x.horizon == null ? null : Number(x.horizon),
+      strategy: String(x.strategy),
+    }))
+  }
+
+  /** Every closed real and shadow trade of a strategy, R after costs, oldest first (for health.ts). */
+  async strategyOutcomes(strategy: string): Promise<Outcome[]> {
+    const r = await this.db.query(
+      `select * from (
+         select 'real' as kind, extract(epoch from closed_at) * 1000 as t, r_multiple as r, extract(epoch from bar_time) * 1000 as bar from bot_trades
+         where status = 'closed' and r_multiple is not null
+           and coalesce(strategy, case when mode = 'trend' then 'f1' else 'ml' end) = $1
+         union all
+         select 'shadow', extract(epoch from closed_at) * 1000, r_net, extract(epoch from bar_time) * 1000 from bot_shadow_trades
+         where status = 'closed' and r_net is not null and coalesce(strategy, 'ml') = $1
+       ) u order by t`,
+      [strategy],
+    )
+    return r.rows.map((x) => ({
+      kind: x.kind === 'real' ? 'real' : 'shadow',
+      t: Math.round(Number(x.t)),
+      r: Number(x.r),
+      ...(x.bar == null ? {} : { bar: Math.round(Number(x.bar)) }),
     }))
   }
 
   async closeShadow(
     id: number,
-    c: { status: 'closed' | 'expired'; closedAt?: number; exit?: number; reason?: 'tp' | 'sl' | 'time'; rGross?: number; rNet?: number },
+    c: { status: 'closed' | 'expired'; closedAt?: number; exit?: number; reason?: 'tp' | 'sl' | 'time' | 'trail' | 'signal'; rGross?: number; rNet?: number } & CloseJournal,
   ): Promise<void> {
     // An expired shadow has no outcome: nothing to learn from it.
     await this.db.query(
       `update bot_shadow_trades set status = $2, closed_at = $3, exit = $4, exit_reason = $5, r_gross = $6, r_net = $7,
-              learned = learned or $2 = 'expired'
+              learned = learned or $2 = 'expired', mae_r = $8, mfe_r = $9, bars_held = $10
        where id = $1 and status = 'open'`,
-      [id, c.status, c.closedAt == null ? null : ts(c.closedAt), c.exit ?? null, c.reason ?? null, c.rGross ?? null, c.rNet ?? null],
+      [id, c.status, c.closedAt == null ? null : ts(c.closedAt), c.exit ?? null, c.reason ?? null, c.rGross ?? null, c.rNet ?? null, c.maeR ?? null, c.mfeR ?? null, c.barsHeld ?? null],
     )
   }
 
@@ -366,10 +480,12 @@ export class BotStore {
       `select * from (
          select 'real' as kind, id, side, coalesce(p_raw, p_win) as p, regime, features, exit_reason as exit,
                 r_multiple + coalesce(fees_usd, 0) / nullif(risk_usd, 0) as r_gross, closed_at
-         from bot_trades where symbol = $1 and status = 'closed' and not learned
+         -- Trend trades are made by rules, not by the model: nothing to calibrate.
+         from bot_trades where symbol = $1 and status = 'closed' and not learned and mode <> 'trend'
          union all
          select 'shadow', id, side, p_raw, regime, features, exit_reason, r_gross, closed_at
-         from bot_shadow_trades where symbol = $1 and status = 'closed' and not learned
+         -- A rule strategy's shadow has no model probability: nothing to calibrate.
+         from bot_shadow_trades where symbol = $1 and status = 'closed' and not learned and p_raw is not null
        ) u order by closed_at limit $2`,
       [symbol, limit],
     )
@@ -446,7 +562,7 @@ export class BotStore {
                                when r_multiple + coalesce(fees_usd, 0) / nullif(risk_usd, 0) > 0 then 1 else 0 end as y
        from bot_trades where status = 'closed' and p_raw is not null and closed_at >= $1
        union all
-       select p_cal, case when r_gross > 0 then 1 else 0 end from bot_shadow_trades where status = 'closed' and closed_at >= $1`,
+       select p_cal, case when r_gross > 0 then 1 else 0 end from bot_shadow_trades where status = 'closed' and p_cal is not null and closed_at >= $1`,
       [ts(since)],
     )
     const equity = await this.db.query('select equity from bot_equity where t >= $1 order by t', [ts(since)])
@@ -472,8 +588,46 @@ export class BotStore {
     ])
   }
 
+  /** The daily summary's figures (alerts.ts) for the UTC day starting at `dayStart`. */
+  async daySummary(dayStart: number): Promise<{ startEquity: number | null; endEquity: number | null; realized: number; openPositions: number; perStrategy: Array<{ strategy: string; real: number; shadow: number }> }> {
+    const a = ts(dayStart)
+    const b = ts(dayStart + 86_400_000)
+    const eq = await this.db.query(
+      `select (select equity from bot_equity where t <= $1 order by t desc limit 1) as before,
+              (select equity from bot_equity where t >= $1 and t < $2 order by t limit 1) as first,
+              (select equity from bot_equity where t < $2 order by t desc limit 1) as last,
+              (select coalesce(sum(pnl_usd), 0) from bot_trades where status = 'closed' and closed_at >= $1 and closed_at < $2) as realized,
+              (select count(*) from bot_trades where status = 'open') as open`,
+      [a, b],
+    )
+    const x = eq.rows[0]
+    const per = await this.db.query(
+      `select strategy, sum(real)::int as real, sum(shadow)::int as shadow from (
+         select coalesce(strategy, case when mode = 'trend' then 'f1' else 'ml' end) as strategy, 1 as real, 0 as shadow
+         from bot_trades where opened_at >= $1 and opened_at < $2
+         union all
+         select coalesce(strategy, 'ml'), 0, 1 from bot_shadow_trades where bar_time >= $1 and bar_time < $2
+       ) u group by strategy order by strategy`,
+      [a, b],
+    )
+    const n = (v: unknown) => (v == null ? null : Number(v))
+    return {
+      startEquity: n(x.before) ?? n(x.first),
+      endEquity: n(x.last),
+      realized: Number(x.realized) || 0,
+      openPositions: Number(x.open) || 0,
+      perStrategy: per.rows.map((r) => ({ strategy: String(r.strategy), real: Number(r.real), shadow: Number(r.shadow) })),
+    }
+  }
+
   async event(level: 'info' | 'warn' | 'error', symbol: string | null, msg: string): Promise<void> {
     console.log(new Date().toISOString(), level.toUpperCase().padEnd(5), (symbol || '').padEnd(9), msg)
+    if (this.onEvent)
+      try {
+        void Promise.resolve(this.onEvent(level, symbol, msg)).catch(() => {})
+      } catch {
+        // An alert hook never affects trading.
+      }
     await this.db.query('insert into bot_events (level, symbol, msg) values ($1, $2, $3)', [level, symbol, msg.slice(0, 2000)]).catch(() => {})
   }
 }

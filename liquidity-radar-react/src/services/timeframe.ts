@@ -220,7 +220,25 @@ export function tfMs(def: TimeframeDef): number {
  * Stable bucket number for a candle open time. Derived from absolute time, not
  * from position in the array, so buckets do not shift as candles arrive.
  */
+const DAY_MS = 86400000
+
+/**
+ * Intraday buckets that do not divide a day (7m, 25m, 5h…) restart at 00:00
+ * UTC each day, as TradingView's crypto sessions do; the day's last bucket is
+ * the remainder. Counted from the epoch they drifted against TradingView's
+ * bars (1440 is not a multiple of 7).
+ */
+function dayAnchored(def: TimeframeDef): number {
+  const span = (BASE_MS[def.base] || 0) * def.factor
+  return def.factor > 1 && span > 0 && span < DAY_MS && DAY_MS % span !== 0 ? span : 0
+}
+
 export function bucketIndex(tMs: number, def: TimeframeDef): number {
+  const span = dayAnchored(def)
+  if (span) {
+    const day = Math.floor(tMs / DAY_MS)
+    return day * Math.ceil(DAY_MS / span) + Math.floor((tMs - day * DAY_MS) / span)
+  }
   if (def.base === '1M') {
     const d = new Date(tMs)
     return Math.floor((d.getUTCFullYear() * 12 + d.getUTCMonth()) / def.factor)
@@ -233,13 +251,17 @@ export function foldBucket(bucket: CandleFlat[]): CandleFlat | null {
   if (!bucket.length) return null
   const first = bucket[0]
   const out: CandleFlat = { t: first.t, o: first.o, h: first.h, l: first.l, c: first.c, v: first.v }
+  // Taker-buy volume sums too, when every base bar has it.
+  let tb: number | undefined = first.tb
   for (let i = 1; i < bucket.length; i++) {
     const c = bucket[i]
     if (c.h > out.h) out.h = c.h
     if (c.l < out.l) out.l = c.l
     out.c = c.c
     out.v += c.v
+    tb = tb != null && c.tb != null ? tb + c.tb : undefined
   }
+  if (tb != null) out.tb = tb
   return out
 }
 
@@ -275,6 +297,21 @@ export function resample(base: CandleFlat[], def: TimeframeDef): CandleFlat[] {
  * `room` caps how many new candles may be added; `added` counts only those,
  * never the merged bucket, which replaces the one already shown.
  */
+/**
+ * A reload of the series already on screen (a gap refill, a retry, the
+ * primary-feed probe) brings the latest ~500 bars. Keep any older history the
+ * user paged in, and replace only the overlap, so the view does not jump.
+ */
+export function mergeReload(current: CandleFlat[], fresh: CandleFlat[], max = Infinity): CandleFlat[] {
+  if (!fresh.length) return current
+  if (!current.length) return fresh
+  const first = fresh[0].t
+  let i = current.length
+  while (i > 0 && current[i - 1].t >= first) i--
+  const merged = i ? current.slice(0, i).concat(fresh) : fresh
+  return merged.length > max ? merged.slice(merged.length - max) : merged
+}
+
 export function mergeOlderPage(
   older: CandleFlat[],
   current: CandleFlat[],
@@ -316,6 +353,12 @@ export function bucketEnd(openMs: number, def: TimeframeDef): number {
     const start = d.getUTCFullYear() * 12 + d.getUTCMonth()
     const end = Math.floor(start / def.factor) * def.factor + def.factor
     return Date.UTC(Math.floor(end / 12), end % 12, 1)
+  }
+  const span = dayAnchored(def)
+  if (span) {
+    const day = Math.floor(openMs / DAY_MS) * DAY_MS
+    const k = Math.floor((openMs - day) / span)
+    return Math.min(day + (k + 1) * span, day + DAY_MS)
   }
   return openMs + BASE_MS[def.base] * def.factor
 }

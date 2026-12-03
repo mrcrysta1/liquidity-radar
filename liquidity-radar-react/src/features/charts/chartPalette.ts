@@ -10,7 +10,12 @@
 //
 // Kept free of chart imports so the close timer and the indicator renderer can
 // read the same colours without an import cycle through chartRender.
+import { createTextWatermark } from 'lightweight-charts'
 import { chartTzOptions } from './timezone'
+import { chartSettings } from './chartSettings'
+import { settingsChartOptions } from './chartSettingsMath'
+
+type Any = any
 
 /** TradingView's scale font stack. */
 export const TV_FONT =
@@ -69,9 +74,23 @@ export function isTvPalette(): boolean {
   return !id || id === 'navy'
 }
 
+/**
+ * Read on every live tick (price-line colour, legend, volume bars), once per
+ * panel: getComputedStyle six times each time forced style recalculation.
+ * Cached per theme + palette, which are what the CSS variables follow.
+ */
+let paletteKey = ''
+let paletteCache: ChartPalette | null = null
 export function chartPalette(): ChartPalette {
   const light = lightMode()
   if (isTvPalette()) return light ? TV_LIGHT : TV_DARK
+  const key = (light ? 'l' : 'd') + '|' + (document.documentElement.dataset.palette || '')
+  if (paletteCache && key === paletteKey) return paletteCache
+  paletteKey = key
+  paletteCache = readPalette(light)
+  return paletteCache
+}
+function readPalette(light: boolean): ChartPalette {
   return {
     bg: cssVar('card', light ? '#FFFFFF' : '#0D1628'),
     txt: cssVar('muted', light ? '#6B7280' : '#8FA3BF'),
@@ -110,21 +129,46 @@ export function tvChartOptions(
   daily?: () => boolean,
 ): Record<string, unknown> {
   const tz = chartTzOptions(daily)
+  // The user's chart settings (background, grid, crosshair, label mode) ride
+  // on top, so every chart built or re-themed from here honours them.
+  const st = settingsChartOptions(chartSettings(), p.bg) as Any
   return {
     localization: tz.localization,
     layout: {
-      background: { type: 'solid', color: p.bg },
+      background: st.layout.background,
       textColor: p.txt,
       fontSize: TV_FONT_SIZE,
       fontFamily: TV_FONT,
+      // v5's pane divider defaults to #E0E3EB: a bright line on the dark theme.
+      panes: { separatorColor: p.border, separatorHoverColor: 'rgba(178,181,189,0.2)' },
     },
-    grid: { vertLines: { color: p.grid }, horzLines: { color: p.grid } },
-    rightPriceScale: { borderVisible: true, borderColor: p.border },
+    grid: {
+      vertLines: { color: p.grid, ...st.grid.vertLines },
+      horzLines: { color: p.grid, ...st.grid.horzLines },
+    },
+    rightPriceScale: {
+      borderVisible: true,
+      borderColor: p.border,
+      ...st.rightPriceScale,
+      // Axis label collisions (audit U12): lightweight-charts 5.2 draws the
+      // tick labels and then the last-price / crosshair labels on top, and has
+      // no option to drop a tick hidden under a label. The closest levers:
+      // fewer ticks (a higher density spaces them further apart, so a label
+      // covers at most one), no clipped half-labels at the top and bottom
+      // edges, and a minimum width so the scale does not jump as labels with
+      // more digits appear (which re-laid every tick). alignLabels — on by
+      // default, see the Scales setting — keeps the labels off each other.
+      tickMarkDensity: 3.4,
+      entireTextOnly: true,
+      minimumWidth: 64,
+    },
     timeScale: { ...tz.timeScale, borderVisible: true, borderColor: p.border },
     crosshair: {
-      // LargeDashed lines with grey labels, as TradingView draws them.
-      vertLine: { color: p.cross, width: 1, style: 3, labelBackgroundColor: p.crossLabel },
-      horzLine: { color: p.cross, width: 1, style: 3, labelBackgroundColor: p.crossLabel },
+      // LargeDashed lines with grey labels, as TradingView draws them (the
+      // Canvas setting can make them dotted or solid).
+      mode: st.crosshair.mode,
+      vertLine: { color: p.cross, width: 1, style: st.crosshair.vertLine.style, labelBackgroundColor: p.crossLabel },
+      horzLine: { color: p.cross, width: 1, style: st.crosshair.horzLine.style, labelBackgroundColor: p.crossLabel },
     },
   }
 }
@@ -137,7 +181,9 @@ export function tvChartOptions(
 export function tvLastPrice(series: { applyOptions(o: unknown): void } | null, up: boolean): void {
   if (!series) return
   const p = chartPalette()
-  const color = up ? p.up : p.dn
+  // A custom candle body colour (chart settings) colours the marker too.
+  const st = chartSettings()
+  const color = up ? st.bodyUp || p.up : st.bodyDown || p.dn
   const s = series as unknown as { __tvLast?: string }
   if (s.__tvLast === color) return
   s.__tvLast = color
@@ -148,21 +194,55 @@ export function resetTvLastPrice(series: unknown): void {
   if (series) (series as { __tvLast?: string }).__tvLast = undefined
 }
 
-/** TradingView-style watermark: symbol and interval, faint, mid-chart. */
-export function tvWatermark(
+/**
+ * TradingView-style watermark: symbol and interval, faint, mid-chart.
+ * lightweight-charts v5 made the watermark a plugin on a pane, so this keeps
+ * one per chart (on its main pane) and updates it in place.
+ */
+const watermarks = new WeakMap<object, { applyOptions(o: unknown): void }>()
+export function syncTvWatermark(
+  chart: Any,
   text: string,
   fontSize = 52,
   p: ChartPalette = chartPalette(),
-): Record<string, unknown> {
-  return {
-    watermark: {
-      visible: !!text,
-      text,
-      color: p.watermark,
-      fontSize,
-      fontFamily: TV_FONT,
-      horzAlign: 'center',
-      vertAlign: 'center',
-    },
+): void {
+  const pane = chart?.panes?.()[0]
+  if (!pane) return
+  const opts = {
+    visible: !!text,
+    horzAlign: 'center',
+    vertAlign: 'center',
+    lines: [{ text, color: p.watermark, fontSize, fontFamily: TV_FONT }],
+  }
+  const w = watermarks.get(chart)
+  if (w) w.applyOptions(opts)
+  else watermarks.set(chart, createTextWatermark(pane, opts as Any))
+}
+
+/**
+ * Height of the chart's main (price) pane. With native panes (v5) the canvas
+ * overlays — drawings, volume profile, whale bubbles — cover every pane, so
+ * they clip to this rather than the whole chart.
+ */
+export function mainPaneHeight(chart: Any, fallback: number): number {
+  try {
+    const h = chart?.panes?.()[0]?.getHeight()
+    return h > 0 ? Math.min(h, fallback) : fallback
+  } catch {
+    return fallback
+  }
+}
+
+/**
+ * Keep a chart's main (price) pane even while it is empty. lightweight-charts
+ * v5 drops an empty pane: rebuilding the price series for a new style emptied
+ * it for a moment, the delta pane moved up into its place, and the new candles
+ * landed there, sharing the delta's scale (0…100k) — a flat line.
+ */
+export function keepMainPane(chart: Any): void {
+  try {
+    chart?.panes?.()[0]?.setPreserveEmptyPane(true)
+  } catch {
+    /* not laid out yet */
   }
 }

@@ -7,13 +7,20 @@
 // `ta.ema(close, 9)` calls in different places do not share a buffer).
 //
 // Output: plots (per-bar values + optional per-bar colours), hlines,
-// plotshape/plotchar/plotarrow markers and the declared inputs. Drawing
-// objects (label/line/box/table), fill/bgcolor/barcolor and strategy orders
-// are accepted and ignored, and reported back as warnings.
+// plotshape/plotchar/plotarrow markers, fill() between two plots/hlines,
+// bgcolor/barcolor per bar, alertcondition() series, the declared inputs,
+// drawing objects (label/line/box/table, ./drawings), request.security()
+// values (./security) and — for a strategy() script — the broker
+// emulator's trades and equity (./strategy).
 //
 // Kept free of app imports (Node runs it directly in the engine tests).
 import { parse, PineError } from './parser.ts'
-import type { Expr, Stmt } from './parser.ts'
+import type { Expr, FnParam, Stmt } from './parser.ts'
+import { createBroker, DEFAULT_STRATEGY, STRATEGY_VARS } from './strategy.ts'
+import type { Broker, StrategyConfig, StrategyReport } from './strategy.ts'
+import { createDrawings, DrawRef, NOT_DRAWING } from './drawings.ts'
+import type { DrawKind, PineDrawingsOut } from './drawings.ts'
+import { alignSecurity, normSymbol, normTf, securityKey, tfMs } from './security.ts'
 
 /** One bar — the same shape as the app's CandleFlat (time in ms). */
 export interface PineBar {
@@ -70,17 +77,105 @@ export interface PineResult {
   inputs: PineInput[]
   /** Functions the script calls that this engine accepts but ignores. */
   warnings: string[]
+  /** fill(): shade between two plots (keys of `plots`) or two hlines ('hline:<index>'). */
+  fills?: PineFill[]
+  /** bgcolor() per bar (undefined = none). */
+  bgcolors?: Array<string | undefined>
+  /** barcolor() per bar (undefined = the chart's own colour). */
+  barcolors?: Array<string | undefined>
+  /** alertcondition(): one entry per call, its condition on every bar (null = na). */
+  alertconditions?: Array<{ title: string; message: string; values: (boolean | null)[] }>
+  /** A strategy() script: what the broker emulator did. */
+  strategy?: StrategyReport
+  /** label/line/box/table objects alive at the end of the run (x as times). */
+  drawings?: PineDrawingsOut
+  /** request.security() bars this run needed but was not given (fetch, then re-run). */
+  securityNeeds?: Array<{ key: string; symbol: string; tf: string }>
+  /** Every request.security() key the script asked for. */
+  securityKeys?: string[]
 }
+export interface PineFill {
+  plot1: string
+  plot2: string
+  color: string
+  /** Per-bar colour where it differs from `color` (a transparent one where na). */
+  colors?: Array<string | undefined>
+  title: string
+}
+export type {
+  PineDrawingsOut,
+  PineLabelOut,
+  PineLineOut,
+  PineBoxOut,
+  PineTableOut,
+  PineTableCell,
+} from './drawings.ts'
+export type { StrategyReport, StrategyTrade, StrategySummary } from './strategy.ts'
 export interface RunOptions {
   /** Wall-clock budget; a script over it stops with an error. */
   maxMs?: number
+  /** The chart's symbol and interval, as Pine spells them ("BTCUSDT", "60", "D"). */
+  ticker?: string
+  period?: string
+  /** The instrument's price step; 0.01 left round_to_mintick at 0 on cheap coins. */
+  mintick?: number
+  /**
+   * request.security() bars by key (security.ts securityKey: "ETHUSDT|240"),
+   * fetched by the page before the run.
+   */
+  security?: Record<string, PineBar[]>
+  /** Internal: this run evaluates request.security() expressions for `key`. */
+  securityCtx?: { key: string; captures: Map<string, unknown[]> }
 }
 
-type Val = number | boolean | string | Val[] | FnRef | null | undefined
+type Val =
+  | number
+  | boolean
+  | string
+  | Val[]
+  | FnRef
+  | PineArray
+  | PineObj
+  | DrawRef
+  | null
+  | undefined
+/** An instance of a user-defined `type` — a reference, like Pine's objects. */
+class PineObj {
+  type: string
+  f: Record<string, Val>
+  constructor(type: string, f: Record<string, Val>) {
+    this.type = type
+    this.f = f
+  }
+}
+/** break / continue unwind to the innermost loop. */
+class LoopSignal {
+  loop: string
+  constructor(loop: string) {
+    this.loop = loop
+  }
+}
+const BREAK = new LoopSignal('break')
+const CONTINUE = new LoopSignal('continue')
+/**
+ * A Pine array — a reference type: `var a = array.new_float()` is one array
+ * for the whole run, mutated in place. (Plain JS arrays are tuples here.)
+ */
+class PineArray {
+  items: Val[]
+  constructor(items: Val[]) {
+    this.items = items
+  }
+}
+/** Ids plot()/hline() return, so fill() can name what it shades between. */
+const PLOT_REF = '\u0001plot:'
+const HLINE_REF = '\u0001hline:'
 interface FnRef {
   fn: true
   name: string
   params: string[]
+  defaults?: Array<Expr | undefined>
+  method?: boolean
   body: Stmt[]
 }
 const NA = NaN
@@ -173,38 +268,78 @@ const CONSTS: Record<string, Val> = {
   'line.style_solid': 'solid',
   'line.style_dashed': 'dashed',
   'line.style_dotted': 'dotted',
-  'xloc.bar_index': 0,
-  'yloc.price': 0,
+  'line.style_arrow_left': 'arrow_left',
+  'line.style_arrow_right': 'arrow_right',
+  'line.style_arrow_both': 'arrow_both',
+  'xloc.bar_index': 'bar_index',
+  'xloc.bar_time': 'bar_time',
+  'yloc.price': 'price',
+  'yloc.abovebar': 'abovebar',
+  'yloc.belowbar': 'belowbar',
+  ...Object.fromEntries(
+    [
+      'none',
+      'xcross',
+      'cross',
+      'triangleup',
+      'triangledown',
+      'flag',
+      'circle',
+      'arrowup',
+      'arrowdown',
+      'square',
+      'diamond',
+      'label_up',
+      'label_down',
+      'label_left',
+      'label_right',
+      'label_lower_left',
+      'label_lower_right',
+      'label_upper_left',
+      'label_upper_right',
+      'label_center',
+      'text_outline',
+    ].map((s) => ['label.style_' + s, s]),
+  ),
+  ...Object.fromEntries(
+    ['top', 'middle', 'bottom'].flatMap((v) =>
+      ['left', 'center', 'right'].map((h) => ['position.' + v + '_' + h, v + '_' + h]),
+    ),
+  ),
+  'text.align_left': 'left',
+  'text.align_center': 'center',
+  'text.align_right': 'right',
+  'text.align_top': 'top',
+  'text.align_bottom': 'bottom',
+  'text.wrap_auto': 'auto',
+  'text.wrap_none': 'none',
+  'font.family_default': 'default',
+  'font.family_monospace': 'monospace',
+  'format.mintick': 'mintick',
   'strategy.long': 'long',
   'strategy.short': 'short',
+  'strategy.direction.long': 'long',
+  'strategy.direction.short': 'short',
+  'strategy.direction.all': 'all',
+  'strategy.fixed': 'fixed',
+  'strategy.cash': 'cash',
+  'strategy.percent_of_equity': 'percent_of_equity',
+  'strategy.commission.percent': 'percent',
+  'strategy.commission.cash_per_contract': 'cash_per_contract',
+  'strategy.commission.cash_per_order': 'cash_per_order',
+  'strategy.oca.none': 'none',
+  'strategy.oca.cancel': 'cancel',
+  'strategy.oca.reduce': 'reduce',
+  'currency.USD': 'USD',
+  'currency.USDT': 'USDT',
+  'currency.NONE': '',
   ...COLORS,
 }
 /** Accepted and ignored — the script still runs, the user is told. */
 const IGNORED = new Set([
-  'fill',
-  'bgcolor',
-  'barcolor',
   'plotcandle',
   'plotbar',
-  'alertcondition',
   'alert',
-  'label.new',
-  'label.set_text',
-  'label.set_xy',
-  'label.set_color',
-  'label.delete',
-  'line.new',
-  'line.set_xy1',
-  'line.set_xy2',
-  'line.delete',
-  'box.new',
-  'box.delete',
-  'table.new',
-  'table.cell',
-  'strategy.entry',
-  'strategy.exit',
-  'strategy.close',
-  'strategy.close_all',
   'max_bars_back',
   'runtime.error',
 ])
@@ -255,7 +390,173 @@ function normColor(c: string): string {
   if (/^#[0-9a-f]{8}$/i.test(c)) return withAlpha(c.slice(0, 7), parseInt(c.slice(7, 9), 16) / 255)
   return c
 }
+/** [r, g, b, a] of a #RRGGBB / #RRGGBBAA / rgb() / rgba() colour, or null. */
+function rgbaOf(c: string): [number, number, number, number] | null {
+  const n = normColor(c)
+  if (/^#[0-9a-f]{6}$/i.test(n))
+    return [parseInt(n.slice(1, 3), 16), parseInt(n.slice(3, 5), 16), parseInt(n.slice(5, 7), 16), 1]
+  const m = /^rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?/.exec(n)
+  return m ? [+m[1], +m[2], +m[3], m[4] == null ? 1 : +m[4]] : null
+}
+/** Pine's color.from_gradient: the colour `v` reaches between lo and hi, blended. */
+export function gradientColor(v: number, lo: number, hi: number, c0: string, c1: string): string {
+  const a = rgbaOf(c0)
+  const b = rgbaOf(c1)
+  if (!a || !b || !isFinite(v)) return v <= (lo + hi) / 2 ? c0 : c1
+  const t = hi === lo ? 1 : Math.max(0, Math.min(1, (v - lo) / (hi - lo)))
+  const mix = (i: number) => a[i] + (b[i] - a[i]) * t
+  return `rgba(${Math.round(mix(0))},${Math.round(mix(1))},${Math.round(mix(2))},${mix(3).toFixed(2)})`
+}
 const isColor = (v: Val): v is string => typeof v === 'string' && /^(#|rgba?\()/.test(v)
+
+/** Built-in series names (for "did you mean"; values come from seriesAt). */
+const SERIES_NAMES = [
+  'open',
+  'high',
+  'low',
+  'close',
+  'volume',
+  'time',
+  'time_close',
+  'hl2',
+  'hlc3',
+  'ohlc4',
+  'hlcc4',
+  'bar_index',
+  'last_bar_index',
+  'barstate.islast',
+  'barstate.isrealtime',
+  'barstate.isfirst',
+  'barstate.ishistory',
+  'barstate.isconfirmed',
+  'barstate.isnew',
+  'year',
+  'month',
+  'dayofmonth',
+  'dayofweek',
+  'hour',
+  'minute',
+]
+/** Functions handled outside the ta./math. tables (for "did you mean"). */
+const OTHER_FNS = [
+  'indicator',
+  'study',
+  'strategy',
+  'plot',
+  'hline',
+  'plotshape',
+  'plotchar',
+  'plotarrow',
+  'fill',
+  'bgcolor',
+  'barcolor',
+  'alertcondition',
+  'input',
+  'input.int',
+  'input.float',
+  'input.bool',
+  'input.string',
+  'input.source',
+  'input.color',
+  'input.timeframe',
+  'na',
+  'nz',
+  'fixnan',
+  'color.new',
+  'color.rgb',
+  'color.from_gradient',
+  'str.tostring',
+  'str.format',
+  'str.contains',
+  'str.length',
+  'int',
+  'float',
+  'bool',
+  'math.sum',
+  'strategy.entry',
+  'strategy.order',
+  'strategy.exit',
+  'strategy.close',
+  'strategy.close_all',
+  'strategy.cancel',
+  'strategy.cancel_all',
+  'request.security',
+  'label.new',
+  'line.new',
+  'box.new',
+  'table.new',
+  'table.cell',
+  'str.upper',
+  'str.lower',
+]
+const ARRAY_FNS = [
+  'new_float',
+  'new_int',
+  'new_bool',
+  'new_string',
+  'new_color',
+  'from',
+  'push',
+  'pop',
+  'get',
+  'set',
+  'size',
+  'sum',
+  'avg',
+  'min',
+  'max',
+  'shift',
+  'unshift',
+  'clear',
+  'includes',
+  'slice',
+  'first',
+  'last',
+  'indexof',
+  'insert',
+  'remove',
+  'reverse',
+  'sort',
+  'copy',
+  'concat',
+  'fill',
+  'join',
+  'stdev',
+  'median',
+].map((f) => 'array.' + f)
+
+/** Edit distance with adjacent swaps counted as one edit ("clsoe" → "close"). */
+/** Edit distance with adjacent swaps counted as one edit ("clsoe" -> "close"). */
+function editDistance(a: string, b: string): number {
+  const d: number[][] = Array.from({ length: a.length + 1 }, (_, i) =>
+    Array.from({ length: b.length + 1 }, (_, j) => (i === 0 ? j : j === 0 ? i : 0)),
+  )
+  for (let i = 1; i <= a.length; i++)
+    for (let j = 1; j <= b.length; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1
+      d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + cost)
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1])
+        d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + 1)
+    }
+  return d[a.length][b.length]
+}
+/** The closest known name — a typo's likely meaning — or '' when none is close. */
+export function didYouMean(name: string, known: Iterable<string>): string {
+  const lower = name.toLowerCase()
+  let best = ''
+  let bestD = Math.max(1, Math.floor(name.length / 3)) + 1
+  for (const k of known) {
+    if (k === name) continue
+    // A missing namespace ("sma" for "ta.sma") is the commonest slip.
+    const d = k.endsWith('.' + name) ? 1 : editDistance(lower, k.toLowerCase())
+    if (d < bestD) {
+      best = k
+      bestD = d
+    }
+  }
+  return best
+}
+const hint = (s: string) => (s ? ` — did you mean '${s}'?` : '')
 
 export function runPine(
   source: string,
@@ -276,10 +577,28 @@ export function runPine(
     warnings: [],
   }
   const plotsByKey = new Map<string, PinePlot & { offset: number }>()
-  const hlineKeys = new Set<string>()
+  const hlineKeys = new Map<string, number>()
+  const fillsByKey = new Map<string, PineFill>()
+  const alertsByKey = new Map<string, NonNullable<PineResult['alertconditions']>[number]>()
+  let bgcolors: Array<string | undefined> | null = null
+  let barcolors: Array<string | undefined> | null = null
+  // Created by strategy() on the first bar (the cast keeps TS from narrowing it to null).
+  let broker = null as Broker | null
   const inputKeys = new Map<string, PineInput>()
   let inputOrdinal = 0
   const fns = new Map<string, FnRef>()
+  const types = new Map<string, FnParam[]>()
+  const drawings = createDrawings({
+    color: (v) => (isColor(v as Val) ? normColor(v as string) : ''),
+    num: (v) => num(v as Val),
+    fail: (msg) => {
+      throw new PineError(msg, curLine)
+    },
+  })
+  // request.security(): bars by key, their inner runs, what is missing.
+  const secNeeds = new Map<string, { key: string; symbol: string; tf: string }>()
+  const secKeys = new Set<string>()
+  const secRuns = new Map<string, { bars: PineBar[]; captures: Map<string, unknown[]>; align: Map<number, Int32Array> }>()
   const globals = new Map<string, Val[]>()
   const varInit = new Set<string>()
   const nodeBuf = new Map<string, Val[]>()
@@ -292,10 +611,41 @@ export function runPine(
   let curLine = 0
   let depth = 0
   const deadline = Date.now() + (opts.maxMs ?? 2500)
+  const mintick = opts.mintick && opts.mintick > 0 ? opts.mintick : 0.01
+  const SYMINFO: Record<string, Val> = {
+    'timeframe.period': opts.period ?? '',
+    'syminfo.ticker': opts.ticker ?? '',
+    'syminfo.tickerid': opts.ticker ?? '',
+    'syminfo.mintick': mintick,
+  }
   let ops = 0
   const tick = () => {
     if ((++ops & 1023) === 0 && Date.now() > deadline)
       throw new PineError('Script took too long to run (loop too large?)', curLine)
+  }
+  /** str.tostring's formats: "#.##" / "0.00" patterns, format.mintick / percent / volume. */
+  const fmtNum = (v: number, f?: string): string => {
+    if (!isFinite(v)) return 'NaN'
+    const decs = (s: string) => (s.includes('.') ? s.split('.')[1].length : 0)
+    if (f === 'mintick') return v.toFixed(Math.min(10, decs(String(mintick))))
+    if (f === 'percent') return v.toFixed(2) + '%'
+    if (f === 'integer') return String(Math.round(v))
+    if (f === 'volume') {
+      const a = Math.abs(v)
+      const [d, s] = a >= 1e9 ? [1e9, 'B'] : a >= 1e6 ? [1e6, 'M'] : a >= 1e3 ? [1e3, 'K'] : [1, '']
+      return String(Math.round((v / d) * 1000) / 1000) + s
+    }
+    const m = f ? /^[#0,]*(?:\.([#0]+))?(%?)$/.exec(f) : null
+    if (m) {
+      const fr = m[1] || ''
+      const x = m[2] ? v * 100 : v
+      let s = x.toFixed(fr.length)
+      // '#' places are optional: their trailing zeros go.
+      const opt = fr.length - fr.replace(/#+$/, '').length
+      for (let k = 0; k < opt && /\.\d*0$/.test(s); k++) s = s.slice(0, -1)
+      return s.replace(/\.$/, '') + m[2]
+    }
+    return String(Math.round(v * 1e4) / 1e4)
   }
 
   const O = candles.map((c) => c.o)
@@ -374,7 +724,9 @@ export function runPine(
     }
     a[bar] = v
   }
-  const lookup = (name: string, back = 0, line?: number, col?: number): Val => {
+  /** A declared variable in scope (not a namespace like `ta` or `color`). */
+  const isVar = (name: string) => !!localScope?.has(name) || globals.has(name)
+  const lookup =(name: string, back = 0, line?: number, col?: number): Val => {
     const i = bar - back
     if (i < 0) return NA
     if (localScope) {
@@ -383,15 +735,54 @@ export function runPine(
     }
     const g = globals.get(name)
     if (g) return g[i] ?? NA
+    // `p.price`: a field of an object held in a variable (`p.a.b` walks on).
+    const dot = name.indexOf('.')
+    // A variable that shadows a namespace (`color = …` then `color.red`)
+    // still reads the namespace.
+    const builtinName = name in CONSTS || name in SYMINFO || seriesAt(name, 0) !== undefined
+    if (dot > 0 && isVar(name.slice(0, dot)) && !builtinName) {
+      let v = lookup(name.slice(0, dot), back, line, col)
+      for (const fld of name.slice(dot + 1).split('.')) {
+        if (!(v instanceof PineObj)) {
+          if (isNa(v)) throw new PineError(`Cannot access field '${fld}' of an na object`, line ?? curLine, col)
+          throw new PineError(`'${name.slice(0, dot)}' has no field '${fld}'`, line ?? curLine, col)
+        }
+        if (!(fld in v.f))
+          throw new PineError(
+            `Type '${v.type}' has no field '${fld}'` + hint(didYouMean(fld, Object.keys(v.f))),
+            line ?? curLine,
+            col,
+          )
+        v = v.f[fld]
+      }
+      return v
+    }
+    const allOf = /^(label|line|box|table)\.all$/.exec(name)
+    if (allOf) return new PineArray(drawings.all(allOf[1] as DrawKind))
     const s = seriesAt(name, i)
     if (s !== undefined) return s
+    if (name in SYMINFO) return SYMINFO[name]
     if (name in CONSTS) return CONSTS[name]
     if (fns.has(name)) return fns.get(name)!
     if (TA_VARS.includes(name)) {
       if (back) return NA
       return taVar(name)
     }
-    throw new PineError(`Undeclared identifier '${name}'`, line ?? curLine, col)
+    if (broker && STRATEGY_VARS.includes(name)) return broker.get(name, back) ?? NA
+    const known = [
+      ...(localScope ? localScope.keys() : []),
+      ...globals.keys(),
+      ...fns.keys(),
+      ...SERIES_NAMES,
+      ...Object.keys(CONSTS),
+      ...TA_VARS,
+      ...(broker ? STRATEGY_VARS : []),
+    ]
+    throw new PineError(
+      `Undeclared identifier '${name}'` + hint(didYouMean(name, known)),
+      line ?? curLine,
+      col,
+    )
   }
 
   // ---------- ta.* built-ins: all per call-site, incremental where it matters ----------
@@ -922,7 +1313,7 @@ export function runPine(
       return Math.round(x * m) / m
     },
     avg: (...a) => a.reduce((x, y) => x + y, 0) / a.length,
-    round_to_mintick: (x) => Math.round(x / 0.01) * 0.01,
+    round_to_mintick: (x) => Math.round(x / mintick) * mintick,
     todegrees: (x) => (x * 180) / Math.PI,
     toradians: (x) => (x * Math.PI) / 180,
     random: (lo = 0, hi = 1) => lo + Math.random() * (hi - lo),
@@ -954,6 +1345,140 @@ export function runPine(
     }
   }
 
+  // ---------- array.* ----------
+  // Pine's array API over PineArray. Indexes may be negative (from the end),
+  // as in current Pine; out of range is a runtime error, as in Pine. slice()
+  // returns a copy rather than Pine's live view (writes through a slice do
+  // not reach the source array).
+  function arrayCall(
+    node: Extract<Expr, { k: 'call' }>,
+    fn: string,
+    args: Val[],
+    named: Record<string, Val>,
+  ): Val {
+    const fail = (msg: string): never => {
+      throw new PineError(msg, node.line, node.col)
+    }
+    if (fn === 'from') return new PineArray(args.slice())
+    if (fn.startsWith('new')) {
+      // new_float / new_int / … and the generic new<float>.
+      const size = Math.max(0, Math.floor(num(args[0] ?? named.size ?? 0)) || 0)
+      if (size > 100000) fail('Array size ' + size + ' is over the 100000 limit')
+      const init = args[1] !== undefined ? args[1] : (named.initial_value ?? NA)
+      return new PineArray(new Array(size).fill(init))
+    }
+    const arr = args[0] ?? named.id
+    if (!(arr instanceof PineArray)) {
+      if (isNa(arr)) fail(`array.${fn}: the array is na (was it created with array.new?)`)
+      fail(`array.${fn} expects an array as its first argument`)
+    }
+    const it = (arr as PineArray).items
+    const idx = (v: Val, size = it.length): number => {
+      let i = Math.trunc(num(v))
+      if (i < 0) i += size
+      if (!(i >= 0 && i < size))
+        fail(`Index ${num(v)} is out of bounds. Array size is ${it.length}`)
+      return i
+    }
+    const nums = () => it.map(num).filter((x) => !Number.isNaN(x))
+    switch (fn) {
+      case 'size':
+        return it.length
+      case 'push':
+        if (it.length >= 100000) fail('Array size is over the 100000 limit')
+        it.push(args[1])
+        return null
+      case 'unshift':
+        it.unshift(args[1])
+        return null
+      case 'pop':
+        if (!it.length) fail('Cannot call array.pop() on an empty array')
+        return it.pop()
+      case 'shift':
+        if (!it.length) fail('Cannot call array.shift() on an empty array')
+        return it.shift()
+      case 'get':
+        return it[idx(args[1] ?? named.index)]
+      case 'set':
+        it[idx(args[1] ?? named.index)] = args[2] ?? named.value
+        return null
+      case 'first':
+        if (!it.length) fail('Cannot call array.first() on an empty array')
+        return it[0]
+      case 'last':
+        if (!it.length) fail('Cannot call array.last() on an empty array')
+        return it[it.length - 1]
+      case 'clear':
+        it.length = 0
+        return null
+      case 'insert':
+        it.splice(idx(args[1], it.length + 1), 0, args[2])
+        return null
+      case 'remove':
+        return it.splice(idx(args[1]), 1)[0]
+      case 'includes':
+        return it.some((x) => x === args[1] || (typeof x === 'number' && num(x) === num(args[1] ?? NA)))
+      case 'indexof':
+        return it.findIndex((x) => x === args[1] || (typeof x === 'number' && num(x) === num(args[1] ?? NA)))
+      case 'slice': {
+        const from = idx(args[1], it.length + 1)
+        const to = idx(args[2] ?? it.length, it.length + 1)
+        return new PineArray(it.slice(from, Math.max(from, to)))
+      }
+      case 'copy':
+        return new PineArray(it.slice())
+      case 'concat': {
+        const b = args[1]
+        if (b instanceof PineArray) it.push(...b.items)
+        return arr
+      }
+      case 'reverse':
+        it.reverse()
+        return null
+      case 'sort': {
+        const desc = String(args[1] ?? named.order ?? '') === 'descending'
+        it.sort((x, y) => (desc ? num(y) - num(x) : num(x) - num(y)))
+        return null
+      }
+      case 'fill': {
+        const from = args[2] !== undefined ? idx(args[2], it.length + 1) : 0
+        const to = args[3] !== undefined ? idx(args[3], it.length + 1) : it.length
+        it.fill(args[1], from, to)
+        return null
+      }
+      case 'join':
+        return it.map((x) => (typeof x === 'number' ? String(Math.round(x * 1e4) / 1e4) : String(x))).join(String(args[1] ?? ''))
+      case 'sum': {
+        const v = nums()
+        return v.reduce((s, x) => s + x, 0)
+      }
+      case 'avg': {
+        const v = nums()
+        return v.length ? v.reduce((s, x) => s + x, 0) / v.length : NA
+      }
+      case 'min':
+      case 'max': {
+        const v = nums().sort((x, y) => x - y)
+        if (!v.length) return NA
+        const nth = Math.max(0, Math.floor(num(args[1] ?? 0)) || 0)
+        return fn === 'min' ? (v[nth] ?? NA) : (v[v.length - 1 - nth] ?? NA)
+      }
+      case 'stdev': {
+        const v = nums()
+        if (!v.length) return NA
+        const m = mean(v)
+        return Math.sqrt(v.reduce((s, x) => s + (x - m) ** 2, 0) / v.length)
+      }
+      case 'median': {
+        const v = nums().sort((x, y) => x - y)
+        const m = v.length
+        if (!m) return NA
+        return m % 2 ? v[(m - 1) / 2] : (v[m / 2 - 1] + v[m / 2]) / 2
+      }
+    }
+    return fail(`Unsupported function 'array.${fn}'` + hint(didYouMean('array.' + fn, ARRAY_FNS)))
+  }
+
   const UNHANDLED = Symbol('unhandled')
   function callBuiltin(
     node: Extract<Expr, { k: 'call' }>,
@@ -973,7 +1498,156 @@ export function runPine(
         res.title = String(a(0, 'title', res.title))
         res.shortTitle = String(a(1, 'shorttitle', ''))
         res.overlay = truthy(a(2, 'overlay', false))
+        const lim = (k: string) => (named[k] === undefined ? undefined : num(named[k]))
+        drawings.setLimits({
+          label: lim('max_labels_count'),
+          line: lim('max_lines_count'),
+          box: lim('max_boxes_count'),
+        })
+        if (f === 'strategy' && !broker) {
+          const pick = <T extends string>(v: Val, ok: readonly T[], def: T): T =>
+            ok.includes(v as T) ? (v as T) : def
+          const D = DEFAULT_STRATEGY
+          const numOr = (v: Val, def: number) => (isNa(v) || !isFinite(num(v)) ? def : num(v))
+          const cfg: StrategyConfig = {
+            initialCapital: numOr(named.initial_capital, D.initialCapital),
+            qtyType: pick(named.default_qty_type, ['fixed', 'cash', 'percent_of_equity'], D.qtyType),
+            qtyValue: numOr(named.default_qty_value, D.qtyValue),
+            commissionType: pick(
+              named.commission_type,
+              ['percent', 'cash_per_contract', 'cash_per_order'],
+              D.commissionType,
+            ),
+            commissionValue: numOr(named.commission_value, D.commissionValue),
+            pyramiding: numOr(a(6, 'pyramiding'), D.pyramiding),
+            slippage: numOr(named.slippage, D.slippage),
+            mintick,
+            processOnClose: truthy(named.process_orders_on_close ?? false),
+          }
+          broker = createBroker(cfg, candles)
+        }
       }
+      return null
+    }
+    if (f.startsWith('strategy.')) {
+      if (!broker) {
+        // Order calls in an indicator(): TradingView rejects them; here the
+        // script still runs and the user is told they did nothing.
+        if (!res.warnings.includes(f)) res.warnings.push(f)
+        return null
+      }
+      // Pine v4's `when=` argument: the call only counts when it is true.
+      if (named.when !== undefined && !truthy(named.when)) return null
+      const optNum = (i: number, nm: string) => {
+        const v = a(i, nm)
+        return isNa(v) || typeof v === 'string' ? undefined : num(v)
+      }
+      const optStr = (i: number, nm: string) => {
+        const v = a(i, nm)
+        return typeof v === 'string' && v ? v : undefined
+      }
+      const side = () => (String(a(1, 'direction', 'long')) === 'short' ? -1 : 1)
+      switch (f) {
+        case 'strategy.entry':
+        case 'strategy.order':
+          broker[f === 'strategy.entry' ? 'entry' : 'order'](
+            String(a(0, 'id', '')),
+            side(),
+            optNum(2, 'qty'),
+            optNum(3, 'limit'),
+            optNum(4, 'stop'),
+            optStr(7, 'comment'),
+          )
+          return null
+        case 'strategy.exit':
+          broker.exit({
+            id: String(a(0, 'id', '')),
+            from: optStr(1, 'from_entry') ?? '',
+            profit: optNum(4, 'profit'),
+            limit: optNum(5, 'limit'),
+            loss: optNum(6, 'loss'),
+            stop: optNum(7, 'stop'),
+            trailPrice: optNum(8, 'trail_price'),
+            trailPoints: optNum(9, 'trail_points'),
+            trailOffset: optNum(10, 'trail_offset'),
+            comment: optStr(12, 'comment'),
+          })
+          return null
+        case 'strategy.close':
+          broker.close(
+            String(a(0, 'id', '')),
+            optStr(1, 'comment'),
+            optNum(2, 'qty'),
+            optNum(3, 'qty_percent'),
+            truthy(a(5, 'immediately', false)),
+          )
+          return null
+        case 'strategy.close_all':
+          broker.closeAll(optStr(0, 'comment'), truthy(a(2, 'immediately', false)))
+          return null
+        case 'strategy.cancel':
+          broker.cancel(String(a(0, 'id', '')))
+          return null
+        case 'strategy.cancel_all':
+          broker.cancelAll()
+          return null
+      }
+      if (!res.warnings.includes(f)) res.warnings.push(f)
+      return null
+    }
+    if (f.startsWith('array.')) return arrayCall(node, f.slice(6), args, named)
+    if (f === 'fill') {
+      const p1 = a(0, 'plot1') ?? a(0, 'hline1')
+      const p2 = a(1, 'plot2') ?? a(1, 'hline2')
+      const ref = (v: Val) =>
+        typeof v === 'string' && v.startsWith(PLOT_REF)
+          ? v.slice(PLOT_REF.length)
+          : typeof v === 'string' && v.startsWith(HLINE_REF)
+            ? 'hline:' + v.slice(HLINE_REF.length)
+            : null
+      const r1 = ref(p1)
+      const r2 = ref(p2)
+      if (!r1 || !r2) {
+        if (!res.warnings.includes('fill')) res.warnings.push('fill')
+        return null
+      }
+      const key = `${scopePath}/${node.id}`
+      const col = a(2, 'color')
+      let fl = fillsByKey.get(key)
+      if (!fl) {
+        fl = { plot1: r1, plot2: r2, color: '', title: String(a(3, 'title', '')) }
+        fillsByKey.set(key, fl)
+      }
+      // The fill's own colour is the first one the script gives; bars that
+      // differ (a conditional colour, or na for no fill) are kept per bar.
+      if (!fl.color && isColor(col)) fl.color = normColor(col)
+      const cv = isColor(col) ? normColor(col) : isNa(col) ? 'rgba(0,0,0,0)' : undefined
+      if (cv && cv !== fl.color) (fl.colors ??= [])[bar] = cv
+      return null
+    }
+    if (f === 'bgcolor' || f === 'barcolor') {
+      let col = a(0, 'color')
+      const arr = f === 'bgcolor' ? (bgcolors ??= []) : (barcolors ??= [])
+      const at = bar + (Math.round(num(named.offset ?? 0)) || 0)
+      // Pine v4's transp= on bgcolor.
+      if (isColor(col) && named.transp !== undefined)
+        col = withAlpha(normColor(col), 1 - num(named.transp) / 100)
+      if (isColor(col) && at >= 0 && at < n) arr[at] = normColor(col)
+      return null
+    }
+    if (f === 'alertcondition') {
+      const key = `${scopePath}/${node.id}`
+      let al = alertsByKey.get(key)
+      if (!al) {
+        al = {
+          title: String(a(1, 'title', `Alert ${alertsByKey.size + 1}`)),
+          message: String(a(2, 'message', '')),
+          values: new Array(n).fill(null),
+        }
+        alertsByKey.set(key, al)
+      }
+      const cond = a(0, 'condition')
+      al.values[bar] = isNa(cond) ? null : truthy(cond)
       return null
     }
     if (f === 'input' || f.startsWith('input.')) {
@@ -1057,12 +1731,12 @@ export function runPine(
         p.colors ??= []
         p.colors[bar] = cv
       } else if (p.colors) p.colors[bar] = cv
-      return null
+      return PLOT_REF + key
     }
     if (f === 'hline') {
       const key = `${scopePath}/${node.id}`
       if (!hlineKeys.has(key)) {
-        hlineKeys.add(key)
+        hlineKeys.set(key, res.hlines.length)
         const st = String(a(3, 'linestyle', 'dashed'))
         res.hlines.push({
           title: String(a(1, 'title', '')),
@@ -1071,7 +1745,7 @@ export function runPine(
           style: st === 'solid' || st === 'dotted' ? st : 'dashed',
         })
       }
-      return null
+      return HLINE_REF + hlineKeys.get(key)
     }
     if (f === 'plotshape' || f === 'plotchar' || f === 'plotarrow') {
       const cond = a(0, 'series')
@@ -1112,17 +1786,15 @@ export function runPine(
       }
       return null
     }
-    if (
-      IGNORED.has(f) ||
-      f.startsWith('label.') ||
-      f.startsWith('line.') ||
-      f.startsWith('box.') ||
-      f.startsWith('table.') ||
-      f.startsWith('array.') ||
-      f.startsWith('strategy.')
-    ) {
+    if (/^(label|line|box|table)\./.test(f)) {
+      const r = drawings.call(f, (i, nm) => a(i, nm))
+      if (r !== NOT_DRAWING) return r as Val
       if (!res.warnings.includes(f)) res.warnings.push(f)
-      return f.startsWith('array.') ? NA : null
+      return null
+    }
+    if (IGNORED.has(f) || /^(linefill|polyline|chart\.point)\./.test(f)) {
+      if (!res.warnings.includes(f)) res.warnings.push(f)
+      return null
     }
     if (f === 'na') return isNa(a(0))
     if (f === 'nz') {
@@ -1142,16 +1814,19 @@ export function runPine(
     if (f === 'color.rgb')
       return `rgba(${an(0)},${an(1)},${an(2)},${(1 - an(3, 'transp', 0) / 100).toFixed(2)})`
     if (f === 'color.from_gradient') {
-      const v = an(0)
-      const lo = an(1)
-      const hi = an(2)
-      return v <= (lo + hi) / 2 ? String(a(3)) : String(a(4))
+      return gradientColor(an(0), an(1), an(2), String(a(3)), String(a(4)))
     }
     if (f === 'str.tostring') {
       const v = a(0)
-      return typeof v === 'number' ? String(Math.round(v * 1e4) / 1e4) : String(v)
+      return typeof v === 'number' ? fmtNum(v, a(1, 'format') as string | undefined) : String(v)
     }
-    if (f === 'str.format') return String(a(0))
+    if (f === 'str.format')
+      return String(a(0)).replace(/\{(\d+)(?:,\s*number\s*(?:,\s*([^}]*))?)?\}/g, (_m, k, fm) => {
+        const v = args[Number(k) + 1]
+        return typeof v === 'number' ? fmtNum(v, fm ? String(fm).trim() : undefined) : String(v ?? '')
+      })
+    if (f === 'str.upper') return String(a(0)).toUpperCase()
+    if (f === 'str.lower') return String(a(0)).toLowerCase()
     if (f === 'str.contains') return String(a(0)).includes(String(a(1)))
     if (f === 'str.length') return String(a(0)).length
     if (f === 'int') return Math.trunc(an(0))
@@ -1254,11 +1929,100 @@ export function runPine(
     return UNHANDLED
   }
 
+  /** Pine's ==: strings by text, objects by identity, else as numbers. */
+  function valEq(l: Val, r: Val): boolean {
+    if (typeof l === 'string' || typeof r === 'string') return l === r
+    if (l instanceof DrawRef && r instanceof DrawRef) return l.kind === r.kind && l.id === r.id
+    if ((l !== null && typeof l === 'object') || (r !== null && typeof r === 'object')) return l === r
+    return num(l) === num(r)
+  }
+
+  // ---------- request.security ----------
+  const chartTf = normTf(opts.period ?? '') ?? ''
+  function security(e: Extract<Expr, { k: 'call' }>): Val {
+    const arg = (i: number, nm: string): Expr | undefined => e.args[i] ?? e.named[nm]
+    const ex = arg(2, 'expression')
+    if (!ex) throw new PineError('request.security needs an expression', e.line, e.col)
+    const symE = arg(0, 'symbol')
+    const tfE = arg(1, 'timeframe')
+    const symV = symE ? evalExpr(symE) : ''
+    const tfV = tfE ? evalExpr(tfE) : ''
+    const flag = (x: Expr | undefined) => (x ? truthy(evalExpr(x)) : false)
+    const gaps = flag(arg(3, 'gaps'))
+    const lookahead = flag(arg(4, 'lookahead'))
+    const sym = normSymbol(isNa(symV) || !symV ? (opts.ticker ?? '') : String(symV))
+    const tf = isNa(tfV) || tfV === '' ? chartTf : normTf(String(tfV))
+    const site = `${scopePath}${loopIter}/${e.id}`
+    const ctx = opts.securityCtx
+    if (ctx) {
+      // Inside a request's own run: capture the expression for its key; a
+      // nested request for anything else is na.
+      if (tf == null || securityKey(sym, tf) !== ctx.key) return NA
+      const v = evalExpr(ex)
+      let cap = ctx.captures.get(site)
+      if (!cap) ctx.captures.set(site, (cap = []))
+      cap[bar] = v
+      return v
+    }
+    if (tf == null) {
+      const w = `request.security: timeframe '${String(tfV)}' not supported`
+      if (!res.warnings.includes(w)) res.warnings.push(w)
+      return NA
+    }
+    // The chart's own symbol and interval: just the expression.
+    if (sym === normSymbol(opts.ticker ?? '') && (tf === chartTf || !chartTf)) return evalExpr(ex)
+    const key = securityKey(sym, tf)
+    secKeys.add(key)
+    let run = secRuns.get(key)
+    if (!run) {
+      const bars = opts.security?.[key]
+      if (!bars || !bars.length) {
+        secNeeds.set(key, { key, symbol: sym, tf })
+        return NA
+      }
+      const captures = new Map<string, unknown[]>()
+      runPine(source, bars, inputOverrides, {
+        ...opts,
+        ticker: sym,
+        period: tf,
+        security: undefined,
+        securityCtx: { key, captures },
+        maxMs: Math.max(200, deadline - Date.now()),
+      })
+      run = { bars, captures, align: new Map() }
+      secRuns.set(key, run)
+    }
+    const ak = (lookahead ? 1 : 0) + (gaps ? 2 : 0)
+    let al = run.align.get(ak)
+    if (!al) {
+      al = alignSecurity(candles, run.bars, tfMs(tf), lookahead, gaps)
+      run.align.set(ak, al)
+    }
+    const j = al[bar]
+    if (j < 0) return NA
+    return (run.captures.get(site)?.[j] as Val) ?? NA
+  }
+
+  /** `Type.new(…)`: fields by position or name, else their declared defaults. */
+  function construct(type: string, fields: FnParam[], e: Extract<Expr, { k: 'call' }>): PineObj {
+    const f: Record<string, Val> = {}
+    fields.forEach((fd, i) => {
+      const x = e.args[i] ?? e.named[fd.name]
+      f[fd.name] = x ? evalExpr(x) : fd.def ? evalExpr(fd.def) : NA
+    })
+    for (const k in e.named)
+      if (!fields.some((fd) => fd.name === k))
+        throw new PineError(`Type '${type}' has no field '${k}'`, e.line, e.col)
+    return new PineObj(type, f)
+  }
+
   function evalExpr(e: Expr): Val {
     tick()
     switch (e.k) {
       case 'num':
         return e.v
+      case 'block':
+        return exec(e.s)
       case 'str':
         return e.v
       case 'id':
@@ -1278,9 +2042,10 @@ export function runPine(
         const r = evalExpr(e.r)
         if (e.op === '+' && (typeof l === 'string' || typeof r === 'string'))
           return String(l) + String(r)
-        const str = typeof l === 'string' || typeof r === 'string'
-        if (e.op === '==') return str ? l === r : num(l) === num(r)
-        if (e.op === '!=') return str ? l !== r : num(l) !== num(r)
+        if (e.op === '==' || e.op === '!=') {
+          const same = valEq(l, r)
+          return e.op === '==' ? same : !same
+        }
         const x = num(l)
         const y = num(r)
         switch (e.op) {
@@ -1319,19 +2084,70 @@ export function runPine(
         return i < 0 ? NA : (buf[i] ?? NA)
       }
       case 'call': {
+        if (e.f === 'request.security' || e.f === 'security') return security(e)
         if (fns.has(e.f)) return callUser(fns.get(e.f)!, e)
+        let f = e.f
+        // Method syntax: `a.push(x)` is array.push(a, x), `lb.set_x(x)` is
+        // label.set_x(lb, x), `p.area()` a user method on p; `Type.new(…)`
+        // builds an object of a user type.
+        const last = f.lastIndexOf('.')
+        let recv: Val | typeof UNHANDLED = UNHANDLED
+        if (last > 0) {
+          const owner = f.slice(0, last)
+          const m = f.slice(last + 1)
+          const ty = types.get(owner)
+          if (ty && m === 'new') return construct(owner, ty, e)
+          if (ty && m === 'copy') {
+            const o = e.args[0] ? evalExpr(e.args[0]) : NA
+            return o instanceof PineObj ? new PineObj(o.type, { ...o.f }) : NA
+          }
+          if (isVar(owner.split('.')[0])) {
+            recv = lookup(owner, 0, e.line, e.col)
+            const um = fns.get(m)
+            if (um?.method) return callUser(um, e, [recv])
+            if (recv instanceof PineObj && m === 'copy') return new PineObj(recv.type, { ...recv.f })
+            if (recv instanceof PineArray) f = 'array.' + m
+            else if (recv instanceof DrawRef) f = recv.kind + '.' + m
+            else recv = UNHANDLED
+          }
+        }
         const args = e.args.map(evalExpr)
+        if (recv !== UNHANDLED) args.unshift(recv)
         const named: Record<string, Val> = {}
         for (const k in e.named) named[k] = evalExpr(e.named[k])
-        const r = callBuiltin(e, args, named)
-        if (r === UNHANDLED) throw new PineError(`Unsupported function '${e.f}'`, e.line, e.col)
+        let r: Val | typeof UNHANDLED
+        try {
+          r = callBuiltin(f === e.f ? e : { ...e, f }, args, named)
+        } catch (err) {
+          // A slip inside a built-in (bad argument types) still names the call.
+          if (err instanceof PineError) throw err
+          throw new PineError(`${e.f}: ${err instanceof Error ? err.message : String(err)}`, e.line, e.col)
+        }
+        if (r === UNHANDLED) {
+          const known = [
+            ...OTHER_FNS,
+            ...ARRAY_FNS,
+            ...Object.keys(T).map((k) => 'ta.' + k),
+            ...Object.keys(M).map((k) => 'math.' + k),
+            ...fns.keys(),
+          ]
+          throw new PineError(`Unsupported function '${e.f}'` + hint(didYouMean(e.f, known)), e.line, e.col)
+        }
         return r
       }
     }
   }
-  function callUser(fn: FnRef, node: Extract<Expr, { k: 'call' }>): Val {
+  function callUser(fn: FnRef, node: Extract<Expr, { k: 'call' }>, pre: Val[] = []): Val {
     if (depth > 64) throw new PineError(`Function '${fn.name}' calls itself too deeply`, node.line)
-    const args = node.args.map(evalExpr)
+    const args: Val[] = pre.concat(node.args.map(evalExpr))
+    for (const k in node.named) {
+      const i = fn.params.indexOf(k)
+      if (i < 0) throw new PineError(`'${fn.name}' has no parameter '${k}'`, node.line, node.col)
+      args[i] = evalExpr(node.named[k])
+    }
+    fn.defaults?.forEach((d, i) => {
+      if (d && args[i] === undefined) args[i] = evalExpr(d)
+    })
     const saveScope = localScope
     const savePath = scopePath
     scopePath = `${scopePath}${loopIter}/${node.id}`
@@ -1358,6 +2174,10 @@ export function runPine(
     curLine = s.line
     try {
       return execInner(s)
+    } catch (err) {
+      // An engine slip (a JS TypeError, say) still points at the statement.
+      if (err instanceof PineError || err === BREAK || err === CONTINUE) throw err
+      throw new PineError(err instanceof Error ? err.message : String(err), s.line)
     } finally {
       curLine = saveLine
     }
@@ -1365,8 +2185,58 @@ export function runPine(
   function execInner(s: Stmt): Val {
     switch (s.k) {
       case 'fn':
-        fns.set(s.name, { fn: true, name: s.name, params: s.params, body: s.body })
+        fns.set(s.name, {
+          fn: true,
+          name: s.name,
+          params: s.params,
+          defaults: s.defaults,
+          method: s.method,
+          body: s.body,
+        })
         return NA
+      case 'type':
+        types.set(s.name, s.fields)
+        return NA
+      case 'break':
+        throw BREAK
+      case 'continue':
+        throw CONTINUE
+      case 'switch': {
+        const subj = s.subj ? evalExpr(s.subj) : undefined
+        for (const c of s.cases) {
+          const hit = c.c === null || (s.subj ? valEq(subj, evalExpr(c.c)) : truthy(evalExpr(c.c)))
+          if (!hit) continue
+          let ret: Val = NA
+          for (const st of c.body) ret = exec(st)
+          return ret
+        }
+        return NA
+      }
+      case 'forin': {
+        const coll = evalExpr(s.coll)
+        const items =
+          coll instanceof PineArray ? coll.items.slice() : Array.isArray(coll) ? coll.slice() : null
+        if (!items) {
+          if (isNa(coll)) return NA
+          throw new PineError('for … in needs an array', s.line)
+        }
+        let ret: Val = NA
+        const m = localScope ?? globals
+        const saveIter = loopIter
+        try {
+          for (let k = 0; k < items.length; k++) {
+            if (s.idx) store(m, s.idx, k)
+            store(m, s.v, items[k])
+            loopIter = `${saveIter}#in${s.line}:${k}`
+            const r = loopBody(s.body)
+            if (r === BREAK) break
+            if (!(r instanceof LoopSignal)) ret = r
+          }
+        } finally {
+          loopIter = saveIter
+        }
+        return ret
+      }
       case 'expr':
         return evalExpr(s.e)
       case 'assign': {
@@ -1377,6 +2247,17 @@ export function runPine(
             varInit.add(key)
             store(m, s.name, evalExpr(s.e))
           }
+          return NA
+        }
+        const fdot = s.name.indexOf('.')
+        if (fdot > 0 && isVar(s.name.slice(0, fdot))) {
+          // `p.price := x`: set a field of the object in p.
+          const path = s.name.split('.')
+          const fld = path.pop()!
+          const o = lookup(path.join('.'), 0, s.line)
+          if (!(o instanceof PineObj)) throw new PineError(`Cannot set field '${fld}' of ${isNa(o) ? 'an na object' : "'" + path.join('.') + "'"}`, s.line)
+          if (!(fld in o.f)) throw new PineError(`Type '${o.type}' has no field '${fld}'`, s.line)
+          o.f[fld] = evalExpr(s.e)
           return NA
         }
         if (s.mode === 'reassign') {
@@ -1425,7 +2306,9 @@ export function runPine(
           if (guard++ > 100000) throw new PineError('Loop ran more than 100000 times', s.line)
           store(m, s.v, i)
           loopIter = `${saveIter}#${s.line}:${guard}`
-          for (const st of s.body) ret = exec(st)
+          const r = loopBody(s.body)
+          if (r === BREAK) break
+          if (!(r instanceof LoopSignal)) ret = r
         }
         loopIter = saveIter
         return ret
@@ -1437,12 +2320,25 @@ export function runPine(
         while (truthy(evalExpr(s.c))) {
           if (guard++ > 100000) throw new PineError('Loop ran more than 100000 times', s.line)
           loopIter = `${saveIter}#w${s.line}:${guard}`
-          for (const st of s.body) ret = exec(st)
+          const r = loopBody(s.body)
+          if (r === BREAK) break
+          if (!(r instanceof LoopSignal)) ret = r
         }
         loopIter = saveIter
         return ret
       }
     }
+  }
+  /** One pass of a loop body: its value, or the break / continue that ended it. */
+  function loopBody(body: Stmt[]): Val | LoopSignal {
+    let ret: Val = NA
+    try {
+      for (const st of body) ret = exec(st)
+    } catch (err) {
+      if (err instanceof LoopSignal) return err
+      throw err
+    }
+    return ret
   }
   // `var` values (and a function's locals) carry forward to the next bar.
   const carry = () => {
@@ -1456,8 +2352,29 @@ export function runPine(
   }
   for (bar = 0; bar < n; bar++) {
     carry()
-    for (const s of prog) exec(s)
+    // Orders placed on the previous bar fill before this bar's script runs.
+    broker?.beginBar(bar)
+    try {
+      for (const s of prog) exec(s)
+    } catch (err) {
+      if (err === BREAK || err === CONTINUE)
+        throw new PineError(`'${(err as LoopSignal).loop}' outside a loop`, curLine)
+      throw err
+    }
+    broker?.endBar(bar)
   }
+  if (broker) res.strategy = broker.report()
+  if (fillsByKey.size)
+    res.fills = [...fillsByKey.values()].map((f) =>
+      f.colors ? { ...f, colors: Array.from({ length: n }, (_, i) => f.colors![i]) } : f,
+    )
+  const drawn = drawings.output(candles)
+  if (drawn) res.drawings = drawn
+  if (secNeeds.size) res.securityNeeds = [...secNeeds.values()]
+  if (secKeys.size) res.securityKeys = [...secKeys]
+  if (bgcolors) res.bgcolors = Array.from({ length: n }, (_, i) => bgcolors![i])
+  if (barcolors) res.barcolors = Array.from({ length: n }, (_, i) => barcolors![i])
+  if (alertsByKey.size) res.alertconditions = [...alertsByKey.values()]
   res.plots = [...plotsByKey.values()].map(({ offset, ...p }) => {
     const values: Array<number | null> = new Array(n).fill(null)
     const colors = p.colors ? new Array<string | undefined>(n).fill(undefined) : undefined

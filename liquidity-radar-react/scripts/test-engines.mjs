@@ -46,7 +46,7 @@ const { buildPointFigure, clampPnfReversal, pnfBoxes } = await import(
 const { noteLimitResponse, cooldownLeft, isRateLimited, isBinanceUrl } = await import(
   src('api/rateLimit.ts')
 )
-const { pfmt, nfmt, cfmt } = await import(src('utils/format.ts'))
+const { pfmt, nfmt, cfmt, priceFormatFor } = await import(src('utils/format.ts'))
 const { safeUrl } = await import(src('utils/url.ts'))
 const { newsSimplify } = await import(src('features/news/newsItem.ts'))
 const { mergeNewsFeeds, loadNewsProgressive, hedge, newsDedup } = await import(src('features/news/newsLoad.ts'))
@@ -196,6 +196,14 @@ const bar = (i, h, l, c) => ({ t: i * 60000, o: c, h, l, c, v: 1 })
   const jan = Date.UTC(2026, 0, 1)
   eq('bucketEnd: January rolls to February', bucketEnd(jan, tfDef('1M')), Date.UTC(2026, 1, 1))
   ok('bucketIndex: monotonic', bucketIndex(t0 + 1e6, d) > bucketIndex(t0, d))
+  // 7m does not divide a day: buckets restart at 00:00 UTC, the last one short.
+  const d7 = customTfDef('7m')
+  const day0 = Date.UTC(2026, 9, 23)
+  ok('bucket 7m: a new day starts a new bucket', bucketIndex(day0, d7) !== bucketIndex(day0 - 60000, d7))
+  eq('bucket 7m: same bucket inside 7 minutes', bucketIndex(day0 + 6 * 60000, d7), bucketIndex(day0, d7))
+  eq('bucket 7m: the last bucket ends at midnight', bucketEnd(day0 - 5 * 60000, d7), day0)
+  eq('bucket 7m: a full bucket is 7 minutes', bucketEnd(day0, d7), day0 + 7 * 60000)
+  eq('bucket 15m: dividing intervals are unchanged', bucketEnd(day0, tfDef('15m')), day0 + 900000)
 }
 
 // ------------------------------------------- older-history paging (resampled)
@@ -1635,7 +1643,7 @@ const bar = (i, h, l, c) => ({ t: i * 60000, o: c, h, l, c, v: 1 })
   const kl = (closes) => closes.map((c, i) => ({ t: i * 60000, o: c, h: c + 1, l: c - 1, c, v: 1 }))
   const ramp = (n, f) => Array.from({ length: n }, (_, i) => f(i))
 
-  eq('alerts: limits', ALERT_LIMITS, { price: 1000, technical: 1000, watchlist: 15 })
+  eq('alerts: limits', ALERT_LIMITS, { price: 1000, technical: 1000, watchlist: 15, cond: 400 })
 
   // The charted candles only stand in for a rule when they are that market's.
   {
@@ -1952,7 +1960,7 @@ const bar = (i, h, l, c) => ({ t: i * 60000, o: c, h, l, c, v: 1 })
   eq('graph: a self reference is a cycle', createsCycle(loop, 'c', 'c.v'), true)
   eq('graph: a longer loop is detected', createsCycle([inst('x', 'sma', 'y.v'), inst('y', 'sma', 'z.v'), inst('z', 'sma', 'close')], 'z', 'x.v'), true)
   eq('graph: a plain chain is not a cycle', createsCycle(loop, 'c', 'close'), false)
-  let res = null
+  let res
   try {
     res = computeAll(loop, candles, defOf, base)
   } catch (e) {
@@ -2139,7 +2147,7 @@ plotchar(bar_index == 5, "c", "x", location.abovebar)`, c)
   ok('pine: ta.alma is finite', Number.isFinite(last(r5.plots[3].values)))
   eq('pine: plotchar marks one bar with its char', r5.shapes.map((s) => [s.bar, s.text]), [[5, 'x']])
   const r6 = runPine('indicator("w")\nplot(close)\nfill(1, 2)\nlabel.new(bar_index, high, "x")', c)
-  eq('pine: drawings are ignored with a warning', r6.warnings, ['fill', 'label.new'])
+  eq('pine: a bad fill() warns; label.new now draws', [r6.warnings, r6.drawings.labels.length], [['fill'], 50])
   const r7 = runPine('indicator("wrap")\nx = close +\n     open\nplot(x)', c)
   near('pine: continuation after a trailing operator', last(r7.plots[0].values), last(c).c + last(c).o, 1e-9)
 
@@ -2678,6 +2686,802 @@ plotchar(bar_index == 5, "c", "x", location.abovebar)`, c)
   ok('proven: live wins can earn it', edgeProven({ n: 15, winRate: 0.45, avgR: 0.1 }, Array(30).fill(2.2), st).proven)
 }
 
+// ---- server bot: "is it on track?" ---------------------------------------------------
+{
+  const { onTrack, phi, calibration, clustered, CAL_NEED } = await import(src('features/selflearn/onTrack.ts'))
+  near('ontrack: phi(0) = 0.5', phi(0), 0.5)
+  near('ontrack: phi(1.96) ≈ 0.975', phi(1.96), 0.975, 1e-3)
+  near('ontrack: phi is symmetric', phi(-1.2) + phi(1.2), 1, 1e-9)
+  const day = 86_400_000
+  const H4 = 4 * 3_600_000
+  const mk = (p, r, exit, bar = 0) => ({ p, r, t: bar * H4, exit })
+  eq('ontrack: nothing yet is "early"', onTrack([], [], 0, day).verdict, 'early')
+  // Honest 55% calls, 1:1.5 bracket: 55 wins of +1.5R, 45 losses of −1R per 100, one per candle.
+  const honest = (k, off = 0) => Array.from({ length: k }, (_, i) => mk(0.55, i % 20 < 11 ? 1.5 : -1, i % 20 < 11 ? 'tp' : 'sl', off + i))
+  const good = onTrack(honest(200), honest(200, 200), 0, 20 * day)
+  eq('ontrack: honest probabilities and a real edge are on track', good.verdict, 'on-track')
+  near('ontrack: calibration gap of honest 55% calls is 0', good.cal.gap, 0, 1e-9)
+  ok('ontrack: edge interval clears zero', good.edge.lo > 0, good.edge.lo)
+  eq('ontrack: calibration reached needs no more days', good.days.cal, 0)
+  // The 5m explore record: predicted ~53%, won ~20%, stops at −1.65R.
+  const bad = Array.from({ length: 100 }, (_, i) => (i % 5 === 0 ? mk(0.53, 1.8, 'tp', i) : mk(0.53, -1.65, 'sl', i)))
+  const b = onTrack(bad, [], 0, 25 * day)
+  eq('ontrack: the old 5m record is off track', b.verdict, 'off-track')
+  ok('ontrack: it names the oversized stops', b.reasons.some((r) => r.includes('stop-outs')), b.reasons)
+  ok('ontrack: it names the dishonest probabilities', b.reasons.some((r) => r.includes('off by 33')), b.reasons)
+  // Pace: 40 outcomes in 2 days → (385 − 40) / 20 per day = 18 days.
+  eq('ontrack: days left at the pace so far', onTrack([], honest(40), 0, 2 * day).days.cal, Math.ceil((CAL_NEED - 40) / 20))
+  eq('ontrack: no pace before a day has passed', onTrack([], honest(40), 0, day / 2).days.cal, null)
+  eq('ontrack: buckets split on 0.5', calibration([mk(0.48, 1), mk(0.52, -1)]).map((x) => x.n), [1, 1])
+  // Correlated candles: on each of 8 candles all 20 markets win or all lose together.
+  const herd = Array.from({ length: 160 }, (_, i) => { const c = Math.floor(i / 20); return mk(0.47, c % 2 ? 1.5 : -1, c % 2 ? 'tp' : 'sl', c) })
+  const cw = clustered(herd, (x) => (x.r > 0 ? 1 : 0))
+  eq('ontrack: 160 outcomes moving together on 8 candles are worth 8', [cw.n, cw.bars, cw.eff], [160, 8, 8])
+  eq('ontrack: unrelated outcomes keep their full count', clustered(honest(100), (x) => (x.r > 0 ? 1 : 0)).eff, 100)
+  eq('ontrack: no range from fewer than 10 candles', cw.se, null)
+  const hr = onTrack([], herd, 0, 2 * day)
+  eq('ontrack: a herd of same-candle outcomes is still too early', [hr.verdict, hr.cal.eff, hr.cal.n], ['early', 8, 160])
+  ok('ontrack: it says the outcomes moved together', hr.reasons.some((r) => r.includes('moved together')), hr.reasons)
+  // One market-wide day: 40 real winners on one candle plus 30 ordinary losers do not prove an edge.
+  const day1 = [...Array.from({ length: 40 }, () => mk(0.6, 1.5, 'tp', 0)), ...Array.from({ length: 30 }, (_, i) => mk(0.5, -0.4, 'signal', i + 1))]
+  const d1 = onTrack(day1, [], 0, 6 * day)
+  ok('ontrack: one big candle cannot make it on track', d1.verdict !== 'on-track' && d1.edge.lo < 0, [d1.verdict, d1.edge.lo, d1.edge.eff])
+  ok('ontrack: the edge interval widens when trades cluster', d1.edge.hi - d1.edge.lo > 2 * 1.96 * Math.sqrt(day1.reduce((s, x) => s + (x.r - d1.edge.meanR) ** 2, 0) / 69 / 70), d1.edge)
+}
+
+// ---- server bot: strategy study and news study ------------------------------------------
+{
+  const S = await import(src('features/selflearn/study.ts'))
+  eq('study: not a report', [S.normalizeStudy(null), S.normalizeStudy({ filters: {} }), S.normalizeStudy('x')], [null, null, null])
+  const sum = (mean, n = 50, lo = mean - 0.1, hi = mean + 0.1) => ({ n, eff: n / 2, mean, lo, hi, win: 0.3, pf: 1.4, maxDdR: 10 })
+  const raw = {
+    generatedAt: 5, data: { markets: 24, from: 1, to: 2 },
+    filters: { covered: 100, from: 3, variants: [
+      { id: 'f1', label: 'F1 alone', all: { taken: sum(0.15), rejected: { n: 0, mean: null }, falsePositives: 70, missed: 0, helps: false }, holdout: { taken: sum(0.1, 10) } },
+      { id: 'f1+c6', label: 'F1 + C6 model', all: { taken: sum(0.19), rejected: sum(0.12), falsePositives: 30, missed: 15, helps: false }, holdout: { taken: sum(0.35, 5) } },
+      { label: 'no id' },
+    ] },
+    exits: [
+      { id: 'A', kind: 'f1', n: 3610, all: sum(0.155), vsA: null, giveback: { avgMfeR: 1.44, avgGivebackR: 1.23, reached1R: 1371, reached1RLost: 321 }, exits: { trail: 1263, signal: 2114, sl: 233 } },
+      { id: 'B-trail3', kind: 'trail', n: 3610, all: sum(0.056), vsA: { mean: -0.099, lo: -0.155, hi: -0.043, better: false, worse: true }, giveback: {}, exits: {} },
+    ],
+    regimes: { share: { 'weak-bear': 0.24, 'strong-bull': 0.13 }, strategies: [{ id: 'f1', regimes: { 'weak-bear': sum(0.01, 322), 'strong-bull': sum(0.19, 898) } }] },
+    correlation: [{ symbol: 'ETHUSDT', windows: 663, median: 0.85, p10: 0.73, p90: 0.91, strongShare: 0.94, changedShare: 0.3, decoupledShare: 0.02, beta: 1.1, downBeta: 1.15 }, { nope: 1 }],
+    live: { strategies: [{ strategy: 'ml', n: 1087, candles: 59, days: 11, byTrade: sum(0.169), byCandle: sum(0.078, 59, -0.171, 0.327) }], real: [{ id: '113', symbol: 'INJUSDT', strategy: 'f1', exit_reason: 'signal', mfe_r: '1.37', mae_r: '-0.03', r: '0.16' }, { id: 1 }] },
+  }
+  const st = S.normalizeStudy(JSON.stringify(raw))
+  eq('study: variants with an id; F1 + C6 rejected kept', [st.filters.variants.map((v) => v.id), st.filters.variants[1].rejected.mean, st.filters.variants[1].missed], [['f1', 'f1+c6'], 0.12, 15])
+  eq('study: exits, worse flagged, exit reasons most first', [st.exits.length, st.exits[1].vsA.worse, st.exits[0].exits[0]], [2, true, ['signal', 2114]])
+  eq('study: missing giveback is zeros, not a crash', st.exits[1].giveback, { avgMfeR: 0, avgGivebackR: 0, reached1R: 0, reached1RLost: 0 })
+  eq('study: regimes in market order', [st.regimes.share.map(([k]) => k), st.regimes.strategies[0].cells.map(([k]) => k)], [['strong-bull', 'weak-bear'], ['strong-bull', 'weak-bear']])
+  eq('study: correlation rows need a symbol', st.correlation.map((c) => [c.symbol, c.downBeta]), [['ETHUSDT', 1.15]])
+  eq('study: real trades parsed from strings, junk dropped', st.live.real.map((t) => [t.id, t.mfeR, t.r]), [[113, 1.37, 0.16]])
+  near('study: profit given back = best − result', S.givenBack(st.live.real[0]), 1.21)
+  eq('study: given back is never negative', S.givenBack({ mfeR: 0.2, r: 0.5 }), 0)
+  eq('study: no live part without the database', S.normalizeStudy({ ...raw, live: null }).live, null)
+
+  eq('news study: not one', [S.normalizeNewsStudy(null), S.normalizeNewsStudy({ grid: 'x' })], [null, null])
+  const ns = S.normalizeNewsStudy({
+    generatedAt: 1, releases: 594, evaluated: 1251, rejected: 1056, chosen: 'continue', liveMode: 'continue', rule: { minZ: 2 },
+    grid: [{ mode: 'continue', minZ: 2, design: sum(0.086, 127), test: sum(-0.227, 68) }, { mode: 'x' }],
+    base: sum(-0.3, 1251), byCategory: { cpi: sum(-0.3, 60) }, byAsset: { BTCUSDT: sum(-0.19, 88) }, byRegime: {},
+  })
+  eq('news study: grid rows need a mode and z; groups flattened', [ns.grid.length, ns.groups.map((g) => g.group + ':' + g.key), ns.minZ], [1, ['category:cpi', 'asset:BTCUSDT'], 2])
+  const sig = S.normalizeSignals([
+    { event_time: '2026-11-12T13:30:00Z', asset: 'BTCUSDT', category: 'cpi', side: 1, reason: 'big move', z60: 2.4, net_pct: '0.5' },
+    { event_time: '2026-11-13T13:30:00Z', asset: 'ETHUSDT', category: 'ppi', side: 0, reason: 'ordinary', z60: 0.4, net_pct: null },
+    { event_time: 'never', side: 1 },
+    { event_time: '2026-11-13T13:30:00Z', side: 2 },
+  ])
+  eq('news signals: newest first, traded or not, junk dropped', sig.map((x) => [x.asset, x.side, x.netPct]), [['ETHUSDT', 0, null], ['BTCUSDT', 1, 0.5]])
+  eq('news signals: not an array', S.normalizeSignals({ x: 1 }), [])
+
+  const M = await import(src('features/selflearn/marketContext.ts'))
+  const mc = M.normalizeContext({ v: 1, t: 9, regime: { regime: 'weak-bear', why: 'below', volume: 'fading' }, btc: {}, corr: { SOLUSDT: { '4h': { r: 0.9, beta: 1.3, downBeta: 1.5, decoupled: true, group: 'strong' } } }, gold: {} })
+  eq('context: volume note, downside beta and own move', [mc.volume, mc.coins[0].corr['4h'].downBeta, mc.coins[0].corr['4h'].decoupled], ['fading', 1.5, true])
+  const old = M.normalizeContext({ v: 1, t: 9, regime: { regime: 'weak-bear', why: 'below' }, btc: {}, corr: { SOLUSDT: { '4h': { r: 0.9 } } }, gold: {} })
+  eq('context: older snapshots have no volume / downside beta', [old.volume, old.coins[0].corr['4h'].downBeta, old.coins[0].corr['4h'].decoupled], [null, null, false])
+}
+
+// ---- server bot: strategy ledger ----------------------------------------------------
+{
+  const L = await import(src('features/selflearn/ledger.ts'))
+  const H = 3_600_000
+  // A long from 100, stop 98 (1R = 2), out at 104 by its exit rule after 24 h: +2R gross.
+  const t = { strategy: 'f1', kind: 'shadow', symbol: 'BTCUSDT', side: 1, entry: 100, exit: 104, dist: 2, bar: 0, openedAt: 4 * H, closedAt: 28 * H, exitReason: 'signal', rRecorded: 1.93 }
+  near('ledger: gross R', L.grossR(t), 2)
+  // Moderate: (0.05% + 0.05%) × 100 / 2 = 0.05R fees, (0.02% + 0.02%) × 50 = 0.02R slippage.
+  const fund = [{ t: 8 * H, rate: 0.0001 }, { t: 16 * H, rate: 0.0002 }, { t: 24 * H, rate: -0.0001 }, { t: 32 * H, rate: 0.0005 }]
+  const c = L.tradeCost(t, L.PROFILES[0], fund)
+  near('ledger: moderate fees in R', c.feeR, 0.05, 1e-12)
+  near('ledger: moderate slippage in R', c.slipR, 0.02, 1e-12)
+  // Settlements at 8, 16, 24 h are inside (4 h, 28 h]: 0.0002 × 50 = 0.01R paid by a long.
+  near('ledger: real funding over the hold, paid by a long', c.fundingR, 0.01, 1e-12)
+  eq('ledger: funding known when the history covers the trade', c.known, true)
+  eq('ledger: history that stops before the exit is not trusted', L.fundingSum(fund.slice(0, 1), 4 * H, 28 * H).known, false)
+  near('ledger: a short receives it', L.tradeCost({ ...t, side: -1, exit: 96 }, L.PROFILES[0], fund).fundingR, -0.01, 1e-12)
+  const d = L.tradeCost(t, L.PROFILES[0], undefined)
+  near('ledger: no history → 0.01% per 8 h (24 h = 0.03% × 50 = 0.015R)', d.fundingR, 0.015, 1e-12)
+  eq('ledger: and it says so', d.known, false)
+  const tp = L.tradeCost({ ...t, strategy: 'ml', exitReason: 'tp' }, L.PROFILES[0], fund)
+  near('ledger: a model take-profit fills as maker under moderate', tp.feeR + tp.slipR, (0.0005 + 0.0002 + 0.0002) * 50, 1e-12)
+  const st = L.tradeCost(t, L.PROFILES[2], fund)
+  near('ledger: stress = 0.15% slippage both legs, double funding', [st.slipR, st.fundingR].reduce((a, x) => a + x), 0.0030 * 50 + 0.02, 1e-12)
+  const p = L.perf([1, -1, -1, 2, -0.5])
+  eq('ledger: perf', [p.n, p.win, p.totalR, p.maxDdR], [5, 0.4, 0.5, 2])
+  near('ledger: profit factor', p.pf, 3 / 2.5)
+  eq('ledger: all winners have no profit factor', L.perf([1, 2]).pf, null)
+  // Two strategies; real F1 trade from an older row (mode 'trend'), junk dropped.
+  const real = L.fromReal([
+    { symbol: 'ETHUSDT', mode: 'trend', side: 1, entry: 10, exit: 9.4, initial_sl: 9.4, sl: 9.8, bar_time: '2026-11-01T00:00:00Z', opened_at: '2026-11-01T04:00:05Z', closed_at: '2026-11-02T04:00:00Z', exit_reason: 'sl', r_multiple: -1.04, fees_usd: 0.6, risk_usd: 30, slippage_bps: 3 },
+    { symbol: 'X', side: 1, entry: null },
+  ])
+  eq('ledger: real rows parsed, junk dropped, old trend rows are F1', [real.length, real[0].strategy], [1, 'f1'])
+  near('ledger: the initial stop is 1R', real[0].dist, 0.6, 1e-12)
+  const sh = L.fromShadow([
+    { symbol: 'BTCUSDT', strategy: null, side: -1, entry: 100, exit: 97, sl: 102, interval: '4h', bar_time: '2026-11-01T00:00:00Z', closed_at: '2026-11-01T12:00:00Z', exit_reason: 'tp', r_net: 1.4 },
+    { symbol: 'BTCUSDT', strategy: 'c2', side: -1, entry: 100, exit: 102, sl: 102, interval: '4h', bar_time: '2026-11-01T04:00:00Z', closed_at: '2026-11-01T12:00:00Z', exit_reason: 'sl', r_net: -1.07 },
+  ])
+  eq('ledger: shadow without a strategy is the model; enters at the candle close', [sh[0].strategy, sh[0].openedAt], ['ml', Date.parse('2026-11-01T04:00:00Z')])
+  const led = L.buildLedger([...real, ...sh], {})
+  eq('ledger: one row per strategy, by id', led.map((x) => x.id), ['c2', 'f1', 'ml'])
+  const f1 = led.find((x) => x.id === 'f1')
+  eq('ledger: counts, long/short split', [f1.real, f1.shadow, f1.long.n, f1.short.n], [1, 0, 1, 0])
+  near('ledger: real fees in R from the exchange', f1.actual.feeR, 0.02)
+  near('ledger: real entry slippage in R', f1.actual.slipR, 0.0003 * 10 / 0.6, 1e-12)
+  // A real trade's prices are its fills: no modelled slippage, so only stress's double funding costs more.
+  near('ledger: no modelled slippage on a real trade', L.tradeCost(real[0], L.PROFILES[2], undefined).slipR, 0)
+  ok('ledger: real trade — moderate = conservative > stress', Math.abs(f1.profiles.moderate.totalR - f1.profiles.conservative.totalR) < 1e-12 && f1.profiles.conservative.totalR > f1.profiles.stress.totalR, f1.profiles)
+  const c2 = led.find((x) => x.id === 'c2')
+  ok('ledger: shadow trade — each harsher profile costs more', c2.profiles.moderate.totalR > c2.profiles.conservative.totalR && c2.profiles.conservative.totalR > c2.profiles.stress.totalR, c2.profiles)
+  near('ledger: portfolio dollars = R × $75', f1.profiles.moderate.usd, f1.profiles.moderate.totalR * 75, 1e-9)
+  eq('ledger: no funding history counted as unknown', f1.fundingKnown, 0)
+}
+
+// ---- server bot: strategy audit ------------------------------------------------------
+{
+  const A = await import(src('features/selflearn/audit.ts'))
+  eq('audit: not a report', [A.normalizeAudit(null), A.normalizeAudit({ x: 1 }), A.normalizeAudit('nope')], [null, null, null])
+  const s = { n: 100, eff: 40, mean: 0.1, lo: -0.05, hi: 0.25, pf: 1.3, maxDdR: 9 }
+  const rep = A.normalizeAudit(JSON.stringify({
+    generatedAt: 5, data: { markets: 24, from: 1, to: 2 }, rules: ['r1', 3],
+    strategies: [
+      { id: 'f1', name: 'F1', verdict: 'watch', why: ['✓ a'], flags: ['b'], trades: 100, markets: 24, marketsPositive: 15, profiles: { moderate: s, conservative: s, stress: { ...s, mean: -0.02 } }, dev: s, holdout: s, holdoutSeen: false, live: { n: 2 }, years: { 2024: s }, regimes: { 'bull-calm': s, unknown: s }, neighbours: 0.7, costPerTrade: 0.05, replication: { matched: 3, backtestOnly: 0, liveOnly: 1 } },
+      { id: 'zz', verdict: 'maybe' },
+      { id: 'c2', verdict: 'retire', profiles: {} },
+    ],
+  }))
+  eq('audit: strategies with a known verdict only', rep.strategies.map((x) => x.id), ['f1', 'c2'])
+  eq('audit: header', [rep.generatedAt, rep.markets, rep.rules], [5, 24, ['r1']])
+  const f1 = rep.strategies[0]
+  eq('audit: summaries, regimes without unknown, holdout sealed', [f1.profiles.stress.mean, f1.regimes.map((x) => x[0]), f1.holdoutSeen, f1.live.n, f1.live.mean], [-0.02, ['bull-calm'], false, 2, null])
+  eq('audit: missing parts are empty, holdout counts as seen', [rep.strategies[1].profiles.moderate.n, rep.strategies[1].holdoutSeen, rep.strategies[1].replication], [0, true, null])
+}
+
+// ---- server bot: market context -----------------------------------------------------
+{
+  const M = await import(src('features/selflearn/marketContext.ts'))
+  eq('context: not a snapshot', [M.normalizeContext(null), M.normalizeContext({ regime: { regime: 'moon' } }), M.normalizeContext('x')], [null, null, null])
+  const tf = (dir, close) => ({ dir, close, roc20: 1, rsi14: 55, er30: 0.3, atrPct: 1.2, atrRank: 0.6, volRatio: 1 })
+  const c = M.normalizeContext(JSON.stringify({
+    v: 1, t: 9, regime: { regime: 'weak-bear', why: 'below' },
+    btc: { '15m': tf('flat', 1), '1h': tf('down', 1), '4h': { dir: 'sideways', close: 1 } },
+    corr: {
+      TRXUSDT: { '4h': { r: -0.1, prev: 0.2, beta: -0.1, changed: false, group: 'independent' } },
+      ETHUSDT: { '4h': { r: 0.92, prev: 0.84, beta: 1.2, changed: true, group: 'strong' }, '1h': { r: 0.9, group: 'odd' } },
+      XRPUSDT: {},
+    },
+    changes: [{ symbol: 'ETHUSDT', tf: '4h', from: 0.84, to: 0.92, z: 3 }, { symbol: 'X' }],
+    gold: { h4: tf('up', 4082), h1: null, levels: { prevDayHigh: 4100, prevDayLow: 4050, high20d: 4200, low20d: 3900 }, dxy: { last: 102.3, change5: 0.4, change20: 0.1, dir: 'up' }, bill13w: null, yield10y: { last: 4.86, dir: 'sideways' }, goldDxyCorr: 0.19, btcGoldCorr: 'x' },
+    btcVsGold: 'opposite', errors: ['^IRX: timeout', 3],
+  }))
+  eq('context: regime and timeframes; a broken one is dropped', [c.regime, c.why, Object.keys(c.btc)], ['weak-bear', 'below', ['15m', '1h']])
+  eq('context: coins by 4h correlation, strongest first; no data last', c.coins.map((x) => x.symbol), ['ETHUSDT', 'TRXUSDT', 'XRPUSDT'])
+  eq('context: an unknown group is null, the change kept', [c.coins[0].corr['1h'].group, c.coins[0].corr['4h'].changed], [null, true])
+  eq('context: changes need a symbol and both values', c.changes.length, 1)
+  eq('context: gold parts', [c.gold.h4.dir, c.gold.levels.high20d, c.gold.dxy.dir, c.gold.yield10y, c.gold.btcGoldCorr, c.btcVsGold, c.errors], ['up', 4200, 'up', null, null, 'opposite', ['^IRX: timeout']])
+  eq('context: groups on 4h', M.corrGroups(c.coins, '4h'), { strong: 1, moderate: 0, independent: 1 })
+}
+
+// ---- server bot: news trading intelligence -------------------------------------------
+{
+  const N = await import(src('features/selflearn/newsIntel.ts'))
+  const H = 3_600_000
+  const ev = (time, category, o = {}) => ({ time, category, title: category.toUpperCase(), source: 'ff', impact: 'High', forecast: null, actual: null, previous: null, revisedPrevious: null, surprise: null, decision: null, unit: null, ...o })
+  // NFP and the unemployment rate at one time are one event; the row with the surprise names it.
+  const g = N.groupEvents([ev(10 * H, 'nfp', { title: 'Unemployment Rate' }), ev(10 * H, 'nfp', { title: 'Non-Farm', surprise: 100, forecast: 65, actual: 165 }), ev(20 * H, 'cpi')])
+  eq('news: one event per category and time, the headline row kept', [g.length, g[0].title, g[0].surprise], [2, 'Non-Farm', 100])
+  eq('news: reliability bands', [0, 3, 10, 30, 80].map(N.reliability), ['none', 'anecdotal', 'weak', 'moderate', 'usable'])
+  const m = N.meanCI([1, 2, 3, 4].map((v, i) => ({ v, g: i })))
+  eq('news: no interval under 5 events', [m.mean, m.lo], [2.5, null])
+  ok('news: an interval with enough events', N.meanCI(Array.from({ length: 30 }, (_, i) => ({ v: i % 3, g: i }))).lo != null)
+  // Reactions per category.
+  const evs = Array.from({ length: 10 }, (_, i) => ev(i * 100 * H, 'cpi', { surprise: i % 2 ? 0.2 : -0.1 }))
+  const re = evs.flatMap((e, i) => [
+    { time: e.time, asset: 'BTCUSDT', horizon: 60, ret: i % 2 ? 1.2 : -0.8, z: i % 2 ? 3 : -2.5, range: 2 },
+    { time: e.time, asset: 'XAUUSDT', horizon: 60, ret: 0.1, z: 0.5, range: 0.3 },
+  ])
+  const cr = N.categoryReactions(evs, re)[0]
+  eq('news: reactions per release', [cr.events, cr.assets.BTCUSDT[60].n, cr.assets.BTCUSDT[60].bigShare, cr.assets.BTCUSDT[60].upShare], [10, 10, 1, 0.5])
+  near('news: mean absolute move', cr.assets.BTCUSDT[60].absRet.mean, 1.0)
+  near('news: surprise and BTC move line up', cr.surpriseCorr, 1, 1e-9)
+  // Attribution needs evidence, not just timing.
+  const t = (o) => ({ key: 'k', strategy: 'ml', kind: 'shadow', symbol: 'ETHUSDT', side: 1, entryTime: 100 * H + H, r: 1, ...o })
+  const a1 = N.attribute(t(), evs, re, [])
+  eq('news: with the 3σ rise, entered after → news-driven', [a1.kind, a1.event?.time], ['news', 100 * H])
+  eq('news: against the move → not news', N.attribute(t({ side: -1 }), evs, re, []).kind, 'none')
+  eq('news: after a quiet release → not news', N.attribute(t({ entryTime: 0 + H }), evs, re.map((r) => ({ ...r, z: 0.5 })), []).kind, 'none')
+  ok('news: and it says why', /no evidence/.test(N.attribute(t({ entryTime: H }), evs, re.map((r) => ({ ...r, z: 0.5 })), []).why))
+  const ctx = [{ time: 0, regime: 'strong-bull', btcDir4h: 'up' }]
+  eq('news: a trend strategy with the regime and news → mixed', N.attribute(t({ strategy: 'f1' }), evs, re, ctx).kind, 'mixed')
+  eq('news: trend strategy far from news → trend', N.attribute(t({ strategy: 'f1', entryTime: 50 * H }), evs, re, ctx).kind, 'trend')
+  eq('news: an alt with BTC → btc', N.attribute(t({ entryTime: 50 * H }), evs, re, ctx).kind, 'btc')
+  // Win chance is shrunk toward the base rate.
+  const w = N.winChance(3, 3, 0.4)
+  ok('news: 3 of 3 is not 100%', w.p < 0.6 && w.raw === 1 && w.lo < w.p && w.hi > w.p, w)
+  // Performance per category: trades from the release to 24 h after.
+  const trades = [t(), t({ key: 'b', entryTime: 100 * H + 30 * H, r: -1 }), t({ key: 'c', entryTime: 300 * H + 2 * H, r: -0.5, side: -1 })]
+  const pf = N.categoryPerformance(evs, trades, re)[0]
+  eq('news: trades within 24 h only, events with trades counted', [pf.trades, pf.eventsWithTrades, pf.wins, pf.losses, pf.long.n, pf.short.n, pf.reliability], [2, 2, 1, 1, 1, 1, 'anecdotal'])
+  // Comparable events: same regime first.
+  const next = ev(2000 * H, 'cpi', { surprise: 0.3 })
+  const comps = N.comparables(next, [...evs, next], re, [{ time: 0, regime: 'weak-bear', btcDir4h: 'down' }, { time: 500 * H, regime: 'weak-bull', btcDir4h: 'up' }], 'weak-bull', 3)
+  eq('news: comparables, same regime first, then same surprise sign', comps.map((c) => [c.event.time / H, c.sameRegime, c.sameSurprise]), [[900, true, true], [700, true, true], [500, true, true]])
+}
+
+// ---- server bot: model calibration study ---------------------------------------------
+{
+  const E = await import(src('features/selflearn/mlEval.ts'))
+  eq('mleval: not a study', [E.normalizeMlEval(null), E.normalizeMlEval({ candidates: [] }), E.normalizeMlEval('x')], [null, null, null])
+  const v = E.normalizeMlEval(JSON.stringify({ t: 5, n: 470, warmup: 50, better: null, verdict: 'No alternative…', candidates: [
+    { id: 'cell', label: 'Live', all: { n: 420, logLoss: 0.669, ece: 0.093, auc: 0.62 }, long: { meanP: 0.48, winRate: 0.4 }, short: {}, vsLive: { mean: 0, lo: 0, hi: 0 }, taken: { n: 304, meanR: 0.12 } },
+    { label: 'no id' },
+    { id: 'raw', all: { logLoss: 'x' }, vsLive: { mean: 0.008, lo: -0.002, hi: 0.019 } },
+  ] }))
+  eq('mleval: candidates with an id, scores parsed', [v.candidates.map((c) => c.id), v.candidates[0].long.meanP, v.candidates[1].all.logLoss, v.candidates[1].label, v.candidates[1].taken.n], [['cell', 'raw'], 0.48, null, 'raw', 0])
+  eq('mleval: header', [v.n, v.warmup, v.better, v.verdict], [470, 50, null, 'No alternative…'])
+}
+
+// ---- server bot: daily and weekly reports ---------------------------------------------
+{
+  const R = await import(src('features/selflearn/reports.ts'))
+  const day = (d, o = {}) => ({ v: 1, day: d, events: [{ time: 1, category: 'nfp', title: 'NFP', surprise: 100, btc1h: { ret: -1.2, z: -3.4 }, gold1h: null }, { title: 'no time' }], regime: { start: 'weak-bull', end: 'weak-bear', changes: 1, snapshots: 6 }, btc: 'down', gold: 'up', corrChanges: [{}, {}], strategies: [{ strategy: 'c2', n: 5, real: 0, wins: 0, sumR: -7.5, avgR: -1.5 }, { n: 2 }], model: { n: 10, meanP: 0.5, winRate: 0.4, brier: 0.24 }, news: { trades: 1, sumR: 1.4, wins: 1 }, wins: 1, losses: 5, errors: { count: 2, top: [{ msg: 'x', n: 2 }] }, anomalies: ['a'], investigate: ['b', 3], ...o })
+  const list = R.normalizeDaily({ latest: day('2026-11-07'), history: [day('2026-11-05'), day('2026-11-07', { wins: 9 }), { day: 'bad' }] })
+  eq('reports: newest first, one per day, the latest wins, junk dropped', list.map((d) => [d.day, d.wins]), [['2026-11-07', 1], ['2026-11-05', 1]])
+  const d = list[0]
+  eq('reports: day parts', [d.events.length, d.events[0].btc1h.z, d.events[0].gold1h, d.corrChanges, d.strategies.length, d.investigate], [1, -3.4, null, 2, 1, ['b']])
+  eq('reports: nothing stored', R.normalizeDaily(null), [])
+  const w = R.normalizeWeekly({ v: 1, week: { from: '2026-11-01', to: '2026-11-07', days: 7 }, previous: null, strategies: [{ strategy: 'f1', n: 3, sumR: 1, avgR: 0.33, prevN: 0, prevSumR: 0, prevAvgR: null }], model: { n: 40, brier: 0.24, prevN: 0, prevBrier: null }, regimes: { 'weak-bear': 5, 'weak-bull': 2 }, events: 4, errors: 1, anomalies: 2 })
+  eq('reports: week', [w.from, w.previous, w.strategies[0].prevAvgR, w.regimes, w.model.prevBrier], ['2026-11-01', null, null, [['weak-bear', 5], ['weak-bull', 2]], null])
+  eq('reports: not a week', R.normalizeWeekly({}), null)
+}
+
+// ---- server bot: status bar ------------------------------------------------------------
+{
+  const B = await import(src('features/selflearn/botStatus.ts'))
+  const now = 1_000_000_000
+  const base = { now, positions: 2, strategies: [{ id: 'f1', state: 'live' }, { id: 'c6', state: 'shadow' }, { id: 'x1', state: 'probation' }], todayR: [0.5, -0.1] }
+  const s = B.botStatus({ ...base, heartbeat: { t: now - 15_000, mode: 'hybrid' } })
+  eq('status: ok, live / probation / paper, positions, today', [s.health, s.ageS, s.live, s.probation, s.shadow, s.positions, s.todayN], ['ok', 15, ['f1'], ['x1'], 1, 2, 2])
+  near('status: today R', s.todayR, 0.4)
+  eq('status: a hand-over gap is not down', B.botStatus({ ...base, heartbeat: { t: now - 6 * 60_000 } }).health, 'handover')
+  eq('status: over 20 min or never is down', [B.botStatus({ ...base, heartbeat: { t: now - 30 * 60_000 } }).health, B.botStatus({ ...base, heartbeat: null }).health], ['down', 'down'])
+  eq('status: age text', [B.ageText(12), B.ageText(240), B.ageText(3 * 3600)], ['12 s', '4 min', '3 h'])
+}
+
+// ---- signals: trust line -----------------------------------------------------------------
+{
+  const T = await import(src('features/signals/trust.ts'))
+  eq('trust: no record', T.recordText(null, 'Scanner'), 'Scanner: no graded calls yet')
+  eq('trust: too few', T.recordText({ rate: 0.6, wins: 3, losses: 2, expired: 1, n: 5 }, 'Scanner'), 'Scanner: 3 of 5 reached target (too few to judge)')
+  eq('trust: enough', T.recordText({ rate: 0.55, wins: 22, losses: 18, expired: 3, n: 40 }, 'Strong calls'), 'Strong calls: 55% (22 of 40 reached target)')
+  const now = 100 * 3_600_000
+  const plans = [
+    { symbol: 'BTCUSDT', t: now - 3_600_000, side: 'LONG', status: 'paper', strategy: 'trend', strategyId: 'f1' },
+    { symbol: 'ETHUSDT', t: now - 3_600_000, side: 'SHORT', status: 'skipped', strategy: 'ml' },
+    { symbol: 'SOLUSDT', t: now - 20 * 3_600_000, side: 'LONG', status: 'opened', strategy: 'ml' },
+    { symbol: '1000PEPEUSDT', t: now, side: 'LONG', status: 'opened', strategy: 'ml' },
+  ]
+  eq('trust: the bot plan on the same coin, with its audit verdict', T.botViewFor('BTCUSDT', plans, { f1: 'keep' }, now), { strategy: 'f1', side: 'LONG', status: 'paper', verdict: 'keep' })
+  eq('trust: skipped and stale plans are not signals', [T.botViewFor('ETHUSDT', plans, {}, now), T.botViewFor('SOLUSDT', plans, {}, now)], [null, null])
+  eq('trust: 1000-unit contracts match the coin', T.botViewFor('PEPEUSDT', plans, {}, now)?.strategy, 'ml')
+}
+
+// ---- news: calendar evidence ----------------------------------------------------------
+{
+  const C = await import(src('features/news/calendarEvidence.ts'))
+  eq('calendar: US releases the bot follows', [C.releaseCategory('Non-Farm Employment Change', 'USD'), C.releaseCategory('Core CPI m/m', 'USD'), C.releaseCategory('CPI m/m', 'EUR'), C.releaseCategory('Building Permits', 'USD')], ['nfp', 'cpi', null, null])
+  const m = C.reactionMap([{ time: 1000 * 60_000, asset: 'BTCUSDT', ret: -1.2, z: -3.4 }, { time: 1000 * 60_000, asset: 'XAUUSDT', ret: 0.3, z: 1 }, { time: 2000 * 60_000, asset: 'ETHUSDT', ret: 1, z: 1 }])
+  eq('calendar: reaction matched within 5 minutes', [C.reactionFor(m, 1002 * 60_000)?.btc.ret, C.reactionFor(m, 1010 * 60_000), C.reactionFor(m, 2000 * 60_000)], [-1.2, null, null])
+  const H = 3_600_000
+  const ev = [
+    { time: 30 * H, title: 'NFP', surprise: null, decision: null }, { time: 30 * H, title: 'Non-Farm', surprise: 100, decision: null },
+    { time: 10 * H, title: 'NFP', surprise: -20, decision: null }, { time: 90 * H, title: 'future', surprise: 1, decision: null },
+  ]
+  const rm = C.reactionMap([{ time: 30 * H, asset: 'BTCUSDT', ret: 0.8, z: 2.5 }, { time: 10 * H, asset: 'BTCUSDT', ret: -0.4, z: -1 }])
+  const h = C.releaseHistory(ev, rm, [{ time: 0, regime: 'weak-bear' }, { time: 20 * H, regime: 'weak-bull' }], 50 * H)
+  eq('calendar: history newest first, one per time, surprise row kept, regime then', h.map((x) => [x.time / H, x.surprise, x.btc?.ret, x.regime]), [[30, 100, 0.8, 'weak-bull'], [10, -20, -0.4, 'weak-bear']])
+  eq('calendar: summary', C.historySummary(h), { n: 2, up: 1, avgAbs: 0.6000000000000001, big: 1 })
+}
+
+// ---- server bot: request cache -------------------------------------------------------
+{
+  const { cachedGet } = await import(src('features/selflearn/cachedGet.ts'))
+  let t = 0
+  const calls = []
+  const answers = {}
+  const fetcher = async (p) => {
+    calls.push(p)
+    const a = answers[p]?.shift() ?? { ok: true, status: 200, body: [3, 1, 2] }
+    if (a === 'throw') throw new Error('network')
+    return { ok: a.ok, status: a.status, json: async () => a.body }
+  }
+  const get = cachedGet(fetcher, { ttl: 10_000, now: () => t, sleep: async () => {} })
+  const [a, b] = await Promise.all([get('x'), get('x')])
+  eq('cache: two cards at once share one request', calls.length, 1)
+  a.sort()
+  eq('cache: each gets its own array', [a, b], [[1, 2, 3], [3, 1, 2]])
+  t = 5_000
+  await get('x')
+  eq('cache: reused within the TTL', calls.length, 1)
+  t = 20_000
+  await get('x')
+  eq('cache: fetched again after it', calls.length, 2)
+  answers.y = [{ ok: false, status: 503 }, { ok: true, status: 200, body: { v: 1 } }]
+  eq('cache: a 503 is retried once', [await get('y'), calls.filter((c) => c === 'y').length], [{ v: 1 }, 2])
+  answers.z = ['throw', { ok: true, status: 200, body: [1] }]
+  eq('cache: a network blip is retried once', await get('z'), [1])
+  answers.w = [{ ok: false, status: 404 }]
+  let err = ''
+  try { await get('w') } catch (e) { err = e.message }
+  eq('cache: a 404 is not retried, and the error says so', [err, calls.filter((c) => c === 'w').length], ['bot records: HTTP 404', 1])
+  await new Promise((r) => setTimeout(r, 0))
+  await get('w')
+  eq('cache: a failure is not kept', calls.filter((c) => c === 'w').length, 2)
+}
+
+// ---- onboarding tour ---------------------------------------------------------------------
+{
+  const O = await import(src('features/onboarding/tour.ts'))
+  const mem = () => { const m = new Map(); return { get: (k) => m.get(k) ?? null, set: (k, v) => m.set(k, v) } }
+  const kv = mem()
+  eq('tour: shown on a first visit', O.shouldShowTour(kv), true)
+  O.markTourSeen(kv)
+  eq('tour: not again after it was seen', O.shouldShowTour(kv), false)
+  eq('tour: a storage that throws never nags', O.shouldShowTour({ get: () => { throw new Error('blocked') }, set: () => {} }), false)
+  O.markTourSeen({ get: () => null, set: () => { throw new Error('blocked') } })
+  ok('tour: five steps, each with a title and a body, tabs that exist', O.TOUR.length === 5 && O.TOUR.every((s) => s.title && s.body.length > 40 && (!s.tab || ['radar', 'signals', 'selflearn', 'settings'].includes(s.tab))), O.TOUR)
+  ok('tour: says it is not advice and that the bot uses demo money', /does not advise/.test(O.TOUR[0].body) && /practice money/.test(O.TOUR[3].body))
+}
+
+// ---- server bot: track record -----------------------------------------------------------
+{
+  const R = await import(src('features/selflearn/trackRecord.ts'))
+  const H = 3_600_000
+  const eqRows = [5000, 5100, 4800, 4900, 4229].map((equity, i) => ({ t: (5 - i) * H, equity }))
+  const e = R.equitySummary(eqRows)
+  eq('track: oldest first whatever the order, start and now', [e.start, e.now, e.curve.length, e.curve[0]], [4229, 5000, 5, 1])
+  const fwd = R.equitySummary([...eqRows].map((r, i) => ({ t: i * H, equity: r.equity })))
+  near('track: change', fwd.changePct, (4229 / 5000 - 1) * 100)
+  near('track: worst drawdown from a running peak', fwd.maxDdPct, ((5100 - 4229) / 5100) * 100)
+  eq('track: downsampled, last point kept', R.equitySummary(Array.from({ length: 1000 }, (_, i) => ({ t: i, equity: 100 + i })), 100).curve.at(-1), 1099 / 100)
+  eq('track: too little history', R.equitySummary([{ t: 1, equity: 1 }]), null)
+  const lines = R.strategyLines(
+    [{ id: 'f1', real: 3, shadow: 1, eff: 3, recorded: { avgR: -0.49, totalR: -1.96, win: 0 } }, { id: 'ml', real: 1, shadow: 469, eff: 80, recorded: { avgR: 0.03, totalR: 14, win: 0.44 } }],
+    [{ id: 'f1', verdict: 'keep', profiles: { conservative: { mean: 0.155 } } }, { id: 'c2', verdict: 'watch', profiles: { conservative: { mean: 0.036 } } }],
+  )
+  eq('track: every strategy from the ledger or the audit, sorted', lines.map((l) => l.id), ['c2', 'f1', 'ml'])
+  eq('track: honest notes by sample size', lines.map((l) => l.note), ['no trades since the current setup started', 'only ~3 independent decisions so far: too few to judge', 'a first read, not proof'])
+  eq('track: live and tested side by side', [lines[1].avgR, lines[1].historyR, lines[1].verdict], [-0.49, 0.155, 'keep'])
+}
+
+// ---- server bot: trade journal ------------------------------------------------------
+{
+  const J = await import(src('features/selflearn/journal.ts'))
+  // An old real row (no journal columns), a new one, a shadow, an open shadow and junk.
+  const real = [
+    { id: 1, symbol: 'BTCUSDT', side: 1, status: 'closed', opened_at: '2026-10-31T08:00:00Z', closed_at: '2026-10-31T12:00:00Z', entry: 100, sl: 98, tp: 103, exit: 103, exit_reason: 'tp', r_multiple: 1.4, pnl_usd: 14, p_win: 0.5, ev_r: 0.1, mode: 'gated', model_id: 9, features: '{"a":1,"b":"x"}' },
+    { id: 2, symbol: 'ETHUSDT', side: -1, status: 'closed', opened_at: '2026-11-01T08:00:00Z', closed_at: '2026-11-01T09:00:00Z', entry: 10, planned_entry: 10.01, sl: 10.2, tp: 9.7, exit: 10.2, exit_reason: 'sl', r_multiple: -1.05, mae_r: -1.05, mfe_r: 0.3, bars_held: 1, slippage_bps: 10, model_version: 4, model_id: 12, decision: 'P(long) 40%', mode: 'explore' },
+    { id: null, symbol: 'X' },
+  ]
+  const shadow = [
+    { id: 5, symbol: 'BTCUSDT', side: -1, status: 'closed', bar_time: '2026-10-31T20:00:00Z', interval: '4h', entry: 100, sl: 102, tp: 97, exit: 102, exit_reason: 'sl', r_net: -1.03, p_cal: 0.45, model_id: 9, reject_reason: 'EV below the bar' },
+    { id: 6, symbol: 'BTCUSDT', side: 1, status: 'open', bar_time: '2026-11-01T04:00:00Z', created_at: '2026-11-01T08:01:00Z', entry: 101, sl: 99, tp: 104 },
+  ]
+  const rows = J.buildJournal(real, shadow, [{ id: 9, version: 2 }])
+  eq('journal: unusable rows dropped, both tables merged', rows.length, 4)
+  eq('journal: newest first', rows.map((r) => r.key), ['s6', 'r2', 's5', 'r1'])
+  const r1 = rows.find((r) => r.key === 'r1')
+  eq('journal: old rows have null journal fields', [r1.maeR, r1.mfeR, r1.barsHeld, r1.decision, r1.plannedEntry], [null, null, null, null, null])
+  eq('journal: model version from bot_models when the row has none', r1.modelVersion, 2)
+  eq('journal: numeric features kept, junk dropped', r1.features, { a: 1 })
+  eq('journal: a row model_version wins', rows.find((r) => r.key === 'r2').modelVersion, 4)
+  const s5 = rows.find((r) => r.key === 's5')
+  eq('journal: shadow enters at the decision bar close', s5.openedAt, Date.parse('2026-11-01T00:00:00Z'))
+  eq('journal: shadow R is after costs, p is calibrated', [s5.r, s5.pWin, s5.kind, s5.reason], [-1.03, 0.45, 'shadow', 'EV below the bar'])
+  eq('journal: shadow without an interval falls back to created_at', rows.find((r) => r.key === 's6').openedAt, Date.parse('2026-11-01T08:01:00Z'))
+  eq('journal: filter real', J.filterJournal(rows, { ...J.ALL, kind: 'real' }).map((r) => r.key), ['r2', 'r1'])
+  eq('journal: filter wins', J.filterJournal(rows, { ...J.ALL, outcome: 'win' }).map((r) => r.key), ['r1'])
+  eq('journal: filter losses + market', J.filterJournal(rows, { ...J.ALL, outcome: 'loss', symbol: 'BTCUSDT' }).map((r) => r.key), ['s5'])
+  eq('journal: filter open', J.filterJournal(rows, { ...J.ALL, outcome: 'open' }).map((r) => r.key), ['s6'])
+  const st = J.journalStats(rows)
+  eq('journal: stats count decided trades only', [st.count, st.n, st.open, st.wins], [4, 3, 1, 1])
+  near('journal: win rate', st.winRate, 1 / 3)
+  near('journal: total R', st.totalR, 1.4 - 1.05 - 1.03, 1e-9)
+  near('journal: avg R', st.avgR, (1.4 - 1.05 - 1.03) / 3, 1e-9)
+  eq('journal: by market, most trades first', st.bySymbol.map((g) => [g.symbol, g.n, g.wins]), [['BTCUSDT', 2, 1], ['ETHUSDT', 1, 0]])
+  eq('journal: empty stats are zeros', [J.journalStats([]).n, J.journalStats([]).winRate, J.journalStats([]).avgR], [0, 0, 0])
+  // A trend-strategy trade: no target, no model numbers.
+  const [tr7] = J.buildJournal([{ id: 7, symbol: 'BTCUSDT', side: 1, status: 'closed', opened_at: '2026-11-01T08:00:00Z', closed_at: '2026-11-02T08:00:00Z', entry: 100, sl: 104, tp: null, exit: 104, exit_reason: 'trail', r_multiple: 0.9, p_win: null, ev_r: null, mode: 'trend', model_id: null }], [], [])
+  eq('journal: trend trade keeps no target and no model numbers', [Number.isNaN(tr7.tp), tr7.pWin, tr7.evR, tr7.modelId, tr7.exitReason, tr7.mode], [true, null, null, null, 'trail', 'trend'])
+  eq('journal: no strategy on older rows', [r1.strategy, s5.strategy], [null, null])
+  // A rule strategy's shadow (008_bot_strategies.sql): strategy id, no target, no model numbers.
+  const [sf] = J.buildJournal([], [{ id: 8, symbol: 'ETHUSDT', side: 1, status: 'closed', bar_time: '2026-11-01T04:00:00Z', interval: '4h', entry: 10, sl: 9.4, tp: null, exit: 10.9, exit_reason: 'signal', r_net: 1.4, p_cal: null, strategy: 'f1', reject_reason: 'strategy f1 is in shadow' }], [])
+  eq('journal: a rule strategy shadow carries its strategy', [sf.strategy, sf.kind, Number.isNaN(sf.tp), sf.pWin, sf.exitReason, sf.r], ['f1', 'shadow', true, null, 'signal', 1.4])
+}
+
+// ---- server bot: strategies and their health ------------------------------------------
+{
+  const S = await import(src('features/selflearn/botStrategies.ts'))
+  const rows = S.normalizeStrategies([
+    { id: 'ml', name: 'Model (MLP, bracket)', priority: 2, state: 'shadow', configured: 'shadow', hasBands: false, stats: { real: 3, shadow: 120, roll30: 0.05, ddR: 1.5, maxDdR: 4 }, history: [] },
+    {
+      id: 'f1', name: 'F1 trend breakout (4h, long)', priority: 1, state: 'shadow', configured: 'live', since: 5, hasBands: true,
+      stats: { real: 12, shadow: 31, roll30: -0.41, ddR: 9.2, maxDdR: 11, segN: 4 },
+      history: [{ t: 1, from: 'live', to: 'probation', reason: 'p5' }, { t: 5, from: 'probation', to: 'shadow', reason: 'rolling 30-trade expectancy -0.41R < p1 -0.35R' }],
+    },
+    JSON.stringify({ id: 'x2', state: 'live', configured: 'live', stats: {} }),
+    { id: 'bad', state: 'paused' },
+    null,
+    'not json',
+  ])
+  eq('strategies: in priority order, unusable rows dropped', rows.map((r) => r.id), ['f1', 'ml', 'x2'])
+  const [f1, ml, x2] = rows
+  eq('strategies: state, counts, rolling expectancy, drawdown', [f1.state, f1.real, f1.shadow, f1.roll30, f1.ddR, f1.maxDdR, f1.segN], ['shadow', 12, 31, -0.41, 9.2, 11, 4])
+  eq('strategies: last transition', [f1.last.from, f1.last.to, f1.last.t], ['probation', 'shadow', 5])
+  eq('strategies: no history, no transition; bands flag', [ml.last, ml.hasBands, f1.hasBands], [null, false, true])
+  eq('strategies: no independence on older records', [f1.indep, ml.indep], [null, null])
+  const [wi] = S.normalizeStrategies([{ id: 'f1', state: 'live', stats: { indep: { n: 40, candles: 12, days: 5, eff: 5, expR: 0.2, lo: -0.4, hi: 0.8 } } }])
+  eq('strategies: independence carried through', wi.indep, { n: 40, candles: 12, days: 5, eff: 5, expR: 0.2, lo: -0.4, hi: 0.8 })
+  eq('strategies: a broken independence record is dropped', S.normalizeStrategies([{ id: 'f1', state: 'live', stats: { indep: { n: 'x' } } }])[0].indep, null)
+  eq('strategies: missing fields fall back', [x2.name, x2.real, x2.roll30, x2.priority], ['X2', 0, null, null])
+}
+
+// ---- server bot: model metrics ------------------------------------------------------
+{
+  const M = await import(src('features/selflearn/modelMetrics.ts'))
+  eq('metrics: win label as learning.ts', [M.winLabel('tp', -1), M.winLabel('sl', 2), M.winLabel('time', 0.1), M.winLabel('time', 0)], [1, 0, 1, 0])
+  // Confusion and its rates, by hand.
+  const c = M.classify([1, 1, 0, 0, 1], [true, false, true, false, true])
+  eq('metrics: confusion matrix', [c.tp, c.fp, c.tn, c.fn], [2, 1, 1, 1])
+  near('metrics: accuracy', c.accuracy, 3 / 5)
+  near('metrics: precision', c.precision, 2 / 3)
+  near('metrics: recall', c.recall, 2 / 3)
+  near('metrics: specificity', c.specificity, 1 / 2)
+  near('metrics: F1', c.f1, 2 / 3)
+  eq('metrics: no predicted positives: precision undefined', M.classify([1, 0], [false, false]).precision, null)
+  // AUC: perfect, inverted, ties, one class.
+  eq('metrics: AUC perfect ranking', M.rocAuc([0.1, 0.2, 0.8, 0.9], [0, 0, 1, 1]), 1)
+  eq('metrics: AUC inverted ranking', M.rocAuc([0.9, 0.8, 0.2, 0.1], [0, 0, 1, 1]), 0)
+  eq('metrics: AUC all tied = 0.5', M.rocAuc([0.5, 0.5, 0.5, 0.5], [0, 1, 0, 1]), 0.5)
+  near('metrics: AUC by pair count', M.rocAuc([0.1, 0.4, 0.35, 0.8], [0, 0, 1, 1]), 0.75)
+  eq('metrics: AUC needs both classes', M.rocAuc([0.1, 0.2], [1, 1]), null)
+  // Average precision: ranks 1 (win), 2 (loss), 3 (win) -> (1 + 2/3) / 2.
+  near('metrics: PR-AUC (average precision)', M.prAuc([0.9, 0.8, 0.7], [1, 0, 1]), (1 + 2 / 3) / 2)
+  eq('metrics: PR-AUC perfect', M.prAuc([0.9, 0.8, 0.1], [1, 1, 0]), 1)
+  near('metrics: Brier', M.brier([0.8, 0.3], [1, 0]), (0.04 + 0.09) / 2)
+  near('metrics: log loss of a constant 0.5', M.logLoss([0.5, 0.5], [1, 0]), Math.log(2))
+  const cal = M.calibration([0.05, 0.15, 0.12, 0.95], [0, 1, 0, 1])
+  eq('metrics: calibration bins and counts', cal.bins.map((b) => b.n), [1, 2, 0, 0, 0, 0, 0, 0, 0, 1])
+  near('metrics: calibration bin predicted / actual', cal.bins[1].predicted + cal.bins[1].actual, 0.135 + 0.5)
+  eq('metrics: empty bin has no rates', cal.bins[5].predicted, null)
+  near('metrics: ECE', cal.ece, (1 * 0.05 + 2 * Math.abs(0.135 - 0.5) + 1 * 0.05) / 4)
+  // Rows: shadow label from r_gross, real from r_multiple; old rows without a strategy.
+  const real = [
+    { symbol: 'BTCUSDT', status: 'closed', mode: 'explore', strategy: null, closed_at: '2026-11-01T04:00:00Z', exit_reason: 'time', r_multiple: 0.4, p_win: 0.6, p_raw: 0.55, ev_r: 0.3 },
+    { symbol: 'BTCUSDT', status: 'closed', mode: 'trend', strategy: null, closed_at: '2026-11-01T08:00:00Z', exit_reason: 'sl', r_multiple: -1, bars_held: 5, mae_r: -1, mfe_r: 0.5 },
+    { symbol: 'ETHUSDT', status: 'open', strategy: 'f1', r_multiple: null },
+  ]
+  const shadow = [
+    { symbol: 'ETHUSDT', status: 'closed', strategy: 'ml', closed_at: '2026-11-01T00:00:00Z', exit_reason: 'time', r_gross: 0.05, r_net: -0.03, p_cal: 0.3, p_raw: 0.35, ev_r: -0.2 },
+    { symbol: 'ETHUSDT', status: 'closed', strategy: 'c6', closed_at: '2026-11-01T12:00:00Z', exit_reason: 'rule', r_net: 3, bars_held: 20, mae_r: -0.4, mfe_r: 4 },
+    { symbol: 'ETHUSDT', status: 'expired', strategy: 'ml', p_cal: 0.5 },
+  ]
+  const sp = M.splitRows(real, shadow)
+  eq('metrics: model rows, oldest first, label from gross R on paper', sp.ml.map((r) => [r.kind, r.symbol, r.y, r.p]), [['shadow', 'ETHUSDT', 1, 0.3], ['real', 'BTCUSDT', 1, 0.6]])
+  eq('metrics: rule rows; an old trend trade is F1', sp.rule.map((r) => [r.strategy, r.r]), [['f1', -1], ['c6', 3]])
+  const rep = M.mlReport(sp.ml)
+  eq('metrics: decision threshold uses EV > 0.1R', [rep.atDecision.tp, rep.atDecision.fn], [1, 1])
+  eq('metrics: at 0.5', [rep.at50.tp, rep.at50.fn], [1, 1])
+  near('metrics: taken / skipped mean R', rep.takenR + rep.skippedR, 0.4 - 0.03)
+  // Rule statistics.
+  const rr = M.ruleReport([1, -1, 3, -1, -0.5, 2].map((r, i) => ({ kind: i % 2 ? 'real' : 'shadow', r, barsHeld: 10, maeR: -r / 2, mfeR: r })))
+  eq('metrics: rule counts', [rr.trades, rr.real, rr.shadow], [6, 3, 3])
+  near('metrics: rule win rate', rr.winRate, 0.5)
+  near('metrics: rule avg win / loss', rr.avgWinR + rr.avgLossR, 2 - 2.5 / 3)
+  near('metrics: payoff ratio', rr.payoff, 2 / (2.5 / 3))
+  near('metrics: expectancy', rr.expectancy, 3.5 / 6)
+  near('metrics: profit factor', rr.profitFactor, 6 / 2.5)
+  eq('metrics: max drawdown in R (close order)', rr.maxDdR, 1.5)
+  ok('metrics: Sharpe per trade positive', rr.sharpe > 0 && rr.sharpe < 1)
+  eq('metrics: no losses, no profit factor', M.ruleReport([{ kind: 'real', r: 1, barsHeld: null, maeR: null, mfeR: null }]).profitFactor, null)
+  eq('metrics: median', [M.median([3, 1, 2]), M.median([4, 1, 2, 3]), M.median([])], [2, 2.5, null])
+  // Breakdown: per market and the rolling window.
+  const many = Array.from({ length: 130 }, (_, i) => ({ kind: 'shadow', symbol: i % 2 ? 'BTCUSDT' : 'ETHUSDT', t: i, pRaw: null, p: i < 30 ? 0.9 : 0.4, evR: 0.2, y: i < 30 ? 0 : 1, r: 1 }))
+  const mm = M.mlMetrics(many)
+  eq('metrics: overall all-time vs last 100', [mm.overall.all.n, mm.overall.recent.n], [130, 100])
+  eq('metrics: per market', mm.perMarket.map((m) => [m.symbol, m.all.n]), [['BTCUSDT', 65], ['ETHUSDT', 65]])
+  near('metrics: recent window drops the old misses', mm.overall.recent.baseRate, 1)
+  const sm = M.strategyMetrics([{ strategy: 'c2', symbol: 'A', kind: 'shadow', t: 1, r: 1 }, { strategy: 'f1', symbol: 'A', kind: 'real', t: 2, r: -1 }, { strategy: 'zz', symbol: 'B', kind: 'shadow', t: 3, r: 1 }])
+  eq('metrics: strategies in research order', sm.map((s) => s.id), ['f1', 'c2', 'zz'])
+  // Registry.
+  const reg = M.modelRegistry([
+    { id: 1, symbol: 'BTCUSDT', interval: '4h', version: 1, role: 'retired', created_at: '2026-10-30T00:00:00Z', promoted_at: '2026-10-30T00:00:00Z', gate_pass: false, holdout: { promoted: true, reason: 'no champion yet', trigger: 'initial training', challenger: { logLoss: 0.69 }, champion: null } },
+    { id: 2, symbol: 'BTCUSDT', interval: '4h', version: 2, role: 'champion', created_at: '2026-10-31T00:00:00Z', promoted_at: '2026-10-31T01:00:00Z', gate_pass: true, holdout: JSON.stringify({ promoted: true, reason: 'better', challenger: { logLoss: 0.66 }, champion: { logLoss: 0.69 } }) },
+    { id: 3, symbol: 'BTCUSDT', interval: '4h', version: 3, role: 'challenger', created_at: '2026-11-01T00:00:00Z', gate_pass: true, holdout: { promoted: false, reason: 'log loss not better', challenger: { logLoss: 0.67 }, champion: { logLoss: 0.66 } } },
+  ])
+  eq('metrics: registry champion, last promotion, counts', [reg[0].championVersion, reg[0].lastPromotion, reg[0].challengers, reg[0].promotions, reg[0].gatePass], [2, Date.parse('2026-10-31T01:00:00Z'), 3, 2, true])
+  eq('metrics: latest challenger first', [reg[0].recent[0].version, reg[0].recent[0].promoted, reg[0].recent[0].challLogLoss, reg[0].recent[1].champLogLoss], [3, false, 0.67, 0.69])
+}
+
+// ---- server bot: go-live readiness --------------------------------------------------
+{
+  const R = await import(src('features/selflearn/readiness.ts'))
+  const DAY = 86_400_000
+  const H = 3_600_000
+  const now = Date.parse('2027-03-01T12:30:00Z')
+  near('readiness: t quantile 80% one-sided, large df ~ normal', R.tQuantile(0.8, 1e6), 0.8416, 1e-3)
+  near('readiness: t quantile 80%, df 10', R.tQuantile(0.8, 10), 0.8791, 3e-3)
+  near('readiness: t quantile 95%, df 30', R.tQuantile(0.95, 30), 1.6973, 3e-3)
+  eq('readiness: lower bound needs 2 trades', R.meanLowerBound([1]), null)
+  near('readiness: lower bound of a constant sample is its mean', R.meanLowerBound([0.5, 0.5, 0.5]), 0.5, 1e-12)
+  ok('readiness: lower bound is under the mean', R.meanLowerBound([1, -1, 2, -0.5]) < 0.375)
+  eq('readiness: max drawdown in R', R.maxDrawdownR([1, 1, -3, 1, -0.5]), 3)
+
+  const hours = (n, from) => Array.from({ length: n }, (_, k) => from + k * H)
+  const end = now - (now % H)
+  const full = hours(15 * 24, end - 15 * 24 * H)
+  eq('readiness: full hourly coverage', R.hourlyCoverage(full, now).share, 1)
+  eq('readiness: under 14 days of record → unknown', R.hourlyCoverage(hours(24, end - 24 * H), now), null)
+  const gappy = full.filter((t) => !(t >= end - 10 * H && t < end))
+  eq('readiness: 10 missing hours of 336', R.hourlyCoverage(gappy, now).covered, 326)
+
+  // A healthy F1 record: 9 weeks, 64 trades (winners 2R, losers -0.6R: 1 in 3 wins).
+  const t0 = now - 63 * DAY
+  const trades = Array.from({ length: 64 }, (_, k) => ({
+    strategy: 'f1', status: 'closed', opened_at: new Date(t0 + k * DAY).toISOString(), closed_at: new Date(t0 + k * DAY + 8 * H).toISOString(),
+    r_multiple: k % 3 === 0 ? 2 : -0.6, slippage_bps: 6, sl_algo_id: 100 + k,
+  }))
+  const base = {
+    now, trades,
+    errors: [{ t: new Date(now - DAY).toISOString(), level: 'error', symbol: 'XAUUSDT', msg: 'retrain failed: not enough history (120 bars)' }],
+    stopEvents: [],
+    equityTimes: full,
+    heartbeat: now - 60_000,
+    strategies: [
+      { id: 'f1', state: 'live', configured: 'live', bands: { roll30P5: -0.33, ddP95: 22.1 } },
+      { id: 'c6', state: 'shadow', configured: 'shadow', bands: null },
+    ],
+  }
+  // An older row without a strategy (a different setup) never counts.
+  const legacy = { strategy: null, status: 'closed', opened_at: new Date(t0 - 30 * DAY).toISOString(), closed_at: null, r_multiple: -5, slippage_bps: 90, sl_algo_id: null }
+  const good = R.computeReadiness({ ...base, trades: [...trades, legacy] })
+  const st = (r) => Object.fromEntries(r.checks.map((c) => [c.id, c.status]))
+  eq('readiness: a healthy record is READY (benign error ignored)', [good.ready, Object.values(st(good)).every((s) => s === 'pass')], [true, true])
+  eq('readiness: only the live set counts', [good.closed, good.liveIds], [64, ['f1']])
+  near('readiness: win rate shown (22 of 64)', good.winRate, 22 / 64, 1e-12)
+  ok('readiness: expectancy row reports the 80% lower bound', /80% lower bound/.test(good.checks.find((c) => c.id === 'expectancy').value))
+  eq('readiness: no days left once time and trades pass', good.daysLeft, 0)
+
+  // Young record: 3 weeks, 21 trades → time, trades, expectancy pending, with estimates.
+  const young = R.computeReadiness({ ...base, trades: trades.slice(43) })
+  const ys = st(young)
+  eq('readiness: young record pending', [young.ready, ys.weeks, ys.trades, ys.expectancy, ys.drawdown], [false, 'insufficient', 'insufficient', 'insufficient', 'insufficient'])
+  const w = young.checks.find((c) => c.id === 'weeks')
+  const tr = young.checks.find((c) => c.id === 'trades')
+  near('readiness: weeks left estimated', w.daysLeft, 56 - (now - Date.parse(trades[43].opened_at)) / DAY, 1e-6)
+  ok('readiness: trade-count days left from the rate so far', tr.daysLeft > 30 && tr.daysLeft < 50, tr.daysLeft)
+  eq('readiness: overall days left is the later of the two', young.daysLeft, Math.max(w.daysLeft, tr.daysLeft))
+
+  // Failures, one at a time.
+  const losing = trades.map((t, k) => ({ ...t, r_multiple: k % 4 === 0 ? 1 : -0.5 }))
+  eq('readiness: negative expectancy fails', st(R.computeReadiness({ ...base, trades: losing })).expectancy, 'fail')
+  const lateSlump = trades.map((t, k) => ({ ...t, r_multiple: k < 34 ? 3 : k % 5 === 0 ? 1 : -1 }))
+  eq('readiness: positive mean but last 30 under p5 fails', st(R.computeReadiness({ ...base, trades: lateSlump })).expectancy, 'fail')
+  const deep = trades.map((t, k) => ({ ...t, r_multiple: k >= 20 && k < 45 ? -1 : 2 }))
+  eq('readiness: drawdown over p95 fails', st(R.computeReadiness({ ...base, trades: deep })).drawdown, 'fail')
+  eq(
+    'readiness: no band → drawdown unknown',
+    st(R.computeReadiness({ ...base, strategies: [{ id: 'zz', state: 'live', configured: 'live' }], trades: trades.map((t) => ({ ...t, strategy: 'zz' })) })).drawdown,
+    'insufficient',
+  )
+  eq('readiness: fallback band for F1 when the record has none', st(R.computeReadiness({ ...base, strategies: [{ id: 'f1', state: 'live', configured: 'live' }] })).drawdown, 'pass')
+  eq('readiness: uptime under 98% fails', st(R.computeReadiness({ ...base, equityTimes: gappy })).uptime, 'fail')
+  eq('readiness: stale heartbeat fails uptime', st(R.computeReadiness({ ...base, heartbeat: now - 45 * 60_000 })).uptime, 'fail')
+  eq('readiness: under 14 days of equity → uptime unknown', st(R.computeReadiness({ ...base, equityTimes: hours(48, end - 48 * H) })).uptime, 'insufficient')
+  const err = (msg, ago = DAY) => ({ t: new Date(now - ago).toISOString(), level: 'error', symbol: 'BTCUSDT', msg })
+  eq('readiness: a real error in 7 days fails', st(R.computeReadiness({ ...base, errors: [err('tick failed: timeout')] })).errors, 'fail')
+  eq('readiness: an error older than 7 days does not count', st(R.computeReadiness({ ...base, errors: [err('tick failed: timeout', 8 * DAY)] })).errors, 'pass')
+  eq('readiness: slippage over 15 bps fails', st(R.computeReadiness({ ...base, trades: trades.map((t) => ({ ...t, slippage_bps: 20 })) })).slippage, 'fail')
+  eq('readiness: no slippage recorded → unknown', st(R.computeReadiness({ ...base, trades: trades.map((t) => ({ ...t, slippage_bps: null })) })).slippage, 'insufficient')
+  eq('readiness: a failed stop since the start fails', st(R.computeReadiness({ ...base, stopEvents: [err('trade #9: stop could not be placed (x) — closing', 5 * DAY)] })).stops, 'fail')
+  eq('readiness: a failed stop before the live record does not count', st(R.computeReadiness({ ...base, stopEvents: [err('trade #9: stop could not be placed (x) — closing', 90 * DAY)] })).stops, 'pass')
+  const openNoStop = { strategy: 'f1', status: 'open', opened_at: new Date(now - H).toISOString(), closed_at: null, r_multiple: null, slippage_bps: 5, sl_algo_id: null }
+  eq('readiness: an open trade without an exchange stop fails', st(R.computeReadiness({ ...base, trades: [...trades, openNoStop] })).stops, 'fail')
+  eq('readiness: a just-opened trade gets a grace period', st(R.computeReadiness({ ...base, trades: [...trades, { ...openNoStop, opened_at: new Date(now - 60_000).toISOString() }] })).stops, 'pass')
+  const prob = R.computeReadiness({ ...base, strategies: [{ ...base.strategies[0], state: 'probation' }] })
+  eq('readiness: live strategy on probation fails, so NOT READY', [st(prob).state, prob.ready], ['fail', false])
+  const none = R.computeReadiness({ ...base, trades: [], strategies: [] })
+  eq('readiness: nothing yet → pending, not ready', [none.ready, st(none).weeks, st(none).state, none.winRate, none.daysLeft], [false, 'insufficient', 'insufficient', null, null])
+}
+
+// ---- assistant: the bot in its context, and the built-in analyst's bot answers ----
+{
+  const B = await import(src('features/chat/botContext.ts'))
+  const { normalizeStrategies } = await import(src('features/selflearn/botStrategies.ts'))
+  const { buildJournal } = await import(src('features/selflearn/journal.ts'))
+  const { PROJECT_KNOWLEDGE, wantsProjectKnowledge } = await import(src('features/chat/projectKnowledge.ts'))
+  const H = 3_600_000
+  const DAY = 24 * H
+  const now = Date.parse('2026-11-01T15:00:00Z')
+  const iso = (t) => new Date(t).toISOString()
+  const strategies = normalizeStrategies([
+    { id: 'f1', name: 'F1 trend breakout', priority: 1, state: 'live', configured: 'live', hasBands: true, stats: { real: 14, shadow: 40, roll30: 0.12, expR: 0.2, ddR: 3.4, maxDdR: 6.1 }, history: [] },
+    { id: 'ml', name: 'Model', priority: 5, state: 'shadow', configured: 'shadow', hasBands: false, stats: { real: 0, shadow: 300, roll30: -0.05 } },
+  ])
+  const closed = Array.from({ length: 14 }, (_, k) => ({
+    id: 100 + k, symbol: k % 2 ? 'ETHUSDT' : 'BTCUSDT', side: 1, status: 'closed', strategy: 'f1', mode: 'trend',
+    opened_at: iso(now - (k + 2) * DAY), closed_at: iso(now - k * DAY - H), entry: 100, sl: 97, tp: null, exit: 103, exit_reason: k % 3 ? 'trail' : 'signal', r_multiple: k % 3 ? 0.9 : -1.02,
+  }))
+  const open = { id: 200, symbol: 'SOLUSDT', side: 1, status: 'open', strategy: 'f1', mode: 'trend', opened_at: iso(now - 2 * H), closed_at: null, entry: 150, sl: 141, tp: null, exit: null, exit_reason: null, r_multiple: null }
+  const shadow = [{ id: 9, symbol: 'BNBUSDT', side: -1, status: 'open', strategy: 'c2', bar_time: iso(now - 3 * H), interval: '4h', entry: 600, sl: 620, tp: null }]
+  const journal = buildJournal([open, ...closed], shadow, [])
+  const account = {
+    account: { t: now - 30_000, venue: 'testnet', walletBalance: 5000, unrealizedPnl: 12.5, marginBalance: 5012.5, availableBalance: 4800, positions: [{ symbol: 'SOLUSDT', side: 'LONG', size: 2.5, entry: 150, mark: 151, unrealized: 2.5, leverage: 3, liquidation: 0, margin: 125, notional: 377 }], orders: [], fills: [] },
+    heartbeat: { t: now - 60_000, mode: 'trend', venue: 'testnet' },
+  }
+  const readiness = {
+    now, trades: closed.map((t) => ({ strategy: 'f1', status: 'closed', opened_at: t.opened_at, closed_at: t.closed_at, r_multiple: t.r_multiple, slippage_bps: 5, sl_algo_id: 1 })),
+    errors: [], stopEvents: [], equityTimes: [], heartbeat: now - 60_000,
+    strategies: [{ id: 'f1', state: 'live', configured: 'live', bands: { roll30P5: -0.33, ddP95: 22.1 } }],
+  }
+  const plans = [{ symbol: 'BTCUSDT', t: now - H, barClose: 1, interval: '4h', strategy: 'trend', strategyId: 'f1', side: 'LONG', entry: 70000, sl: 66000, tp: null, costR: 0.02, status: 'skipped', reasons: ['no breakout'] }]
+  const events = [{ id: 1, t: iso(now - H), symbol: 'BTCUSDT', level: 'error', msg: 'tick failed: timeout' }]
+  const snap = { now, account, strategies, plans, journal, events, readiness }
+  const s = B.summarizeBot(snap)
+  ok('botctx: heartbeat fresh and equity shown', s.includes('HEARTBEAT: 1 min ago (running') && s.includes('equity $5,012.5'), s.slice(0, 400))
+  ok('botctx: strategies with state, counts, rolling expectancy and bands', s.includes('- f1 F1 trend breakout: LIVE | real 14, shadow 40 | rolling30 +0.12R') && s.includes('p5 -0.33R'))
+  ok('botctx: a band-less strategy says it never moves on its own', s.includes('- ml Model: SHADOW') && s.includes('never auto-promoted'))
+  ok('botctx: readiness verdict and checks', s.includes('GO-LIVE READINESS') && s.includes('NOT READY') && s.includes('Closed real trades: INSUFFICIENT'))
+  ok('botctx: open trade with entry and the stop in force', s.includes('- SOLUSDT LONG [f1] entry 150 | stop in force 141 | no target (trailing stop)'))
+  eq('botctx: last 10 closed real trades only', (s.match(/^- (BTC|ETH)USDT \[f1\] LONG/gm) || []).length, 10)
+  ok('botctx: closed trade line has R and exit reason', s.includes('- BTCUSDT [f1] LONG -1.02R exit signal'))
+  ok('botctx: open risk per side from size × distance to stop', s.includes('open risk at stops 0.45% long, 0.00% short'), s.match(/RISK:.*/)?.[0])
+  ok('botctx: today counts (UTC)', s.includes('TODAY (UTC): 1 real opened, 1 real closed (-1.02R), 1 shadow trades, 1 error events'), s.match(/TODAY.*/)?.[0])
+  ok('botctx: latest plan per market', s.includes('- BTCUSDT 4h LONG [f1] skipped | entry 70000 stop 66000 | no breakout'))
+  ok('botctx: under the size budget', s.length <= B.BOT_CONTEXT_MAX, s.length)
+
+  const stale = B.summarizeBot({ ...snap, account: { ...account, heartbeat: { ...account.heartbeat, t: now - 2 * H } } })
+  ok('botctx: an old heartbeat reads STALE', stale.includes('STALE'))
+  const failed = B.summarizeBot({ now, account: null, strategies: null, plans: null, journal: null, events: null, readiness: null })
+  ok('botctx: failed loaders are marked unavailable, not thrown', ['ACCOUNT: unavailable', 'STRATEGIES: unavailable', 'GO-LIVE READINESS: unavailable', 'TRADES: unavailable', 'LATEST PLANS: unavailable'].every((x) => failed.includes(x)), failed)
+
+  // A busy day: 24 plans with long reasons and 150 trades still fit, plans cut first.
+  const manyPlans = Array.from({ length: 24 }, (_, k) => ({ ...plans[0], symbol: 'M' + k + 'USDT', reasons: ['x'.repeat(200)] }))
+  const manyTrades = buildJournal(Array.from({ length: 150 }, (_, k) => ({ ...closed[0], id: 1000 + k, symbol: 'VERYLONGNAME' + k + 'USDT' })), [], [])
+  const big = B.summarizeBot({ ...snap, plans: manyPlans, journal: manyTrades })
+  ok('botctx: busy record stays under 5k chars', big.length <= 5000, big.length)
+  ok('botctx: busy record keeps the readiness verdict', big.includes('GO-LIVE READINESS'))
+  ok('botctx: a tiny budget is a hard cap', B.summarizeBot({ ...snap, plans: manyPlans }, 800).length <= 800)
+
+  // Intent of a question.
+  const intents = [
+    ['how is the bot doing?', 'status'], ['Ready for real money?', 'ready'], ['is the bot ready to go live', 'ready'],
+    ['open trades', 'open'], ['what positions does the bot hold', 'open'], ['which strategies is the bot running', 'strategies'],
+    ['why is F1 on probation?', 'strategies'], ['take profit strategy', null], ['how do I open trades on binance', null], ['analyze solana', null],
+  ]
+  for (const [q, want] of intents) eq('botctx: intent of "' + q + '"', B.botIntent(q), want)
+
+  // The built-in analyst's answers.
+  const ready = B.botReply('ready', snap)
+  ok('botreply: readiness verdict and each check', ready[0].startsWith('Not ready for real money') && ready.some((l) => l.includes('Closed real trades')), ready)
+  const op = B.botReply('open', snap)
+  ok('botreply: open trades list the position and the risk', op.some((l) => l.includes('SOLUSDT LONG [f1] entry 150')) && op.some((l) => l.startsWith('Risk:')), op)
+  ok('botreply: open trades exclude closed ones', !op.some((l) => l.includes(' exit ')), op)
+  const st = B.botReply('strategies', snap)
+  ok('botreply: strategies show live state and the rules', st.some((l) => l.includes('f1 F1 trend breakout: LIVE')) && st.some((l) => l.startsWith('F1 (live)')), st)
+  const status = B.botReply('status', snap)
+  ok('botreply: status has heartbeat, today, strategies and readiness', ['Heartbeat:', 'Today (utc):', 'Strategies:', 'Go-live readiness: NOT READY'].every((w) => status.some((l) => l.startsWith(w))), status)
+  const none = B.botReply('strategies', null)
+  ok('botreply: no records → says so, still explains the strategies', none[0].includes('not connected') && none.some((l) => l.startsWith('C6')), none)
+
+  // One load per minute, shared by concurrent callers; failures are retried.
+  let t = 0
+  let n = 0
+  const c = B.createCache(async () => ++n, 60_000, () => t)
+  const [a1, a2] = await Promise.all([c(), c()])
+  eq('botcache: concurrent callers share one load', [a1, a2, n], [1, 1, 1])
+  t = 59_000
+  eq('botcache: fresh value reused', await c(), 1)
+  t = 61_000
+  eq('botcache: reloaded after the ttl', await c(), 2)
+  let fail = true
+  const cf = B.createCache(async () => { if (fail) throw new Error('x'); return 'ok' }, 60_000, () => 0)
+  ok('botcache: a failed load rejects', await cf().then(() => false, () => true))
+  fail = false
+  eq('botcache: a failure is not cached', await cf(), 'ok')
+
+  // Site/bot knowledge: small, and sent only for site/bot questions.
+  ok('knowledge: within 6k chars', PROJECT_KNOWLEDGE.length <= 6000, PROJECT_KNOWLEDGE.length)
+  ok('knowledge: research numbers and the honesty note', ['+0.376R', 'PF 2.12', '+0.179R', '+0.169R', 'PF 1.45', 'Sharpe 0.72', 'TESTNET', 'No strategy guarantees profit'].every((w) => PROJECT_KNOWLEDGE.includes(w)))
+  ok('knowledge: bot and site questions want it', ['how does the bot work?', 'what is F1', 'which tab has the screener', 'is it ready for real money'].every((q) => wantsProjectKnowledge(q)))
+  ok('knowledge: a follow-up after a bot question wants it', wantsProjectKnowledge('and why?', 'how is the bot doing'))
+  ok('knowledge: a market question does not', !wantsProjectKnowledge('analyze solana', 'what is RSI on BTC?'))
+}
+
+// ---- server bot on the charts: symbols, markers, Entry / SL / TP --------------------
+{
+  const { botSymbol, sameMarket, barAt, botTradeMarkers, botLevels, botOverlayKey, BOT_COLORS } = await import(
+    src('features/selflearn/botChart.ts')
+  )
+  eq('botchart: plain Binance symbol', botSymbol('BTCUSDT'), 'BTCUSDT')
+  eq('botchart: slash pair, lower case', botSymbol('eth/usdt'), 'ETHUSDT')
+  eq('botchart: exchange prefix and perp suffix', botSymbol('BINANCE:SOLUSDT.P'), 'SOLUSDT')
+  eq('botchart: PERP suffix and dash', botSymbol('BTC-USDTPERP'), 'BTCUSDT')
+  eq('botchart: bare base gets USDT', botSymbol('btc'), 'BTCUSDT')
+  eq('botchart: other quotes kept', botSymbol('XAUUSD'), 'XAUUSD')
+  ok('botchart: same market across spellings', sameMarket('BTC/USDT', 'BTCUSDT'))
+  ok('botchart: different markets differ', !sameMarket('ETHUSDT', 'BTCUSDT'))
+  ok('botchart: empty never matches', !sameMarket('', ''))
+  const H = 3_600_000
+  const bars = [0, 1, 2, 3, 4, 5].map((i) => i * H)
+  eq('botchart: barAt snaps into its bar', barAt(bars, 2.5 * H), 2 * H)
+  eq('botchart: barAt exact open', barAt(bars, 3 * H), 3 * H)
+  eq('botchart: barAt before the first bar', barAt(bars, -1), -1)
+  eq('botchart: barAt after the last bar is the last bar', barAt(bars, 99 * H), 5 * H)
+  const iso = (t) => new Date(t).toISOString()
+  const tr = (o) => ({
+    id: 1, symbol: 'BTCUSDT', side: 1, status: 'closed', opened_at: iso(1.2 * H), closed_at: iso(3.7 * H),
+    entry: 100, exit: 103, sl: 98, tp: 103, exit_reason: 'tp', pnl_usd: 30, r_multiple: 1.5, p_win: 0.55, mode: 'gated', ...o,
+  })
+  const win = tr({})
+  const loss = tr({ id: 2, side: -1, opened_at: iso(0.5 * H), closed_at: iso(2 * H), r_multiple: -1, pnl_usd: -10, exit_reason: 'sl' })
+  const open = tr({ id: 3, status: 'open', opened_at: iso(4.1 * H), closed_at: null, exit: null, r_multiple: null, pnl_usd: null, exit_reason: null, entry: 105, sl: 102, tp: 110 })
+  const other = tr({ id: 4, symbol: 'ETHUSDT' })
+  const err = tr({ id: 5, status: 'error' })
+  const old = tr({ id: 6, opened_at: iso(-5 * H), closed_at: iso(-4 * H) })
+  const m = botTradeMarkers([open, win, loss, other, err, old], 'BTC/USDT', bars)
+  eq('botchart: entry + exit per closed trade, entry only for open, others dropped', m.length, 5)
+  eq('botchart: markers sorted and snapped to bars', m.map((x) => x.t), [0, 1, 2, 3, 4].map((i) => i * H))
+  const winEntry = m.find((x) => x.t === 1 * H)
+  eq('botchart: long entry is an up arrow below the bar', [winEntry.shape, winEntry.position], ['arrowUp', 'belowBar'])
+  eq('botchart: winning trade is green with its R', [winEntry.color, winEntry.text], [BOT_COLORS.win, 'Bot L +1.50R'])
+  const winExit = m.find((x) => x.t === 3 * H)
+  eq('botchart: long exit is a down arrow above the bar', [winExit.shape, winExit.position, winExit.text], ['arrowDown', 'aboveBar', 'Exit +1.50R'])
+  const lossEntry = m.find((x) => x.t === 0)
+  eq('botchart: losing short is a red down arrow', [lossEntry.shape, lossEntry.color, lossEntry.text], ['arrowDown', BOT_COLORS.loss, 'Bot S -1.00R'])
+  eq('botchart: open trade is cyan, labelled open', [m[4].color, m[4].text], [BOT_COLORS.open, 'Bot L open'])
+  eq('botchart: no bars, no markers', botTradeMarkers([win], 'BTCUSDT', []), [])
+  const L = botLevels([open, win], null, 'BTCUSDT')
+  eq('botchart: open trade gives Entry / SL / TP', L.map((l) => l.title + '@' + l.price), ['Bot L entry@105', 'Bot L SL@102', 'Bot L TP@110'])
+  eq('botchart: SL red, TP green', [L[1].color, L[2].color], [BOT_COLORS.loss, BOT_COLORS.win])
+  const plan = { symbol: 'BTCUSDT', t: 5 * H, status: 'paper', side: 'SHORT', entry: 106, sl: 108, tp: 103 }
+  eq('botchart: paper plan adds its own lines', botLevels([win], plan, 'BTCUSDT').map((l) => l.title), ['Paper entry', 'Paper SL', 'Paper TP'])
+  eq('botchart: plan of the open trade is not drawn twice', botLevels([open], { ...plan, status: 'opened', tradeId: 3 }, 'BTCUSDT').length, 3)
+  eq('botchart: plan whose trade closed is stale', botLevels([win], { ...plan, status: 'opened', tradeId: 1 }, 'BTCUSDT'), [])
+  eq('botchart: skipped plan draws nothing', botLevels([], { ...plan, status: 'skipped' }, 'BTCUSDT'), [])
+  eq('botchart: plan for another market ignored', botLevels([], { ...plan, symbol: 'ETHUSDT' }, 'BTCUSDT'), [])
+  // Trend strategy: no target (tp null) → entry and the trailed stop only.
+  const trend = tr({ id: 7, status: 'open', closed_at: null, exit: null, r_multiple: null, pnl_usd: null, exit_reason: null, tp: null, p_win: null, mode: 'trend' })
+  eq('botchart: a trade without a target draws no TP line', botLevels([trend], null, 'BTCUSDT').map((l) => l.title), ['Bot L entry', 'Bot L SL'])
+  eq('botchart: nor does a plan without one', botLevels([], { ...plan, tp: null }, 'BTCUSDT').map((l) => l.title), ['Paper entry', 'Paper SL'])
+  ok('botchart: key changes when the trail raises the stop', botOverlayKey([trend], null, 'BTCUSDT') !== botOverlayKey([{ ...trend, sl: 99 }], null, 'BTCUSDT'))
+  const k1 = botOverlayKey([open, other], plan, 'BTCUSDT')
+  eq('botchart: key ignores other markets', botOverlayKey([open], plan, 'BTCUSDT'), k1)
+  ok('botchart: key changes when a trade closes', botOverlayKey([{ ...open, status: 'closed', closed_at: iso(5 * H) }], plan, 'BTCUSDT') !== k1)
+  ok('botchart: key changes with the symbol', botOverlayKey([open], plan, 'ETHUSDT') !== k1)
+}
+
 // ---- direction models: is holdout accuracy an edge? ---------------------------------
 {
   const { majorityBaseline, provenEdge } = await import(src('features/ml/edge.ts'))
@@ -2830,10 +3634,9 @@ plotchar(bar_index == 5, "c", "x", location.abovebar)`, c)
   eq('midpoint: no bars at all', closeMidpoint([], 0, 1), null)
 
   // A chart that records what it was asked to add, so the options can be checked.
+  // lightweight-charts v5: addSeries(definition, options); the definition names its type.
   const chart = {
-    addLineSeries: (o) => ({ kind: 'line', o }),
-    addAreaSeries: (o) => ({ kind: 'area', o }),
-    addBaselineSeries: (o) => ({ kind: 'baseline', o }),
+    addSeries: (def, o) => ({ kind: String(def.type).toLowerCase(), o }),
     addCustomSeries: (view, o) => ({ kind: 'custom', view, o }),
   }
   const k = { primary: '#2962FF', up: '#089981', dn: '#F23645', neutral: '#868993', pline: '#999' }
@@ -3371,16 +4174,1345 @@ plotchar(bar_index == 5, "c", "x", location.abovebar)`, c)
     { time: 400, price: 25 },
   ])
   eq('edit: fractional bar shift rounds', E.shiftPoints(pts, 1.4, times, up)[0].time, 300)
-  eq('edit: clamped at the right end keeps the shape', E.shiftPoints(pts, 9, times, up), [
-    { time: 400, price: 15 },
-    { time: 500, price: 25 },
+  // Past the loaded bars the shift carries on in whole bars (a target in the
+  // future, history not loaded yet), keeping the shape.
+  eq('edit: past the right end, in whole bars', E.shiftPoints(pts, 9, times, up), [
+    { time: 1100, price: 15 },
+    { time: 1200, price: 25 },
   ])
-  eq('edit: clamped at the left end', E.shiftPoints(pts, -9, times, up)[0].time, 100)
+  eq('edit: past the left end too', E.shiftPoints(pts, -9, times, up)[0].time, -700)
+  eq('edit: an anchor already in the future can move right', E.shiftPoints([{ time: 700, price: 1 }], 1, times, up)[0].time, 800)
   eq('edit: vertical-only drag keeps off-bar times', E.shiftPoints([{ time: 250, price: 1 }], 0, times, up), [
     { time: 250, price: 6 },
   ])
   eq('edit: unmappable price stays put', E.shiftPoints(pts, 0, times, () => null)[1].price, 20)
   eq('edit: start points are not mutated', pts[0], { time: 200, price: 10 })
+}
+
+// ---- drawings: anchors that fall between, before or after the loaded bars ----------
+{
+  const M = await import(src('features/charts/drawings/timeMap.ts'))
+  // 4h bars (14400s apart); anchors placed on 15m land between them.
+  const times = [0, 14400, 28800, 43200]
+  eq('timeMap: exact bar', M.timeToLogical(times, 28800), 2)
+  eq('timeMap: 15m anchor between 4h bars', M.timeToLogical(times, 14400 + 3600), 1.25)
+  eq('timeMap: older than the loaded history', M.timeToLogical(times, -28800), -2)
+  eq('timeMap: right of the last bar', M.timeToLogical(times, 43200 + 14400 * 3), 6)
+  eq('timeMap: nothing loaded', M.timeToLogical([], 5), null)
+  eq('timeMap: one bar, other time', M.timeToLogical([100], 5), null)
+  eq('timeMap: logical → bar time', M.logicalToTime(times, 1.4), 14400)
+  eq('timeMap: future bar time', M.logicalToTime(times, 5), 43200 + 14400 * 2)
+  eq('timeMap: past bar time', M.logicalToTime(times, -1), -14400)
+  eq('timeMap: round trip off-bar', M.logicalToTime(times, M.timeToLogical(times, 57600)), 57600)
+}
+
+// ---- price axis precision: minMove follows the instrument's size ------------------
+{
+  eq('priceFormat: BTC', priceFormatFor(77000), { type: 'price', precision: 2, minMove: 0.01 })
+  eq('priceFormat: PEPE', priceFormatFor(0.00001234), { type: 'price', precision: 8, minMove: 1e-8 })
+  eq('priceFormat: capped at 12', priceFormatFor(1e-15).precision, 12)
+}
+
+// ---- drawings: undo / redo history ------------------------------------------------
+{
+  const { createDrawingHistory } = await import(src('features/charts/drawings/history.ts'))
+  const h = createDrawingHistory(3)
+  h.reset('[]')
+  eq('history: nothing to undo at first', h.undo(), null)
+  eq('history: unchanged save is no step', h.commit('[]'), false)
+  h.commit('[a]')
+  h.commit('[a,b]')
+  eq('history: undo returns the previous state', h.undo(), '[a]')
+  eq('history: redo returns the undone state', h.redo(), '[a,b]')
+  h.undo()
+  h.commit('[a,c]')
+  eq('history: a new change drops the redo branch', h.canRedo(), false)
+  h.commit('[1]')
+  h.commit('[2]')
+  h.commit('[3]')
+  h.undo()
+  h.undo()
+  h.undo()
+  eq('history: capped at the limit', h.undo(), null)
+  h.reset('[x]')
+  eq('history: a coin switch forgets the steps', [h.canUndo(), h.canRedo()], [false, false])
+}
+
+// ---- drawings: what a click hits --------------------------------------------------
+{
+  const E = await import(src('features/charts/drawings/edit.ts'))
+  const base = { segs: [], fills: [], arcs: [], labels: [], handles: [] }
+  eq('hit: soft decoration is not grabbed', E.hitShape({ ...base, segs: [{ x1: 0, y1: 0, x2: 100, y2: 0, soft: true }] }, 50, 0), false)
+  eq('hit: a main line is', E.hitShape({ ...base, segs: [{ x1: 0, y1: 0, x2: 100, y2: 0 }] }, 50, 3), true)
+  const box = { ...base, fills: [{ pts: [10, 10, 90, 10, 90, 60, 10, 60], color: '' }] }
+  eq('hit: inside a filled rectangle', E.hitShape(box, 50, 30), true)
+  eq('hit: outside it', E.hitShape(box, 95, 30), false)
+  const ring = { ...base, arcs: [{ cx: 50, cy: 50, rx: 30, ry: 20 }] }
+  eq('hit: on an ellipse outline', E.hitShape(ring, 80, 50), true)
+  eq('hit: far from it', E.hitShape(ring, 50, 50), false)
+  eq('label: left-aligned spans to the right', E.labelSpan({ x: 100, text: 'abcd', align: 'left' }), [100, 138])
+  eq('label: right-aligned spans to the left', E.labelSpan({ x: 100, text: 'abcd', align: 'right' }), [62, 100])
+  const lbl = { ...base, labels: [{ x: 100, y: 20, text: 'a long caption here', box: true, align: 'left' }] }
+  eq('hit: right end of a long left-aligned label', E.hitShape(lbl, 200, 20), true)
+  eq('hit: empty space left of it', E.hitShape(lbl, 60, 20), false)
+}
+
+// ---- indicator maths: supertrend flip, keltner ATR, gaps, anchored VWAP -----------
+{
+  const M = await import(src('features/charts/indicators/math.ts'))
+  const bar = (t, o, h, l, c, v = 1) => ({ t, o, h, l, c, v })
+  // Flat at 100, then a bar that closes far below the lower band.
+  const flat = Array.from({ length: 15 }, (_, i) => bar(i * 60000, 100, 101, 99, 100))
+  const drop = flat.concat([bar(15 * 60000, 100, 100, 80, 80)])
+  const st = M.supertrend(drop, 3, 1)
+  eq('supertrend: flips on the bar that breaks the band', st.dir[15], -1)
+  // ATR length is its own input: a different ATR length changes the bands.
+  const kA = M.keltner(drop, 5, 2, 3)
+  const kB = M.keltner(drop, 5, 2, 10)
+  ok('keltner: ATR length is separate from the EMA length', kA.upper[15] !== kB.upper[15])
+  // An interior gap carries the last value forward instead of blanking the rest.
+  const gapped = M.onDefined([null, 1, 2, null, 4, 5], (v) => v.map((x) => x * 2))
+  eq('onDefined: a gap does not poison later values', gapped.slice(3), [4, 8, 10])
+  // Weekly anchor: Monday 2026-10-26 restarts; within the week it accumulates.
+  const mon = Date.UTC(2026, 9, 26)
+  const wk = [bar(mon - 86400000, 0, 10, 10, 10), bar(mon, 0, 20, 20, 20), bar(mon + 86400000, 0, 40, 40, 40)]
+  eq('vwap: weekly anchor restarts on Monday', M.vwapBands(wk, 2).v, [10, 20, 30])
+  eq('vwap: daily anchor restarts each day', M.vwapBands(wk, 1).v, [10, 20, 40])
+  const vb = M.vwapBands(wk, 2, 1)
+  eq('vwap: 1σ bands around the weekly VWAP', [vb.u[2], vb.l[2]], [40, 20])
+  eq('vwap: no bands at 0σ', M.vwapBands(wk, 2, 0).u[2], null)
+}
+
+// ---- time axis: day boundaries in the chart zone ---------------------------------
+{
+  const Z = await import(src('features/charts/zonedTimeScale.ts'))
+  const H = 3600
+  // Hourly bars across 2026-10-30 → 31 UTC.
+  const base = Date.UTC(2026, 9, 30, 0) / 1000
+  const pts = () => Array.from({ length: 30 }, (_, i) => ({ time: { t: base + i * H }, timeWeight: 0 }))
+  const dayAt = (p) => p.filter((x) => x.timeWeight === Z.WEIGHT.Day).map((x) => new Date(x.time.t * 1000).toISOString().slice(11, 16))
+  const utc = pts()
+  Z.fillZonedWeights(utc, 0, 'UTC', false)
+  // The first bar sits on midnight too, so the library's first-point guess marks it.
+  eq('zoned ticks: UTC day boundaries at 00:00 UTC', dayAt(utc), ['00:00', '00:00'])
+  // Los Angeles is UTC-7 on 30 Oct 2026: local midnight is 07:00 UTC.
+  const la = pts()
+  Z.fillZonedWeights(la, 0, 'America/Los_Angeles', false)
+  eq('zoned ticks: LA day boundary at local midnight (07:00 UTC)', dayAt(la), ['07:00'])
+  // Daily-and-longer bars keep UTC sessions whatever the zone.
+  const d = pts()
+  Z.fillZonedWeights(d, 0, 'America/Los_Angeles', true)
+  eq('zoned ticks: daily bars keep the UTC day', dayAt(d), ['00:00', '00:00'])
+  // Incremental fill from an index matches a full fill.
+  const part = pts()
+  Z.fillZonedWeights(part, 0, 'Asia/Karachi', false)
+  const inc = pts()
+  Z.fillZonedWeights(inc.slice(0, 10), 0, 'Asia/Karachi', false)
+  Z.fillZonedWeights(inc, 10, 'Asia/Karachi', false)
+  eq('zoned ticks: incremental fill equals a full fill', inc.slice(10).map((x) => x.timeWeight), part.slice(10).map((x) => x.timeWeight))
+  eq('zoned ticks: year beats month beats day', [Z.weightBetween(Date.UTC(2027, 0, 1), Date.UTC(2026, 11, 31)), Z.weightBetween(Date.UTC(2026, 10, 1), Date.UTC(2026, 9, 31))], [70, 60])
+}
+
+// ---- round 2: reloads keep paged history; Pine results line up by time -----------
+{
+  const T = await import(src('services/timeframe.ts'))
+  const k = (t, c = t) => ({ t, o: c, h: c, l: c, c, v: 1 })
+  const current = [k(1), k(2), k(3), k(4), k(5)]
+  const fresh = [k(4, 40), k(5, 50), k(6, 60)]
+  eq('reload: older history kept, overlap replaced', T.mergeReload(current, fresh).map((c) => c.c), [1, 2, 3, 40, 50, 60])
+  eq('reload: capped at max, oldest dropped', T.mergeReload(current, fresh, 4).map((c) => c.t), [3, 4, 5, 6])
+  eq('reload: nothing on screen yet', T.mergeReload([], fresh).length, 3)
+  const P = await import(src('features/charts/pine/indicator.ts'))
+  const run = [k(10, 1), k(20, 2), k(30, 3)]
+  const series = { a: [100, 200, 300] }
+  eq('pine align: same candles as is', P.alignByTime(series, run, run).a, [100, 200, 300])
+  const paged = [k(0, 9), k(10, 1), k(20, 2), k(30, 3)]
+  eq('pine align: history paged in front', P.alignByTime(series, run, paged).a, [null, 100, 200, 300])
+  const other = [k(10, 7), k(20, 8), k(30, 9)]
+  eq('pine align: another coin draws nothing', P.alignByTime(series, run, other).a, [null, null, null])
+}
+
+// ---- round 2: intrabar alert crosses, on-close technicals, Pine context ----------
+{
+  const R = await import(src('features/alerts/rules.ts'))
+  const up = { condition: 'crosses_above', value: 100 }
+  eq('alert: a wick through the level between samples crosses', R.evalPrice(up, 99, 98, 0, { hi: 101, lo: 97 }), true)
+  eq('alert: no wick, no cross', R.evalPrice(up, 99, 98, 0, { hi: 99.5, lo: 97 }), false)
+  eq('alert: a plain cross still fires', R.evalPrice(up, 101, 99, 0), true)
+  const flat = Array.from({ length: 70 }, () => ({ c: 100 }))
+  const spike = flat.concat([{ c: 200 }])
+  const sma = { condition: 'close_above_sma', value: 50 }
+  eq('alert: forming bar judged by default', R.evalTechnical(sma, spike), true)
+  eq('alert: on bar close ignores the forming bar', R.evalTechnical({ ...sma, onClose: true }, spike), false)
+  const P = await import(src('features/charts/pine/indicator.ts'))
+  eq('pine period: minutes, hours, day, week, month, seconds', ['15m', '4h', '1d', '1w', '1M', '30s'].map(P.pinePeriod), ['15', '240', 'D', 'W', 'M', '30S'])
+  const RT = await import(src('features/charts/pine/runtime.ts'))
+  eq('pine gradient: midpoint blends', RT.gradientColor(50, 0, 100, '#000000', '#ffffff'), 'rgba(128,128,128,1.00)')
+  eq('pine gradient: clamped at the ends', RT.gradientColor(150, 0, 100, '#000000', '#ffffff'), 'rgba(255,255,255,1.00)')
+}
+
+// ---- r3-sync: link groups (features/charts/linkGroupsMath) ----
+{
+  const L = await import(src('features/charts/linkGroupsMath.ts'))
+  // Stored state: junk falls back to defaults; bad keys and groups are dropped.
+  const d = L.parseLinkState(null)
+  eq('link: default opts', d.opts.layout, { symbol: false, interval: false, time: true })
+  eq('link: default groups empty', d.groups, {})
+  const p = L.parseLinkState({
+    groups: { c1: 'B', mc0: null, mc2: 'Z', foo: 'A', c99x: 'A' },
+    opts: { layout: { symbol: true, time: 'yes' }, mc: 7 },
+  })
+  eq('link: parsed groups', p.groups, { c1: 'B', mc0: null })
+  eq('link: parsed opts keep good bools', p.opts.layout, { symbol: true, interval: false, time: true })
+  eq('link: junk scope opts default', p.opts.mc, { symbol: false, interval: false, time: true })
+  eq('link: unset key is in the default group', L.groupOf(p.groups, 'c3'), 'A')
+  eq('link: explicit none stays none', L.groupOf(p.groups, 'mc0'), null)
+  // Removing grid panel 1 of 4: panels 2 and 3 move up with their groups.
+  eq(
+    'link: shift after removal',
+    L.shiftGroups({ mc0: 'A', mc1: 'B', mc2: null, mc3: 'C' }, 'mc', 1, 4),
+    { mc0: 'A', mc1: null, mc2: 'C' },
+  )
+  eq('link: shift keeps other prefixes', L.shiftGroups({ c1: 'B', mc0: 'C' }, 'mc', 0, 1), { c1: 'B' })
+  // Time <-> index on hourly bars (seconds).
+  const H = 3600
+  const t0 = Date.UTC(2026, 9, 14, 0) / 1000
+  const hourly = Array.from({ length: 10 }, (_, i) => t0 + i * H)
+  eq('link: exact bar', L.timeToLogical(hourly, t0 + 3 * H), 3)
+  eq('link: between bars', L.timeToLogical(hourly, t0 + 3.5 * H), 3.5)
+  eq('link: past the live bar extrapolates', L.timeToLogical(hourly, t0 + 12 * H), 12)
+  eq('link: before the first bar extrapolates', L.timeToLogical(hourly, t0 - 2 * H), -2)
+  eq('link: no bars', L.timeToLogical([], t0), null)
+  eq('link: inverse inside', L.logicalToTime(hourly, 4.25), t0 + 4.25 * H)
+  eq('link: inverse right offset', L.logicalToTime(hourly, 11), t0 + 11 * H)
+  // A 1h view of bars 2..8 (+ 2 bars of right offset) on a 15m chart.
+  const q = Array.from({ length: 60 }, (_, i) => t0 + i * 900)
+  const w = L.rangeToTimes(hourly, { from: 2, to: 11 })
+  eq('link: window in time', w, { from: t0 + 2 * H, to: t0 + 11 * H })
+  eq('link: window on the 15m chart', L.timesToRange(q, w), { from: 8, to: 44 })
+  // A 15m window of one bar on the hourly chart widens to two bars.
+  const narrow = L.timesToRange(hourly, { from: t0 + 3 * H, to: t0 + 3 * H + 900 })
+  eq('link: narrow window widened', narrow, { from: 2.125, to: 4.125 })
+  eq('link: empty window rejected', L.rangeToTimes(hourly, { from: 3, to: 3 }), null)
+  // Round trip across a weekend gap stays on the same bars.
+  const gap = [t0, t0 + H, t0 + 50 * H, t0 + 51 * H]
+  eq('link: gap round trip', L.timeToLogical(gap, L.logicalToTime(gap, 1.5)), 1.5)
+}
+
+// ---- r3-compare: ratio / spread symbols, compare lines, volume-profile modes ----
+{
+  const S = await import(src('services/syntheticSymbol.ts'))
+  eq('synth: ratio parses', S.parseSynthetic('btcusdt/ethusdt'), { expr: 'BTCUSDT/ETHUSDT', a: 'BTCUSDT', op: '/', b: 'ETHUSDT', k: 0 })
+  eq('synth: spread with spaces', S.parseSynthetic(' BTCUSDT - ETHUSDT ')?.expr, 'BTCUSDT-ETHUSDT')
+  eq('synth: bare tickers get USDT', S.parseSynthetic('BTC/ETH')?.expr, 'BTCUSDT/ETHUSDT')
+  eq('synth: constant', S.parseSynthetic('BTCUSDT*2'), { expr: 'BTCUSDT*2', a: 'BTCUSDT', op: '*', b: null, k: 2 })
+  eq('synth: a pair written BTC/USDT is not a ratio', S.parseSynthetic('BTC/USDT'), null)
+  eq('synth: a pair written BTC-USDT is not a spread', S.parseSynthetic('BTC-USDT'), null)
+  eq('synth: plain symbol', S.parseSynthetic('BTCUSDT'), null)
+  eq('synth: divide by zero rejected', S.parseSynthetic('BTCUSDT/0'), null)
+  eq('synth: two operators rejected', S.parseSynthetic('A1/B1/C1'), null)
+  eq('synth: whole symbols kept', S.parseSynthetic('XAUUSD/BTC', (x) => x === 'XAUUSD')?.expr, 'XAUUSD/BTCUSDT')
+  const bar = (t, o, h, l, c, v = 1) => ({ t, o, h, l, c, v })
+  const A = [bar(3, 30, 33, 29, 32, 5), bar(1, 10, 12, 9, 11, 7), bar(2, 20, 22, 19, 21, 6)]
+  const B = [bar(1, 5, 6, 4, 5), bar(3, 10, 10, 10, 8)]
+  const r = S.combineSeries(A, B, '/')
+  eq('synth: joined on time only, sorted', r.map((x) => x.t), [1, 3])
+  eq('synth: ratio o/c per field', [r[0].o, r[0].c], [2, 2.2])
+  eq('synth: high/low widened to contain o/c', [r[1].h, r[1].l, r[1].c], [4, 2.9, 4])
+  eq('synth: volume is the first leg', r[1].v, 5)
+  const d = S.combineSeries(A, B, '-')
+  eq('synth: spread', [d[0].o, d[0].c, d[0].h, d[0].l], [5, 6, 6, 5])
+  eq('synth: scalar', S.scaleSeries([bar(1, 1, 2, 0.5, 1.5)], '*', 2)[0], bar(1, 2, 4, 1, 3))
+  eq('synth: zero denominator bar dropped', S.combineSeries([bar(1, 1, 1, 1, 1)], [bar(1, 0, 0, 0, 0)], '/'), [])
+
+  const C = await import(src('features/charts/compareMath.ts'))
+  const rows = [bar(100, 0, 0, 0, 10), bar(300, 0, 0, 0, 12)]
+  eq('compare: as-of join', C.asOfJoin([50, 100, 200, 300, 400], rows), [{ t: 100, v: 10 }, { t: 200, v: 10 }, { t: 300, v: 12 }, { t: 400, v: 12 }])
+  near('compare: pct from first visible', C.pctFrom([{ t: 1, v: 10 }, { t: 2, v: 20 }, { t: 3, v: 25 }], 2), 25)
+  eq('compare: pct with no points', C.pctFrom([], 0), null)
+  eq('compare: pct format', [C.fmtPct(1.234), C.fmtPct(-0.4), C.fmtPct(null)], ['+1.23%', '−0.40%', '—'])
+  eq('compare: depth stepped', [C.compareDepth(10), C.compareDepth(501), C.compareDepth(99999)], [500, 1000, 5000])
+  eq('compare: merge tail', C.mergeTail([bar(1, 0, 0, 0, 1), bar(2, 0, 0, 0, 2)], [bar(2, 0, 0, 0, 3), bar(3, 0, 0, 0, 4)]).map((x) => x.c), [1, 3, 4])
+
+  const V = await import(src('features/charts/volumeProfile.ts'))
+  const H = 3600_000
+  const day = Date.UTC(2026, 9, 30)
+  const cs = Array.from({ length: 48 }, (_, i) => bar(day - 24 * H + i * H, 1, 2, 0.5, 1.5, 1))
+  eq('vp mode: session starts at the current UTC day', V.profileCandles('session', cs)[0].t, day)
+  eq('vp mode: session bar count', V.profileCandles('session', cs).length, 24)
+  eq('vp mode: visible range', V.profileCandles('visible', cs, { from: day, to: day + 2 * H }).length, 3)
+  eq('vp mode: visible without a range falls back', V.profileCandles('visible', cs).length, V.profileWindow(cs).length)
+  eq('vp mode: all is the loaded window', V.profileCandles('all', cs).length, V.profileWindow(cs).length)
+  eq('vp mode: guard', [V.isVpMode('session'), V.isVpMode('x')], [true, false])
+}
+
+// ---- r3-drawings: angle constraint, stacking, position tool, anchored VWAP --------
+{
+  const O = await import(src('features/charts/drawings/ops.ts'))
+  eq('constrain: nearly flat snaps to horizontal', O.constrainAngle(0, 0, 100, 8), [100, 0])
+  eq('constrain: nearly vertical snaps to vertical', O.constrainAngle(0, 0, 6, -90), [0, -90])
+  const [dx, dy] = O.constrainAngle(0, 0, 50, 46)
+  ok('constrain: near 45 degrees snaps to the diagonal', Math.abs(dx - dy) < 1e-9 && dx > 45, [dx, dy])
+  eq('constrain: no movement stays put', O.constrainAngle(5, 5, 5, 5), [5, 5])
+  const L = ['a', 'b', 'c', 'd']
+  eq('order: bring to front returns the new index', O.reorder(L, 1, 'front'), 3)
+  eq('order: front moves it last (painted on top)', L, ['a', 'c', 'd', 'b'])
+  eq('order: send to back', [O.reorder(L, 2, 'back'), L], [0, ['d', 'a', 'c', 'b']])
+  eq('order: out of range is left alone', O.reorder(L, 9, 'front'), 9)
+  const orig = { type: 'trend', color: '#fff', points: [{ time: 1, price: 2 }], locked: true, hidden: true }
+  const copy = O.cloneDrawing(orig)
+  copy.points[0].price = 9
+  eq('clone: deep copy, never locked or hidden', [copy.locked, copy.hidden, orig.points[0].price, copy.type], [undefined, undefined, 2, 'trend'])
+  const st = O.positionStats('long', 100, 95, 110, 104, 10000, 1)
+  eq('position: quantity risks 1% at the stop', st.qty, 20)
+  eq('position: amounts and R:R', [st.riskAmt, st.rewardAmt, st.rr], [100, 200, 2])
+  eq('position: distances and % to target / stop', [st.targetDist, st.targetPct, st.stopDist, st.stopPct], [10, 10, -5, -5])
+  eq('position: open P&L at the last price', [st.pnl, st.pnlPct], [80, 0.8])
+  const sh = O.positionStats('short', 100, 105, 90, 104, 10000, 1)
+  eq('position: a short loses as price rises', [sh.qty, sh.pnl], [20, -80])
+  eq('position: no last price, no P&L', O.positionStats('long', 100, 95, 110, null).pnl, null)
+  eq('position: stop on the entry sizes nothing', O.positionStats('long', 100, 100, 110, 101).qty, 0)
+  const P = (e, s, t) => [{ time: 1, price: e }, { time: 2, price: s }, { time: 3, price: t }]
+  eq('sides: a long with the stop above entry is mirrored', O.fixPositionSides('long', P(100, 104, 110)).map((p) => p.price), [100, 96, 110])
+  eq('sides: a short with stop and target swapped', O.fixPositionSides('short', P(100, 95, 106)).map((p) => p.price), [100, 105, 94])
+  eq('sides: a correct long is untouched', O.fixPositionSides('long', P(100, 95, 110)).map((p) => p.price), [100, 95, 110])
+  eq('sides: dragging clamps just short of the entry', O.fixPositionSides('long', P(100, 104, 110), true)[1].price, 99.95)
+  eq('sides: other tools pass through', O.fixPositionSides('trend', P(1, 2, 3)).map((p) => p.price), [1, 2, 3])
+  const bars = [
+    { h: 12, l: 9, c: 9, v: 2 },
+    { h: 21, l: 18, c: 21, v: 0 },
+    { h: 33, l: 27, c: 30, v: 1 },
+  ]
+  eq('avwap: cumulative typical price x volume', O.anchoredVwap(bars), [10, 10, 50 / 3])
+  eq('avwap: no volume yet falls back to the typical price', O.anchoredVwap([{ h: 3, l: 1, c: 2, v: 0 }]), [2])
+}
+
+// ---- r3-replay: paper trading + replay position maths ----------------------------
+{
+  const PT = await import(src('features/charts/paperTrading.ts'))
+  let b = PT.emptyBook()
+  b = PT.buy(b, 2, 100, 1)
+  eq('paper: buy opens a long', [b.pos, b.avg, b.openT], [2, 100, 1])
+  b = PT.buy(b, 2, 110, 2)
+  eq('paper: adding averages the entry', [b.pos, b.avg], [4, 105])
+  near('paper: unrealised marks the position', PT.unrealized(b, 115), 40)
+  b = PT.sell(b, 1, 125, 3)
+  eq('paper: partial close books a trade', [b.pos, b.avg, b.trades.length, b.realized], [3, 105, 1, 20])
+  b = PT.sell(b, 5, 95, 4)
+  eq('paper: selling through flips short', [b.pos, b.avg, b.openT], [-2, 95, 4])
+  near('paper: the covered slice is realised', b.realized, 20 - 30)
+  near('paper: short gains as price falls', PT.unrealized(b, 90), 10)
+  b = PT.flatten(b, 90, 5)
+  eq('paper: flatten closes the short', [b.pos, b.avg, b.trades.length], [0, 0, 3])
+  eq('paper: flatten when flat is a no-op', PT.flatten(b, 80, 6), b)
+  eq('paper: a bad size is ignored', PT.buy(b, 0, 100, 7), b)
+  eq('paper: a bad price is ignored', PT.sell(b, 1, NaN, 7), b)
+  eq('paper: every fill is kept', b.fills.map((f) => f.side), ['buy', 'buy', 'sell', 'sell', 'buy'])
+  const s = PT.summary(b, 90)
+  eq('paper: summary counts round trips', [s.trades, s.wins, s.losses], [3, 2, 1])
+  near('paper: win rate', s.winRate, 2 / 3)
+  near('paper: net = realised when flat', s.net, 20 - 30 + 10)
+  eq('paper: best and worst trade', [s.best, s.worst], [20, -30])
+  const o = PT.buy(PT.emptyBook(), 0.3, 10, 1)
+  const c = PT.sell(PT.sell(PT.sell(o, 0.1, 10, 2), 0.1, 10, 3), 0.1, 10, 4)
+  eq('paper: float dust does not leave a position', [c.pos, c.avg], [0, 0])
+  eq('paper: empty summary', PT.summary(PT.emptyBook(), 1).winRate, 0)
+
+  const RM = await import(src('features/charts/replayMath.ts'))
+  const bars = [{ t: 10 }, { t: 20 }, { t: 30 }, { t: 40 }]
+  eq('replay: count at or before a time', [5, 10, 25, 40, 99].map((t) => RM.countAtOrBefore(bars, t)), [0, 1, 2, 4, 4])
+  eq('replay: date lands on the bar at or after it', [5, 20, 25, 99].map((t) => RM.countFromDate(bars, t)), [1, 2, 3, 4])
+  eq('replay: date on no bars', RM.countFromDate([], 5), 0)
+  const rs = [0, 0.5, 0.999999].map((r) => RM.randomCount(100, () => r))
+  eq('replay: random bar stays off the ends', rs, [10, 50, 90])
+  eq('replay: random on one bar', RM.randomCount(1, () => 0.7), 1)
+}
+
+// ---- round 3: alerts — conditions (AND), drawings, Pine, frequency, webhook ----
+{
+  const C = await import(src('features/alerts/conditions.ts'))
+  const R = await import(src('features/alerts/rules.ts'))
+  const k = (t, c, extra = {}) => ({ t, o: c, h: c, l: c, c, v: 1, ...extra })
+  const bars = [k(0, 10), k(1, 11), k(2, 13)]
+  const ctx = (outputs = {}, pine = {}) => ({ candles: bars, outputs, pine })
+  const close = { t: 'price', field: 'close' }
+  const val = (v) => ({ t: 'value', v })
+  // Lines: a segment ends where it was drawn; a ray runs on; a level holds from its start.
+  const seg = { t1: 0, p1: 10, t2: 2, p2: 14, span: 'segment' }
+  eq('cond line: segment interpolates', C.linePriceAt(seg, 1), 12)
+  eq('cond line: segment stops at its end', C.linePriceAt(seg, 3), null)
+  eq('cond line: ray extends forward', C.linePriceAt({ ...seg, span: 'ray' }, 3), 16)
+  eq('cond line: ray not before its start', C.linePriceAt({ ...seg, span: 'ray' }, -1), null)
+  eq('cond line: extended both ways', C.linePriceAt({ ...seg, span: 'extended' }, -1), 8)
+  eq('cond line: level', C.linePriceAt({ t1: 0, p1: 5, t2: 0, p2: 5, span: 'level' }, 99), 5)
+  // Drawings: chart seconds become candle ms; a parallel channel gives both sides.
+  const ch = C.drawingLines({ type: 'parallel', points: [{ time: 0, price: 10 }, { time: 2, price: 14 }, { time: 1, price: 15 }] })
+  eq('cond drawing: channel has two sides', ch.map((x) => x.label), ['Channel bottom', 'Channel top'])
+  eq('cond drawing: channel top offset by the third point', C.linePriceAt(ch[1].line, 1000), 15)
+  eq('cond drawing: hline is a level everywhere', C.drawingLines({ type: 'hline', points: [{ time: 50, price: 7 }] })[0].line.span, 'level')
+  eq('cond drawing: vline offers nothing', C.drawingLines({ type: 'vline', points: [{ time: 1, price: 1 }] }).length, 0)
+  // Operators.
+  eq('cond: crossing up a value', C.evalCond({ a: close, op: 'cross_up', b: val(12) }, ctx(), 2), true)
+  eq('cond: no cross on the first bar', C.evalCond({ a: close, op: 'cross', b: val(5) }, ctx(), 0), false)
+  eq('cond: crossing down is not crossing up', C.evalCond({ a: close, op: 'cross_down', b: val(12) }, ctx(), 2), false)
+  const sma = { t: 'out', uid: 'i1', key: 'v' }
+  eq('cond: greater than another series', C.evalCond({ a: close, op: 'gt', b: sma }, ctx({ 'i1.v': [9, 12, 12] }), 2), true)
+  eq('cond: missing series value never holds', C.evalCond({ a: close, op: 'gt', b: sma }, ctx({ 'i1.v': [9, 12, null] }), 2), false)
+  eq('cond: crossing a trend line', C.evalCond({ a: close, op: 'cross_up', b: { t: 'line', line: { t1: 0, p1: 11, t2: 2, p2: 12, span: 'segment' } } }, ctx(), 2), true)
+  const band = { op: 'enter', b: val(12), c: val(14) }
+  eq('cond: entering a channel', C.evalCond({ a: close, ...band }, ctx(), 2), true)
+  eq('cond: exiting needs to have been inside', C.evalCond({ a: close, ...band, op: 'exit' }, ctx(), 2), false)
+  eq('cond: inside channel (bounds in any order)', C.evalCond({ a: close, op: 'inside', b: val(14), c: val(12) }, ctx(), 2), true)
+  eq('cond: moving up % in N bars', C.evalCond({ a: close, op: 'up_pct', b: val(30), bars: 2 }, ctx(), 2), true)
+  eq('cond: moving up % below the threshold', C.evalCond({ a: close, op: 'up_pct', b: val(31), bars: 2 }, ctx(), 2), false)
+  const pineOp = { t: 'pine', uid: 'p1', idx: 0, title: 'Buy' }
+  const pine = { p1: [{ title: 'Sell', values: [true, true, true] }, { title: 'Buy', values: [false, false, true] }] }
+  eq('cond: Pine alertcondition found by title after an edit', C.evalCond({ a: pineOp, op: 'true' }, ctx({}, pine), 2), true)
+  eq('cond: Pine alertcondition false bar', C.evalCond({ a: pineOp, op: 'true' }, ctx({}, pine), 1), false)
+  eq('cond: AND of all conditions', C.evalConds([{ a: close, op: 'gt', b: val(12) }, { a: close, op: 'lt', b: val(14) }], ctx(), 2), true)
+  eq('cond: AND fails on one', C.evalConds([{ a: close, op: 'gt', b: val(12) }, { a: close, op: 'lt', b: val(13) }], ctx(), 2), false)
+  eq('cond: judged bar on close is the last closed one', [C.judgedBar(10, false), C.judgedBar(10, true)], [9, 8])
+  // Validation.
+  eq('cond norm: more than five rejected', C.normalizeConds(Array(6).fill({ a: close, op: 'gt', b: val(1) })), null)
+  eq('cond norm: channel needs both bounds', C.normalizeConds([{ a: close, op: 'enter', b: val(1) }]), null)
+  eq('cond norm: bars clamped', C.normalizeConds([{ a: close, op: 'up_pct', b: val(1), bars: 9999 }])[0].bars, 500)
+  eq('cond uids: outputs and Pine', C.condUids([{ a: sma, op: 'gt', b: { t: 'out', uid: 'i2', key: 'x' } }, { a: pineOp, op: 'true' }]), ['i1', 'i2', 'p1'])
+  const saved = R.normalizeRules([
+    { kind: 'cond', id: 'a', sym: 'BTCUSDT', tf: '1h', condition: 'conditions', value: 0, conds: [{ a: close, op: 'gt', b: val(1) }], inds: [{ uid: 'i1', type: 'sma', params: { len: 9 }, source: 'close' }], freq: 'bar', webhook: 'https://example.com/h', message: 'Hi {{ticker}}' },
+    { kind: 'cond', id: 'b', sym: 'BTCUSDT', condition: 'conditions', value: 0, conds: [] },
+    { kind: 'watchlist', id: 'c', condition: 'any_technical', tech: 'rsi_above', value: 70, tf: '1h' },
+    { kind: 'watchlist', id: 'd', condition: 'any_technical', tech: 'nope', value: 70 },
+    { kind: 'price', id: 'e', sym: 'BTCUSDT', condition: 'above', value: 1, webhook: 'http://example.com' },
+  ])
+  eq('rules norm: cond rule kept, empty conds dropped', saved.map((r) => r.id), ['a', 'c', 'e'])
+  eq('rules norm: cond extras kept', [saved[0].freq, saved[0].tf, saved[0].inds.length, saved[0].message], ['bar', '1h', 1, 'Hi {{ticker}}'])
+  eq('rules norm: watchlist technical keeps tech + tf', [saved[1].tech, saved[1].tf], ['rsi_above', '1h'])
+  eq('rules norm: http webhook dropped', saved[2].webhook, undefined)
+  // Frequency and expiry.
+  const base = { id: 'x', kind: 'cond', sym: 'BTCUSDT', condition: 'conditions', value: 0, once: false, enabled: true, created: 0, triggerCount: 0 }
+  const perBar = { ...base, freq: 'bar' }
+  const s1 = R.stepRule(perBar, true, 1000, undefined, 60000)
+  const s2 = R.stepRule(s1.next, true, 2000, undefined, 60000)
+  const s3 = R.stepRule(s2.next, true, 3000, undefined, 120000)
+  eq('freq bar: fires, not again in the bar, again next bar', [s1.fire, s2.fire, s3.fire], [true, false, true])
+  eq('freq: legacy once/every derived', [R.freqOf({ once: true }), R.freqOf({ once: false })], ['once', 'every'])
+  const exp = R.stepRule({ ...base, expires: 500 }, true, 1000)
+  eq('expiry: a rule past it switches off unfired', [exp.fire, exp.next.enabled], [false, false])
+  eq('every time: cooldown 0 refires on each new edge', R.stepRule({ ...base, cooldownMin: 0, lastTriggered: 999, lastState: false }, true, 1000).fire, true)
+  // Technical % moves and watchlist technicals.
+  const ramp = Array.from({ length: 70 }, (_, i) => ({ c: 100 }))
+  ramp.push({ c: 110 })
+  eq('tech: moving up % in N bars', R.evalTechnical({ condition: 'move_up_pct', value: 10, value2: 1 }, ramp), true)
+  eq('tech: moving down % not on a rise', R.evalTechnical({ condition: 'move_down_pct', value: 1, value2: 1 }, ramp), false)
+  const wt = R.evalWatchTech({ tech: 'move_up_pct', value: 5, value2: 1 }, [{ symbol: 'A', candles: ramp }, { symbol: 'B', candles: ramp.slice(0, 70) }])
+  eq('watchlist technical: only matching symbols', wt.matched, ['A'])
+  // Message templates and webhook URLs.
+  eq('template: placeholders filled, unknown kept', C.fillTemplate('{{ticker}} {{ close }} {{interval}} {{nope}}', { ticker: 'BTCUSDT', close: '1.5', interval: '1h' }), 'BTCUSDT 1.5 1h {{nope}}')
+  eq('webhook url: https host ok', C.validWebhookUrl(' https://hooks.example.com/x '), 'https://hooks.example.com/x')
+  eq('webhook url: http, IP, localhost, credentials refused', ['http://a.com', 'https://10.0.0.1/x', 'https://localhost/x', 'https://u:p@a.com'].map(C.validWebhookUrl), [null, null, null, null])
+  const W = await import(pathToFileURL(resolve(__dirname, '..', 'api', 'alert-webhook.mjs')).href)
+  eq('relay: private addresses', ['10.1.2.3', '127.0.0.1', '169.254.1.1', '172.20.0.1', '192.168.1.1', '100.64.0.1', '::1', 'fd00::1', '::ffff:10.0.0.1'].every(W.isPrivateAddress), true)
+  eq('relay: public addresses', ['8.8.8.8', '1.1.1.1', '2606:4700::1111'].some(W.isPrivateAddress), false)
+  eq('relay: target checks', ['https://a.example.com/h', 'https://a.example.com:8443/h', 'https://1.2.3.4/h', 'https://x.internal/h'].map((u) => !!W.webhookTarget(u)), [true, false, false, false])
+  eq('relay: JSON messages go out as JSON', [W.messageType('{"a":1}'), W.messageType('BTC up')], ['application/json', 'text/plain; charset=utf-8'])
+}
+
+// ---- r3-indicators: zigzag, auto fib, patterns, new indicators, style, templates ----
+{
+  const M = await import(src('features/charts/indicators/math.ts'))
+  const R = await import(src('features/charts/indicators/registry.ts'))
+  const S = await import(src('features/charts/indicators/store.ts'))
+  // A price path through the given turning points, 10 bars per leg.
+  const path = (pts, step = 60000) => {
+    const v = []
+    for (let k = 1; k < pts.length; k++)
+      for (let j = 0; j < 10; j++) v.push(pts[k - 1] + ((pts[k] - pts[k - 1]) * j) / 10)
+    v.push(pts[pts.length - 1])
+    return v.map((x, i) => ({ t: i * step, o: x, h: x, l: x, c: x, v: 1 }))
+  }
+  const turns = (z) => z.pivots.map((p) => [p.i, p.price, p.high])
+
+  // ZigZag: legs end on a 5% reversal; the last leg is still running.
+  const dt = path([100, 120, 105, 120, 100])
+  const z = M.zigzag(dt, 5, 3)
+  eq('zigzag: confirmed turns', turns(z), [[0, 100, false], [10, 120, true], [20, 105, false], [30, 120, true]])
+  eq('zigzag: running extreme of the live leg', [z.last.i, z.last.price, z.last.high], [40, 100, false])
+  eq('zigzag: a 20% deviation ignores the 12.5% dip', turns(M.zigzag(dt, 20, 3)), [[0, 100, false]])
+  // Depth: a leg shorter than `depth` bars cannot end.
+  eq('zigzag: depth 15 lets a 10-bar leg run on into the next', turns(M.zigzag(dt, 5, 15)), [[0, 100, false], [30, 120, true]])
+  const zl = M.zigzagLine(dt, 5, 3)
+  eq('zigzag line: values only at the turns', zl.map((v, i) => (v == null ? null : i)).filter((x) => x != null), [0, 10, 20, 30, 40])
+
+  // Auto Fib: last confirmed swing 105 (bar 20) → 120 (bar 30); 0 at 120.
+  const fib = M.autoFib(dt, 5, 3)
+  eq('auto fib: drawn from the swing start', fib.from, 20)
+  near('auto fib: 0 at the newest pivot', fib.levels[0], 120)
+  near('auto fib: 0.618 retracement', fib.levels[4], 120 - 15 * 0.618)
+  near('auto fib: 1 at the older pivot', fib.levels[6], 105)
+  eq('auto fib: nothing before the swing', [fib.series[4][19], fib.series[4][40]], [null, 120 - 15 * 0.618])
+  eq('auto fib: no swing, no levels', M.autoFib(path([100, 101]), 5, 3).levels, [])
+
+  // Chart patterns from pivots.
+  const kinds = (pts, dev = 5, tol = 1.5) =>
+    M.chartPatterns(M.zigzag(path(pts), dev, 3).pivots, tol).map((p) => p.kind)
+  eq('patterns: double top', kinds([90, 120, 100, 120.5, 95, 97]), ['dtop'])
+  eq('patterns: double bottom', kinds([130, 100, 120, 100.5, 125, 123]), ['dbot'])
+  eq('patterns: head & shoulders claims its pivots before a double bottom', kinds([100, 120, 110, 130, 110, 121, 95]), ['hs'])
+  eq('patterns: inverse head & shoulders', kinds([130, 110, 120, 100, 120, 109, 135]), ['ihs'])
+  eq('patterns: ascending triangle', kinds([90, 120, 100, 120, 110, 121, 100], 3), ['asc'])
+  eq('patterns: descending triangle', kinds([130, 100, 120, 100, 110, 99.5, 112], 3), ['desc'])
+  eq('patterns: symmetric triangle', kinds([90, 130, 100, 120, 108, 113], 3), ['sym'])
+  eq('patterns: unequal tops are no double top', kinds([90, 120, 100, 130, 95, 97]), [])
+  const hs = M.chartPatterns(M.zigzag(path([100, 120, 110, 130, 110, 121, 95]), 5, 3).pivots, 1.5)[0]
+  eq('patterns: H&S completes on the right shoulder, bearish', [hs.at, hs.bullish], [50, false])
+  const ps = M.patternSeries(70, [hs])
+  near('pattern series: outline interpolated between pivots', ps[0][15], 115)
+  eq('pattern series: gaps outside the pattern', [ps[0][9], ps[0][51], ps[2][15]], [null, null, null])
+  near('pattern series: neckline', ps[1][30], 110)
+
+  // Chandelier Exit: flat, then a collapse flips it short with a sell.
+  const bar = (i, h, l, c) => ({ t: i * 60000, o: c, h, l, c, v: 1 })
+  const ceBars = Array.from({ length: 30 }, (_, i) => bar(i, 101, 99, 100)).concat([bar(30, 100, 80, 80)])
+  const ce = M.chandelier(ceBars, 5, 1)
+  near('chandelier: long stop = highest high - ATR', ce.long[20], 101 - 2)
+  eq('chandelier: no short stop while long', ce.short[20], null)
+  ok('chandelier: a close under the long stop flips short with a sell', ce.sell[30] != null && ce.long[30] == null && ce.short[30] != null)
+
+  // Fisher Transform: flat range reads the middle (0); trigger is a bar late.
+  const fl = M.fisher(Array.from({ length: 12 }, (_, i) => bar(i, 101, 99, 100)), 5)
+  near('fisher: flat range is 0', fl.fisher[11], 0)
+  eq('fisher: warms up after length bars', [fl.fisher[3], fl.fisher[4] != null], [null, true])
+  const rise = M.fisher(path([100, 200]), 9)
+  ok('fisher: a steady rise reads positive, trigger lags', rise.fisher[10] > 0 && rise.trigger[10] === rise.fisher[9])
+
+  // KST on a steady 1%-per-bar compounding rise: every ROC is constant.
+  const geo = Array.from({ length: 80 }, (_, i) => 100 * Math.pow(1.01, i))
+  const k = M.kst(geo, 1, 2, 3, 4, 2, 2, 2, 2, 3)
+  const r = (n) => (Math.pow(1.01, n) - 1) * 100
+  near('kst: weighted sum of smoothed ROCs', k.line[79], r(1) + 2 * r(2) + 3 * r(3) + 4 * r(4), 1e-9)
+  near('kst: signal is its SMA', k.signal[79], k.line[79], 1e-9)
+
+  // Pivot point levels by hand: H 110, L 90, C 100 (open 104 for Woodie).
+  const tr = M.pivotLevels(110, 90, 100, 1)
+  eq('pivots: traditional P/R1/S1/R2/S2/R3/S3', [tr.p, tr.r[0], tr.s[0], tr.r[1], tr.s[1], tr.r[2], tr.s[2]], [100, 110, 90, 120, 80, 130, 70])
+  const fb = M.pivotLevels(110, 90, 100, 2)
+  near('pivots: fibonacci R1', fb.r[0], 107.64)
+  const wd = M.pivotLevels(110, 90, 100, 3, 104)
+  eq('pivots: woodie pivot uses the new open', [wd.p, wd.r[0], wd.s[0]], [102, 114, 94])
+  const cm = M.pivotLevels(110, 90, 100, 4)
+  near('pivots: camarilla R1', cm.r[0], 100 + 22 / 12)
+  near('pivots: camarilla S4', cm.s[3], 100 - 11)
+  // Daily periods: day 2 draws day 1's levels, starting from its second bar.
+  const day = 86400000
+  const pp = M.pivotPoints([bar(0, 110, 90, 100), { ...bar(0, 105, 95, 100), t: day }, { ...bar(0, 106, 96, 101), t: day + 3600000 }], 1, 1)
+  eq('pivot points: first bar of a period is a break', [pp.p[0], pp.p[1], pp.p[2]], [null, null, 100])
+  eq('pivot points: R4 is Camarilla only', pp.r4[2], null)
+
+  // The registry carries the new indicators and they compute.
+  const ids = ['zigzag', 'autofib', 'chandelier', 'fisher', 'kst', 'pivotpts', 'patterns']
+  ok('registry: new indicators listed', ids.every((id) => R.indicatorDef(id)))
+  const pat = R.indicatorDef('patterns').compute([], path([100, 120, 110, 130, 110, 121, 95]), { dev: 5, depth: 3, tol: 1.5 })
+  eq('registry: pattern marker code names the pattern', R.indicatorDef('patterns').outputs[5].labelFrom.texts[pat.code[50]], 'H&S')
+  ok('registry: bearish marker on the completing bar', pat.bear[50] != null && pat.bull.every((v) => v == null))
+
+  // Interval groups for the Visibility tab.
+  eq('tf group: seconds / minutes / hours / days', [S.tfGroupFor(5000), S.tfGroupFor(300000), S.tfGroupFor(4 * 3600000), S.tfGroupFor(7 * day)], ['s', 'm', 'h', 'd'])
+  eq('bar step: smallest recent gap (a weekend gap ignored)', S.barStepMs([{ t: 0 }, { t: 3600000 }, { t: 3 * 86400000 }, { t: 3 * 86400000 + 3600000 }]), 3600000)
+
+  // Style settings: cleaned on load, persisted only when set.
+  const look = S.sanitizeLook({
+    styles: { v: { color: '#ff0000', width: 9, style: 'dotted', visible: false }, x: { color: 'url(evil)' } },
+    precision: 4,
+    levels: [20, 'x', 80],
+    tfVisibility: { s: false, m: true, zz: false },
+  })
+  eq('style: bad width and colour dropped', look.styles, { v: { color: '#ff0000', style: 'dotted', visible: false } })
+  eq('style: precision, levels, tf groups', [look.precision, look.levels, look.tfVisibility], [4, [20, 80], { s: false }])
+  eq('style: nothing set, nothing added', S.sanitizeLook({}), {})
+  let saved = null
+  const st = S.createIndicatorStore({ id: 't', max: 10, load: () => null, save: (d) => (saved = d), prefix: 't' })
+  st.addIndicator('rsi')
+  const u = st.getIndicators()[0].uid
+  eq('style: an untouched instance persists in its old shape', Object.keys(saved[0]).sort(), ['params', 'source', 'type', 'uid', 'visible'])
+  st.setStyle(u, 'v', { color: '#00ff00', width: 3 })
+  st.setStyle(u, 'v', { style: 'dashed' })
+  st.setPrecision(u, 3)
+  st.setLevels(u, [25, 75])
+  st.setTfVisible(u, 'd', false)
+  eq('style: setters merge and persist', [saved[0].styles, saved[0].precision, saved[0].levels, saved[0].tfVisibility], [{ v: { color: '#00ff00', width: 3, style: 'dashed' } }, 3, [25, 75], { d: false }])
+  eq('style: round-trips through sanitize', S.sanitizeIndicators(saved)[0].styles, saved[0].styles)
+  ok('style: hidden on the days group only', !S.shownOnTf(st.getIndicators()[0], 'd') && S.shownOnTf(st.getIndicators()[0], 'h'))
+  st.resetLook(u)
+  eq('style: defaults drop every override', Object.keys(saved[0]).sort(), ['params', 'source', 'type', 'uid', 'visible'])
+
+  // Templates: uids re-keyed, references follow.
+  let n = 0
+  const re = S.remapUids([{ uid: 'a1', type: 'obv', source: 'close' }, { uid: 'a2', type: 'rsi', source: 'a1.v' }, { uid: 'a3', type: 'sma', source: 'zz.v' }], () => 'n' + n++)
+  eq('templates: fresh uids, sources remapped, dangling to close', re.map((x) => [x.uid, x.source]), [['n0', 'close'], ['n1', 'n0.v'], ['n2', 'close']])
+
+  const mem = new Map()
+  const prevLS = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    writable: true,
+    value: {
+      getItem: (k) => (mem.has(k) ? mem.get(k) : null),
+      setItem: (k, v) => mem.set(k, String(v)),
+      removeItem: (k) => mem.delete(k),
+    },
+  })
+  const T = await import(src('features/charts/indicators/templates.ts'))
+  const other = S.createIndicatorStore({ id: 'o', max: 10, load: () => null, save: () => {}, prefix: 'o' })
+  st.addIndicator('obv')
+  const obvUid = st.getIndicators()[1].uid
+  st.setSource(u, obvUid + '.v')
+  st.setStyle(u, 'v', { color: '#123456' })
+  ok('templates: saved', T.saveTemplate('  My   set ', st.getIndicators()))
+  eq('templates: listed under a clean name', T.listTemplates().map((t) => t.name), ['My set'])
+  ok('templates: same name replaces', T.saveTemplate('my set', st.getIndicators()) && T.listTemplates().length === 1)
+  ok('templates: empty name refused', !T.saveTemplate('   ', st.getIndicators()))
+  ok('templates: applied', T.applyTemplate(other, 'my set'))
+  const got = other.getIndicators()
+  eq('templates: types and styles carried over', got.map((i) => [i.type, i.styles?.v?.color ?? null]), [['rsi', '#123456'], ['obv', null]])
+  ok('templates: applied under new uids with the reference kept', got[0].uid !== u && got[0].source === got[1].uid + '.v')
+  T.deleteTemplate('my set')
+  eq('templates: deleted', T.listTemplates(), [])
+  T.toggleFavourite('rsi')
+  T.toggleFavourite('kst')
+  T.toggleFavourite('rsi')
+  eq('favourites: toggled', T.favourites(), ['kst'])
+  if (prevLS) Object.defineProperty(globalThis, 'localStorage', prevLS)
+  else delete globalThis.localStorage
+}
+
+{
+  // r3-strategy: broker emulator, arrays, fill/alertcondition, error hints.
+  const { runPine } = await import(src('features/charts/pine/runtime.ts'))
+  const S = await import(src('features/charts/pine/strategy.ts'))
+  const P = await import(src('features/charts/pine/indicator.ts'))
+  const bar = (i, o, h, l, c) => ({ t: i * 60000, o, h, l, c, v: 1 })
+  const cfg = (x = {}) => ({ ...S.DEFAULT_STRATEGY, mintick: 1, ...x })
+  const lastOf = (a) => a[a.length - 1]
+  const catchErr = (fn) => {
+    try {
+      fn()
+      return null
+    } catch (e) {
+      return e
+    }
+  }
+
+  // Path model: open → nearer extreme → farther extreme → close.
+  eq('broker path: high nearer goes up first', S.barPath(bar(0, 100, 104, 94, 100)), [100, 104, 94, 100])
+  eq('broker path: low nearer goes down first', S.barPath(bar(0, 100, 108, 95, 100)), [100, 95, 108, 100])
+  eq('broker reach: gap past the level fills at the open', S.reach([100, 104, 94, 100], 98, true), [0, 100])
+  eq('broker reach: crossing fills at the level', S.reach([100, 104, 94, 100], 102, true), [0.5, 102])
+  eq('broker reach: never reached', S.reach([100, 104, 94, 100], 110, true), null)
+
+  // Market entry next open, bracket exit in the same bar it is reached.
+  const runBroker = (bars, place, c) => {
+    const b = S.createBroker(cfg(c), bars)
+    bars.forEach((_, i) => {
+      b.beginBar(i)
+      place(b, i)
+      b.endBar(i)
+    })
+    return b.report()
+  }
+  const bracket = (b, i) => {
+    if (i === 0) {
+      b.entry('L', 1)
+      b.exit({ id: 'X', from: 'L', profit: 3, loss: 4 })
+    }
+  }
+  const up = runBroker([bar(0, 100, 101, 99, 100), bar(1, 100, 104, 94, 100)], bracket)
+  eq('broker: market entry fills at the next open', [up.trades[0].entryBar, up.trades[0].entryPrice], [1, 100])
+  eq('broker: take profit first when the high comes first', [up.trades[0].exitId, up.trades[0].exitPrice, up.trades[0].profit], ['X', 103, 3])
+  const dn = runBroker([bar(0, 100, 101, 99, 100), bar(1, 100, 108, 95, 100)], bracket)
+  eq('broker: stop first when the low comes first', [dn.trades[0].exitPrice, dn.trades[0].profit], [96, -4])
+  eq('broker: summary counts the loss', [dn.summary.totalTrades, dn.summary.losses, dn.summary.winRate, dn.summary.netProfit], [1, 1, 0, -4])
+  const lim = runBroker(
+    [bar(0, 100, 101, 99, 100), bar(1, 100, 101, 99, 100), bar(2, 97, 99, 90, 92)],
+    (b, i) => i === 0 && b.entry('B', 1, 1, 98),
+  )
+  eq('broker: buy limit gapped through fills at the open', [lim.trades[0].entryBar, lim.trades[0].entryPrice], [2, 97])
+  const stp = runBroker(
+    [bar(0, 100, 101, 99, 100), bar(1, 100, 106, 99, 105)],
+    (b, i) => i === 0 && b.entry('B', 1, 2, undefined, 103),
+    { slippage: 1 },
+  )
+  eq('broker: buy stop fills at the level plus slippage', [stp.trades[0].entryPrice, stp.trades[0].qty], [104, 2])
+  const trail = runBroker(
+    [bar(0, 100, 100, 100, 100), bar(1, 100, 110, 100, 110), bar(2, 110, 111, 104, 105)],
+    (b, i) => {
+      if (i === 0) {
+        b.entry('L', 1)
+        b.exit({ id: 'T', from: 'L', trailPoints: 5, trailOffset: 3 })
+      }
+    },
+  )
+  eq('broker: trailing stop follows the high', [trail.trades[0].exitBar, trail.trades[0].exitPrice], [2, 107])
+
+  // Through runPine: reversal, position_size, history, open trade.
+  const k = [bar(0, 10, 10, 10, 10), bar(1, 11, 12, 11, 12), bar(2, 13, 13, 13, 13), bar(3, 14, 14, 14, 14)]
+  const rv = runPine(`strategy("rev", initial_capital=1000)
+if bar_index == 0
+    strategy.entry("L", strategy.long, qty=2)
+if bar_index == 1
+    strategy.entry("S", strategy.short, qty=1)
+plot(strategy.position_size, "pos")
+plot(strategy.position_size[1], "prev")`, k)
+  eq('strategy: position_size per bar', rv.plots[0].values, [0, 2, -1, -1])
+  eq('strategy: position_size[1]', rv.plots[1].values.slice(1), [0, 2, -1])
+  eq('strategy: reversal closes the long at the open', [rv.strategy.trades[0].exitId, rv.strategy.trades[0].exitPrice, rv.strategy.trades[0].profit], ['S', 13, 4])
+  eq('strategy: the open short is marked at the last close', [rv.strategy.trades[1].open, rv.strategy.trades[1].profit], [true, -1])
+  eq('strategy: equity per bar', rv.strategy.equity, [1000, 1002, 1004, 1003])
+  eq('strategy: net profit, open P&L', [rv.strategy.summary.netProfit, rv.strategy.summary.openPL], [4, -1])
+  eq('strategy: markers for entries and exits', P.tradeShapes(rv.strategy).map((s) => [s.bar, s.text, s.shape]), [[1, 'L', 'arrowUp'], [2, 'S', 'arrowDown'], [2, 'S', 'arrowDown']])
+  const pyr = (n) => runPine(`strategy("p", pyramiding=${n})
+if bar_index < 3
+    strategy.entry("L", strategy.long)
+plot(close)`, k).strategy.trades.length
+  eq('strategy: pyramiding 0 allows one entry, 2 allows two', [pyr(0), pyr(2)], [1, 2])
+  const com = runPine(`strategy("c", initial_capital=1000, default_qty_type=strategy.percent_of_equity, default_qty_value=50, commission_type=strategy.commission.cash_per_order, commission_value=1)
+if bar_index == 0
+    strategy.entry("L", strategy.long)
+if bar_index == 1
+    strategy.close("L")
+plot(close)`, k).strategy
+  eq('strategy: % of equity sizing, cash commission, close', [com.trades[0].qty, com.trades[0].profit, com.summary.commission], [50, 98, 2])
+  const poc = runPine(`strategy("o", process_orders_on_close=true)
+if bar_index == 0
+    strategy.entry("L", strategy.long)
+plot(close)`, k).strategy
+  eq('strategy: process_orders_on_close fills at the signal bar close', [poc.trades[0].entryBar, poc.trades[0].entryPrice], [0, 10])
+  const ind = runPine('indicator("i")\nstrategy.entry("L", strategy.long)\nplot(close)', k)
+  eq('strategy: orders in an indicator are a warning', [ind.warnings, ind.strategy], [['strategy.entry'], undefined])
+
+  // Arrays.
+  const ar = runPine(`indicator("arr")
+var a = array.new_float(0)
+array.push(a, bar_index)
+b = array.from(3, 1, 2)
+array.sort(b)
+c = array.slice(b, 1)
+plot(array.size(a), "size")
+plot(array.sum(b), "sum")
+plot(array.get(b, -1), "last")
+plot(array.min(b) + 10 * array.max(b), "minmax")
+plot(array.avg(c), "avg")
+plot(array.includes(b, 2) ? 1 : 0, "incl")
+x = array.new_int(3, 7)
+array.set(x, 0, 1)
+array.unshift(x, 5)
+p = array.pop(x)
+s = array.shift(x)
+x.push(9)
+plot(p * 100 + s * 10 + x.size(), "ops")
+y = array.copy(x)
+array.clear(y)
+plot(array.size(y) + array.size(x) * 10, "clear")
+var array<float> q = array.new<float>(2, 1.5)
+plot(array.sum(q), "generic")`, k)
+  eq('array: var array persists across bars', lastOf(ar.plots[0].values), 4)
+  eq('array: from / sort / sum / get(-1)', [lastOf(ar.plots[1].values), lastOf(ar.plots[2].values)], [6, 3])
+  eq('array: min / max', lastOf(ar.plots[3].values), 31)
+  eq('array: slice / avg / includes', [lastOf(ar.plots[4].values), lastOf(ar.plots[5].values)], [2.5, 1])
+  eq('array: set / unshift / pop / shift / method push', lastOf(ar.plots[6].values), 753)
+  eq('array: copy / clear', lastOf(ar.plots[7].values), 30)
+  eq('array: array<float> type and array.new<float>', lastOf(ar.plots[8].values), 3)
+  const oob = catchErr(() => runPine('indicator("e")\na = array.new_float(2)\nplot(array.get(a, 5))', k))
+  ok('array: out of bounds names line and column', oob && oob.line === 3 && oob.col === 6 && /out of bounds/.test(oob.message), oob && oob.message)
+  const emp = catchErr(() => runPine('a = array.new_float()\nv = array.pop(a)', k))
+  ok('array: pop on an empty array is an error', emp && /empty/.test(emp.message), emp && emp.message)
+
+  // fill / bgcolor / alertcondition.
+  const fl = runPine(`indicator("f")
+p1 = plot(high, "h")
+p2 = plot(low, "l")
+h1 = hline(1)
+h2 = hline(2)
+fill(p1, p2, color=color.red)
+fill(h1, h2)
+bgcolor(close > 12 ? color.green : na)
+alertcondition(close > 12, "Up", "close above 12")`, k)
+  eq('fill: between two plots', [fl.fills[0].plot1 === fl.plots[0].key, fl.fills[0].plot2 === fl.plots[1].key, fl.fills[0].color], [true, true, '#f23645'])
+  eq('fill: between two hlines', [fl.fills[1].plot1, fl.fills[1].plot2], ['hline:0', 'hline:1'])
+  eq('bgcolor: per bar', fl.bgcolors, [undefined, undefined, '#089981', '#089981'])
+  eq('alertcondition: title, message, per-bar values', fl.alertconditions, [{ title: 'Up', message: 'close above 12', values: [false, false, true, true] }])
+
+  // Error hints.
+  const dy1 = catchErr(() => runPine('plot(clsoe)', k))
+  ok('pine error: did you mean an identifier', dy1 && /did you mean 'close'/.test(dy1.message) && dy1.col === 6, dy1 && dy1.message)
+  const dy2 = catchErr(() => runPine('plot(ta.ema2(close, 3))', k))
+  ok('pine error: did you mean a function', dy2 && /did you mean 'ta.ema'/.test(dy2.message), dy2 && dy2.message)
+  const dy3 = catchErr(() => runPine('plot(sma(close, 3))', k))
+  ok('pine error: missing namespace suggested', dy3 && /did you mean 'ta.sma'/.test(dy3.message), dy3 && dy3.message)
+}
+
+{
+  // r3-orderflow: real footprint book, imbalances, tick bars, depth history.
+  const FB = await import(src('features/charts/orderflow/footprintBook.ts'))
+  const FS = await import(src('features/charts/orderflow/footprintSource.ts'))
+  const book = FB.createFootprintBook(2, 8)
+  const tr = (bar, price, qty, buyerMaker, time, key = 'BTC|1m') =>
+    FB.addFootprintTrade(book, { key, bar, end: bar + 60000, price, qty, buyerMaker, time })
+  tr(60000, 100, 2, false, 61000)
+  tr(60000, 100, 1, true, 61500)
+  tr(60000, 101, 3, false, 62000)
+  const b1 = book.bars.get(60000)
+  eq('fp: bar volume and range', [b1.vol, b1.lo, b1.hi], [6, 100, 101])
+  eq('fp: bar the page joined mid-way is partial', FB.barCoverage(book, b1), 'partial')
+  tr(120000, 102, 1, false, 120500)
+  eq('fp: bar opening after the first trade is real', FB.barCoverage(book, book.bars.get(120000)), 'real')
+  tr(180000, 103, 1, false, 180500)
+  eq('fp: oldest bar evicted past maxBars', [...book.bars.keys()], [120000, 180000])
+  for (let i = 0; i < 20; i++) tr(180000, 103 + i * 0.01, 1, false, 181000 + i)
+  const b3 = book.bars.get(180000)
+  ok('fp: cells coarsen to stay under maxCells', b3.cells.size <= 8 && b3.step > FB.initialStep(103), b3.cells.size)
+  const totalCells = [...b3.cells.values()].reduce((a, c) => a + c.buy + c.sell, 0)
+  eq('fp: coarsening keeps every unit of volume', Math.round(totalCells * 1e6) / 1e6, 21)
+  const rows = FB.rebucket(b1, 100, 101, 2)
+  eq('fp: rebucket into candle rows (taker buy / taker sell)', rows.map((r) => [r.buy, r.sell]), [[2, 1], [3, 0]])
+  tr(240000, 50, 1, false, 240500, 'ETH|1m')
+  eq('fp: a new symbol|interval key starts over', [...book.bars.keys()], [240000])
+  const R = (pairs) => pairs.map(([buy, sell], i) => ({ lo: i, hi: i + 1, buy, sell }))
+  const fl = FB.imbalances(R([[1, 2], [7, 1], [9, 1], [10, 3], [1, 1]]), 3)
+  eq('imbalance: diagonal buy vs sell one row below', fl.map((f) => f.buy), [false, true, true, true, false])
+  eq('imbalance: diagonal sell vs buy one row above', FB.imbalances(R([[1, 9], [2, 1]]), 3).map((f) => f.sell), [true, false])
+  eq('imbalance: minVol ignores tiny prints', FB.imbalances(R([[0, 0], [0.5, 0]]), 3, 1)[1].buy, false)
+  eq('imbalance: stacked run of 3', FB.stackedImbalances(fl, 3), [{ side: 'buy', from: 1, to: 3 }])
+  eq('imbalance: run of 2 is not stacked', FB.stackedImbalances(fl.slice(0, 3), 3), [])
+  eq('poc: row with most volume', FB.pocRow(R([[1, 1], [5, 4], [2, 2]])), 1)
+  eq('poc: empty bar', FB.pocRow(R([[0, 0]])), -1)
+  const own = FB.createFootprintBook()
+  FB.addFootprintTrade(own, { key: 'k', bar: 0, end: 60000, price: 100, qty: 1, buyerMaker: false, time: 0 })
+  eq('fp source: matching bar is used', FS.realFootprint({ ms: 0, low: 99, high: 101 }, null, 60000, 4, own)?.coverage, 'real')
+  eq('fp source: other interval rejected', FS.realFootprint({ ms: 0, low: 99, high: 101 }, null, 300000, 4, own), null)
+  eq('fp source: trades outside the bar rejected', FS.realFootprint({ ms: 0, low: 200, high: 210 }, null, 60000, 4, own), null)
+
+  const TB = await import(src('features/charts/orderflow/tickBars.ts'))
+  ok('tick: N clamped, junk falls back to default', TB.clampTicks(3) === 10 && TB.clampTicks('x') === TB.DEFAULT_TICKS)
+  const tape = TB.createTradeTape(100)
+  for (let i = 0; i < 25; i++) TB.pushTrade(tape, 100 + (i % 5), 2, 1000 + i * 10)
+  const t10 = TB.buildTickBars(tape, 10)
+  eq('tick: 25 trades / 10 = 2 closed + 1 forming', t10.length, 3)
+  eq('tick: bar OHLCV', [t10[0].o, t10[0].h, t10[0].l, t10[0].c, t10[0].v], [100, 104, 100, 104, 20])
+  ok('tick: times strictly increasing by >= 1s', t10.every((b, i) => i === 0 || b.t - t10[i - 1].t >= TB.TICK_STEP_MS))
+  eq('tick: forming bar volume', t10[2].v, 10)
+  const ring = TB.createTradeTape(25)
+  for (let i = 0; i < 37; i++) TB.pushTrade(ring, 1 + i, 1, i * 2000)
+  eq('tick: ring keeps bars pinned to the global trade count', TB.buildTickBars(ring, 10).map((b) => b.o), [21, 31])
+  TB.clearTape(ring)
+  eq('tick: cleared tape has no bars', TB.buildTickBars(ring, 10), [])
+
+  const DH = await import(src('features/charts/orderflow/depthHistory.ts'))
+  const hist = DH.createDepthHistory(3)
+  for (let i = 1; i <= 5; i++) DH.pushDepthSnap(hist, DH.mergeBook(i * 1000, [[100, 1]], null))
+  DH.pushDepthSnap(hist, DH.mergeBook(2000, [[100, 1]], null))
+  eq('depth: rolling window, out-of-order dropped', hist.snaps.map((s) => s.t), [3000, 4000, 5000])
+  eq('depth: snap at or before', [DH.snapAtOrBefore(hist.snaps, 4500), DH.snapAtOrBefore(hist.snaps, 10)], [1, -1])
+  const live = [[99, 1], [100, 2], [101, 3]]
+  const deep = [[90, 1], [90.5, 1], [99.5, 50], [110, 4], [111, 4]]
+  const m = DH.mergeBook(0, live, deep, 1)
+  eq('depth: deep levels inside the live band are dropped', Array.from(m.qty).reduce((a, b) => a + b, 0), 6 + 2 + 8)
+  eq('depth: deep bins at volume-weighted price', Array.from(m.price).slice(3), [90.25, 110.5])
+  const cells = new Float32Array(4)
+  DH.binSnapshot(m, (p) => (p >= 100 ? 0 : 5), 3, cells)
+  eq('depth: binned into pixel rows', Array.from(cells), [13, 3, 0, 0])
+  eq('depth: intensity cap is a percentile', DH.intensityCap([0, 1, 2, 3, 4, 100], 0.75), 4)
+  eq('depth: empty grid has no cap', DH.intensityCap([0, 0]), 0)
+}
+
+{
+  // r4-ux: chart settings sections (U9), collector state (U17), VP plot edge (U21).
+  const CS = await import(src('features/charts/chartSettingsMath.ts'))
+  const legacy = CS.normalizeSettings({ grid: false, magnet: true })
+  eq('r4ux settings: legacy grid seeds both directions', [legacy.gridVert, legacy.gridHorz, legacy.magnet], [false, false, true])
+  const bad = CS.normalizeSettings({ crosshair: 'wavy', bodyUp: 'red', bgColor: '', priceLine: 'yes', bodyDown: '#00ff00' })
+  eq('r4ux settings: invalid values fall back', [bad.crosshair, bad.bodyUp, bad.bgColor, bad.priceLine, bad.bodyDown], ['dashed', '', CS.DEFAULT_SETTINGS.bgColor, true, '#00ff00'])
+  eq('r4ux settings: junk storage gives defaults', CS.normalizeSettings('x'), CS.DEFAULT_SETTINGS)
+  eq('r4ux settings: crosshair line styles', ['dashed', 'dotted', 'solid'].map(CS.crosshairLineStyle), [3, 1, 0])
+  const grad = CS.settingsChartOptions({ ...CS.DEFAULT_SETTINGS, background: 'gradient', bgColor: '#111111', bgColor2: '#222222', gridVert: false, magnet: true, priceLabels: 'exact' }, '#ffffff')
+  eq('r4ux settings: gradient background', grad.layout.background, { type: 'gradient', topColor: '#111111', bottomColor: '#222222' })
+  eq('r4ux settings: grid, magnet, label mode', [grad.grid.vertLines.visible, grad.grid.horzLines.visible, grad.crosshair.mode, grad.rightPriceScale.alignLabels], [false, true, 1, false])
+  eq('r4ux settings: theme background writes the palette back', CS.settingsChartOptions(CS.DEFAULT_SETTINGS, '#abcdef').layout.background, { type: 'solid', color: '#abcdef' })
+  eq('r4ux settings: canvas edge colour', [CS.canvasEdgeColor(CS.DEFAULT_SETTINGS, '#fff'), CS.canvasEdgeColor({ ...CS.DEFAULT_SETTINGS, background: 'gradient', bgColor2: '#010203' }, '#fff')], ['#fff', '#010203'])
+  const custom = { ...CS.DEFAULT_SETTINGS, bodyUp: '#00aa00', wickDown: '#aa0000', symbolLabel: false }
+  eq('r4ux settings: candle colours on candles', CS.settingsSeriesOptions(custom, 'candle'), { priceLineVisible: true, lastValueVisible: false, upColor: '#00aa00', wickDownColor: '#aa0000' })
+  eq('r4ux settings: hollow keeps per-bar bodies', CS.settingsSeriesOptions(custom, 'hollow'), { priceLineVisible: true, lastValueVisible: false, wickDownColor: '#aa0000' })
+  eq('r4ux settings: line styles take no candle colours', CS.settingsSeriesOptions(custom, 'line'), { priceLineVisible: true, lastValueVisible: false })
+  eq('r4ux settings: a border colour turns borders on', CS.settingsSeriesOptions({ ...CS.DEFAULT_SETTINGS, borderUp: '#123456' }, 'candle').borderVisible, true)
+  eq('r4ux settings: legend classes', CS.legendHideClasses({ ...CS.DEFAULT_SETTINGS, legendVolume: false }), { 'cs-hide-ohlc': false, 'cs-hide-chg': false, 'cs-hide-vol': true, 'cs-hide-indv': false })
+
+  const WM = await import(src('features/whales/whaleMath.ts'))
+  const now = 1_800_000_000_000
+  eq('r4ux collector: states by age', [
+    WM.collectorState(false, now, now),
+    WM.collectorState(true, now - 5_000, now),
+    WM.collectorState(true, now - 10 * 60_000, now),
+    WM.collectorState(true, now - 49 * 3600_000, now),
+    WM.collectorState(true, NaN, now),
+  ], ['none', 'live', 'offline', 'unavailable', 'unavailable'])
+
+  const VP = await import(src('features/charts/volumeProfile.ts'))
+  eq('r4ux vp: plot edge is chart offset + left scale + plot width', VP.plotRightEdge(10, 0, 700, 800), 710)
+  eq('r4ux vp: plot edge capped to the canvas', VP.plotRightEdge(0, 50, 900, 800), 800)
+  eq('r4ux vp: nothing laid out draws nothing', [VP.plotRightEdge(0, 0, 0, 800), VP.plotRightEdge(-4, 0, 300, 800)], [0, 300])
+}
+
+// ---- r4-drawings2: visible-on-intervals + the second batch of drawing tools ----------
+{
+  const V = await import(src('features/charts/drawings/visibility.ts'))
+  eq('r4dr vis: 15s is seconds', V.tfGroup('15s'), 'sec')
+  eq('r4dr vis: 45m is minutes', V.tfGroup('45m'), 'min')
+  eq('r4dr vis: 4h is hours', V.tfGroup('4h'), 'hour')
+  eq('r4dr vis: 1M (month) is days and up', V.tfGroup('1M'), 'day')
+  eq('r4dr vis: 1w is days and up', V.tfGroup('1w'), 'day')
+  ok('r4dr vis: no hideOn shows everywhere', V.visibleOnTf({}, '1m') && V.visibleOnTf({}, '1d'))
+  ok('r4dr vis: hidden on minutes', !V.visibleOnTf({ hideOn: ['min'] }, '15m') && V.visibleOnTf({ hideOn: ['min'] }, '1h'))
+  eq('r4dr vis: junk entries dropped', V.hiddenGroups({ hideOn: ['x', 'day', 3] }), ['day'])
+  eq('r4dr vis: toggle on', V.toggleHidden({}, 'sec'), ['sec'])
+  eq('r4dr vis: toggle last off clears', V.toggleHidden({ hideOn: ['sec'] }, 'sec'), undefined)
+
+  const X = await import(src('features/charts/drawings/shapesExtra.ts'))
+  const c = X.circleThrough({ x: 0, y: 0 }, { x: 2, y: 0 }, { x: 1, y: 1 })
+  eq('r4dr arc: circle through three points', [c.x, c.y, c.r], [1, 0, 1])
+  eq('r4dr arc: collinear has no circle', X.circleThrough({ x: 0, y: 0 }, { x: 1, y: 1 }, { x: 2, y: 2 }), null)
+  const ap = X.arcPoints({ x: 0, y: 0 }, { x: 1, y: -1 }, { x: 2, y: 0 }, 4)
+  ok('r4dr arc: passes through the bulge side', ap[2].y < -0.9 && Math.abs(ap[4].x - 2) < 1e-9)
+  const bz = X.bezierPoints({ x: 0, y: 0 }, { x: 5, y: 10 }, { x: 10, y: 0 }, 2)
+  eq('r4dr curve: bezier midpoint', [bz[1].x, bz[1].y], [5, 5])
+  const rr = X.rotatedRect({ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 3, y: 4 })
+  eq('r4dr rotrect: far side through the third point', [rr[2].x, rr[2].y, rr[3].x, rr[3].y], [10, 4, 0, 4])
+  eq('r4dr ratio: retrace', X.ratio(105, 110, 110, 100), '0.500')
+  eq('r4dr ratio: zero span', X.ratio(1, 2, 3, 3), '')
+  const gb = X.ghostBars(100, 110, 5)
+  ok('r4dr ghost: count and chained opens', gb.length === 5 && gb.every((b, i) => i === 0 || b.o === gb[i - 1].c))
+  ok('r4dr ghost: wicks wrap bodies', gb.every((b) => b.h >= Math.max(b.o, b.c) && b.l <= Math.min(b.o, b.c)))
+  eq('r4dr ghost: starts and ends on the path', [gb[0].o, gb[4].c], [100, 110])
+  // A minimal map: time = x, price = y.
+  const m = {
+    x: (t) => t,
+    y: (p) => p,
+    cw: 500,
+    ch: 500,
+    fmt: (p) => String(p),
+    closesBetween: () => [],
+    barsBetween: () => 4,
+    timeLabel: () => '',
+    candles: () => [
+      { t: 10000, o: 5, h: 8, l: 4, c: 7, v: 1 },
+      { t: 20000, o: 7, h: 9, l: 6, c: 6, v: 1 },
+    ],
+  }
+  const run = (type, points, extra = {}) => {
+    const s = { segs: [], fills: [], arcs: [], labels: [], handles: [] }
+    const P = points.map((p) => ({ x: p.time, y: p.price }))
+    const done = X.extraShape({ type, color: '#4FC3F7', points, ...extra }, P, m, s)
+    return { done, s }
+  }
+  ok('r4dr extra: unknown type falls through', !run('trend', [{ time: 1, price: 1 }]).done)
+  const bp = run('barspattern', [
+    { time: 10, price: 5 },
+    { time: 20, price: 5 },
+    { time: 100, price: 50 },
+  ])
+  // Copy starts at x=100, price shifted so the first open sits on 50.
+  ok('r4dr bars pattern: copy placed at the third point', bp.s.segs.some((g) => g.x1 === 100 && g.y1 === 53 && g.y2 === 49))
+  const ic = run('icon', [{ time: 50, price: 50 }], { text: '🔥' })
+  eq('r4dr icon: glyph label', ic.s.labels[0].text, '🔥')
+  ok('r4dr icon: clickable box', ic.s.fills.length === 1)
+  const cy = run('cypher', [0, 1, 2, 3, 4].map((i) => ({ time: i * 10, price: [100, 200, 150, 250, 180][i] })))
+  ok('r4dr cypher: X..D tagged with ratios', cy.s.labels.filter((l) => l.box).length === 5 && cy.s.labels.some((l) => l.text === '0.500'))
+  const fc = run('forecast', [
+    { time: 0, price: 100 },
+    { time: 40, price: 110 },
+  ])
+  ok('r4dr forecast: % and bars', fc.s.labels[0].text.includes('+10.00%') && fc.s.labels[0].text.includes('4 bars'))
+  const pn = run('pricenote', [
+    { time: 0, price: 100 },
+    { time: 40, price: 80 },
+  ], { bg: '#00000040', border: 'none' })
+  eq('r4dr price note: carries the box style', [pn.s.labels[0].text, pn.s.labels[0].bg, pn.s.labels[0].border], ['100', '#00000040', 'none'])
+  ok('r4dr extra: every new tool id handled', X.EXTRA_TOOL_IDS.every((id) => run(id, [0, 1, 2, 3, 4, 5].map((i) => ({ time: i * 10, price: 100 + i }))).done))
+}
+
+// ---- r4-replay2: update-interval forming bar, working orders, fill markers ----
+{
+  const RM = await import(src('features/charts/replayMath.ts'))
+  const subs = [
+    { t: 0, o: 10, h: 12, l: 9, c: 11, v: 1 },
+    { t: 60, o: 11, h: 15, l: 10, c: 14, v: 2 },
+    { t: 120, o: 14, h: 14, l: 7, c: 8, v: 3 },
+  ]
+  eq('replay2: forming bar folds sub-bars up to the cursor', RM.formingBar(subs, 0, 60), { t: 0, o: 10, h: 15, l: 9, c: 14, v: 3 })
+  eq('replay2: forming bar of every sub-bar is the whole bar', RM.formingBar(subs, 0, 120), { t: 0, o: 10, h: 15, l: 7, c: 8, v: 6 })
+  eq('replay2: forming bar keeps the main bar open time', RM.formingBar(subs.slice(1), 0, 60).t, 0)
+  eq('replay2: nothing formed before the first sub-bar', RM.formingBar(subs, 0, -1), null)
+  eq('replay2: next / previous sub-bar', [RM.nextSubTime(subs, 0), RM.nextSubTime(subs, 120), RM.prevSubTime(subs, 120), RM.prevSubTime(subs, 0)], [60, null, 60, null])
+  const opts = [{ id: '1s', ms: 1000 }, { id: '1m', ms: 60000 }, { id: '1h', ms: 3600000 }, { id: '1d', ms: 86400000 }]
+  eq('replay2: update intervals for 1h bars', RM.updateIntervalsFor(3600000, opts).map((o) => o.id), ['1s', '1m'])
+  eq('replay2: 1s steps stop past 1h bars', RM.updateIntervalsFor(86400000, opts).map((o) => o.id), ['1m', '1h'])
+
+  const PT = await import(src('features/charts/paperTrading.ts'))
+  const b = { o: 100, h: 105, l: 95 }
+  eq('replay2: buy limit fills at its price', PT.orderFill({ side: 'buy', type: 'limit', price: 97 }, b), 97)
+  eq('replay2: buy limit below the bar waits', PT.orderFill({ side: 'buy', type: 'limit', price: 90 }, b), null)
+  eq('replay2: gap through a buy limit fills at the open', PT.orderFill({ side: 'buy', type: 'limit', price: 101 }, b), 100)
+  eq('replay2: buy stop fills at its price', PT.orderFill({ side: 'buy', type: 'stop', price: 104 }, b), 104)
+  eq('replay2: gap through a buy stop fills at the open', PT.orderFill({ side: 'buy', type: 'stop', price: 99 }, b), 100)
+  eq('replay2: sell limit / sell stop', [PT.orderFill({ side: 'sell', type: 'limit', price: 103 }, b), PT.orderFill({ side: 'sell', type: 'stop', price: 96 }, b), PT.orderFill({ side: 'sell', type: 'stop', price: 94 }, b)], [103, 96, null])
+  eq('replay2: order type from the picked price', [PT.orderTypeFor('buy', 90, 100), PT.orderTypeFor('buy', 110, 100), PT.orderTypeFor('sell', 110, 100), PT.orderTypeFor('sell', 90, 100)], ['limit', 'stop', 'limit', 'stop'])
+
+  let bk = PT.buy(PT.emptyBook(), 1, 100, 120000)
+  bk = PT.sell(bk, 1, 110, 60000)
+  bk = PT.sell(bk, 2, 120, 300000)
+  const bars = [{ t: 0 }, { t: 60000 }, { t: 120000 }, { t: 180000 }]
+  const mk = PT.fillMarkers(bk.fills, bars, 180000, { up: 'g', dn: 'r' })
+  eq('replay2: fill markers sorted, future fills hidden', mk.map((m) => [m.time, m.shape, m.color]), [[60, 'arrowDown', 'r'], [120, 'arrowUp', 'g']])
+  eq('replay2: fill marker text', mk[1].text, 'Buy 1 @ 100')
+  eq('replay2: fill snaps to the bar it happened in', PT.fillMarkers([{ side: 'buy', qty: 1, price: 1, t: 150000 }], bars, 1e9, { up: 'g', dn: 'r' })[0].time, 120)
+  eq('replay2: fill before the first bar is not drawn', PT.fillMarkers([{ side: 'buy', qty: 1, price: 1, t: -5 }], bars, 1e9, { up: 'g', dn: 'r' }), [])
+}
+
+// ---- r4-indicators2: multi-timeframe inputs, volume profile, auto trendlines, catalogue ----
+{
+  const MT = await import(src('features/charts/indicators/mtf.ts'))
+  const M = await import(src('features/charts/indicators/math.ts'))
+  const R = await import(src('features/charts/indicators/registry.ts'))
+  const S = await import(src('features/charts/indicators/store.ts'))
+  const G = await import(src('features/charts/indicators/graph.ts'))
+  const VP = await import(src('features/charts/indicators/vprofile.ts'))
+  const H = 3600000
+  const bar = (t, c, v = 1) => ({ t, o: c, h: c, l: c, c, v })
+
+  // Alignment: 1h chart, 4h bars. A 4h bar shows from the chart bar whose
+  // close ends it; before any closed 4h bar there is nothing.
+  const chartT = Array.from({ length: 10 }, (_, i) => i * H)
+  const htfT = [0, 4 * H, 8 * H]
+  eq('mtf: closed 4h bar from the chart bar that closes it; live bar shows the forming one',
+    MT.alignIndex(chartT, H, htfT, 4 * H, false), [-1, -1, -1, 0, 0, 0, 0, 1, 1, 2])
+  eq('mtf: wait for close keeps the live bar on the last closed bar',
+    MT.alignIndex(chartT, H, htfT, 4 * H, true), [-1, -1, -1, 0, 0, 0, 0, 1, 1, 1])
+  eq('mtf: values mapped by index', MT.mapAligned([10, 20, 30], [-1, 0, 0, 1, 2]), [null, 10, 10, 20, 30])
+  eq('mtf: once = only on the first bar of each period', MT.mapAligned([10, 20], [0, 0, 1, 1], true), [10, null, 20, null])
+  ok('mtf: applies only to a longer timeframe', MT.mtfApplies('1h', 15 * 60000) && !MT.mtfApplies('1h', H) && !MT.mtfApplies(undefined, H))
+  eq('mtf: weeks open on Monday', MT.mtfBucketStart(Date.UTC(2024, 0, 3, 12), '1w'), Date.UTC(2024, 0, 1))
+  const ch = Array.from({ length: 10 }, (_, i) => bar(i * H, 100 + i, 2))
+  const rs = MT.resampleTo(ch, '4h')
+  eq('mtf: resample folds OHLCV', rs.map((k) => [k.t, k.o, k.h, k.l, k.c, k.v]),
+    [[0, 100, 103, 100, 103, 8], [4 * H, 104, 107, 104, 107, 8], [8 * H, 108, 109, 108, 109, 4]])
+  // Fetched bars running past the chart (replay) are cut at the chart's
+  // bucket, and the forming bucket is rebuilt from what the chart has seen.
+  const ahead = [bar(0, 1), bar(4 * H, 2), { t: 8 * H, o: 1, h: 999, l: 1, c: 999, v: 99 }, bar(12 * H, 3)]
+  const wf = MT.withForming(ahead, ch, '4h')
+  eq('mtf: no lookahead from fetched bars', wf.map((k) => [k.t, k.h, k.c, k.v]), [[0, 1, 1, 1], [4 * H, 2, 2, 1], [8 * H, 109, 109, 4]])
+  ok('mtf: bars needed covers span + warm-up, capped', MT.mtfBarsNeeded(ch, '1h') === 9 + 300 && MT.mtfBarsNeeded(ch, '1h', 300, 50) === 50)
+
+  // computeAll with a frame: SMA(2) of 4h closes onto the 1h bars.
+  const smaInst = { uid: 'a', type: 'sma', params: { length: 2 }, source: 'close', visible: true }
+  const frame = { candles: rs, idx: MT.alignIndex(ch.map((k) => k.t), H, rs.map((k) => k.t), 4 * H, false) }
+  const [cmp] = G.computeAll([smaInst], ch, (i) => R.indicatorDef(i.type), R.sourceSeries, () => frame)
+  eq('mtf: indicator computed on the higher timeframe and aligned', cmp.outputs.v,
+    [null, null, null, null, null, null, null, 105, 105, 108])
+
+  // Store: the timeframe persists; junk and drawing indicators drop it.
+  const san = S.sanitizeIndicators([
+    { uid: 'x1', type: 'rsi', params: {}, source: 'close', visible: true, tf: '4h', tfWait: true },
+    { uid: 'x2', type: 'rsi', params: {}, source: 'close', visible: true, tf: '7h' },
+    { uid: 'x3', type: 'zigzag', params: {}, source: 'close', visible: true, tf: '1h' },
+  ])
+  eq('mtf: stored timeframe kept / bad dropped / not on drawings', san.map((i) => [i.tf ?? null, i.tfWait ?? null]), [['4h', true], [null, null], [null, null]])
+  eq('mtf: serialized', S.serializeIndicators(san)[0].tf, '4h')
+
+  // Trendlines: lows rising 100 → 110 → 120 every 20 bars, highs in between.
+  const zz = (pts) => {
+    const v = []
+    for (let k = 1; k < pts.length; k++)
+      for (let j = 0; j < 10; j++) v.push(pts[k - 1] + ((pts[k] - pts[k - 1]) * j) / 10)
+    v.push(pts[pts.length - 1])
+    return v.map((x, i) => ({ t: i * 60000, o: x, h: x, l: x, c: x, v: 1 }))
+  }
+  const up = zz([100, 130, 110, 140, 120, 150, 135])
+  const lows = [{ i: 0, price: 100, high: false }, { i: 20, price: 110, high: false }, { i: 40, price: 120, high: false }]
+  const sup = M.fitTrendline(up, lows, false, 0.5)
+  ok('trend: support through three rising lows', sup && sup.a === 0 && Math.abs(sup.slope - 0.5) < 1e-9 && sup.touches === 3, sup)
+  eq('trend: line extended to the last bar', M.trendSeries(up.length, sup)[up.length - 1], 100 + 0.5 * (up.length - 1))
+  // A close under the line breaks it: no line through those lows survives.
+  const broken = up.map((k, i) => (i === 45 ? { ...k, c: 100, l: 100 } : k))
+  eq('trend: a line broken by a close is rejected', M.fitTrendline(broken, lows, false, 0.5), null)
+  eq('trend: needs two pivots', M.fitTrendline(up, lows.slice(0, 1), false), null)
+  const highs = [{ i: 10, price: 130, high: true }, { i: 30, price: 140, high: true }, { i: 50, price: 150, high: true }]
+  const res = M.fitTrendline(up, highs, true, 0.5)
+  ok('trend: resistance through rising highs', res && res.a === 10 && res.touches === 3, res)
+  const at = M.autoTrendlines(up, 5, 3, 0.5)
+  ok('trend: auto trendlines find both sides', at.supFit && at.resFit && at.sup[at.sup.length - 1] < at.res[at.res.length - 1], at)
+
+  // Catalogue additions.
+  const cs = Array.from({ length: 60 }, (_, i) => ({ t: i, o: 100 + i, h: 102 + i, l: 99 + i, c: 101 + i, v: 10 }))
+  const er = M.elderRay(cs, 13)
+  ok('elder: bull = high − EMA, bear = low − EMA', er.bull[12] != null && Math.abs(er.bull[59] - er.bear[59] - 3) < 1e-9 && er.bull[11] === null)
+  const mi = M.massIndex(cs, 9, 25)
+  ok('mass index: constant range → sum length', Math.abs(mi[59] - 25) < 1e-9 && mi[20] === null, mi[59])
+  const lin = cs.map((k) => k.c)
+  eq('dpo: a straight line detrends to a constant', M.dpo(lin, 20).slice(-2), [20.5, 20.5])
+  ok('coppock: rising prices → positive', M.coppock(lin, 10, 14, 11)[59] > 0 && M.coppock(lin, 10, 14, 11)[20] === null)
+  const lrc = M.linregChannel(lin, 30, 2)
+  ok('lr channel: fits a line exactly, zero width, only the window', Math.abs(lrc.mid[59] - 160) < 1e-9 && Math.abs(lrc.upper[59] - 160) < 1e-6 && lrc.mid[29] === null && Math.abs(lrc.mid[30] - 131) < 1e-9, lrc.mid[59])
+  ;['vprofile', 'autotrend', 'lrc', 'elder', 'massindex', 'coppock', 'dpo', 'supertrend', 'ichimoku', 'keltner', 'donchian', 'vortex', 'aroon', 'uo', 'cmf', 'trix', 'hv'].forEach((id) =>
+    ok('catalogue: ' + id, !!R.indicatorDef(id)))
+  const vpDef = R.indicatorDef('vprofile')
+  eq('vprofile: label names the range mode', R.instanceLabel(vpDef, { ...R.defaultParams(vpDef), mode: 1 }), 'Volume Profile Session/200/48/70/30')
+  eq('vprofile: no value outputs', R.valueOutputs(vpDef).length, 0)
+  ok('vprofile / trendlines take no timeframe', !R.takesMtf(vpDef) && !R.takesMtf(R.indicatorDef('autotrend')) && R.takesMtf(R.indicatorDef('rsi')))
+
+  // Volume profile ranges by mode (4 bars a day).
+  const times = Array.from({ length: 10 }, (_, i) => i * 6 * H)
+  eq('vprofile: fixed lookback = newest bars', VP.profileRanges(times, 2, null, 3), [[7, 9]])
+  eq('vprofile: visible range', VP.profileRanges(times, 0, { from: 2.4, to: 7.2 }, 0), [[2, 8]])
+  eq('vprofile: sessions from the day start of the first visible bar', VP.profileRanges(times, 1, { from: 5, to: 9 }, 0), [[4, 7], [8, 9]])
+}
+
+{
+  // r4-data: chart CSV export, watchlist columns, popout URL / sync, ratio quote
+  const DX = await import(src('features/charts/dataExport.ts'))
+  eq('csv: plain cell', DX.csvCell('RSI 14'), 'RSI 14')
+  eq('csv: comma and quote escaped', DX.csvCell('MACD, "fast"'), '"MACD, ""fast"""')
+  eq('csv: newline quoted', DX.csvCell('a\nb'), '"a\nb"')
+  eq('csv: formula neutered', DX.csvCell('=HYPERLINK(1)'), "'=HYPERLINK(1)")
+  eq('csv: negative number untouched', DX.csvCell(-1.5), '-1.5')
+  eq('csv: NaN / null blank', [DX.csvCell(NaN), DX.csvCell(null), DX.csvCell(undefined)], ['', '', ''])
+  eq('csv: iso utc', DX.isoAtOffset(Date.UTC(2026, 9, 31, 12, 5, 9), 0), '2026-10-31T12:05:09Z')
+  eq('csv: iso +05:00', DX.isoAtOffset(Date.UTC(2026, 9, 31, 22, 0), 300), '2026-11-01T03:00:00+05:00')
+  eq('csv: iso -03:30', DX.isoAtOffset(Date.UTC(2026, 9, 31, 2, 0), -210), '2026-10-30T22:30:00-03:30')
+  const H = 3600000
+  const bars = [2, 0, 1, 3].map((i) => ({ t: i * H, o: i, h: i + 1, l: i - 1, c: i + 0.5, v: 10 * i }))
+  const csv = DX.buildChartCsv({
+    bars,
+    columns: [
+      { label: 'SMA 2 · SMA', times: [0, H, 2 * H, 3 * H], values: [null, 1.25, 2.5, NaN] },
+      // A column over a different span, out of order: joined on time.
+      { label: 'X, y', times: [3 * H, H], values: [7, 6] },
+    ],
+    from: H,
+    to: 2 * H,
+  })
+  const lines = csv.trim().split('\r\n')
+  eq('csv: header', lines[0], 'time,open,high,low,close,volume,SMA 2 · SMA,"X, y"')
+  eq('csv: range kept, sorted', lines.length, 3)
+  eq('csv: row aligned by time', lines[1], '1970-01-01T01:00:00Z,1,2,0,1.5,10,1.25,6')
+  eq('csv: missing value blank', lines[2], '1970-01-01T02:00:00Z,2,3,1,2.5,20,2.5,')
+  const csvTz = DX.buildChartCsv({ bars: bars.slice(0, 1), offsetOf: () => 60 })
+  eq('csv: chart zone offset applied', csvTz.split('\r\n')[1].split(',')[0], '1970-01-01T03:00:00+01:00')
+  eq('csv: file name safe for ratios', DX.csvFileName('BTCUSDT/ETHUSDT', '1h', Date.UTC(2026, 9, 31, 17, 0)), 'BTCUSDT_ETHUSDT-1h-2026-10-31T1700.csv')
+
+  const WC = await import(src('features/favorites/watchColumns.ts'))
+  eq('wlcols: default', WC.sanitizeWatchPrefs(null), { cols: ['chg'], sort: null })
+  eq('wlcols: unknown dropped, catalogue order', WC.sanitizeWatchPrefs({ cols: ['rsi', 'bogus', 'vol'] }).cols, ['vol', 'rsi'])
+  eq('wlcols: sort on a hidden column dropped', WC.sanitizeWatchPrefs({ cols: ['vol'], sort: { key: 'rsi', dir: 'asc' } }).sort, null)
+  eq('wlcols: valid sort kept', WC.sanitizeWatchPrefs({ cols: [], sort: { key: 'last', dir: 'asc' } }).sort, { key: 'last', dir: 'asc' })
+  const tg = WC.toggleWatchCol({ cols: ['chg', 'rsi'], sort: { key: 'rsi', dir: 'desc' } }, 'rsi')
+  eq('wlcols: toggle off clears its sort', tg, { cols: ['chg'], sort: null })
+  eq('wlcols: toggle on', WC.toggleWatchCol({ cols: ['rsi'], sort: null }, 'vol').cols, ['vol', 'rsi'])
+  let s1 = WC.nextWatchSort(null, 'vol')
+  eq('wlcols: first click desc', s1, { key: 'vol', dir: 'desc' })
+  s1 = WC.nextWatchSort(s1, 'vol')
+  eq('wlcols: second click asc', s1, { key: 'vol', dir: 'asc' })
+  eq('wlcols: third click back to list order', WC.nextWatchSort(s1, 'vol'), null)
+  eq('wlcols: symbol sorts asc first', WC.nextWatchSort(null, 'sym'), { key: 'sym', dir: 'asc' })
+  const vals = { A: 3, B: null, C: 5, D: 3 }
+  const by = (it) => vals[it]
+  eq('wlcols: sort desc, missing last, ties stable', WC.sortWatch(['A', 'B', 'C', 'D'], { key: 'vol', dir: 'desc' }, by), ['C', 'A', 'D', 'B'])
+  eq('wlcols: sort asc, missing still last', WC.sortWatch(['B', 'C', 'A'], { key: 'vol', dir: 'asc' }, by), ['A', 'C', 'B'])
+  eq('wlcols: strings sort', WC.sortWatch(['ETH', 'BTC'], { key: 'sym', dir: 'asc' }, (x) => x), ['BTC', 'ETH'])
+  eq('wlcols: no sort keeps order', WC.sortWatch(['B', 'A'], null, by), ['B', 'A'])
+
+  const PO = await import(src('features/charts/popoutMath.ts'))
+  const qs = PO.popoutSearch({ sym: 'BTCUSDT+ETHUSDT', tf: '1h', ch: 'abc123' })
+  eq('popout: round trip keeps + in a spread', PO.parsePopout(qs), { sym: 'BTCUSDT+ETHUSDT', tf: '1h', ch: 'abc123' })
+  eq('popout: normal app', PO.parsePopout('?sym=BTCUSDT'), null)
+  eq('popout: junk cleaned', PO.parsePopout('?popout=1&sym=<x>&tf=1h;x&ch=A!'), { sym: '', tf: '', ch: '' })
+  eq('popout: sym upper-cased', PO.parsePopout('?popout=1&sym=ethusdt&tf=4h').sym, 'ETHUSDT')
+  eq('popout: sync msg sym', PO.readSyncMsg({ k: 'sym', v: 'BTCUSDT/ETHUSDT' }), { k: 'sym', v: 'BTCUSDT/ETHUSDT' })
+  eq('popout: sync msg tf', PO.readSyncMsg({ k: 'tf', v: '15m' }), { k: 'tf', v: '15m' })
+  eq('popout: bad msgs ignored', [PO.readSyncMsg(null), PO.readSyncMsg({ k: 'x', v: 'a' }), PO.readSyncMsg({ k: 'tf', v: 'drop table' })], [null, null, null])
+
+  const SY = await import(src('services/syntheticSymbol.ts'))
+  const day = 86400000
+  const sc = [
+    { t: 0, o: 1, h: 1.2, l: 0.9, c: 1, v: 0 },
+    { t: day / 2, o: 1, h: 1.6, l: 0.95, c: 1.5, v: 0 },
+    { t: day, o: 1.5, h: 2.1, l: 1.4, c: 2, v: 0 },
+  ]
+  eq('synthQuote: last, 24h change and range', SY.synthQuote(sc), { last: 2, pct: 100, high: 2.1, low: 0.95 })
+  eq('synthQuote: under a day has no change', SY.synthQuote(sc.slice(1)).pct, null)
+  eq('synthQuote: empty', SY.synthQuote([]), null)
+  eq('ratio: n/a text', typeof SY.RATIO_NA, 'string')
+}
+
+// ---------------------------------------------------------------- r4-pine2: language, drawings, security
+{
+  const { runPine } = await import(src('features/charts/pine/runtime.ts'))
+  const S = await import(src('features/charts/pine/security.ts'))
+  const BC = await import(src('features/charts/pine/barColors.ts'))
+  const PI = await import(src('features/charts/pine/indicator.ts'))
+  const mk = (len, step = 900_000, t0 = 1_700_000_000_000) =>
+    Array.from({ length: len }, (_, i) => {
+      const o = 100 + Math.sin(i / 7) * 10 + i * 0.05
+      const cl = o + Math.cos(i / 3) * 2
+      return { t: t0 + i * step, o, h: Math.max(o, cl) + 1, l: Math.min(o, cl) - 1, c: cl, v: 100 + (i % 9) }
+    })
+  const c = mk(120)
+  const lastV = (p) => p.values[p.values.length - 1]
+  const lc = c[c.length - 1]
+  const up = lc.c > lc.o
+
+  // ---- language ----
+  const L = runPine(`indicator("lang")
+type Pivot
+    float price
+    int bar = 7
+    string kind = "high"
+method double(Pivot p, float k = 2) =>
+    p.price * k
+var Pivot pv = Pivot.new(1.5)
+pv.price := pv.price + 1
+q = Pivot.new(kind = "low", price = 3)
+s = switch
+    close > open => 1
+    => -1
+k = switch s
+    1 => "up"
+    -1 => "down"
+    => "?"
+x = if close > open
+    10
+else if close < open
+    20
+else
+    30
+var a = array.new_float()
+array.push(a, bar_index)
+tot = 0
+for v in a
+    if v % 2 == 1
+        continue
+    tot += 1
+    if tot >= 5
+        break
+cnt = 0
+for [i, v] in a
+    cnt += i
+f(a, b = 2) => a * b
+plot(pv.double(), "m")
+plot(pv.double(k = 10), "m10")
+plot(q.bar, "qbar")
+plot(q.kind == "low" ? 1 : 0, "qkind")
+plot(s, "s")
+plot(k == "up" ? 1 : k == "down" ? -1 : 0, "k")
+plot(x, "x")
+plot(tot, "tot")
+plot(cnt, "cnt")
+plot(f(3), "f3")
+plot(f(3, b = 5), "f35")
+plot(str.length(str.format("{0}|{1,number,#.##}", "ab", 1.2345)), "fmt")`, c)
+  const P = Object.fromEntries(L.plots.map((p) => [p.title, lastV(p)]))
+  eq('pine2: type fields, := and a method with a default', [P.m, P.m10], [(1.5 + 120) * 2, (1.5 + 120) * 10])
+  eq('pine2: Type.new by name with field defaults', [P.qbar, P.qkind], [7, 1])
+  eq('pine2: switch without and with a subject', [P.s, P.k], [up ? 1 : -1, up ? 1 : -1])
+  eq('pine2: if as an expression', P.x, up ? 10 : lc.c < lc.o ? 20 : 30)
+  eq('pine2: for…in with continue/break', P.tot, 5)
+  eq('pine2: for [i, v] in', P.cnt, (119 * 120) / 2)
+  eq('pine2: default and named function arguments', [P.f3, P.f35], [6, 15])
+  eq('pine2: str.format with a number pattern', P.fmt, 'ab|1.23'.length)
+  const bad = (() => {
+    try {
+      runPine('type P\n    float a\np = P.new(1)\nplot(p.b)', c)
+    } catch (e) {
+      return e.message
+    }
+  })()
+  ok('pine2: unknown field is a located error', /Line 4.*no field 'b'/.test(bad || ''), bad)
+
+  // ---- drawings ----
+  const D = runPine(`indicator("d", overlay=true, max_labels_count=3)
+label.new(bar_index, na, "L" + str.tostring(bar_index), yloc=yloc.abovebar, style=label.style_label_down)
+var line ln = na
+var box bx = na
+if barstate.islast
+    ln := line.new(bar_index - 10, low, bar_index, high, extend=extend.right, color=color.red)
+    ln.set_width(3)
+    line.set_y1(ln, 50)
+    bx := box.new(bar_index - 5, high, bar_index + 5, low, bgcolor=color.new(color.green, 80), text="B")
+    tmp = line.new(time, 1, time, 2, xloc=xloc.bar_time)
+    line.delete(tmp)
+var tb = table.new(position.top_right, 3, 3, border_width=1)
+if barstate.islast
+    table.cell(tb, 0, 0, "Close", bgcolor=color.gray)
+    table.cell(tb, 1, 0, str.tostring(close, "#.##"))
+plot(array.size(label.all), "nl")
+plot(line.get_price(ln, bar_index - 5), "lp")`, c)
+  const dr = D.drawings
+  eq('pine2: max_labels_count keeps the newest labels', dr.labels.map((l) => l.text), ['L117', 'L118', 'L119'])
+  eq('pine2: yloc.abovebar sits on the bar high', [dr.labels[2].y, dr.labels[2].t], [lc.h, lc.t])
+  eq('pine2: line.new + set_* (xloc bar_index → time)', [dr.lines.length, dr.lines[0].t1, dr.lines[0].y1, dr.lines[0].width, dr.lines[0].extend], [1, c[109].t, 50, 3, 'right'])
+  eq('pine2: a box past the last bar gets a future time', dr.boxes[0].t2, lc.t + 5 * 900_000)
+  eq('pine2: table trimmed to its filled cells', [dr.tables[0].rows, dr.tables[0].columns, dr.tables[0].cells[0][1].text], [1, 2, String(Math.round(lc.c * 100) / 100)])
+  eq('pine2: label.all counts live labels', lastV(D.plots[0]), 3)
+  near('pine2: line.get_price interpolates', lastV(D.plots[1]), 50 + ((lc.h - 50) * 5) / 10, 1e-9)
+  eq('pine2: drawing calls no longer warn', D.warnings, [])
+
+  // ---- bgcolor / barcolor / fill colours ----
+  const B = runPine(`indicator("b", overlay=true)
+bgcolor(close > open ? color.new(color.green, 90) : na, offset=1)
+barcolor(close > open ? color.lime : na)
+p1 = plot(close)
+p2 = plot(open)
+fill(p1, p2, color = close > open ? color.green : color.red)`, c)
+  const ups = c.map((k) => k.c > k.o)
+  eq('pine2: bgcolor offset shifts a bar right', B.bgcolors.map(Boolean), [false, ...ups.slice(0, -1)])
+  eq('pine2: barcolor per bar, na = chart colour', B.barcolors.map(Boolean), ups)
+  ok('pine2: fill keeps per-bar colours', B.fills[0].colors.length === c.length && B.fills[0].colors.some(Boolean), B.fills[0].colors?.length)
+
+  BC.setPineBarColors(new Map([[c[1].t, '#ff0000']]))
+  const items = [{ time: c[0].t / 1000, open: 1, close: 2 }, { time: c[1].t / 1000, open: 2, close: 1 }]
+  eq('pine2: bar colours applied to candle data only on their bars', BC.withPineBarColors(items, 'candle').map((d) => d.color), [undefined, '#ff0000'])
+  eq('pine2: line styles take no bar colours', BC.withPineBarColors(items, 'line'), items)
+  BC.setPineBarColors(new Map())
+
+  // ---- request.security ----
+  eq('pine2: timeframe spellings', ['60', '1H', 'D', '1D', '3D', 'W', '30S', 'x', ''].map(S.normTf), ['60', '60', 'D', 'D', '3D', 'W', '30S', null, null])
+  eq('pine2: app interval ids', ['60', '240', '45', 'D', 'W', 'M', '1440'].map(S.appTf), ['1h', '4h', '45m', '1d', '1w', '1M', '1d'])
+  eq('pine2: symbols lose the exchange prefix', S.normSymbol('BINANCE:ethusdt'), 'ETHUSDT')
+  // Chart 15m bars, requested 1h bars on the same clock.
+  const ch = Array.from({ length: 10 }, (_, i) => ({ t: i * 15 }))
+  const hr = Array.from({ length: 3 }, (_, j) => ({ t: j * 60 }))
+  eq('pine2: no lookahead — value lands where the hour closes; last bar sees the forming hour', Array.from(S.alignSecurity(ch, hr, 60)), [-1, -1, -1, 0, 0, 0, 0, 1, 1, 2])
+  eq('pine2: lookahead_on — the hour the bar opens in', Array.from(S.alignSecurity(ch, hr, 60, true)), [0, 0, 0, 0, 1, 1, 1, 1, 2, 2])
+  eq('pine2: gaps_on — only where a value first appears', Array.from(S.alignSecurity(ch, hr, 60, false, true)), [-1, -1, -1, 0, -1, -1, -1, 1, -1, 2])
+  const sec = `indicator("s")
+plot(request.security("BINANCE:BTCUSDT", "60", close), "same sym")
+plot(request.security(syminfo.tickerid, "15", close), "chart")
+plot(request.security("ETHUSDT", "60", ta.sma(close, 2)), "eth")`
+  const opt = { ticker: 'BTCUSDT', period: '15' }
+  const r1 = runPine(sec, c, {}, opt)
+  eq('pine2: missing bars are reported, not fetched', r1.securityNeeds.map((x) => x.key), ['BTCUSDT|60', 'ETHUSDT|60'])
+  eq('pine2: the chart\'s own symbol/interval needs nothing', lastV(r1.plots[1]), lc.c)
+  const htf = mk(40, 3_600_000)
+  const r2 = runPine(sec, c, {}, { ...opt, security: { 'BTCUSDT|60': htf, 'ETHUSDT|60': htf } })
+  eq('pine2: nothing missing once the bars are given', r2.securityNeeds, undefined)
+  const v = r2.plots[0].values
+  eq('pine2: hourly close appears at the hour\'s last 15m bar', [v[2], v[3], v[6], v[7]], [null, htf[0].c, htf[0].c, htf[1].c])
+  const e = r2.plots[2].values
+  near('pine2: expression evaluated on the requested bars', e[7], (htf[0].c + htf[1].c) / 2, 1e-9)
+  eq('pine2: no value before the requested series has one', e[3], null)
+
+  // ---- page side: a script that only draws gets a carrier series ----
+  const def = PI.pineLive({ uid: 'r4pi-bg', type: 'pine', script: 'indicator("bg", overlay=true)\nbgcolor(color.red)' }, c)
+  eq('pine2: draw-only script has an invisible carrier output', def.outputs.map((o) => o.key + ':' + o.kind), ['draw:signal'])
+  eq('pine2: its run is kept for the drawing layer', PI.pineDrawState('r4pi-bg').result.bgcolors.length, c.length)
+  PI.forgetPine('r4pi-bg')
 }
 
 console.log('\n' + pass + ' passed, ' + fails.length + ' failed')

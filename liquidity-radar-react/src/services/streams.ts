@@ -3,6 +3,7 @@
 // injected callback set so this module stays free of UI concerns.
 import { state } from './store'
 import { binancePerpOf, isInstrument } from '../constants/instruments'
+import { isSynthetic } from './syntheticSymbol'
 import { PERP_WS } from './perpData'
 import { spotBasis } from './spotGold'
 import {
@@ -33,12 +34,41 @@ export interface StreamsCallbacks {
   onKlineLive(): void
   onChartLast(c: Any): void
   onAnalytics(): void
+  /** Live bars skipped one or more intervals (the socket dropped): reload them. */
+  onKlineGap?(): void
 }
+
+// A gap is refilled over REST at most this often, so a flapping socket cannot
+// turn into a request storm.
+const GAP_REFILL_MS = 30000
+let gapRefillAt = 0
 
 // The trade tape can run to hundreds of prints a second; paints are coalesced
 // onto an animation frame so a busy market cannot outrun the renderer.
 let tradeFrame = 0
 let tradePending: { p: number; q: number; T: number } | null = null
+/**
+ * One aggTrade of the charted symbol, for the order-flow views (real
+ * footprint, tick bars). `bar`/`barEnd` bound the chart bar it belongs to,
+ * bucketed by the trade's own time as the delta pane does; `tf` is the
+ * interval that bucketing used.
+ */
+export interface TradePrintInfo {
+  qty: number
+  /** Binance `m`: the buyer was the maker, so the aggressor sold. */
+  buyerMaker: boolean
+  time: number
+  bar: number
+  barEnd: number
+  tf: string
+}
+/** Called with every trade print of the charted symbol (price alerts read the tape). */
+const tradeListeners: Array<(sym: string, price: number, info: TradePrintInfo) => void> = []
+export function onTradePrint(fn: (sym: string, price: number, info: TradePrintInfo) => void): void {
+  tradeListeners.push(fn)
+}
+/** The last trade painted onto the live candle (price, trade time). */
+let lastTrade: { p: number; q: number; T: number } | null = null
 const raf: (fn: () => void) => number =
   typeof requestAnimationFrame === 'function'
     ? requestAnimationFrame
@@ -141,6 +171,9 @@ function watchStreams(): void {
 
 export function connectStreams(cb: StreamsCallbacks): void {
   disconnectStreams()
+  // Another symbol or interval: the previous market's last trade must never
+  // be painted onto this one's candle.
+  lastTrade = null
   lastCb = cb
   watchStreams()
   const myGen = gen
@@ -152,8 +185,10 @@ export function connectStreams(cb: StreamsCallbacks): void {
   // price is polled by services/instrumentFeed.
   // Gold is the exception: its Binance perpetual (XAUUSDT) streams exactly like
   // a spot pair, so it gets the full live set from the futures socket host.
+  // A ratio / spread (BTCUSDT/ETHUSDT) has no socket either: its bars are
+  // re-polled by services/marketData instead (see SYNTH_POLL_MS).
   const perp = binancePerpOf(state.symbol)
-  if (isInstrument(state.symbol) && !perp) {
+  if ((isInstrument(state.symbol) && !perp) || isSynthetic(state.symbol)) {
     syncCount()
     cb.onStatus()
     return
@@ -252,6 +287,7 @@ export function connectStreams(cb: StreamsCallbacks): void {
     if (tr.p === last.c && tr.p <= last.h && tr.p >= last.l) return
     // Replaced rather than mutated: the folder may be holding this same object
     // as its in-progress bucket, and it owns the authoritative numbers.
+    lastTrade = tr
     const c = {
       ...last,
       c: tr.p,
@@ -268,9 +304,25 @@ export function connectStreams(cb: StreamsCallbacks): void {
     // Delta/whale tracking runs on every print (not coalesced to rAF like the
     // tape paint below) — dropping ticks here would silently under-count CVD.
     const arr = state.candles
-    const bucketStart = arr.length ? arr[arr.length - 1].t : +d.T
+    // Bucket by the trade's own time: trades of a new bar arrive before the
+    // kline frame that opens it (~2s), and were credited to the bar that had
+    // just closed, skewing the delta pane and CVD divergence.
+    let bucketStart = arr.length ? arr[arr.length - 1].t : +d.T
+    if (arr.length) {
+      const end = bucketEnd(bucketStart, def)
+      if (+d.T >= end) bucketStart = end
+    }
     ingestTrade(state.symbol, bucketStart, +d.q, !!d.m)
     ingestWhaleAgg(state.symbol, +d.a, p, +d.q, +d.T, !!d.m)
+    const info: TradePrintInfo = {
+      qty: +d.q,
+      buyerMaker: !!d.m,
+      time: +d.T,
+      bar: bucketStart,
+      barEnd: bucketEnd(bucketStart, def),
+      tf,
+    }
+    tradeListeners.forEach((fn) => fn(state.symbol, p, info))
     tradePending = { p: p, q: +d.q, T: +d.T }
     if (!tradeFrame) tradeFrame = raf(flushTrade)
   })
@@ -280,17 +332,32 @@ export function connectStreams(cb: StreamsCallbacks): void {
   make('kl', WS + s + '@kline_' + def.base, function (d: Any) {
     const k = d.k
     const b = sb()
-    const base = { t: k.t, o: +k.o + b, h: +k.h + b, l: +k.l + b, c: +k.c + b, v: +k.v }
+    const base = { t: k.t, o: +k.o + b, h: +k.h + b, l: +k.l + b, c: +k.c + b, v: +k.v, tb: +k.V }
     if (!mdVal.candle(base)) return
     const folder = mainFolder.key === bufKey ? mainFolder.folder : null
-    const c = def.factor > 1 ? (folder ? folder.push(base) : null) : base
+    let c = def.factor > 1 ? (folder ? folder.push(base) : null) : base
     if (!c) return
+    // A kline frame can be older than the last trade already drawn (frames
+    // come every second or two, trades far more often): keep that trade's
+    // price rather than let the live candle step back until the next print.
+    // On resampled intervals the folded bucket otherwise rewound every frame.
+    const tr = lastTrade
+    if (tr && tr.T > +d.E && tr.T >= c.t && tr.T < bucketEnd(c.t, def))
+      c = { ...c, c: tr.p, h: Math.max(c.h, tr.p), l: Math.min(c.l, tr.p) }
     const arr = state.candles
     cb.onKlineLive()
     if (arr.length && arr[arr.length - 1].t === c.t) {
       arr[arr.length - 1] = c
     } else if (arr.length && c.t > arr[arr.length - 1].t) {
+      // A bar further away than the next interval means bars were missed while
+      // the socket was down; they would otherwise be lost for good, drawn
+      // edge to edge with no visible gap.
+      const gap = c.t > bucketEnd(arr[arr.length - 1].t, def)
       arr.push(c)
+      if (gap && cb.onKlineGap && Date.now() - gapRefillAt > GAP_REFILL_MS) {
+        gapRefillAt = Date.now()
+        cb.onKlineGap()
+      }
       // Matches marketData's MAX_KEEP so lazily-paged history is not eaten.
       if (arr.length > 5000) arr.shift()
     } else {

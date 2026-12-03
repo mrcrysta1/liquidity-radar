@@ -1,20 +1,29 @@
 import * as LightweightCharts from 'lightweight-charts'
+import { createZonedChart } from './zonedTimeScale'
+import { keepMainPane } from './chartPalette'
+import { chartSettings, subscribeChartSettings } from './chartSettings'
+import { canvasEdgeColor, settingsSeriesOptions } from './chartSettingsMath'
+import { onPineResult, setPineChart } from './pine/indicator'
+import { onPineBarColors, withPineBarColors } from './pine/barColors'
 import { venueOf } from '../../utils/coins'
 import { COINS, TICKER_COINS } from '../../constants/market'
-import { fmt, pfmt, nfmt, cfmt, chgHtml, priceDecimals } from '../../utils/format'
+import { fmt, pfmt, nfmt, cfmt, chgHtml, priceDecimals, priceFormatFor } from '../../utils/format'
 import { baseOf, coinMeta } from '../../utils/coins'
 import { $, showToast } from '../../utils/dom'
 import { state } from '../../services/store'
 import { storageGet, storageSet } from '../../services/storage'
 import {
   attachIndicatorChart,
+  blankIndicators,
   indicatorLegend,
   indicatorPaneCount,
+  indicatorPaneOf,
   refreshIndicatorColors,
   renderIndicators,
 } from './indicators/render'
 import { onIndicatorsChange, removeIndicator, toggleIndicator } from './indicators/store'
 import { isReplayOn, onReplayChange, visibleCandles } from './replay'
+import { mountReplayOverlay } from './replayOverlay'
 import {
   getChartStyle,
   onChartStyleChange,
@@ -39,41 +48,67 @@ import { subscribeReversalSettings } from './series/reversalSettings'
 import { tfDef } from '../../services/timeframe'
 import { mountCloseTimer, updateCloseTimer } from './closeTimer'
 import { getTimeframe, tfLabel } from './timeframes'
+import { synthTicker } from '../../services/synthQuote'
 import { fmtChartDate, isDailyTf } from './timezone'
 import {
   chartPalette,
   resetTvLastPrice,
   tvChartOptions,
   tvLastPrice,
-  tvWatermark,
+  syncTvWatermark,
+  mainPaneHeight,
 } from './chartPalette'
 import {
   drawToolDef,
   getDrawTool,
-  isMagnet,
+  getMagnetMode,
   onClearAllDrawings,
+  onDrawingCommand,
   onDrawToolChange,
+  onDeleteSelectedDrawing,
+  onEditSelectedDrawing,
+  onRedoDrawing,
   onUndoDrawing,
   setDrawTool,
   setDrawingCount,
+  setDrawingHistory,
+  setDrawingList,
+  stayInDrawingMode,
+  toolTemplate,
+  setSelectedDrawing,
   setPendingPoints,
 } from './drawTools'
+import type { DrawingCommand } from './drawTools'
+import { createDrawingHistory } from './drawings/history'
 import { shape } from './drawings/geometry'
+import { paintDrawingShape } from './drawings/paint'
+import { DRAWINGS_KEY, publishLiveDrawings, storedDrawingsChanged } from './drawings/shared'
+import { visibleOnTf } from './drawings/visibility'
 import type { Drawing, MapCtx, Shape } from './drawings/geometry'
 import { handleAt, hitShape, shiftPoints } from './drawings/edit'
+import { logicalToTime, timeToLogical } from './drawings/timeMap'
+import { cloneDrawing, constrainAngle, fixPositionSides, reorder } from './drawings/ops'
 import { fetchOlderKlines, historyExhausted } from '../../services/marketData'
-import { attachDeltaPane, renderDeltaPane } from './deltaPane'
+import { attachDeltaPane, blankDeltaPane, renderDeltaPane, updateDeltaLast } from './deltaPane'
+import { subscribeSymbol } from '../actions/userActions'
 import { attachWhaleBubbles, renderWhaleBubbles, watchLiveWhales } from './whaleBubbles'
 import { attachVolumeProfile, renderVolumeProfile } from './volumeProfileOverlay'
+import { attachCompare, compareLegendHtml } from './compare'
+
+import { attachOrderflow } from './orderflow/orderflow'
 import { onDeltaChange } from '../delta/delta'
 import { onOverlayTogglesChange } from './overlayToggles'
-import { afterChartFit, attachScaleNav, subscribeScaleNav } from './scaleNav'
+import { afterChartFit, attachScaleNav, subscribeScaleNav, syncView as syncScaleNavView } from './scaleNav'
 import { registerCrosshairSync } from './crosshairSync'
+import { mainLinkKey, registerTimeSync } from './linkGroups'
+import type { TimeSyncHandle } from './linkGroups'
 
 type Any = any
 ;(window as Any).LightweightCharts = LightweightCharts
 
 let chart: Any = null
+/** The main chart in its link group's time-range sync (./linkGroups). */
+let mainTimeLink: TimeSyncHandle | null = null
 let candleSeries: Any = null
 // Alert price lines (features/alerts/alertLines) hang off the price series,
 // which is rebuilt on every style change — let them follow it.
@@ -126,7 +161,10 @@ export function chartTheme(): Any {
 }
 export function applyChartTheme(): void {
   if (!chart) return
-  chart.applyOptions({ ...tvChartOptions(undefined, mainIsDaily), ...tvWatermark(watermarkText()) })
+  chart.applyOptions(tvChartOptions(undefined, mainIsDaily))
+  watermarkShown = ''
+  syncWatermark()
+  applyChartSettings()
   if (candleSeries) {
     themePriceSeries(candleSeries, getChartStyle())
     resetTvLastPrice(candleSeries)
@@ -134,7 +172,7 @@ export function applyChartTheme(): void {
     syncLastPrice(shown[shown.length - 1])
     // Hollow candles carry their colours per bar: re-colour the data too.
     if (getChartStyle() === 'hollow' && shown.length)
-      candleSeries.setData(priceSeriesData('hollow', shown))
+      candleSeries.setData(withPineBarColors(priceSeriesData('hollow', shown), 'hollow'))
   }
   refreshIndicatorColors()
   renderLiveLegend()
@@ -145,14 +183,29 @@ const mainIsDaily = (): boolean => !isRangeMode() && isDailyTf(getTimeframe())
 
 /** "BTCUSDT, 15m" — the watermark TradingView prints behind the bars. */
 function watermarkText(): string {
+  if (!chartSettings().watermark) return ''
   return legendSymbol(state.symbol) + ', ' + tfLabel(getTimeframe())
+}
+
+/** Apply the chart settings (./chartSettings) over the theme's options. */
+function applyChartSettings(): void {
+  if (!chart) return
+  // Grid, background and crosshair come with tvChartOptions; the magnet is
+  // re-applied because initChart starts the crosshair in free mode.
+  chart.applyOptions({ crosshair: { mode: chartSettings().magnet ? 1 : 0 } })
+  candleSeries?.applyOptions(settingsSeriesOptions(chartSettings(), getChartStyle()))
+  // The chart boxes paint this behind the canvas, so a sliver the canvas
+  // does not cover (under the time axis) matches it instead of showing grey.
+  document.documentElement.style.setProperty('--chart-bg', canvasEdgeColor(chartSettings(), chartPalette().bg))
+  syncWatermark()
+  updateCloseTimer()
 }
 let watermarkShown = ''
 function syncWatermark(): void {
   const text = watermarkText()
   if (text === watermarkShown) return
   watermarkShown = text
-  chart.applyOptions(tvWatermark(text))
+  syncTvWatermark(chart, text)
 }
 /** Ticker as TradingView prints it: BTCUSDT for a Binance pair, the base otherwise. */
 export function legendSymbol(sym: string): string {
@@ -191,7 +244,8 @@ export function themePriceSeries(series: Any, id: ChartStyleId): void {
     id === 'hollow' ||
     id === 'range' ||
     id === 'heikin' ||
-    id === 'linebreak'
+    id === 'linebreak' ||
+    id === 'tick'
   ) {
     series.applyOptions({
       upColor: id === 'hollow' ? 'rgba(0,0,0,0)' : th.up,
@@ -210,6 +264,8 @@ export function themePriceSeries(series: Any, id: ChartStyleId): void {
   } else {
     themeLineFamilySeries(series, id, lineFamilyColors())
   }
+  // The user's candle colours and scale labels (./chartSettings) win.
+  series.applyOptions(settingsSeriesOptions(chartSettings(), id))
 }
 /** The palette the line-family styles (series/lineFamily) are drawn in. */
 function lineFamilyColors(): LineFamilyColors {
@@ -297,7 +353,7 @@ export function createPriceSeries(c: Any, id: ChartStyleId, baseline = 0): Any {
       priceLineStyle: 2,
     })
   } else if (id === 'hollow') {
-    return c.addCandlestickSeries({
+    return c.addSeries(LightweightCharts.CandlestickSeries, {
       upColor: 'rgba(0,0,0,0)',
       downColor: 'rgba(0,0,0,0)',
       borderVisible: true,
@@ -310,14 +366,14 @@ export function createPriceSeries(c: Any, id: ChartStyleId, baseline = 0): Any {
     })
   } else if (id === 'renko') {
     // Bricks: TradingView's renko colours, boxes with no wicks.
-    return c.addCandlestickSeries({
+    return c.addSeries(LightweightCharts.CandlestickSeries, {
       ...renkoSeriesOptions(),
       priceLineColor: th.pline,
       priceLineStyle: 2,
     })
   } else if (id === 'bar' || id === 'hlc') {
     // HLC bars are bars without the open tick.
-    return c.addBarSeries({
+    return c.addSeries(LightweightCharts.BarSeries, {
       upColor: th.up,
       downColor: th.dn,
       // TradingView's bars are thin OHLC ticks, not body-width blocks.
@@ -332,7 +388,7 @@ export function createPriceSeries(c: Any, id: ChartStyleId, baseline = 0): Any {
   if (line) return line
   // Candles, Heikin Ashi (HA bars, see priceSeriesData), and range bars
   // (OHLC bars built off the clock).
-  return c.addCandlestickSeries({
+  return c.addSeries(LightweightCharts.CandlestickSeries, {
     upColor: th.up,
     downColor: th.dn,
     borderVisible: false,
@@ -353,47 +409,97 @@ export function createPriceSeries(c: Any, id: ChartStyleId, baseline = 0): Any {
  */
 function applyChartStyle(): void {
   if (!chart) return
-  if (chartState.styleSeries) {
-    stopBaselineBase(chartState.styleSeries)
+  const old = chartState.styleSeries
+  chartState.styleSeries = null
+  candleSeries = null
+
+  // The new series goes in before the old one leaves, so the price pane is
+  // never empty (see keepMainPane).
+  const base = state.candles.length ? state.candles[0].c : 0
+  candleSeries = createPriceSeries(chart, getChartStyle(), base)
+  if (old) {
+    stopBaselineBase(old)
     try {
-      chart.removeSeries(chartState.styleSeries)
+      chart.removeSeries(old)
     } catch (e) {
       /* already detached */
     }
   }
-  chartState.styleSeries = null
-  candleSeries = null
-
-  const base = state.candles.length ? state.candles[0].c : 0
-  candleSeries = createPriceSeries(chart, getChartStyle(), base)
+  candleSeries.applyOptions(settingsSeriesOptions(chartSettings(), getChartStyle()))
   chartState.styleSeries = candleSeries
   priceSeriesSubs.forEach((f) => f(candleSeries))
 }
 export { renderWhaleBubbles } from './whaleBubbles'
+/**
+ * Give a price series the precision of the instrument it shows. Only re-applied
+ * when the decimals change, so a live tick costs nothing.
+ */
+export function syncPricePrecision(series: Any, price: number | undefined): void {
+  if (!series || price == null || !isFinite(price)) return
+  const pf = priceFormatFor(price)
+  if (series.__lrPrecision === pf.precision) return
+  series.__lrPrecision = pf.precision
+  series.applyOptions({ priceFormat: pf })
+}
 /** A value on the main chart, in at most the instrument's own price precision. */
 function chartPrice(p: number): string {
   const last = state.candles[state.candles.length - 1]
   if (!last || !isFinite(p)) return pfmt(p)
   return fmt(p, Math.min(priceDecimals(p), priceDecimals(last.c)))
 }
+/**
+ * A message over the plot with an optional Retry, for when there is nothing
+ * to draw (load failed, rate limit, library missing). It used to be a line of
+ * text in the small legend pill, easy to miss and with no way to act on it.
+ */
+export function showChartStatus(msg: string, retry?: () => void): void {
+  const wrap = $('chartWrap')
+  if (!wrap) return
+  let el = $('chartStatus')
+  if (!el) {
+    el = document.createElement('div')
+    el.id = 'chartStatus'
+    el.className = 'chart-status'
+    el.setAttribute('role', 'status')
+    wrap.appendChild(el)
+  }
+  el.innerHTML = ''
+  const p = document.createElement('p')
+  p.textContent = msg
+  el.appendChild(p)
+  if (retry) {
+    const b = document.createElement('button')
+    b.type = 'button'
+    b.textContent = 'Retry'
+    b.addEventListener('click', () => {
+      p.textContent = 'Retrying…'
+      retry()
+    })
+    el.appendChild(b)
+  }
+}
+export function hideChartStatus(): void {
+  $('chartStatus')?.remove()
+}
+
 export function initChart(): void {
   if (!(window as Any).LightweightCharts) {
     $('legendOHLC')!.textContent = 'Chart library failed to load'
+    showChartStatus('The chart library failed to load.', () => location.reload())
     return
   }
   const el = $('chart')!
   // TradingView's canvas: palette colours, fonts, dashed grey crosshair and a
   // faint symbol watermark (see ./chartPalette).
   const tv: Any = tvChartOptions(undefined, mainIsDaily)
-  watermarkShown = watermarkText()
-  chart = LightweightCharts.createChart(el, {
+  watermarkShown = '' // the watermark plugin is created by the first syncWatermark()
+  chart = createZonedChart(LightweightCharts, el, mainIsDaily, {
     // autoSize lets the library watch the container itself. Passing explicit
     // width/height instead makes it write inline sizes onto the element, which
     // then override the CSS — that is what used to leave the chart stuck at
     // whatever height the side panel had stretched it to.
     autoSize: true,
     ...tv,
-    ...tvWatermark(watermarkShown),
     timeScale: {
       ...tv.timeScale,
       timeVisible: true,
@@ -416,18 +522,29 @@ export function initChart(): void {
   attachDeltaPane(chart)
   attachWhaleBubbles(chart, candleSeries, $('chartWrap')!)
   attachVolumeProfile(chart, candleSeries, $('chartWrap')!)
+  // Compare lines (./compare); their rows ride in the OHLC legend.
+  attachCompare(chart, () => hoverTime == null && renderLiveLegend(), $('legendOHLC'))
+
+  // Real footprint, tick bars and the depth heatmap (./orderflow). It reads
+  // the live series through the getter and follows style changes itself.
+  attachOrderflow(chart, () => candleSeries)
   // The countdown reads the live series each time, so a style change that
   // replaces the series does not strand it.
   // Range bars do not close on the clock, so there is nothing to count down.
   mountCloseTimer(chart, () => (isRangeMode() ? null : candleSeries))
+  // Bar replay's start-bar picker and paper-position line (./replayOverlay).
+  mountReplayOverlay(chart, () => candleSeries, onPriceSeriesChange)
   // Price-scale modes, zoom/scroll buttons and the date-range bar (scaleNav).
   attachScaleNav({ chart, el, getSeries: () => candleSeries, onSeriesChange: onPriceSeriesChange })
   followPriceScale(el)
   // While the cursor is over a bar the legend shows that bar; live ticks must
   // not overwrite it, and leaving the chart hands it back to the live candle.
-  chart.subscribeCrosshairMove((param: Any) =>
-    hoverLegend(param.time && param.point ? param.time : null),
-  )
+  chart.subscribeCrosshairMove((param: Any) => {
+    hoverLegend(param.time && param.point ? param.time : null)
+    // Dragging the price axis rescales without moving the time range.
+    updateCloseTimer()
+  })
+  keepMainPane(chart)
   // Crosshair sync with the layout's other cells (./crosshairSync); a synced
   // crosshair drives the legend too.
   registerCrosshairSync({
@@ -436,8 +553,23 @@ export function initChart(): void {
     bars: () => legendCandles(getChartStyle(), displayCandles()),
     onSync: hoverLegend,
   })
+  // Time-range sync with the cells in its link group (./linkGroups). The
+  // date-range buttons under the chart move it too.
+  const wrapForLink = $('chartWrap')
+  mainTimeLink = registerTimeSync({
+    scope: 'layout',
+    key: mainLinkKey,
+    chart,
+    owns: (t) => !!(wrapForLink?.contains(t) || t.closest('.sn-bar')),
+    times: () => displayCandles().map((c) => Math.floor(c.t / 1000)),
+    syncable: () => !isRangeMode(),
+    primary: true,
+  })
+  // The bar countdown hangs under the last-price label; moving the view moves
+  // that label, so the countdown follows at once instead of on its 1s tick.
   chart.timeScale().subscribeVisibleTimeRangeChange(function () {
     redrawDrawings()
+    updateCloseTimer()
   })
   // The chart resizes itself; these only need to follow it. One exception:
   // the chart is built at startup while the Home screen is showing, so its
@@ -446,7 +578,8 @@ export function initChart(): void {
   let fitW = el.clientWidth
   const wrapEl = $('chartWrap')
   new ResizeObserver(() => {
-    if (fitW < 60 && el.clientWidth >= 60 && state.candles.length) chart.timeScale().fitContent()
+    if (fitW < 60 && el.clientWidth >= 60 && state.candles.length)
+      openingView(chart.timeScale(), displayCandles().length)
     fitW = el.clientWidth
     // Size classes for the legend and whale box: in a 4-16 cell layout the
     // full OHLC legend wrapped to three lines over the candles (index.css).
@@ -458,6 +591,14 @@ export function initChart(): void {
     updateCloseTimer()
   }).observe(el)
   setupDrawLayer()
+  applyChartSettings()
+  // A full re-theme: background, grid and candle colours are theme options
+  // with the settings merged over them (chartPalette tvChartOptions).
+  subscribeChartSettings(applyChartTheme)
+  // Pine scripts run in a worker: draw each result as it arrives.
+  onPineResult(() => (isReplayOn() ? updateChartData(false) : scheduleIndicatorRefresh()))
+  // Pine barcolor(): the candles take the scripts' colours (./pine/barColors).
+  onPineBarColors(repaintPriceSeries)
   wireLegendActions()
   initChartToolbar()
   initFullScreen()
@@ -465,6 +606,8 @@ export function initChart(): void {
   // a fresh data load, so there is one place where series are built.
   onIndicatorsChange(() => updateChartData(false))
   onReplayChange((modeChanged: boolean) => updateChartData(modeChanged))
+  // A new coin empties state.candles before its bars load; clear the chart with it.
+  subscribeSymbol(() => updateChartData(true))
   // Which derived bars are on screen ('' for time candles): range ↔ renko
   // rebuilds the bars as surely as leaving them does.
   const derivedKind = (): string => (isRangeMode() ? getChartStyle() : '')
@@ -498,6 +641,7 @@ export function initChart(): void {
     if (isRangeMode()) updateChartData(true)
   })
   watchForOlderHistory()
+  anchorWheelZoomToLiveEdge()
   // Delta bars stream in far faster than the chart should repaint — coalesce
   // to the next frame, same reasoning as the live-tick indicator refresh
   // below (IND_REFRESH_MS): the eye cannot read faster than that anyway.
@@ -507,7 +651,7 @@ export function initChart(): void {
     deltaPending = true
     requestAnimationFrame(() => {
       deltaPending = false
-      renderDeltaPane(timeOnlyCandles(), indicatorPaneCount())
+      updateDeltaLast(timeOnlyCandles(), indicatorPaneCount())
     })
   })
   onOverlayTogglesChange(() => {
@@ -557,11 +701,19 @@ function hoverLegend(time: Any): void {
   if (!shown || !cp) {
     if (hoverTime != null) {
       hoverTime = null
+      hoverIndex = null
+      refreshIndicatorLegend()
       renderLiveLegend()
     }
     return
   }
   hoverTime = time as number
+  // The indicator values follow the crosshair too, as on TradingView (read
+  // from the cached computation, so hovering costs no recompute).
+  if (hoverIndex !== i) {
+    hoverIndex = i
+    refreshIndicatorLegend()
+  }
   renderLegend(cp.o, cp.h, cp.l, cp.c, cp.v, true, shown[i - 1]?.c)
 }
 function renderLiveLegend(): void {
@@ -599,8 +751,10 @@ function renderLegend(
   const ref = prevClose != null && isFinite(prevClose) && prevClose > 0 ? prevClose : o
   const d = c - ref
   const pct = ref ? (d / ref) * 100 : 0
+  // leg-o / leg-chg / leg-vol: the chart settings' status-line switches
+  // hide them by class (index.css r4-ux); the nth-child rules still count them.
   const val = (k: string, x: Any) =>
-    '<span class="leg-k">' + k + '</span><b style="color:' + col + '">' + pfmt(x) + '</b>'
+    '<span class="leg-k leg-o">' + k + '</span><b class="leg-o" style="color:' + col + '">' + pfmt(x) + '</b>'
   const html =
     '<div class="leg-main' +
     (isCross ? ' leg-cross' : '') +
@@ -615,7 +769,7 @@ function renderLegend(
     val('H', h) +
     val('L', l) +
     val('C', c) +
-    '<b style="color:' +
+    '<b class="leg-chg" style="color:' +
     col +
     '">' +
     fmtChg(d, ref) +
@@ -623,9 +777,10 @@ function renderLegend(
     (pct >= 0 ? '+' : '\u2212') +
     Math.abs(pct).toFixed(2) +
     '%)</b>' +
-    (v != null ? '<span class="leg-k">Vol</span><b>' + nfmt(v) + '</b>' : '') +
+    (v != null ? '<span class="leg-k leg-vol">Vol</span><b class="leg-vol">' + nfmt(v) + '</b>' : '') +
     '</span></div>' +
-    indicatorLegendHtml()
+    indicatorLegendHtml() +
+    compareLegendHtml()
   // The crosshair and every trade print land here; most of the time nothing
   // in the legend changed (same bar, same price). Rewriting it anyway rebuilt
   // the DOM and forced a layout for the overlays read straight after.
@@ -652,8 +807,10 @@ let legendNode: ChildNode | null = null
  * moving average can meaningfully change anyway.
  */
 let indLegendHtml = ''
+/** Index of the bar under the crosshair, or null on the live bar. */
+let hoverIndex: number | null = null
 export function refreshIndicatorLegend(): void {
-  indLegendHtml = buildIndicatorLegend()
+  indLegendHtml = buildIndicatorLegend(hoverIndex ?? undefined)
 }
 function indicatorLegendHtml(): string {
   return indLegendHtml
@@ -664,9 +821,65 @@ const EYE_OFF =
   '<svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M4 4 20 20" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>'
 const REMOVE =
   '<svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><path d="M6 6 18 18M18 6 6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>'
-function buildIndicatorLegend(): string {
-  const rows = indicatorLegend(displayCandles())
-  if (!rows.length) return ''
+function buildIndicatorLegend(at?: number): string {
+  const rows = indicatorLegend(displayCandles(), at)
+  // Indicators in a pane of their own get their values in that pane, as on
+  // TradingView; only the price pane's overlays stay in the main legend.
+  const byPane = new Map<number, typeof rows>()
+  const main: typeof rows = []
+  rows.forEach((r) => {
+    const pane = r.hidden ? 0 : indicatorPaneOf(r.uid)
+    if (!pane) main.push(r)
+    else byPane.set(pane, [...(byPane.get(pane) || []), r])
+  })
+  renderPaneLegends(byPane)
+  if (!main.length) return ''
+  return legendRowsHtml(main)
+}
+/** Legends at the top-left of each indicator pane (lightweight-charts v5 panes). */
+let paneLegendHtml = ''
+function renderPaneLegends(byPane: Map<number, Parameters<typeof legendRowsHtml>[0]>): void {
+  const wrap = $('chartWrap')
+  if (!wrap) return
+  let box = $('paneLegends')
+  if (!box) {
+    box = document.createElement('div')
+    box.id = 'paneLegends'
+    box.className = 'pane-legends'
+    wrap.appendChild(box)
+    wireLegendActions(box)
+  }
+  const html = [...byPane.entries()]
+    .map(([pane, rows]) => '<div class="legend pane-legend" data-pane="' + pane + '">' + legendRowsHtml(rows) + '</div>')
+    .join('')
+  if (html !== paneLegendHtml) {
+    box.innerHTML = html
+    paneLegendHtml = html
+  }
+  placePaneLegends()
+}
+/** Keep each pane legend at its pane's top edge (panes are resized by drag). */
+function placePaneLegends(): void {
+  const box = $('paneLegends')
+  if (!box || !chart) return
+  let tops: number[] = []
+  try {
+    let y = 0
+    tops = chart.panes().map((p: Any) => {
+      const top = y
+      y += p.getHeight() + 1
+      return top
+    })
+  } catch {
+    return
+  }
+  box.querySelectorAll<HTMLElement>('.pane-legend').forEach((el) => {
+    const top = tops.at(Number(el.dataset.pane))
+    el.style.display = top == null ? 'none' : ''
+    if (top != null) el.style.top = top + 4 + 'px'
+  })
+}
+function legendRowsHtml(rows: ReturnType<typeof indicatorLegend>): string {
   return rows
     .map(
       (r) =>
@@ -681,7 +894,14 @@ function buildIndicatorLegend(): string {
               '<b style="color:' +
               p.color +
               '">' +
-              (p.big ? nfmt(p.value) : chartPrice(p.value)) +
+              (p.precision != null
+                ? p.value.toLocaleString('en-US', {
+                    minimumFractionDigits: p.precision,
+                    maximumFractionDigits: p.precision,
+                  })
+                : p.big
+                  ? nfmt(p.value)
+                  : chartPrice(p.value)) +
               '</b>',
           )
           .join('') +
@@ -702,8 +922,7 @@ function buildIndicatorLegend(): string {
     .join('')
 }
 /** The legend's eye and remove buttons drive the indicator store. */
-function wireLegendActions(): void {
-  const el = $('legendOHLC')
+function wireLegendActions(el: HTMLElement | null = $('legendOHLC')): void {
   if (!el) return
   el.addEventListener('click', (e) => {
     const btn = (e.target as HTMLElement).closest('button[data-act]') as HTMLElement | null
@@ -723,23 +942,93 @@ function wireLegendActions(): void {
  * replay) keeps whatever the user has scrolled to; refitting on every redraw
  * would yank the view back to the right edge mid-drag.
  */
+/**
+ * A new chart time zone. lightweight-charts keeps a bar's tick weight while
+ * its time is unchanged, so after a zone change the day labels stayed on the
+ * old zone's midnight. Empty every series so the weights are recomputed, then
+ * redraw the same bars and keep the view.
+ */
+export function reweightTimeScale(): void {
+  if (!chart || !candleSeries) return
+  const ts = chart.timeScale()
+  const keep = ts.getVisibleLogicalRange()
+  candleSeries.setData([])
+  blankIndicators()
+  blankDeltaPane()
+  updateChartData(false)
+  if (keep) ts.setVisibleLogicalRange(keep)
+}
+
+/** The symbol + interval last drawn, to tell a new dataset from a reload of it. */
+let drawnKey = ''
+/**
+ * Whether freshly loaded candles are a different market or interval from what
+ * is on screen. A retry or a gap refill reloads the same series and must keep
+ * the user's zoom; only a genuinely new dataset is refitted.
+ */
+export function isNewDataset(): boolean {
+  return !state.candlesKey || state.candlesKey !== drawnKey
+}
+
+/**
+ * A fresh dataset opens on the latest ~120 bars at a readable width, with the
+ * live edge's usual offset — as TradingView does — instead of fitting all
+ * 500+ bars into a few pixels each. Short series are still fitted whole.
+ */
+const OPENING_BARS = 120
+function openingView(ts: Any, n: number): void {
+  if (n <= OPENING_BARS * 1.25) {
+    ts.fitContent()
+    return
+  }
+  ts.setVisibleLogicalRange({ from: n - OPENING_BARS, to: n - 1 + LIVE_EDGE_OFFSET })
+}
+
 export function updateChartData(fit = false): void {
   if (!chart) return
   const candles = displayCandles()
-  if (!candles.length) return
+  // A new dataset (fit) must not share the time scale with the old one, even
+  // for a moment: lightweight-charts 4.1 misplaces the new bars when, say, 1h
+  // candles land beside a 15m indicator or delta series — the bars render as a
+  // weeks-long gap, then "Value is null" errors blank the plot. So empty the
+  // series that follow the candles first; they are redrawn just below.
+  if (fit || !candles.length) {
+    blankIndicators()
+    blankDeltaPane()
+  }
+  // Symbol or interval changed and the new bars are still loading: clear the
+  // previous market rather than leave it under the new title.
+  if (!candles.length) {
+    candleSeries.setData([])
+    chartState.firstBarTime = undefined
+    syncWatermark()
+    return
+  }
+  hideChartStatus()
   const ts = chart.timeScale()
   syncSecondsVisible()
   const keep = fit ? null : ts.getVisibleLogicalRange()
   const prevFirst = chartState.firstBarTime as number | undefined
-  candleSeries.setData(priceSeriesData(getChartStyle(), candles))
+  candleSeries.setData(withPineBarColors(priceSeriesData(getChartStyle(), candles), getChartStyle()))
+  syncPricePrecision(candleSeries, candles[candles.length - 1].c)
   if (getChartStyle() === 'baseline') syncBaselineBase(chart, candleSeries, displayCandles)
   rangeShown = isRangeMode() ? candles : []
   renderIndicators(candles)
   renderDeltaPane(timeOnlyCandles(), indicatorPaneCount())
+  // Panes may have come or gone: the overlays above the time axis re-measure.
+  requestAnimationFrame(syncScaleNavView)
   renderWhaleBubbles()
+  drawnKey = state.candlesKey || ''
+  setPineChart(state.symbol, getTimeframe())
   if (fit) {
-    ts.fitContent()
+    // A fresh fit starts at bar 0 like a pan to the oldest bar would; history
+    // paging must wait for this dataset's own first pan, not a past one.
+    userMovedChart = false
+    openingView(ts, candles.length)
     afterChartFit()
+    // A new market or interval here leads its link group's time range; the
+    // view settles first (see the range re-claim below).
+    requestAnimationFrame(() => mainTimeLink?.publish())
   } else if (keep) {
     // Older candles land in front of index 0, so the same bars now sit that
     // many indices further along — shift the range to stay put.
@@ -823,6 +1112,54 @@ function pushRangeLive(): void {
   rangeShown = next
 }
 
+/** Re-send the price series (Pine bar colours changed), viewport kept; once per frame. */
+let repaintPending = false
+function repaintPriceSeries(): void {
+  if (repaintPending) return
+  repaintPending = true
+  requestAnimationFrame(() => {
+    repaintPending = false
+    const shown = displayCandles()
+    if (!chart || !candleSeries || isRangeMode() || !shown.length) return
+    const ts = chart.timeScale()
+    const keep = ts.getVisibleLogicalRange()
+    candleSeries.setData(withPineBarColors(priceSeriesData(getChartStyle(), shown), getChartStyle()))
+    if (keep) ts.setVisibleLogicalRange(keep)
+  })
+}
+
+// ---- Wheel zoom keeps the live edge, as on TradingView ----
+// lightweight-charts zooms around the cursor, so zooming out while looking at
+// the newest bars opened a wide empty stretch of future on the right. When
+// the latest bar was in view, the zoom is re-anchored to it (same width, the
+// usual right offset); scrolled back into history, the cursor zoom stays.
+// A few bars of breathing room past the live bar. Ten (the scroll offset) left
+// a wide empty band in a small layout cell, where hovering found no bar.
+const LIVE_EDGE_OFFSET = 4
+function anchorWheelZoomToLiveEdge(): void {
+  const el = $('chart')
+  if (!el) return
+  let wasLive = false
+  el.addEventListener(
+    'wheel',
+    (e) => {
+      if (e.ctrlKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return
+      const r = chart.timeScale().getVisibleLogicalRange()
+      const last = displayCandles().length - 1
+      wasLive = !!r && last >= 0 && r.to >= last
+      if (!wasLive) return
+      requestAnimationFrame(() => {
+        const n = chart.timeScale().getVisibleLogicalRange()
+        if (!n) return
+        const width = n.to - n.from
+        const to = last + LIVE_EDGE_OFFSET
+        if (Math.abs(n.to - to) > 0.5) chart.timeScale().setVisibleLogicalRange({ from: to - width, to })
+      })
+    },
+    { passive: true, capture: true },
+  )
+}
+
 // ---- Lazy history on pan ----
 // Dragging towards the left edge pulls in the next page of older candles, so
 // the chart keeps going back instead of ending in empty space.
@@ -873,7 +1210,12 @@ export function updateChartLast(c: Any): void {
     if (lb) c = lb
   } else {
     const shown = displayCandles()
-    candleSeries.update(priceSeriesPoint(getChartStyle(), c, barBefore(shown, c.t), shown))
+    candleSeries.update(
+      withPineBarColors([priceSeriesPoint(getChartStyle(), c, barBefore(shown, c.t), shown)], getChartStyle())[0],
+    )
+    // A coin crossing a decimal threshold (1.00, 0.01…) gets its new precision
+    // now, not at the next full redraw. Cheap: re-applied only on a change.
+    syncPricePrecision(candleSeries, c.c)
     // Heikin Ashi: the legend reports the HA bar just drawn (memoised, so cheap).
     if (getChartStyle() === 'heikin') c = heikinAshiBar(shown, c)
     if (getChartStyle() === 'baseline') syncBaselineBase(chart, candleSeries, displayCandles)
@@ -890,16 +1232,28 @@ export function updateChartLast(c: Any): void {
   if (hoverTime == null || hoverTime === Math.floor(c.t / 1000))
     renderLegend(c.o, c.h, c.l, c.c, c.v, hoverTime != null, prevBar?.c)
   syncLastPrice(c)
-  const now = Date.now()
-  if (!indPending && now - indLast >= IND_REFRESH_MS) {
-    indPending = true
+  scheduleIndicatorRefresh()
+  scheduleDrawRedraw()
+}
+
+/**
+ * Recompute indicators at most every IND_REFRESH_MS. A tick inside that window
+ * schedules the refresh for when it ends rather than being dropped, so on a
+ * quiet coin the indicators and legend catch up with the last trade instead of
+ * waiting for the next one.
+ */
+function scheduleIndicatorRefresh(): void {
+  if (indPending) return
+  indPending = true
+  const wait = Math.max(0, IND_REFRESH_MS - (Date.now() - indLast))
+  setTimeout(() => {
     requestAnimationFrame(() => {
       indPending = false
       indLast = Date.now()
       if (!isReplayOn()) {
         const shown = displayCandles()
         renderIndicators(shown)
-        renderDeltaPane(timeOnlyCandles(), indicatorPaneCount())
+        updateDeltaLast(timeOnlyCandles(), indicatorPaneCount())
         refreshIndicatorLegend()
         const lcs = legendCandles(getChartStyle(), shown)
         const lc = lcs[lcs.length - 1]
@@ -908,8 +1262,22 @@ export function updateChartLast(c: Any): void {
       }
       updateCloseTimer()
     })
-  }
-  redrawDrawings()
+  }, wait)
+}
+
+/**
+ * Live ticks repaint the drawings at most once per frame: a busy tape could
+ * redraw every drawing (and the volume profile and whale bubbles with them)
+ * dozens of times between two frames.
+ */
+let drawRedrawPending = false
+function scheduleDrawRedraw(): void {
+  if (drawRedrawPending) return
+  drawRedrawPending = true
+  requestAnimationFrame(() => {
+    drawRedrawPending = false
+    redrawDrawings()
+  })
 }
 // ---- Toolbar wiring ----
 
@@ -934,13 +1302,45 @@ function initChartToolbar(): void {
     saveDrawings()
     publishDrawingCount()
     redrawDrawings()
-    showToast('Drawings cleared')
+    showToast('Drawings cleared — Ctrl+Z to undo')
   })
+  // A drawing still being placed is cancelled first; after that, undo steps
+  // back through every saved change (add, delete, move, clear all).
   onUndoDrawing(function () {
-    if (chartState.drawBuf.length) chartState.drawBuf = []
-    else if (currentDrawings().pop()) saveDrawings()
-    chartState._eraseHit = -1
+    currentDrawings()
+    // An arrow-key nudge still settling is committed first, so undo takes
+    // back the whole burst rather than whatever came before it.
+    flushNudge()
+    if (chartState.drawBuf.length) {
+      chartState.drawBuf = []
+      publishDrawingCount()
+      redrawDrawings()
+      return
+    }
+    restoreDrawings(drawHistory.undo())
+  })
+  onRedoDrawing(function () {
+    currentDrawings()
+    flushNudge()
+    restoreDrawings(drawHistory.redo())
+  })
+  // The floating toolbar over a selected drawing: restyle it or delete it.
+  onEditSelectedDrawing(function (patch) {
+    const d = currentDrawings()[chartState._sel]
+    if (!d) return
+    Object.assign(d, patch)
+    // A hidden drawing cannot be clicked, so it cannot stay selected either.
+    if (d.hidden) chartState._sel = -1
+    saveDrawings()
+    redrawDrawings()
+  })
+  onDrawingCommand(runDrawingCommand)
+  onDeleteSelectedDrawing(function () {
+    const list = currentDrawings()
+    if (chartState._sel < 0 || !list[chartState._sel]) return
+    list.splice(chartState._sel, 1)
     chartState._sel = -1
+    saveDrawings()
     publishDrawingCount()
     redrawDrawings()
   })
@@ -952,7 +1352,6 @@ function initChartToolbar(): void {
 // valid across timeframes of the same coin but means nothing on another one.
 // The set on screen follows state.symbol lazily: whatever touches the drawings
 // goes through currentDrawings(), which swaps sets the moment the coin changes.
-const DRAWINGS_KEY = 'lr-drawings-v1'
 const DRAWINGS_MAX_COINS = 50
 const DRAWINGS_MAX_PER_COIN = 200
 let drawingsSym: string | null = null
@@ -964,6 +1363,8 @@ function validDrawing(d: Any): boolean {
 function currentDrawings(): Any[] {
   const sym = String(state.symbol || '')
   if (sym !== drawingsSym) {
+    // Save the previous coin's pending nudge under that coin, before the swap.
+    flushNudge()
     drawingsSym = sym
     const all = storageGet<Record<string, Any[]>>(DRAWINGS_KEY, {})
     const list = all && Array.isArray(all[sym]) ? all[sym] : []
@@ -977,13 +1378,48 @@ function currentDrawings(): Any[] {
     chartState._freeXY = null
     chartState._captionDraft = null
     closeLabelInput()
+    drawHistory.reset(snapshotDrawings())
+    publishHistory()
     publishDrawingCount()
   }
   return chartState.drawings
 }
 
-/** Write the current coin's set back; the most recently edited coins are kept. */
+/** The charted coin's drawings (a copy) and the selected one's index — read
+ *  by "alert on a drawing" (features/alerts), which never edits them. */
+export function chartDrawings(): { sym: string; drawings: Drawing[]; selected: number } {
+  const drawings = currentDrawings().slice()
+  return { sym: String(state.symbol || ''), drawings, selected: chartState._sel ?? -1 }
+}
+
+/** Undo / redo over every saved change to the current coin's drawings. */
+const drawHistory = createDrawingHistory()
+const snapshotDrawings = (): string => JSON.stringify(chartState.drawings)
+function publishHistory(): void {
+  setDrawingHistory(drawHistory.canUndo(), drawHistory.canRedo())
+}
+/** Put back a snapshot from the history and persist it (not as a new step). */
+function restoreDrawings(snap: string | null): void {
+  if (snap == null) return
+  chartState.drawings = JSON.parse(snap)
+  chartState.drawBuf = []
+  chartState._eraseHit = -1
+  chartState._sel = -1
+  writeDrawings()
+  publishDrawingCount()
+  publishHistory()
+  redrawDrawings()
+}
+
+/** Write the current coin's set back and record it as an undo step. */
 function saveDrawings(): void {
+  if (drawingsSym == null) return
+  if (drawHistory.commit(snapshotDrawings())) publishHistory()
+  writeDrawings()
+}
+
+/** Persist the current coin's set; the most recently edited coins are kept. */
+function writeDrawings(): void {
   if (drawingsSym == null) return
   const stored = storageGet<Record<string, Any[]>>(DRAWINGS_KEY, {})
   const all: Record<string, Any[]> = stored && typeof stored === 'object' ? stored : {}
@@ -992,6 +1428,7 @@ function saveDrawings(): void {
   const keys = Object.keys(all)
   keys.slice(0, Math.max(0, keys.length - DRAWINGS_MAX_COINS)).forEach((k) => delete all[k])
   storageSet(DRAWINGS_KEY, all)
+  storedDrawingsChanged()
 }
 
 function publishDrawingCount(): void {
@@ -1004,6 +1441,155 @@ function syncDrawHint(): void {
   if (!hint) return
   const def = drawToolDef(getDrawTool())
   hint.textContent = def ? def.name + ' — ' + def.hint : ''
+}
+
+/** The selection toolbar's and the object tree's requests (see DrawingCommand). */
+function runDrawingCommand(cmd: DrawingCommand): void {
+  const list = currentDrawings()
+  flushNudge()
+  const sel = chartState._sel
+  switch (cmd.kind) {
+    case 'select': {
+      const d = list[cmd.i]
+      if (!d) return
+      // Selecting from the object tree shows a hidden drawing again: a
+      // selection nobody can see would be useless.
+      if (d.hidden) {
+        delete d.hidden
+        saveDrawings()
+      }
+      if (getDrawTool()) setDrawTool(null)
+      chartState._sel = cmd.i
+      break
+    }
+    case 'toggle': {
+      const i = cmd.i ?? sel
+      const d = list[i]
+      if (!d) return
+      if (d[cmd.flag]) delete d[cmd.flag]
+      else d[cmd.flag] = true
+      if (cmd.flag === 'hidden' && d.hidden && i === sel) chartState._sel = -1
+      saveDrawings()
+      break
+    }
+    case 'delete': {
+      if (!list[cmd.i]) return
+      list.splice(cmd.i, 1)
+      if (sel === cmd.i) chartState._sel = -1
+      else if (sel > cmd.i) chartState._sel = sel - 1
+      saveDrawings()
+      publishDrawingCount()
+      break
+    }
+    case 'clone': {
+      const d = list[sel]
+      if (!d) return
+      if (list.length >= DRAWINGS_MAX_PER_COIN) {
+        showToast('This coin already has ' + DRAWINGS_MAX_PER_COIN + ' drawings — delete some to add more')
+        return
+      }
+      // Cloned in place and selected, as on TradingView: drag it off the original.
+      list.push(cloneDrawing(d))
+      chartState._sel = list.length - 1
+      saveDrawings()
+      publishDrawingCount()
+      showToast('Drawing cloned — drag to move it')
+      break
+    }
+    case 'order': {
+      if (!list[sel]) return
+      chartState._sel = reorder(list, sel, cmd.to)
+      saveDrawings()
+      break
+    }
+    case 'editText':
+      editDrawingText(sel)
+      return
+  }
+  redrawDrawings()
+}
+
+/** Re-open the caption field over a placed text / callout / note drawing. */
+function editDrawingText(i: number): void {
+  const d = currentDrawings()[i]
+  const def = d && drawToolDef(d.type)
+  if (!d || !def?.text || d.locked) return
+  const [cw, ch] = drawCanvasSize()
+  const sh = shapeOf(d, cw, ch)
+  const l = sh?.labels.find((lb) => lb.box)
+  if (!l) return
+  const sym = drawingsSym
+  askCaption(
+    l.x,
+    l.y,
+    function (caption) {
+      // Same coin and the same drawing still there (not undone meanwhile).
+      if (caption == null || sym !== drawingsSym || currentDrawings()[i] !== d) return
+      if (caption === d.text) return
+      d.text = caption
+      saveDrawings()
+      redrawDrawings()
+    },
+    d.text || '',
+  )
+}
+
+/**
+ * Arrow keys nudge the selected drawing: left / right a bar, up / down a
+ * pixel (Shift: 10). The moves are written straight away but recorded as one
+ * undo step once the keys go quiet, so a burst of nudges undoes in one go.
+ */
+const NUDGE_SETTLE_MS = 600
+let nudgeTimer: ReturnType<typeof setTimeout> | null = null
+function flushNudge(): void {
+  if (!nudgeTimer) return
+  clearTimeout(nudgeTimer)
+  nudgeTimer = null
+  saveDrawings()
+}
+function nudgeSelected(key: string, big: boolean): boolean {
+  const d = chartState.drawings[chartState._sel]
+  if (!d || d.locked || !chart || !candleSeries) return false
+  const step = big ? 10 : 1
+  const dBars = key === 'ArrowRight' ? step : key === 'ArrowLeft' ? -step : 0
+  const dy = key === 'ArrowDown' ? step : key === 'ArrowUp' ? -step : 0
+  d.points = shiftPoints(d.points, dBars, shownBarTimes(), (pr) => {
+    if (!dy) return pr
+    const py = candleSeries.priceToCoordinate(pr)
+    return py == null ? null : candleSeries.coordinateToPrice(py + dy)
+  })
+  writeDrawings()
+  if (nudgeTimer) clearTimeout(nudgeTimer)
+  nudgeTimer = setTimeout(function () {
+    nudgeTimer = null
+    saveDrawings()
+  }, NUDGE_SETTLE_MS)
+  redrawDrawings()
+  return true
+}
+
+/**
+ * Leave the tool after a drawing lands unless "stay in drawing mode" is on,
+ * and select the new drawing so it can be styled straight away.
+ */
+function afterDrawingPlaced(): void {
+  if (stayInDrawingMode() || !getDrawTool()) return
+  setDrawTool(null)
+  chartState._sel = chartState.drawings.length - 1
+  redrawDrawings()
+}
+
+/** A new drawing of `type`, styled from its saved template if there is one. */
+function newDrawing(type: string, color: string, points: Any[]): Any {
+  const d: Any = { type, color, points }
+  const t = toolTemplate(type)
+  if (t) {
+    if (t.color) d.color = t.color
+    if (t.width) d.width = t.width
+    if (t.dash) d.dash = t.dash
+    if (t.fontSize) d.fontSize = t.fontSize
+  }
+  return d
 }
 
 // ---- Full screen ----
@@ -1050,8 +1636,13 @@ function applyFsState(fs: boolean): void {
   document.documentElement.classList.toggle('radar-fs', fs)
   const btn = $('fsBtn')
   if (btn) {
-    btn.textContent = fs ? '✕' : '⛶'
-    btn.title = fs ? 'Exit full screen [F]' : 'Full screen [F]'
+    // The icon is drawn in CSS (a mask that follows html.radar-fs); the label
+    // is the same styled tooltip as the toolbar's other buttons, not a native
+    // title that looked different.
+    const label = fs ? 'Exit full screen' : 'Full screen'
+    btn.innerHTML = '<span class="tvb-tip">' + label + ' <kbd>F</kbd></span>'
+    btn.removeAttribute('title')
+    btn.setAttribute('aria-label', label)
   }
   // The stage-height sync (companionCharts) listens for resize; entering
   // native fullscreen fires one too, but the CSS-only path would not.
@@ -1130,7 +1721,8 @@ function setupDrawLayer(): void {
     const x = e.clientX - r.left
     const y = e.clientY - r.top
     if (tool === 'erase') {
-      const i = drawingAt(x, y)
+      // Locked drawings are skipped, so the eraser reaches whatever is under them.
+      const i = drawingAt(x, y, true)
       if (i === -1) return
       currentDrawings().splice(i, 1)
       saveDrawings()
@@ -1140,14 +1732,19 @@ function setupDrawLayer(): void {
       redrawDrawings()
       return
     }
-    placeDrawPointFromXY(x, y)
+    placeDrawPointFromXY(x, y, e.shiftKey)
   })
   // Open-ended shapes (polyline, patterns you want to cut short) finish here.
   overlay.addEventListener('dblclick', function (e) {
     const def = drawToolDef(getDrawTool())
     if (!def) return
     const r = overlay.getBoundingClientRect()
-    if (def.points === 0) commitPending(e.clientX - r.left, e.clientY - r.top)
+    if (def.points !== 0) return
+    // The double-click's own two clicks already placed points on the same
+    // spot: drop the extras so the line does not end in stacked vertices.
+    const buf = chartState.drawBuf
+    while (buf.length > 1 && samePlace(buf[buf.length - 1], buf[buf.length - 2])) buf.pop()
+    commitPending(e.clientX - r.left, e.clientY - r.top)
   })
   // Freehand: press, drag, release. Pointer events, so a finger or pen draws
   // exactly like the mouse; capture keeps the stroke even past the edge.
@@ -1174,9 +1771,12 @@ function setupDrawLayer(): void {
     chartState._freehand = null
     chartState._freeXY = null
     if (pts.length > 1) {
-      currentDrawings().push({ type: 'brush', color: def.color || '#4FC3F7', points: pts })
+      currentDrawings().push(newDrawing('brush', def.color || '#4FC3F7', pts))
       saveDrawings()
       publishDrawingCount()
+      redrawDrawings()
+      afterDrawingPlaced()
+      return
     }
     redrawDrawings()
   })
@@ -1194,7 +1794,7 @@ function setupDrawLayer(): void {
     const y = e.clientY - r.top
     if (tool === 'erase') {
       // Highlight whatever a click would remove, so nothing vanishes by surprise.
-      const i = drawingAt(x, y)
+      const i = drawingAt(x, y, true)
       if (i !== chartState._eraseHit) {
         chartState._eraseHit = i
         overlay.style.cursor = i === -1 ? 'crosshair' : 'pointer'
@@ -1202,9 +1802,9 @@ function setupDrawLayer(): void {
       }
       return
     }
-    const snapped = snapToCandle(x, y)
-    if (!snapped) return
     if (chartState._freehand) {
+      const snapped = snapToCandle(x, y)
+      if (!snapped) return
       // Sample on raw pixel distance: two positions inside one bar map to the
       // same time, so a time-based gate would swallow most of the stroke.
       const prev = chartState._freeXY
@@ -1216,6 +1816,9 @@ function setupDrawLayer(): void {
       return
     }
     if (chartState.drawBuf.length) {
+      const [cx, cy] = constrainFromLast(x, y, e.shiftKey)
+      const snapped = snapToCandle(cx, cy, e.shiftKey)
+      if (!snapped) return
       chartState._preview = snapped
       redrawDrawings(true)
     }
@@ -1242,8 +1845,31 @@ function updateDrawHit(): void {
  * the same idea as TradingView's magnet.
  */
 const MAGNET_PX = 14
-function snapToCandle(x: Any, y: Any): Any {
-  const time = chart.timeScale().coordinateToTime(x)
+
+/** Bar times on screen in seconds, rebuilt only when the displayed bars change. */
+let barTimesOf: Any[] | null = null
+let barTimes: number[] = []
+function shownBarTimes(): number[] {
+  const bars = displayCandles()
+  if (bars !== barTimesOf) {
+    barTimesOf = bars
+    barTimes = bars.map((k) => Math.floor(k.t / 1000))
+  }
+  return barTimes
+}
+
+function snapToCandle(x: Any, y: Any, noMagnet = false): Any {
+  // Below the price pane (an indicator pane, v5) a price would be
+  // extrapolated and the drawing clipped out of sight: no point there.
+  if (y > mainPaneHeight(chart, Number.MAX_SAFE_INTEGER)) return null
+  const ts = chart.timeScale()
+  // Past the last bar the chart has no time; count bars on from the end, so
+  // trend lines and fibs can be projected into the future.
+  let time = ts.coordinateToTime(x)
+  if (time == null) {
+    const logical = ts.coordinateToLogical(x)
+    time = logical == null ? null : logicalToTime(shownBarTimes(), logical)
+  }
   let price: number | null
   try {
     price = candleSeries ? candleSeries.coordinateToPrice(y) : null
@@ -1251,7 +1877,9 @@ function snapToCandle(x: Any, y: Any): Any {
     price = null
   }
   if (time == null || price == null) return null
-  if (!isMagnet() || !candleSeries) return { time: time, price: price }
+  // Shift (angle constraint) wins over the magnet, as on TradingView.
+  const mode = noMagnet ? 'off' : getMagnetMode()
+  if (mode === 'off' || !candleSeries) return { time: time, price: price }
   const candles = displayCandles()
   const c = candles.find((k) => Math.floor(k.t / 1000) === time)
   if (!c) return { time: time, price: price }
@@ -1266,19 +1894,43 @@ function snapToCandle(x: Any, y: Any): Any {
       best = v
     }
   }
-  return { time: time, price: bestDist <= MAGNET_PX ? best : price }
+  // Strong magnet: always the nearest of the four; weak only when close to it.
+  return { time: time, price: mode === 'strong' || bestDist <= MAGNET_PX ? best : price }
 }
 
-function placeDrawPointFromXY(x: Any, y: Any): void {
+/**
+ * Shift held while placing: the pixel the next point goes to, constrained to
+ * 0/45/90 degrees from the last point placed.
+ */
+function constrainFromLast(x: number, y: number, shift: boolean): [number, number] {
+  const last = chartState.drawBuf[chartState.drawBuf.length - 1]
+  if (!shift || !last) return [x, y]
+  const [cw, ch] = drawCanvasSize()
+  const m = mapCtx(cw, ch)
+  const lx = m.x(last.time)
+  const ly = m.y(last.price)
+  return lx == null || ly == null ? [x, y] : constrainAngle(lx, ly, x, y)
+}
+
+function placeDrawPointFromXY(x: Any, y: Any, shift = false): void {
   const def = drawToolDef(getDrawTool())
   if (!def) return
-  const pt = snapToCandle(x, y)
+  ;[x, y] = constrainFromLast(x, y, shift)
+  const pt = snapToCandle(x, y, shift)
   if (!pt) return
   chartState.drawBuf.push(pt)
   setPendingPoints(chartState.drawBuf.length)
   // points === 0 means open-ended: keep collecting until a double-click.
   if (def.points > 0 && chartState.drawBuf.length >= def.points) commitPending(x, y)
   redrawDrawings()
+}
+
+/** Two anchors on (nearly) the same bar and price, i.e. one place clicked twice. */
+function samePlace(a: Any, b: Any): boolean {
+  if (!a || !b || a.time !== b.time) return false
+  const ya = candleSeries?.priceToCoordinate(a.price)
+  const yb = candleSeries?.priceToCoordinate(b.price)
+  return ya != null && yb != null ? Math.abs(ya - yb) <= 3 : a.price === b.price
 }
 
 /** Turn the points collected so far into a drawing. (x, y) is the last click. */
@@ -1288,7 +1940,18 @@ function commitPending(x: number, y: number): void {
   const pts = chartState.drawBuf
   const min = def.points > 0 ? def.points : 2
   if (pts.length < min) return
-  const drawing: Any = { type: def.id, color: def.color || '#4FC3F7', points: pts.slice() }
+  // Only the newest DRAWINGS_MAX_PER_COIN are saved: say so instead of
+  // letting the oldest vanish on the next reload.
+  if (currentDrawings().length >= DRAWINGS_MAX_PER_COIN) {
+    chartState.drawBuf = []
+    chartState._preview = null
+    publishDrawingCount()
+    redrawDrawings()
+    showToast('This coin already has ' + DRAWINGS_MAX_PER_COIN + ' drawings — delete some to add more')
+    return
+  }
+  // A position's stop and target are put on the right side of the entry.
+  const drawing: Any = newDrawing(def.id, def.color || '#4FC3F7', fixPositionSides(def.id, pts.slice()))
   chartState.drawBuf = []
   chartState._preview = null
   if (def.text) {
@@ -1301,6 +1964,10 @@ function commitPending(x: number, y: number): void {
         drawing.text = caption
         currentDrawings().push(drawing)
         saveDrawings()
+        publishDrawingCount()
+        redrawDrawings()
+        afterDrawingPlaced()
+        return
       }
       publishDrawingCount()
       redrawDrawings()
@@ -1313,6 +1980,7 @@ function commitPending(x: number, y: number): void {
   saveDrawings()
   publishDrawingCount()
   redrawDrawings()
+  afterDrawingPlaced()
 }
 
 /**
@@ -1325,7 +1993,12 @@ function closeLabelInput(): void {
   labelInput = null
   el?.remove()
 }
-function askCaption(x: number, y: number, done: (caption: string | null) => void): void {
+function askCaption(
+  x: number,
+  y: number,
+  done: (caption: string | null) => void,
+  initial = '',
+): void {
   closeLabelInput()
   const wrap = $('chartWrap')
   if (!wrap) return done(null)
@@ -1334,6 +2007,7 @@ function askCaption(x: number, y: number, done: (caption: string | null) => void
   el.className = 'draw-label-input'
   el.placeholder = 'Label'
   el.maxLength = 80
+  el.value = initial
   el.setAttribute('aria-label', 'Drawing label')
   el.style.left = Math.max(4, Math.min(x, wrap.clientWidth - 170)) + 'px'
   el.style.top = Math.max(4, Math.min(y - 14, wrap.clientHeight - 32)) + 'px'
@@ -1358,6 +2032,7 @@ function askCaption(x: number, y: number, done: (caption: string | null) => void
   el.addEventListener('click', (e) => e.stopPropagation())
   wrap.appendChild(el)
   el.focus()
+  if (initial) el.select()
 }
 
 function resizeDrawCanvas(): void {
@@ -1379,27 +2054,57 @@ function resizeDrawCanvas(): void {
  * and the eraser's hit test both go through this, so what you can click is
  * exactly what you can see.
  */
+/** [first, end) indices of the displayed bars with lo <= t <= hi (ms). */
+function barSpan(lo: number, hi: number): [number, number] {
+  const a = displayCandles()
+  const first = (x: number, incl: boolean) => {
+    let l = 0
+    let h = a.length
+    while (l < h) {
+      const m = (l + h) >> 1
+      if (incl ? a[m].t < x : a[m].t <= x) l = m + 1
+      else h = m
+    }
+    return l
+  }
+  return [first(lo, true), first(hi, false)]
+}
+
 /** Everything the geometry engine needs to turn prices and times into pixels. */
 function mapCtx(cw: number, ch: number): MapCtx {
   const ts = chart.timeScale()
   return {
-    x: (t: number) => ts.timeToCoordinate(snapChartTime(t) as Any),
+    // Through logical space, not timeToCoordinate: that needs a bar at exactly
+    // `t`, so an anchor from another interval (13:15 on 4h) or outside the
+    // loaded bars had no x and the whole drawing vanished.
+    x: (t: number) => {
+      const logical = timeToLogical(shownBarTimes(), snapChartTime(t))
+      return logical == null ? null : ts.logicalToCoordinate(logical as Any)
+    },
     y: (pr: number) => (candleSeries ? candleSeries.priceToCoordinate(pr) : null),
     cw: cw,
     ch: ch,
     fmt: (pr: number) => pfmt(pr),
+    // Binary searches over the bars on screen: these run on every paint of a
+    // measure or regression drawing, and filtering 5000 bars each time added up.
     closesBetween(t1: number, t2: number) {
-      const lo = Math.min(t1, t2) * 1000
-      const hi = Math.max(t1, t2) * 1000
+      const [a, b] = barSpan(Math.min(t1, t2) * 1000, Math.max(t1, t2) * 1000)
       return displayCandles()
-        .filter((k) => k.t >= lo && k.t <= hi)
+        .slice(a, b)
         .map((k) => k.c)
     },
     barsBetween(t1: number, t2: number) {
-      const lo = Math.min(t1, t2) * 1000
-      const hi = Math.max(t1, t2) * 1000
-      return displayCandles().filter((k) => k.t >= lo && k.t <= hi).length
+      const [a, b] = barSpan(Math.min(t1, t2) * 1000, Math.max(t1, t2) * 1000)
+      return b - a
     },
+    candles(t1: number, t2: number) {
+      const [a, b] = barSpan(Math.min(t1, t2) * 1000, Math.max(t1, t2) * 1000)
+      return displayCandles().slice(a, b)
+    },
+    last: (() => {
+      const bars = displayCandles()
+      return bars.length ? bars[bars.length - 1].c : null
+    })(),
     timeLabel(t: number) {
       return fmtChartDate(t * 1000, {
         month: 'short',
@@ -1442,14 +2147,19 @@ function drawCanvasSize(): [number, number] {
   return cv ? [cv.width / dpr, cv.height / dpr] : [0, 0]
 }
 
-/** Index of the drawing under a pixel position, or -1. */
-function drawingAt(x: Any, y: Any): number {
+/**
+ * Index of the drawing under a pixel position, or -1. Hidden drawings are
+ * never hit; `skipLocked` (the eraser) passes over locked ones too.
+ */
+function drawingAt(x: Any, y: Any, skipLocked = false): number {
   if (!chartState.drawCanvas) return -1
   const [cw, ch] = drawCanvasSize()
   const [px0, px1] = plotSpan(cw)
   if (x < px0 || x > px1) return -1
   const drawings = currentDrawings()
   for (let i = drawings.length - 1; i >= 0; i--) {
+    if (drawings[i].hidden || (skipLocked && drawings[i].locked)) continue
+    if (!visibleOnTf(drawings[i], getTimeframe())) continue
     const sh = shapeOf(drawings[i], cw, ch)
     if (sh && hitShape(sh, x, y)) return i
   }
@@ -1469,16 +2179,29 @@ function setupDrawSelect(wrap: HTMLElement): void {
   const onMove = (e: PointerEvent) => {
     const drag = chartState._drag
     if (!drag || e.pointerId !== drag.pointerId) return
-    const [x, y] = local(e)
+    let [x, y] = local(e)
     if (!drag.moved && Math.hypot(x - drag.x0, y - drag.y0) < 3) return
-    drag.moved = true
     const d = currentDrawings()[drag.i]
-    if (!d) return
+    // Locked: it can be selected (to unlock it) but not moved.
+    if (!d || d.locked) return
+    drag.moved = true
     if (drag.handle >= 0) {
-      const pt = snapToCandle(x, y)
+      // Shift: the handle keeps 0/45/90 degrees to its neighbouring anchor.
+      if (e.shiftKey && drag.start.length > 1) {
+        const other = drag.start[drag.handle > 0 ? drag.handle - 1 : 1]
+        const [cw, ch] = drawCanvasSize()
+        const m = mapCtx(cw, ch)
+        const ox = m.x(other.time)
+        const oy = m.y(other.price)
+        if (ox != null && oy != null) [x, y] = constrainAngle(ox, oy, x, y)
+      }
+      const pt = snapToCandle(x, y, e.shiftKey)
       if (!pt) return
-      d.points = drag.start.map((p: Any, k: number) => (k === drag.handle ? pt : { ...p }))
+      const pts = drag.start.map((p: Any, k: number) => (k === drag.handle ? pt : { ...p }))
+      d.points = fixPositionSides(d.type, pts, true)
     } else {
+      // Shift: move straight across, straight up or down, or at 45 degrees.
+      if (e.shiftKey) [x, y] = constrainAngle(drag.x0, drag.y0, x, y)
       const ts = chart.timeScale()
       const l0 = ts.coordinateToLogical(drag.x0)
       const l1 = ts.coordinateToLogical(x)
@@ -1528,6 +2251,7 @@ function setupDrawSelect(wrap: HTMLElement): void {
       // Ours: keep the chart from panning or scrolling under the drag.
       e.preventDefault()
       e.stopPropagation()
+      flushNudge()
       chartState._sel = i
       chartState._drag = {
         pointerId: e.pointerId,
@@ -1555,19 +2279,84 @@ function setupDrawSelect(wrap: HTMLElement): void {
   ;['mousedown', 'mousemove', 'touchstart', 'touchmove'].forEach((type) =>
     wrap.addEventListener(type, swallow, { capture: true, passive: false }),
   )
-  // Delete / Backspace removes the selection, Esc drops it.
+  // While placing a drawing: Esc cancels it (then disarms the tool), Enter
+  // finishes an open-ended one (polyline, path), as the tool hints say.
   window.addEventListener(
     'keydown',
     function (e) {
-      if (!(chartState._sel >= 0) || e.ctrlKey || e.metaKey || e.altKey) return
+      if (e.ctrlKey || e.metaKey || e.altKey || chartState._sel >= 0) return
+      const t = e.target as HTMLElement | null
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable))
+        return
+      if (!wrap.isConnected || !wrap.offsetParent || !getDrawTool()) return
+      if (e.key === 'Escape') {
+        e.stopPropagation()
+        if (chartState.drawBuf.length) {
+          chartState.drawBuf = []
+          chartState._preview = null
+          publishDrawingCount()
+          redrawDrawings()
+        } else setDrawTool(null)
+      } else if (e.key === 'Enter') {
+        const def = drawToolDef(getDrawTool())
+        if (def && def.points === 0 && chartState.drawBuf.length >= 2) {
+          e.preventDefault()
+          commitPending(0, 0)
+        }
+      }
+    },
+    true,
+  )
+  // Double-click a text, callout or note with the cursor to edit its caption.
+  wrap.addEventListener(
+    'dblclick',
+    function (e) {
+      if (getDrawTool() || !chart) return
+      const [x, y] = local(e)
+      const i = drawingAt(x, y)
+      const d = i >= 0 ? currentDrawings()[i] : null
+      if (!d || !drawToolDef(d.type)?.text) return
+      // Ours, not the chart's (a double-click there resets the price scale).
+      e.preventDefault()
+      e.stopPropagation()
+      chartState._sel = i
+      redrawDrawings()
+      editDrawingText(i)
+    },
+    true,
+  )
+  // Delete / Backspace removes the selection, Esc drops it, arrows nudge it,
+  // Ctrl+D clones it.
+  window.addEventListener(
+    'keydown',
+    function (e) {
+      if (!(chartState._sel >= 0) || e.altKey) return
       const t = e.target as HTMLElement | null
       if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable))
         return
       // Only while the chart is on screen; a hidden tab keeps its selection.
       if (!wrap.isConnected || !wrap.offsetParent) return
+      if (e.ctrlKey || e.metaKey) {
+        // Ctrl+D would bookmark the page; here it clones the drawing.
+        if (e.key.toLowerCase() === 'd' && !e.shiftKey) {
+          e.preventDefault()
+          e.stopPropagation()
+          runDrawingCommand({ kind: 'clone' })
+        }
+        return
+      }
+      if (e.key.startsWith('Arrow')) {
+        // Arrows otherwise scroll the chart (and the page): only while nudging.
+        if (nudgeSelected(e.key, e.shiftKey)) {
+          e.preventDefault()
+          e.stopPropagation()
+        }
+        return
+      }
       if (e.key === 'Delete' || e.key === 'Backspace') {
         e.preventDefault()
         e.stopPropagation()
+        flushNudge()
         if (currentDrawings()[chartState._sel]) {
           currentDrawings().splice(chartState._sel, 1)
           saveDrawings()
@@ -1586,93 +2375,55 @@ function setupDrawSelect(wrap: HTMLElement): void {
   )
 }
 
-function paintShape(ctx: Any, sh: Shape, base: string, doomed: boolean, selected = false): void {
-  const stroke = doomed ? cv('red') || '#FF1744' : base
-  sh.fills.forEach((f) => {
-    if (f.pts.length < 6) return
-    ctx.save()
-    ctx.fillStyle = doomed ? 'rgba(255,23,68,.14)' : f.color
-    ctx.beginPath()
-    ctx.moveTo(f.pts[0], f.pts[1])
-    for (let i = 2; i < f.pts.length; i += 2) ctx.lineTo(f.pts[i], f.pts[i + 1])
-    ctx.closePath()
-    ctx.fill()
-    ctx.restore()
-  })
-  if (doomed) {
-    ctx.save()
-    ctx.strokeStyle = 'rgba(255,23,68,.32)'
-    ctx.lineWidth = 9
-    ctx.lineCap = 'round'
-    sh.segs.forEach((g) => {
-      ctx.beginPath()
-      ctx.moveTo(g.x1, g.y1)
-      ctx.lineTo(g.x2, g.y2)
-      ctx.stroke()
-    })
-    ctx.restore()
-  }
-  sh.segs.forEach((g) => {
-    ctx.save()
-    ctx.strokeStyle = doomed ? stroke : g.color || base
-    ctx.lineWidth = g.width || (doomed ? 2.2 : 1.7)
-    ctx.lineCap = 'round'
-    ctx.setLineDash(g.dash || [])
-    ctx.beginPath()
-    ctx.moveTo(g.x1, g.y1)
-    ctx.lineTo(g.x2, g.y2)
-    ctx.stroke()
-    ctx.restore()
-  })
-  sh.arcs.forEach((a) => {
-    if (a.rx <= 0 || a.ry <= 0) return
-    ctx.save()
-    ctx.strokeStyle = doomed ? stroke : a.color || base
-    ctx.lineWidth = doomed ? 2.2 : 1.7
-    ctx.setLineDash(a.dash || [])
-    ctx.beginPath()
-    ctx.ellipse(a.cx, a.cy, a.rx, a.ry, 0, 0, Math.PI * 2)
-    ctx.stroke()
-    ctx.restore()
-  })
-  sh.handles.forEach((h) => {
-    ctx.save()
-    ctx.fillStyle = doomed ? stroke : base
-    ctx.beginPath()
-    if (selected) {
-      // Selected: hollow grab handles, as on TradingView.
-      ctx.fillStyle = isLightTheme() ? '#ffffff' : '#0b1220'
-      ctx.strokeStyle = base
-      ctx.lineWidth = 1.6
-      ctx.arc(h.x, h.y, 4.5, 0, Math.PI * 2)
-      ctx.fill()
-      ctx.stroke()
-    } else {
-      ctx.arc(h.x, h.y, 2.6, 0, Math.PI * 2)
-      ctx.fill()
-    }
-    ctx.restore()
-  })
-  sh.labels.forEach((l) => {
-    ctx.save()
-    ctx.font = '10px JetBrains Mono, monospace'
-    ctx.textAlign = l.align || 'left'
-    const w = ctx.measureText(l.text).width
-    if (l.box) {
-      const bx = l.align === 'center' ? l.x - w / 2 : l.align === 'right' ? l.x - w : l.x
-      ctx.fillStyle = 'rgba(6,11,24,.78)'
-      ctx.fillRect(bx - 4, l.y - 10, w + 8, 14)
-      ctx.strokeStyle = doomed ? stroke : l.color || base
-      ctx.lineWidth = 1
-      ctx.strokeRect(bx - 4, l.y - 10, w + 8, 14)
-    }
-    ctx.fillStyle = doomed ? stroke : l.color || base
-    ctx.fillText(l.text, l.x, l.y)
-    ctx.restore()
-  })
+/** Per-drawing line style from the selection toolbar (width in px). */
+function paintShape(
+  ctx: Any,
+  sh: Shape,
+  base: string,
+  doomed: boolean,
+  selected = false,
+  style: { width?: number; dash?: string } = {},
+): void {
+  paintDrawingShape(ctx, sh, base, { doomed, selected, style, light: isLightTheme(), red: cv('red') || '#FF1744' })
+}
+
+/** Tell the selection toolbar which drawing is selected and how it looks. */
+function publishSelection(): void {
+  const d = chartState._sel >= 0 ? chartState.drawings[chartState._sel] : null
+  setSelectedDrawing(
+    d
+      ? {
+          type: d.type,
+          color: d.color || '#4FC3F7',
+          width: d.width || 1.7,
+          dash: d.dash || 'solid',
+          locked: !!d.locked,
+          hidden: !!d.hidden,
+          fontSize: d.fontSize || 10,
+          text: typeof d.text === 'string' ? d.text : null,
+          account: typeof d.account === 'number' ? d.account : null,
+          risk: typeof d.risk === 'number' ? d.risk : null,
+          hideOn: Array.isArray(d.hideOn) ? d.hideOn.slice() : [],
+          bg: typeof d.bg === 'string' ? d.bg : null,
+          border: typeof d.border === 'string' ? d.border : null,
+        }
+      : null,
+  )
+  // The object tree (side panel); the store skips the update when nothing changed.
+  setDrawingList(
+    chartState.drawings.map((x: Any, i: number) => ({
+      type: x.type,
+      name: (drawToolDef(x.type)?.name || x.type) + (x.text ? ': ' + x.text : ''),
+      color: x.color || '#4FC3F7',
+      locked: !!x.locked,
+      hidden: !!x.hidden,
+      selected: i === chartState._sel,
+    })),
+  )
 }
 
 function redrawDrawings(includePreview?: Any): void {
+  placePaneLegends()
   renderVolumeProfile(visibleCandles())
   renderWhaleBubbles()
   const cv = chartState.drawCanvas
@@ -1691,13 +2442,25 @@ function redrawDrawings(includePreview?: Any): void {
   const [px0, px1] = plotSpan(cw)
   ctx.save()
   ctx.beginPath()
-  ctx.rect(px0, 0, px1 - px0, ch)
+  ctx.rect(px0, 0, px1 - px0, mainPaneHeight(chart, ch))
   ctx.clip()
 
-  currentDrawings().forEach(function (d: Any, i: number) {
+  const tfNow = getTimeframe()
+  const list = currentDrawings()
+  // Layout cells and grid panels on this coin paint the same set (drawings/overlay).
+  publishLiveDrawings(String(state.symbol || ''), list)
+  list.forEach(function (d: Any, i: number) {
+    if (d.hidden) return
+    // "Visible on intervals": hidden on this timeframe's group, unless selected.
+    if (i !== chartState._sel && !visibleOnTf(d, tfNow)) return
     const sh = shapeOf(d, cw, ch)
-    if (sh) paintShape(ctx, sh, d.color, i === chartState._eraseHit, i === chartState._sel)
+    if (sh)
+      paintShape(ctx, sh, d.color, i === chartState._eraseHit, i === chartState._sel, {
+        width: d.width,
+        dash: d.dash,
+      })
   })
+  publishSelection()
 
   // A text drawing waiting for its caption stays visible while it is typed.
   if (chartState._captionDraft) {
@@ -1738,7 +2501,8 @@ function redrawDrawings(includePreview?: Any): void {
 
 // ---- Hero / overview renders ----
 export function renderHero(): void {
-  const t = state.tickers[state.symbol] as Any
+  // A ratio / spread has no ticker: its quote comes from its own candles.
+  const t = (state.tickers[state.symbol] ?? synthTicker()) as Any
   const meta = coinMeta(state.symbol)
   $('heroIcon')!.textContent = meta.icon
   $('heroIcon')!.style.borderColor = meta.color + '55'
@@ -1772,7 +2536,8 @@ export function renderHero(): void {
     setTimeout(() => el.classList.remove('flash-up', 'flash-down'), 450)
   }
   el.dataset.p = cur
-  $('heroChg')!.innerHTML = chgHtml(t.pct) + ' <span style="color:var(--dim)">24h</span>'
+  $('heroChg')!.innerHTML =
+    t.pct == null ? '' : chgHtml(t.pct) + ' <span style="color:var(--dim)">24h</span>'
   $('heroUpdated')!.textContent = '· ' + new Date().toLocaleTimeString()
   // An instrument priced by Yahoo reports no trade count, and FX and indices
   // report no volume at all. Printing a formatted undefined — or a confident
@@ -1833,23 +2598,56 @@ export function chartScreenshot(): HTMLCanvasElement | null {
     const el = $('chart')
     const wrap = $('chartWrap')
     if (!el || !wrap || !el.clientWidth) return shot
-    const out = document.createElement('canvas')
-    out.width = shot.width
-    out.height = shot.height
-    const ctx = out.getContext('2d')
-    if (!ctx) return shot
-    ctx.drawImage(shot, 0, 0)
     // The screenshot is in device pixels; overlays are measured in CSS pixels.
     const cr = el.getBoundingClientRect()
     const kx = shot.width / cr.width
     const ky = shot.height / cr.height
+    // A header strip, as TradingView snapshots carry: symbol, interval,
+    // exchange, the last bar's OHLC and when it was taken.
+    const headH = Math.round(30 * ky)
+    const out = document.createElement('canvas')
+    out.width = shot.width
+    out.height = shot.height + headH
+    const ctx = out.getContext('2d')
+    if (!ctx) return shot
+    const pal = chartPalette()
+    ctx.fillStyle = pal.bg
+    ctx.fillRect(0, 0, out.width, headH)
+    ctx.drawImage(shot, 0, headH)
     wrap.querySelectorAll('canvas').forEach((c) => {
       if (el.contains(c) || !c.width || !c.height) return
       const r = c.getBoundingClientRect()
       if (!r.width || !r.height || getComputedStyle(c).display === 'none') return
-      ctx.drawImage(c, (r.left - cr.left) * kx, (r.top - cr.top) * ky, r.width * kx, r.height * ky)
+      ctx.drawImage(c, (r.left - cr.left) * kx, headH + (r.top - cr.top) * ky, r.width * kx, r.height * ky)
     })
+    const lcs = legendCandles(getChartStyle(), displayCandles())
+    const lc = lcs[lcs.length - 1]
+    const title =
+      legendSymbol(state.symbol) + ' · ' + tfLabel(getTimeframe()) + ' · ' + legendExchange(state.symbol)
+    const ohlc = lc
+      ? '   O ' + chartPrice(lc.o) + '  H ' + chartPrice(lc.h) + '  L ' + chartPrice(lc.l) + '  C ' + chartPrice(lc.c)
+      : ''
+    const when = fmtChartDate(Date.now(), { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+    ctx.textBaseline = 'middle'
+    ctx.font = '600 ' + Math.round(13 * ky) + 'px ' + "-apple-system, 'Trebuchet MS', Roboto, sans-serif"
+    ctx.fillStyle = isLightTheme() ? '#131722' : '#D1D4DC'
+    ctx.textAlign = 'left'
+    ctx.fillText(title + ohlc, Math.round(10 * kx), headH / 2)
+    ctx.font = Math.round(11 * ky) + 'px ' + "-apple-system, 'Trebuchet MS', Roboto, sans-serif"
+    ctx.textAlign = 'right'
+    ctx.fillText(when + '  ·  Liquidity Radar', out.width - Math.round(10 * kx), headH / 2)
     return out
+  } catch {
+    return null
+  }
+}
+
+/** The time span the main chart shows, in UTC seconds (the data export). */
+export function chartVisibleRange(): { from: number; to: number } | null {
+  try {
+    const r = chart?.timeScale().getVisibleRange()
+    const n = (x: Any): number => Number(typeof x === 'object' && x ? x.t : x)
+    return r && isFinite(n(r.from)) && isFinite(n(r.to)) ? { from: n(r.from), to: n(r.to) } : null
   } catch {
     return null
   }

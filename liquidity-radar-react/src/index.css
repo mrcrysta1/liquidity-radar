@@ -41,7 +41,7 @@
   --pink:#FF7A1A;
   --txt:#EAF1FB;
   --muted:#93A6C4;
-  --dim:#6B7FA3;
+  --dim:#7487A9;
   --pRGB:255 122 26;
   --cRGB:34 211 238;
   --gRGB:34 224 138;
@@ -98,7 +98,7 @@
   --pink:#C2410C;
   --txt:#0F1B2D;
   --muted:#4B5B73;
-  --dim:#6E7D94;
+  --dim:#606E85;
   --pRGB:194 65 12;
   --cRGB:14 116 144;
   --gRGB:4 120 87;
@@ -1041,6 +1041,9 @@ html.radar-fs .cs-panel{height:100%;max-height:none}
 .whale-tip b.dn{color:var(--red)}
 .whale-tip small{font-size:var(--text-xs);color:var(--dim)}
 [data-theme="light"] .whale-legend{background:rgb(255 255 255/.8)}
+/* On white, --dim and the pale-grey size dots were close to invisible. */
+[data-theme="light"] .wl-cov{color:var(--muted)}
+[data-theme="light"] .wl-dot circle{fill:rgb(71 85 105/.14);stroke:rgb(71 85 105/.7)}
 @media(max-width:640px){
   .whale-legend{left:4px;bottom:28px;padding:4px 6px;gap:2px;font-size:var(--text-xs);max-width:calc(100% - 76px)}
   .wl-title,.wl-scale{display:none}
@@ -1219,6 +1222,14 @@ html.radar-fs .cs-panel{height:100%;max-height:none}
   }
   #radarChartCard .legend .leg-ind i{font-size:var(--text-xs)}
   [data-theme="light"] #radarChartCard .legend{background:rgb(255 255 255/.7)}
+  /* A 390px phone gave the candles ~210px; the legend took three lines over
+     them. Keep the symbol, close and change, as TradingView's phone legend
+     does (each O/H/L value is a label + number pair, so six children). */
+  #radarChartCard .legend .leg-ohlc>:nth-child(-n+6),
+  #radarChartCard .legend .leg-ohlc>.leg-k:nth-last-child(2),
+  #radarChartCard .legend .leg-ohlc>.leg-k:nth-last-child(2)+b{display:none}
+  /* The assistant button sat over the chart's lower right on the Radar tab. */
+  body:has(#tab-radar.active) .ai-fab{width:40px;height:40px;border-radius:13px;opacity:.85}
 
   /* Full screen on a phone: every pixel the toolbar gives back goes to the
      candles. */
@@ -1606,7 +1617,19 @@ html.radar-fs .sn-bar{flex-shrink:0;margin-top:6px}
 }
 #radarChartCard .tvb>.layout-picker{margin-left:0}
 #radarChartCard .tvb #wsKlineState{margin-left:auto;margin-right:2px;white-space:nowrap;flex-shrink:0}
-.tvb-sep{display:block;width:1px;height:22px;margin:0 4px;background:var(--tv-line);flex-shrink:0}
+/* The feed state is a status dot, as on TradingView: the full text ("LIVE ·
+   BINANCE") stays in the DOM for screen readers and its title holds the
+   detail. As a 120px badge it pushed replay / snapshot / full screen onto a
+   second toolbar row at 1440px. */
+#radarChartCard .tvb #wsKlineState{
+  font-size:0;padding:0;width:24px;height:24px;display:inline-flex;align-items:center;justify-content:center;
+  background:none;border:0;cursor:help;
+}
+#radarChartCard .tvb #wsKlineState::before{
+  content:'';width:8px;height:8px;border-radius:50%;background:currentColor;
+  box-shadow:0 0 0 3px color-mix(in srgb,currentColor 22%,transparent);
+}
+.tvb-sep{display:block;width:1px;height:22px;margin:0 2px;background:var(--tv-line);flex-shrink:0}
 #radarChartCard .chart-stage{margin-top:6px}
 
 /* Buttons — the top bar and the drawing strip share one look. */
@@ -1710,6 +1733,7 @@ html.radar-fs #radarChartCard #fsBtn::before{
   font-family:var(--tv-font);font-size:13px;font-weight:400;line-height:1.25;letter-spacing:0;
   opacity:0;visibility:hidden;transition:opacity .12s .25s,transform .12s .25s,visibility .12s .25s;
 }
+#radarChartCard .tvb-tip kbd{font-family:var(--tv-font);font-size:11px;opacity:.65;margin-left:4px}
 #radarChartCard .chart-tool-btn:hover>.tvb-tip,#radarChartCard .chart-tool-btn:focus-visible>.tvb-tip,
 #radarChartCard .style-btn:hover .style-tip,#radarChartCard .style-btn:focus-visible .style-tip,
 #radarChartCard .draw-btn:hover .draw-tip,#radarChartCard .draw-btn:focus-visible .draw-tip,
@@ -1771,6 +1795,28 @@ html.radar-fs #radarChartCard #fsBtn::before{
 }
 
 /* Menus: square-ish corners, TradingView's shadow and type, blue selection. */
+/* The bottom bar (ranges, clock, % / log / auto) in the top bar's look: same
+   font and flat 4px buttons, the active one in --tv-blue. It used monospace
+   pills filled with --primary and a purple open state, so the chart card
+   showed three different "active" colours. */
+#radarChartCard .sn-bar,#radarChartCard .sn-btn,#radarChartCard .sn-clock{font-family:var(--tv-font);font-size:13px}
+#radarChartCard .sn-ranges{background:transparent;border:0;padding:0;gap:1px}
+#radarChartCard .sn-btn{color:var(--tv-txt);border-radius:4px;padding:4px 7px}
+#radarChartCard .sn-bar>.sn-btn,#radarChartCard .sn-more>.sn-btn,#radarChartCard .sn-range-menu>.sn-btn{border:0;padding:4px 7px}
+#radarChartCard .sn-btn:hover,#radarChartCard .sn-drop.open{background:var(--tv-hover);color:var(--tv-txt)}
+#radarChartCard .sn-btn.on,#radarChartCard .sn-bar>.sn-btn.on{background:transparent;color:var(--tv-blue);font-weight:700}
+#radarChartCard .sn-menu{border-radius:6px;box-shadow:var(--tv-menu-shadow);font-family:var(--tv-font)}
+#radarChartCard .sn-mi{font-size:13px;border-radius:4px}
+#radarChartCard .sn-mi:hover{background:var(--tv-hover)}
+#radarChartCard .sn-mi.on .sn-check{color:var(--tv-blue)}
+#radarChartCard .sn-btn:focus-visible,#radarChartCard .sn-mi:focus-visible{outline-color:var(--tv-blue)}
+/* The OHLC legend is plain text over the chart, as on TradingView, with
+   fixed-width digits so it does not reflow as the crosshair moves. Phones
+   keep the translucent backing (see the max-width:640px block). */
+#radarChartCard .legend{font-family:var(--tv-font);font-variant-numeric:tabular-nums}
+@media(min-width:641px){
+  #radarChartCard .legend{background:transparent;border:0;padding:2px 4px;font-size:13px}
+}
 #radarChartCard .tf-menu,#radarChartCard .style-menu,#radarChartCard .ind-menu,#radarChartCard .layout-menu,
 #radarChartCard .draw-menu,#radarChartCard .rail-menu,#radarChartCard .tvb .cp-menu{
   border-radius:6px;box-shadow:var(--tv-menu-shadow);font-family:var(--tv-font);
@@ -1807,12 +1853,22 @@ html.radar-fs #radarChartCard #fsBtn::before{
 
 @media(hover:none){
   #radarChartCard .tvb-tip,#radarChartCard .style-tip,#radarChartCard .draw-tip,#radarChartCard .layout-tip{display:none}
+  /* Touch has no hover, so icon-only buttons had no label at all. A long
+     press (held ~0.45s) shows it; a tap is over before the delay. */
+  #radarChartCard .chart-tool-btn,#radarChartCard .style-btn,#radarChartCard .draw-btn,#radarChartCard .layout-btn{
+    -webkit-touch-callout:none;-webkit-user-select:none;user-select:none;
+  }
+  #radarChartCard .chart-tool-btn:active>.tvb-tip,#radarChartCard .style-btn:active .style-tip,
+  #radarChartCard .draw-btn:active .draw-tip,#radarChartCard .layout-btn:active .layout-tip{
+    display:block;animation:lrTipHold .45s steps(1,end) both;
+  }
 }
+@keyframes lrTipHold{from{opacity:0;visibility:hidden}to{opacity:1;visibility:visible}}
 
 /* Tablets and phones: the top-bar and strip menus become sheets pinned to
    the viewport, since a menu hung off a button runs off a small screen. */
 @media(max-width:900px),(max-height:500px) and (orientation:landscape){
-  #radarChartCard .tvb .style-menu,#radarChartCard .tvb .ind-menu,
+  #radarChartCard .tvb .style-menu,#radarChartCard .tvb .ind-menu,#radarChartCard .tvb .layout-menu,
   #radarChartCard .tv-drawbar .draw-menu,#radarChartCard .tv-drawbar .rail-menu{
     position:fixed;z-index:1200;overflow-y:auto;
   }
@@ -1821,12 +1877,12 @@ html.radar-fs #radarChartCard #fsBtn::before{
   #radarChartCard .tvb .chart-tool-btn{min-width:32px}
 }
 @media(max-width:900px) and (orientation:portrait){
-  #radarChartCard .tvb .style-menu,#radarChartCard .tvb .ind-menu,
+  #radarChartCard .tvb .style-menu,#radarChartCard .tvb .ind-menu,#radarChartCard .tvb .layout-menu,
   #radarChartCard .tv-drawbar .draw-menu,#radarChartCard .tv-drawbar .rail-menu{
     top:auto;left:8px;right:8px;width:auto;
     bottom:calc(84px + env(safe-area-inset-bottom,0px));max-height:min(68dvh,560px);border-radius:12px;
   }
-  html.radar-fs #radarChartCard .tvb .style-menu,html.radar-fs #radarChartCard .tvb .ind-menu,
+  html.radar-fs #radarChartCard .tvb .style-menu,html.radar-fs #radarChartCard .tvb .ind-menu,html.radar-fs #radarChartCard .tvb .layout-menu,
   html.radar-fs #radarChartCard .tv-drawbar .draw-menu,html.radar-fs #radarChartCard .tv-drawbar .rail-menu{
     bottom:calc(12px + env(safe-area-inset-bottom,0px));
   }
@@ -1842,7 +1898,7 @@ html.radar-fs #radarChartCard #fsBtn::before{
   #radarChartCard .cs-rail{border-left:0;border-top:1px solid var(--tv-line);padding:4px 0 0}
 }
 @media(max-height:500px) and (orientation:landscape){
-  #radarChartCard .tvb .style-menu,#radarChartCard .tvb .ind-menu,
+  #radarChartCard .tvb .style-menu,#radarChartCard .tvb .ind-menu,#radarChartCard .tvb .layout-menu,
   #radarChartCard .tv-drawbar .draw-menu,#radarChartCard .tv-drawbar .rail-menu{
     top:calc(8px + env(safe-area-inset-top,0px));bottom:calc(8px + env(safe-area-inset-bottom,0px));
     left:auto;right:calc(8px + env(safe-area-inset-right,0px));
@@ -3812,7 +3868,7 @@ body.nav-collapsed .sidenav-promo,body.nav-collapsed .sidenav-foot{display:none}
   display:grid;place-items:center;width:52px;height:52px;border-radius:50%;flex-shrink:0;
   border:2px solid rgb(var(--pRGB)/.8);box-shadow:0 0 22px rgb(var(--pRGB)/.4),inset 0 0 14px rgb(var(--pRGB)/.25);
 }
-.home-hero-txt h2{margin:0;font-size:22px;font-weight:900;letter-spacing:.06em;text-transform:uppercase;color:var(--txt)}
+.home-hero-txt h1,.home-hero-txt h2{margin:0;font-size:22px;font-weight:900;letter-spacing:.06em;text-transform:uppercase;color:var(--txt)}
 .home-hero-txt p{margin:2px 0 0;font-size:12.5px;color:var(--muted)}
 .home-hero-tag{
   position:relative;z-index:1;margin:0 0 0 auto;display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600;
@@ -3827,7 +3883,7 @@ body.nav-collapsed .sidenav-promo,body.nav-collapsed .sidenav-foot{display:none}
 .home-hero-ridge{position:absolute;inset:auto 0 0 0;opacity:.9}
 [data-theme="light"] .home-hero-art{opacity:.35}
 @media(max-width:1360px){.home-hero-tag{display:none}}
-@media(max-width:640px){.home-hero-art{width:70%;opacity:.5}.home-hero-txt h2{font-size:18px}.home-hero-ico{width:42px;height:42px}}
+@media(max-width:640px){.home-hero-art{width:70%;opacity:.5}.home-hero-txt h1,.home-hero-txt h2{font-size:18px}.home-hero-ico{width:42px;height:42px}}
 
 /* ---- dashboard grid ---------------------------------------- */
 .dash-grid{display:grid;gap:14px;grid-template-columns:repeat(12,minmax(0,1fr));align-items:stretch}
@@ -4292,7 +4348,7 @@ td .sk,b .sk{display:inline-block;vertical-align:middle}
 /* ============================================================
    CHARTS TAB — reference layout
    ============================================================ */
-.ch-top{display:grid;grid-template-columns:minmax(0,1fr) 330px;gap:14px;align-items:start;margin-bottom:14px}
+.ch-top{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;align-items:start;margin-bottom:14px}
 .ch-top>.chart-host{min-width:0}
 .ch-top #radarChartCard{margin-bottom:0}
 @media(max-width:1100px){.ch-top{grid-template-columns:1fr}}
@@ -4347,6 +4403,8 @@ td .sk,b .sk{display:inline-block;vertical-align:middle}
 .ws-count{font-weight:700}
 .ws-live{display:inline-flex;align-items:center;gap:7px;padding:6px 12px;border-radius:10px;border:1px solid rgb(var(--gRGB)/.5);background:rgb(var(--gRGB)/.1);color:var(--green);font-weight:800;font-size:12.5px}
 .ws-live i{width:8px;height:8px;border-radius:50%;background:var(--green);box-shadow:0 0 8px var(--green)}
+.ws-live.off{border-color:rgb(var(--aRGB)/.5);background:rgb(var(--aRGB)/.1);color:var(--amber)}
+.ws-live.off i{background:var(--amber);box-shadow:none}
 
 .multi-chart-grid{display:grid;gap:12px;grid-template-columns:repeat(var(--mc-cols,4),minmax(0,1fr))}
 .multi-chart-grid[data-cols="2"]{--mc-cols:2}
@@ -5563,8 +5621,10 @@ html[data-palette="glass"] .acct-card{background:linear-gradient(145deg,rgba(255
 .cp-star:hover{color:var(--amber);background:var(--sunk-2)}
 .cp-star.on{color:var(--amber);text-shadow:0 0 8px rgb(var(--aRGB)/.6)}
 .cp-group{padding:8px 12px 4px;font-size:var(--text-xs);font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
-/* The coin menu opens over the cards beside the chart, not under them. */
-.chart-host:has(.coin-picker.open),#radarChartCard:has(.coin-picker.open){position:relative;z-index:120}
+/* The coin menu and the toolbar menus open over the cards beside the chart
+   (Key Levels, Quick Stats), not under them. */
+.chart-host:has(.coin-picker.open,.ind-menu,.style-menu,.tf-menu,.layout-menu,.draw-menu,.rail-menu,.sn-menu),
+#radarChartCard:has(.coin-picker.open,.ind-menu,.style-menu,.tf-menu,.layout-menu,.draw-menu,.rail-menu,.sn-menu){position:relative;z-index:120}
 @media(min-width:641px){#radarChartCard .cp-menu{left:auto;right:0}}
 .acct-prof{border-radius:12px;background:var(--sunk-2);border:1px solid var(--hair-2);padding:10px 12px}
 .acct-prof summary{cursor:pointer;font-size:12.5px;font-weight:800;color:var(--txt)}
@@ -6040,3 +6100,628 @@ html[data-palette="glass"] .acct-card{background:linear-gradient(145deg,rgba(255
   .an-tfs button,.an-secs button,.nn-tfs button,.liqhm-views button{min-height:40px}
   .sidenav-collapse{width:40px;height:40px}
 }
+
+/* Keyboard shortcut sheet ("?"), features/keyboard. */
+.kbd-dialog{
+  width:min(560px,calc(100vw - 32px));max-height:min(80dvh,640px);padding:0;overflow:auto;
+  background:var(--card);color:var(--txt);border:1px solid var(--border2);border-radius:12px;
+  box-shadow:var(--shade-3);
+}
+.kbd-dialog::backdrop{background:rgb(0 0 0/.45)}
+.kbd-dialog header{display:flex;align-items:center;justify-content:space-between;padding:12px 16px;border-bottom:1px solid var(--border)}
+.kbd-dialog header button{background:none;border:0;color:var(--muted);font-size:20px;line-height:1;cursor:pointer;padding:2px 6px;border-radius:6px}
+.kbd-dialog header button:hover{color:var(--txt);background:var(--sunk-2)}
+.kbd-dialog section{padding:10px 16px 14px}
+.kbd-dialog h4{margin:0 0 8px;font-size:var(--text-xs);letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+.kbd-dialog dl{display:grid;grid-template-columns:auto 1fr;gap:6px 14px;margin:0;align-items:center}
+.kbd-dialog dt{margin:0}
+.kbd-dialog dd{margin:0;font-size:13px}
+.kbd-dialog kbd{
+  display:inline-block;min-width:22px;padding:2px 6px;border:1px solid var(--border2);border-bottom-width:2px;border-radius:5px;
+  background:var(--sunk-2);font-family:var(--mono);font-size:11.5px;text-align:center;white-space:nowrap;
+}
+@media(min-width:560px){.kbd-dialog{display:none}.kbd-dialog[open]{display:grid;grid-template-columns:1fr 1fr}.kbd-dialog[open] header{grid-column:1 / -1}}
+#radarChartCard .tvb-tip kbd{font-family:var(--tv-font);font-size:11px;opacity:.65;margin-left:4px}
+/* Floating toolbar over a selected drawing (components/chart/DrawingPropsBar). */
+#radarChartCard .dp-bar{
+  /* Top right, by the price axis: the OHLC legend's numbers are top left. */
+  position:absolute;top:8px;right:76px;z-index:8;
+  display:flex;align-items:center;gap:2px;padding:4px;max-width:calc(100% - 92px);overflow-x:auto;scrollbar-width:none;
+  background:var(--card);border:1px solid var(--tv-line);border-radius:6px;box-shadow:var(--tv-menu-shadow);
+}
+#radarChartCard .dp-colors,#radarChartCard .dp-group{display:flex;align-items:center;gap:2px}
+#radarChartCard .dp-swatch{width:18px;height:18px;margin:0 1px;border-radius:4px;border:2px solid transparent;cursor:pointer;padding:0;flex-shrink:0}
+#radarChartCard .dp-swatch.on{border-color:var(--tv-txt)}
+#radarChartCard .dp-btn{
+  display:grid;place-items:center;width:28px;height:28px;padding:0;border:0;border-radius:4px;flex-shrink:0;
+  background:transparent;color:var(--tv-ico);cursor:pointer;
+}
+#radarChartCard .dp-btn:hover{background:var(--tv-hover);color:var(--tv-txt)}
+#radarChartCard .dp-btn.on{background:var(--tv-blue-soft);color:var(--tv-blue)}
+#radarChartCard .dp-del:hover{color:var(--red)}
+#radarChartCard .dp-swatch:focus-visible,#radarChartCard .dp-btn:focus-visible{outline:2px solid var(--tv-blue);outline-offset:1px}
+#radarChartCard .dp-sep{width:1px;height:20px;margin:0 3px;background:var(--tv-line);flex-shrink:0}
+
+/* Over the plot when there is nothing to draw (features/charts showChartStatus). */
+.chart-status{
+  position:absolute;inset:0;z-index:7;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;
+  padding:16px;text-align:center;pointer-events:none;
+}
+.chart-status p{margin:0;max-width:360px;font-size:13px;color:var(--muted);background:var(--card);padding:8px 12px;border-radius:8px;border:1px solid var(--border)}
+.chart-status button{
+  pointer-events:auto;padding:6px 16px;border-radius:6px;border:1px solid var(--border2);cursor:pointer;
+  background:var(--card);color:var(--txt);font-weight:600;
+}
+.chart-status button:hover{border-color:var(--primary)}
+.chart-status button:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
+
+/* Saved layouts in the layout menu (components/chart/SavedLayouts), in the
+   chart menus' TradingView look. Was a <style> string inside the component. */
+.sl{border-top:1px solid var(--border);padding:6px 8px 8px}
+.sl-head{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:2px 2px 6px;
+  font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+.sl-btn{background:transparent;border:1px solid transparent;border-radius:4px;color:var(--dim);cursor:pointer;
+  font:inherit;font-size:var(--text-xs);padding:4px 7px;min-height:26px;line-height:1.2}
+.sl-btn:hover{background:var(--tv-hover,rgb(var(--pRGB)/.1));color:var(--txt)}
+.sl-btn:focus-visible,.sl-input:focus-visible{outline:2px solid var(--tv-blue,var(--primary));outline-offset:-2px}
+.sl-btn.pri{background:var(--tv-blue,var(--primary));border-color:var(--tv-blue,var(--primary));color:#fff}
+.sl-btn.danger{color:var(--red)}
+.sl-btn.danger.pri{background:var(--red);border-color:var(--red);color:#fff}
+.sl-save{color:var(--tv-blue,var(--primary));font-weight:600;text-transform:none;letter-spacing:0}
+.sl-form{display:flex;gap:4px;align-items:center;padding:2px 0 6px}
+.sl-input{flex:1;min-width:0;background:var(--bg,transparent);color:var(--txt);border:1px solid var(--border2);
+  border-radius:4px;padding:4px 7px;font:inherit;font-size:12px;min-height:26px}
+.sl-err{color:var(--red);font-size:var(--text-xs);padding:0 2px 6px}
+.sl-list{list-style:none;margin:0;padding:0;max-height:200px;overflow-y:auto}
+.sl-row{display:flex;align-items:center;gap:2px}
+.sl-name{flex:1;min-width:0;text-align:left;color:var(--txt);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sl-meta{color:var(--dim);font-family:var(--mono);font-size:10px;margin-left:6px}
+.sl-confirm{flex:1;min-width:0;font-size:var(--text-xs);color:var(--txt);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding-left:4px}
+.sl-empty{color:var(--dim);font-size:var(--text-xs);padding:2px 2px 4px}
+
+/* Chart Intelligence inside the chart's right rail (ChartSidePanel 'intel'). */
+.ci.ci-rail{padding:0;border:0;background:none;box-shadow:none;border-radius:0;gap:10px}
+.ci.ci-rail .ci-tabs{margin:0}
+
+/* Chart settings dialog (components/chart/ChartSettingsButton). */
+.cset-dialog{
+  width:min(420px,calc(100vw - 32px));padding:0;background:var(--card);color:var(--txt);
+  border:1px solid var(--border2);border-radius:12px;box-shadow:var(--shade-3);
+}
+.cset-dialog::backdrop{background:rgb(0 0 0/.45)}
+.cset-dialog header{display:flex;align-items:center;justify-content:space-between;padding:12px 16px;border-bottom:1px solid var(--border)}
+.cset-dialog header button{background:none;border:0;color:var(--muted);font-size:20px;line-height:1;cursor:pointer;padding:2px 6px;border-radius:6px}
+.cset-dialog header button:hover{color:var(--txt);background:var(--sunk-2)}
+.cset-dialog ul{list-style:none;margin:0;padding:6px 8px}
+.cset-dialog label{display:flex;gap:12px;align-items:flex-start;padding:9px 8px;border-radius:8px;cursor:pointer}
+.cset-dialog label:hover{background:var(--sunk-2)}
+.cset-dialog input{margin-top:3px;width:16px;height:16px;accent-color:var(--primary);flex-shrink:0}
+.cset-dialog label span{display:flex;flex-direction:column;gap:2px}
+.cset-dialog label b{font-size:13px;font-weight:600}
+.cset-dialog label small{font-size:var(--text-xs);color:var(--muted)}
+.cset-dialog footer{display:flex;justify-content:space-between;gap:8px;padding:10px 16px 14px;border-top:1px solid var(--border)}
+.cset-dialog footer button{padding:6px 14px;border-radius:6px;border:1px solid var(--border2);background:transparent;color:var(--txt);cursor:pointer;font-weight:600}
+.cset-dialog footer .cset-done{background:var(--primary);border-color:var(--primary);color:#fff}
+.cset-dialog button:focus-visible,.cset-dialog input:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
+
+/* Round 2: the indicator count badge widened the toolbar past one row at
+   1440px. Where the bar is narrow, the count stands in for the word
+   ("fx 2"); the tooltip still says what the button is. */
+#radarChartCard .sec-head{container-type:inline-size}
+@container (max-width:900px){
+  #radarChartCard .tvb .ind-open:has(.rail-count) .tvb-label{display:none}
+}
+
+/* Round 2: on a desktop the chart grows with the window's height (it was a
+   fixed 400px); plain pixel values, which syncStageHeight reads. */
+@media(min-width:1024px) and (min-height:820px){:root{--ch:480px}}
+@media(min-width:1024px) and (min-height:960px){:root{--ch:560px}}
+@media(min-width:1024px) and (min-height:1100px){:root{--ch:640px}}
+
+/* Round 2, phones: the drawing strip hides behind the pencil in the toolbar,
+   and a multi-chart layout stacks its cells one per row (2x2 left ~140px
+   per cell). */
+#radarChartCard .tvb .tvb-draw-toggle{display:none}
+@media(max-width:640px){
+  #radarChartCard .tvb .tvb-draw-toggle{display:inline-flex}
+  #radarChartCard .tvb .tvb-draw-toggle[aria-pressed="true"]{color:var(--tv-blue)}
+  #radarChartCard .chart-stage:not(.draw-open)>.tv-drawbar{display:none}
+  #radarChartCard .chart-stage:not(.draw-open){grid-template-columns:minmax(0,1fr)}
+  #radarChartCard .chart-stage:not(.draw-open)>.chart-layout{grid-column:1 / -1}
+  #chartLayout.multi{grid-template-columns:minmax(0,1fr) !important;grid-template-rows:none !important;grid-auto-rows:280px;height:auto !important}
+  #chartLayout.multi>*{grid-column:auto !important}
+}
+
+/* Round 2: each indicator pane's legend sits in that pane (placed by JS at
+   the pane's top edge), not in the price pane's legend. */
+#chartWrap .pane-legends{position:absolute;inset:0;pointer-events:none;z-index:5}
+#chartWrap .pane-legend{position:absolute;left:8px;max-width:calc(100% - 90px);background:transparent;border:0;padding:0 4px}
+
+/* Round 2: the time-zone list scrolls inside its menu (it was cut off at both
+   ends), and the settings / shortcut dialogs sit in the middle of the
+   screen rather than pinned to the page's top-left. */
+.sn-menu.sn-tz-list{max-height:min(60vh,440px);overflow-y:auto}
+dialog.cset-dialog[open],dialog.kbd-dialog[open]{position:fixed;inset:0;margin:auto;max-height:min(85dvh,680px)}
+
+/* Round 2: the drawing properties bar sits under the legend (it covered the
+   OHLC values); phones get 36px touch targets in the bottom bar and zoom
+   bar; the chart card clears the sticky header when scrolled into view. */
+#radarChartCard .dp-bar{top:52px}
+#radarChartCard{scroll-margin-top:110px}
+@media(hover:none) and (max-width:900px){
+  #radarChartCard .sn-btn,#radarChartCard .sn-zoom button{min-height:36px;min-width:36px}
+}
+
+/* r3-sync: link groups — the coloured group chip on each chart header and the
+   sync toggles (features/charts/linkGroups, components/chart/LinkChip). */
+.lk-chip{display:inline-flex;align-items:center;gap:2px;flex-shrink:0}
+.lk-chip.open{padding:1px 3px;border-radius:9px;background:var(--sunk-2);border:1px solid var(--border2)}
+.lk-btn{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;padding:0;border:0;border-radius:50%;background:none;cursor:pointer}
+.lk-btn:focus-visible{outline:2px solid var(--primary);outline-offset:1px}
+.lk-btn.sel .lk-dot{box-shadow:0 0 0 2px var(--card),0 0 0 3px var(--txt)}
+.lk-dot{display:inline-flex;align-items:center;justify-content:center;width:13px;height:13px;border-radius:50%;
+  font:700 8px/1 var(--mono);font-style:normal;color:#fff}
+.lk-dot.none{background:none;border:1.5px dashed var(--muted)}
+.lk-btn:hover .lk-dot{filter:brightness(1.15)}
+/* A cell head is title-left / interval-right: the chip leads, the title takes the slack. */
+.rc-link{display:inline-flex;flex-shrink:0}
+.rc-link+.rc-title{margin-right:auto}
+/* The main chart's chip, top right of its plot (clear of the legend and price scale). */
+.rc-link-main{position:absolute;top:6px;right:72px;z-index:6}
+.rc-link-main[hidden]{display:none}
+.lk-sync{border-top:0;padding-top:2px}
+.lk-opts{display:inline-flex;align-items:center;gap:3px;padding:3px 6px;border-radius:10px;border:1px solid var(--edge,var(--border2));background:var(--sunk-2);font-size:11px}
+.lk-opts-k{color:var(--muted);margin-right:2px}
+.lk-opt{padding:2px 7px;border-radius:7px;border:1px solid transparent;background:none;color:var(--dim);font-size:11px;cursor:pointer}
+.lk-opt.on{color:var(--txt);border-color:var(--border2);background:var(--card)}
+.lk-opt:focus-visible{outline:2px solid var(--primary);outline-offset:1px}
+
+/* r3-compare: "+ Compare" toolbar button, compare rows in the chart legend
+   (features/charts/compare.ts, components/chart/CompareButton.tsx). */
+#radarChartCard .tvb .cmp-picker .cp-trigger::before,.cmp-picker .cp-caret{display:none}
+.cmp-picker .cp-trigger,.cmp-btn{position:relative}
+.cmp-btn-face{display:inline-flex;align-items:center;gap:4px;font-size:13px;color:var(--txt);white-space:nowrap}
+.cmp-btn-face>span[aria-hidden]{font-size:15px;line-height:1;color:var(--tv-ico,var(--muted))}
+.cmp-btn{display:inline-flex;align-items:center;gap:4px;height:30px;padding:0 8px;font-size:13px}
+.cmp-btn:disabled{opacity:.55;cursor:not-allowed}
+.cmp-picker .rail-count,.cmp-btn .rail-count{position:static;margin-left:2px}
+.legend .leg-cmp-list{display:flex;flex-direction:column;gap:1px;margin-top:2px}
+.legend .leg-cmp{display:inline-flex;align-items:center;gap:6px;font-size:12px;pointer-events:auto;border-radius:3px;padding:0 2px}
+.legend .leg-cmp-dot{width:8px;height:8px;border-radius:50%;flex-shrink:0;font-style:normal}
+.legend .leg-cmp-sym{color:var(--txt)}
+.legend .leg-cmp b{font-variant-numeric:tabular-nums;color:var(--txt)}
+.legend .leg-cmp small{color:var(--muted);font-size:11px}
+.legend .leg-cmp-main{pointer-events:none}
+.legend .leg-cmp-main .leg-cmp-dot{background:none!important;border:1px dashed var(--muted)}
+.legend .leg-cmp-x{
+  display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;padding:0;
+  background:none;border:0;border-radius:3px;color:var(--muted);font-size:14px;line-height:1;cursor:pointer;
+  opacity:0;transition:opacity .12s;
+}
+.legend .leg-cmp:hover .leg-cmp-x,.legend .leg-cmp-x:focus-visible{opacity:1}
+.legend .leg-cmp-x:hover{color:var(--txt);background:var(--tv-hover,rgba(128,128,128,.15))}
+@media(hover:none){.legend .leg-cmp-x{opacity:1}}
+
+/* r3-drawings: favourite stars in the drawing menu, the selection toolbar's
+   font-size select and position popover, and the Objects side panel. */
+.draw-opt-row{position:relative;display:flex;align-items:center}
+.draw-opt-row .draw-opt{padding-right:32px}
+.draw-fav{
+  position:absolute;right:6px;top:50%;transform:translateY(-50%);display:grid;place-items:center;
+  width:22px;height:22px;padding:0;border:0;border-radius:5px;background:transparent;color:var(--dim);
+  cursor:pointer;opacity:0;transition:opacity .12s;
+}
+.draw-opt-row:hover .draw-fav,.draw-fav:focus-visible,.draw-fav.on{opacity:1}
+.draw-fav.on{color:var(--amber)}
+.draw-fav:hover{color:var(--amber);background:rgb(var(--pRGB)/.1)}
+@media(hover:none){.draw-fav{opacity:1}}
+#radarChartCard .dp-select{
+  height:26px;padding:0 4px;border:1px solid var(--tv-line);border-radius:4px;flex-shrink:0;
+  background:var(--card);color:var(--tv-txt);font-size:12px;cursor:pointer;
+}
+#radarChartCard .dp-btn:disabled{opacity:.4;cursor:default}
+#radarChartCard .dp-pop{
+  position:absolute;top:96px;right:76px;z-index:9;width:220px;display:grid;gap:8px;padding:10px;
+  background:var(--card);border:1px solid var(--tv-line);border-radius:6px;box-shadow:var(--tv-menu-shadow);
+  font-size:12px;color:var(--tv-txt);
+}
+#radarChartCard .dp-pop label{display:grid;grid-template-columns:1fr 96px;align-items:center;gap:8px}
+#radarChartCard .dp-pop input{
+  min-width:0;height:26px;padding:0 7px;border:1px solid var(--tv-line);border-radius:4px;
+  background:var(--bg);color:var(--tv-txt);font-family:var(--mono);font-size:12px;
+}
+#radarChartCard .dp-pop input:focus{outline:none;border-color:var(--tv-blue)}
+#radarChartCard .dp-pop-note{margin:0;font-size:11px;color:var(--dim);line-height:1.4}
+#radarChartCard .dp-pop-actions{display:flex;justify-content:flex-end;gap:6px}
+#radarChartCard .dp-pop-actions button{
+  height:26px;padding:0 10px;border:1px solid var(--tv-line);border-radius:4px;background:transparent;
+  color:var(--tv-txt);cursor:pointer;font-size:12px;
+}
+#radarChartCard .dp-pop-actions button.primary{background:var(--tv-blue);border-color:var(--tv-blue);color:#fff}
+.obj-tree{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:1px}
+.obj-row{display:flex;align-items:center;gap:2px;border-radius:5px}
+.obj-row:hover{background:var(--hair-1)}
+.obj-row.sel{background:rgb(var(--pRGB)/.14)}
+.obj-row.off .obj-name{opacity:.5}
+.obj-name{
+  flex:1;min-width:0;display:flex;align-items:center;gap:7px;padding:5px 6px;border:0;background:transparent;
+  color:var(--txt);font-size:12px;text-align:left;cursor:pointer;
+}
+.obj-name i{width:9px;height:9px;border-radius:2px;flex-shrink:0}
+.obj-name span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.obj-act{
+  display:grid;place-items:center;width:24px;height:24px;padding:0;border:0;border-radius:4px;flex-shrink:0;
+  background:transparent;color:var(--dim);cursor:pointer;
+}
+.obj-act:hover{color:var(--txt);background:var(--hair-1)}
+.obj-act.on{color:var(--amber)}
+.obj-del:hover{color:var(--red)}
+.obj-name:focus-visible,.obj-act:focus-visible{outline:2px solid var(--primary);outline-offset:-2px}
+
+/* r3-replay: start-bar picker (cut line + dimmed future), select date / random,
+   bars-per-step and the paper-trading panel under the transport. */
+#chartWrap.replay-selecting{cursor:col-resize}
+#chartWrap .replay-cut,#chartWrap .replay-future{position:absolute;display:none;pointer-events:none;z-index:6}
+#chartWrap .replay-cut{width:0;border-left:2px solid var(--tv-blue,var(--purple));transform:translateX(-1px)}
+#chartWrap .replay-future{background:rgb(var(--pRGB)/.08);backdrop-filter:grayscale(.85) brightness(.75)}
+[data-theme="light"] #chartWrap .replay-future{backdrop-filter:grayscale(.85) brightness(1.08);background:rgb(255 255 255/.35)}
+.replay-bar.selecting{justify-content:flex-start}
+.replay-hint{font-size:var(--text-xs);color:var(--muted)}
+.replay-start{display:flex;align-items:center;gap:4px}
+.replay-pick{
+  display:inline-flex;align-items:center;gap:5px;background:transparent;border:1px solid var(--border2);
+  color:var(--muted);border-radius:7px;padding:3px 8px;font-size:11px;cursor:pointer;
+}
+.replay-pick:hover,.replay-pick.on{color:var(--txt);border-color:var(--purple)}
+.replay-pick.on{background:rgb(var(--pRGB)/.15)}
+.replay-date,.replay-qty{
+  background:var(--bg);border:1px solid var(--border2);color:var(--txt);border-radius:7px;
+  padding:3px 6px;font-size:11px;font-family:var(--mono);outline:none;color-scheme:dark;
+}
+[data-theme="light"] .replay-date,[data-theme="light"] .replay-qty{background:var(--card);border-color:var(--border);color-scheme:light}
+.replay-trade{
+  display:flex;align-items:center;gap:10px;flex-wrap:wrap;width:100%;
+  padding-top:7px;border-top:1px solid var(--border2);font-size:11px;
+}
+.replay-orders{display:flex;align-items:center;gap:4px}
+.replay-qty{width:78px}
+.replay-orders button{
+  border:1px solid transparent;border-radius:7px;padding:4px 11px;font-size:11px;font-weight:600;
+  cursor:pointer;color:#fff;letter-spacing:.02em;
+}
+.replay-orders .replay-buy{background:var(--green)}
+.replay-orders .replay-sell{background:var(--red)}
+.replay-orders .replay-flat{background:transparent;border-color:var(--border2);color:var(--txt)}
+.replay-orders button:hover:not(:disabled){filter:brightness(1.12)}
+.replay-orders button:disabled{opacity:.4;cursor:default}
+.replay-pnl,.replay-sum{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;color:var(--dim)}
+.replay-pnl b,.replay-sum b{font-family:var(--mono);font-weight:600;color:var(--txt);font-variant-numeric:tabular-nums}
+.replay-trade .up{color:var(--green)}
+.replay-trade .dn{color:var(--red)}
+.replay-trades{margin-left:auto;color:var(--muted)}
+.replay-trades summary{cursor:pointer;font-family:var(--mono)}
+.replay-trades[open]{width:100%;margin-left:0}
+.replay-sum{margin:6px 0}
+.replay-reset{
+  margin-left:auto;background:transparent;border:1px solid var(--border2);color:var(--dim);
+  border-radius:7px;padding:2px 9px;font-size:11px;cursor:pointer;
+}
+.replay-reset:hover{color:var(--red);border-color:var(--red)}
+.replay-list{width:100%;border-collapse:collapse;font-family:var(--mono);font-variant-numeric:tabular-nums}
+.replay-list th,.replay-list td{padding:3px 6px;text-align:right;border-bottom:1px solid var(--border2)}
+.replay-list th:first-child,.replay-list td:first-child{text-align:left}
+.replay-list th{color:var(--dim);font-weight:500}
+.replay-trades[open] .replay-list{display:block;max-height:180px;overflow:auto}
+@media (max-width:640px){
+  .replay-start{width:100%;flex-wrap:wrap}
+  .replay-trades{margin-left:0}
+}
+
+/* r3-alerts: conditions builder (AND rows), frequency + expiry/message/webhook options */
+.al-conds{display:flex;flex-direction:column;gap:6px;margin-bottom:8px}
+.al-cond-head{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:12px}
+.al-cond{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:6px;border:1px solid var(--border);border-radius:8px;background:var(--sunk-1)}
+.al-cond .pf-input{padding:4px 6px;font-size:12px;width:auto}
+.al-cond-sel{flex:1 1 130px;min-width:0}
+.al-cond-op{flex:0 1 140px}
+.al-cond-num{flex:0 1 80px;min-width:60px}
+.al-cond-add{align-self:flex-start}
+.al-opts .al-freq{width:auto;padding:3px 6px;font-size:12px}
+.al-more{margin:0 0 10px;font-size:12px;color:var(--dim)}
+.al-more summary{cursor:pointer;font-weight:700}
+.al-more-row{display:flex;align-items:center;gap:8px;margin-top:6px}
+.al-more-row>span{flex:0 0 64px}
+.al-more-row .pf-input{flex:1;min-width:0;padding:4px 7px;font-size:12px}
+.al-note{margin-top:6px;font-size:11px}
+
+/* r3-indicators: settings tabs (Inputs / Style / Visibility), templates, favourites */
+.ind-set-tabs{display:flex;gap:2px;padding:0 6px 4px 20px}
+.ind-set-tabs button{
+  background:transparent;border:none;border-bottom:2px solid transparent;color:var(--dim);
+  padding:3px 7px;font-size:var(--text-2xs);font-weight:700;letter-spacing:.06em;text-transform:uppercase;cursor:pointer;
+}
+.ind-set-tabs button:hover{color:var(--txt)}
+.ind-set-tabs button.on{color:var(--txt);border-bottom-color:var(--primary)}
+.ind-style{display:flex;flex-direction:column;gap:4px}
+.ind-style-row{display:grid;grid-template-columns:auto minmax(0,1fr) 28px 54px 70px;align-items:center;gap:5px}
+.ind-settings .ind-style-row input[type="checkbox"],.ind-settings .ind-vis input{width:auto}
+.ind-settings .ind-style-row input[type="color"]{width:28px;height:22px;padding:1px 2px;cursor:pointer}
+.ind-settings .ind-style-row select{padding:2px 3px}
+.ind-settings span.ind-style-name{
+  text-transform:none;letter-spacing:0;font-size:11px;color:var(--txt);
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+}
+.ind-settings span.ind-style-kind{grid-column:span 2;font-family:var(--mono)}
+.ind-style-opts{display:grid;grid-template-columns:1fr 1.4fr auto;gap:6px;align-items:end;margin-top:4px}
+.ind-vis{display:flex;flex-direction:column;gap:5px}
+.ind-settings .ind-vis span{text-transform:none;letter-spacing:0;font-size:11px;color:var(--txt)}
+.ind-tpl{border-top:1px solid var(--border);margin-top:8px;padding:8px 2px 0;display:flex;flex-direction:column;gap:5px}
+.ind-tpl-row{display:flex;align-items:center;gap:5px}
+.ind-tpl-row select,.ind-tpl-row input{
+  flex:1;min-width:0;background:var(--bg);border:1px solid var(--border2);color:var(--txt);border-radius:6px;
+  padding:3px 6px;font-size:11px;font-family:var(--mono);outline:none;
+}
+.ind-tpl-row select:focus,.ind-tpl-row input:focus{border-color:var(--primary)}
+.ind-tpl-row .ind-icon:disabled{opacity:.35;cursor:not-allowed}
+.ind-tpl-msg{font-size:var(--text-2xs);color:var(--dim);padding-left:2px}
+.ind-add-row{display:flex;align-items:center}
+.ind-add-row .ind-add{flex:1;min-width:0}
+.ind-fav{opacity:0}
+.ind-add-row:hover .ind-fav,.ind-fav:focus-visible,.ind-fav.on{opacity:1}
+.ind-fav.on{color:#F0A04B}
+@media (hover:none){.ind-fav{opacity:1}}
+[data-theme="light"] .ind-tpl-row select,[data-theme="light"] .ind-tpl-row input{background:var(--card);border-color:var(--border)}
+
+/* r3-strategy: Strategy Tester (components/chart/StrategyTester.tsx) — a panel
+   docked to the bottom of the window, above the chart, below modal menus. */
+.st-panel{
+  position:fixed;left:max(12px,calc(var(--nav-w, 0px) + 12px));right:12px;bottom:12px;z-index:90;
+  max-height:min(46vh,420px);display:flex;flex-direction:column;
+  background:var(--card);border:1px solid var(--border2);border-radius:12px;box-shadow:var(--shade-3);
+  font-size:12px;
+}
+.st-head{display:flex;align-items:center;gap:10px;padding:8px 10px 8px 14px;border-bottom:1px solid var(--border);flex-wrap:wrap}
+.st-head>b{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+.st-title{color:var(--dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:30ch}
+.st-tabs{display:flex;gap:4px;margin-left:auto}
+.st-tabs button{background:transparent;border:1px solid transparent;color:var(--dim);border-radius:6px;padding:3px 10px;font-size:var(--text-xs);cursor:pointer}
+.st-tabs button.on{border-color:var(--primary);color:var(--primary)}
+.st-close{background:transparent;border:0;color:var(--dim);cursor:pointer;padding:4px;border-radius:6px;display:flex}
+.st-close:hover{color:var(--red)}
+.st-body{overflow:auto;padding:10px 14px 12px;display:flex;flex-direction:column;gap:10px;overscroll-behavior:contain}
+.st-summary{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:8px}
+.st-cell{display:flex;flex-direction:column;gap:1px;min-width:0}
+.st-k{font-size:var(--text-xs);color:var(--dim)}
+.st-v{font-family:var(--mono);font-size:13px}
+.st-sub{font-family:var(--mono);font-size:var(--text-xs);color:var(--dim)}
+.st-panel .up{color:var(--green)}
+.st-panel .down{color:var(--red)}
+.st-equity{width:100%;height:120px;display:block}
+.st-note{font-size:var(--text-xs);color:var(--dim)}
+.st-empty{color:var(--dim);padding:12px 0}
+.st-empty.err{color:var(--red);font-family:var(--mono)}
+.st-trades{overflow:auto;max-height:100%}
+.st-trades table{width:100%;border-collapse:collapse;font-family:var(--mono);font-size:var(--text-xs)}
+.st-trades th{position:sticky;top:0;background:var(--card);text-align:left;color:var(--dim);font-weight:600;padding:4px 6px;border-bottom:1px solid var(--border)}
+.st-trades td{padding:4px 6px;border-bottom:1px solid var(--border);vertical-align:top}
+.st-trades .num{text-align:right}
+.st-trades em{font-style:normal;color:var(--dim)}
+.st-id{color:var(--primary)}
+@media (max-width:900px){.st-panel{left:8px;right:8px;bottom:8px;max-height:60vh}}
+@media (max-width:640px){.st-title{display:none}}
+
+/* r4-brand: our radar mark where the TradingView logo was (features/charts/brandMark.ts) */
+.chart-brand{position:absolute;left:10px;bottom:36px;width:26px;height:26px;z-index:3;opacity:.7;pointer-events:none;user-select:none;filter:drop-shadow(0 1px 2px rgba(0,0,0,.35))}
+.rc-body .chart-brand,.mc-body .chart-brand{width:20px;height:20px;left:8px;bottom:32px;opacity:.6}
+@media (max-width:640px){.chart-brand{width:20px;height:20px;bottom:32px}}
+.sidenav-foot a{color:inherit;text-decoration:underline;text-underline-offset:2px}
+
+/* r4-ux: toolbar overflow, chart settings sections, legend switches,
+   Chart intelligence drawer, light-mode canvas edge. */
+/* U2 — the toolbar's "…" (components/chart/ToolbarOverflow). Unfolded, the
+   group is invisible to layout and its buttons sit in the row as before. */
+#radarChartCard .tvb{position:relative}
+.tvb-more,.tvb-more-items{display:contents}
+.tvb-more-btn{display:none !important}
+.tvb.tvb-folded .tvb-more{display:flex;position:relative;flex-shrink:0}
+.tvb.tvb-folded .tvb-more-btn{display:inline-flex !important}
+.tvb.tvb-folded .tvb-more-items{display:none}
+.tvb.tvb-folded .tvb-more.open .tvb-more-items{
+  display:flex;align-items:center;gap:2px;position:absolute;top:calc(100% + 4px);right:0;z-index:60;padding:4px;
+  background:var(--card);border:1px solid var(--tv-line,var(--border2));border-radius:6px;
+  box-shadow:var(--tv-menu-shadow,var(--shade-2));
+}
+/* Its menus open leftwards from the popover's right edge. */
+.tvb-more .layout-menu{left:auto;right:0}
+/* Snapshot (and "…") are the rightmost buttons again: keep their tips on screen. */
+#radarChartCard .tvb .tvb-more .shot-btn>.tvb-tip,#radarChartCard .tvb .tvb-more-btn>.tvb-tip{left:auto;right:0;transform:translateY(-3px)}
+#radarChartCard .tvb .tvb-more .shot-btn:hover>.tvb-tip,#radarChartCard .tvb .tvb-more .shot-btn:focus-visible>.tvb-tip,
+#radarChartCard .tvb .tvb-more-btn:hover>.tvb-tip,#radarChartCard .tvb .tvb-more-btn:focus-visible>.tvb-tip{transform:none}
+/* The symbol block gives way before anything wraps. */
+#radarChartCard .tvb .cp-trigger{max-width:100%;overflow:hidden}
+#radarChartCard .tvb .cp-id{min-width:0;overflow:hidden}
+#radarChartCard .tvb .cp-id b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@container (max-width:1040px){#radarChartCard .tvb .cp-quote .cp-chg{display:none}}
+
+/* U9 — Chart settings: a section list beside the options, as TradingView's. */
+.cset-dialog{width:min(560px,calc(100vw - 32px))}
+.cset-body{display:grid;grid-template-columns:136px minmax(0,1fr);min-height:300px;max-height:min(62vh,520px)}
+.cset-nav{display:flex;flex-direction:column;gap:2px;padding:8px;border-right:1px solid var(--border)}
+.cset-nav button{
+  text-align:left;padding:7px 10px;border:0;border-radius:6px;background:none;color:var(--muted);
+  cursor:pointer;font:inherit;font-size:13px;white-space:nowrap;
+}
+.cset-nav button:hover{background:var(--sunk-2);color:var(--txt)}
+.cset-nav button.on{background:rgb(var(--pRGB)/.14);color:var(--txt);font-weight:600}
+.cset-nav button:focus-visible{outline:2px solid var(--primary);outline-offset:-2px}
+.cset-pane{overflow-y:auto;min-width:0}
+.cset-dialog .cset-row{display:flex;align-items:center;gap:10px;padding:8px}
+.cset-row-label{flex:1;min-width:0;font-size:13px;font-weight:600}
+.cset-dialog .cset-row input[type=color]{
+  width:34px;height:24px;margin:0;padding:1px;border:1px solid var(--border2);border-radius:4px;
+  background:transparent;cursor:pointer;
+}
+.cset-row select{
+  min-width:130px;padding:4px 8px;border:1px solid var(--border2);border-radius:6px;
+  background:var(--card);color:var(--txt);font:inherit;font-size:13px;
+}
+.cset-dialog .cset-clear{
+  padding:3px 8px;border:1px solid var(--border2);border-radius:6px;background:none;color:var(--muted);
+  font-size:var(--text-xs);cursor:pointer;
+}
+.cset-dialog .cset-clear:hover{color:var(--txt)}
+.cset-note{padding:6px 8px;font-size:var(--text-xs);color:var(--dim)}
+@media(max-width:520px){
+  .cset-body{grid-template-columns:1fr;max-height:70vh}
+  .cset-nav{flex-direction:row;overflow-x:auto;border-right:0;border-bottom:1px solid var(--border)}
+}
+
+/* U9 — Status-line switches (classes set on <html> by features/charts/chartSettings). */
+html.cs-hide-ohlc .legend .leg-o,html.cs-hide-ohlc .rc-legend .leg-o,
+html.cs-hide-chg .legend .leg-chg,html.cs-hide-chg .rc-legend .leg-chg,
+html.cs-hide-vol .legend .leg-vol,
+html.cs-hide-indv .legend .leg-ind b{display:none}
+
+/* U11 — Chart intelligence opens as a drawer over the chart's right side,
+   leaving the chart its full width (ChartSidePanel DRAWER_TABS). Stacked on a
+   portrait screen it stays in the flow under the chart. */
+.chart-side{position:relative}
+@media not all and (max-width:900px) and (orientation:portrait){
+  .chart-stage.side-drawer .cs-panel.cs-drawer{
+    position:absolute;top:0;right:calc(100% + 6px);z-index:30;
+    width:320px;max-width:calc(100vw - 140px);max-height:100%;
+    box-shadow:var(--shade-3);
+  }
+}
+@media(max-width:900px) and (orientation:portrait){
+  .chart-stage.side-drawer .cs-panel{max-height:52vh}
+}
+
+/* U21 — light mode: the chart boxes are painted in the canvas's own colour
+   (--chart-bg, set with the chart settings), so the sliver under the time
+   axis the canvas does not cover no longer shows as a grey strip. */
+[data-theme="light"] #chart,[data-theme="light"] .chart-wrap{background:var(--chart-bg,var(--card))}
+
+/* r4-drawings2: read-only drawing overlays on layout cells / grid panels, visibility + text-box popovers, icon picker */
+.r4dr-overlay{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:3}
+#radarChartCard .r4dr-pop{min-width:190px}
+#radarChartCard .dp-pop label.r4dr-check{display:flex;align-items:center;gap:8px;cursor:pointer;font-size:12px;color:var(--tv-txt)}
+#radarChartCard .dp-pop label.r4dr-check input{width:auto;height:auto;padding:0;margin:0;accent-color:var(--tv-blue)}
+#radarChartCard .r4dr-swatches{display:flex;flex-wrap:wrap;gap:4px}
+#radarChartCard .dp-swatch.r4dr-none{background:linear-gradient(135deg,transparent 45%,var(--red,#FF1744) 45%,var(--red,#FF1744) 55%,transparent 55%);border-color:var(--tv-line)}
+#radarChartCard .dp-swatch.r4dr-none.on{border-color:var(--tv-txt)}
+#radarChartCard .r4dr-icons .dp-btn{font-size:14px;line-height:1;min-width:26px}
+@media (max-width:640px){#radarChartCard .r4dr-icons{max-width:180px;flex-wrap:wrap}}
+
+/* r4-replay2: update interval, order ticket (limit/stop, trade from chart), working orders */
+.replay-upd{max-width:110px}
+.replay-loading{font-size:11px;color:var(--muted);font-family:var(--mono)}
+.replay-otype{
+  background:var(--bg);border:1px solid var(--border2);color:var(--txt);border-radius:7px;
+  padding:3px 5px;font-size:11px;font-family:var(--mono);outline:none;
+}
+[data-theme="light"] .replay-otype{background:var(--card);border-color:var(--border)}
+.replay-orders .replay-px{width:92px}
+.replay-orders .replay-pickpx{
+  display:inline-flex;align-items:center;padding:4px 6px;background:transparent;
+  border-color:var(--border2);color:var(--muted);
+}
+.replay-orders .replay-pickpx.on{color:var(--txt);border-color:var(--purple);background:rgb(var(--pRGB)/.15)}
+#chartWrap.replay-picking-price{cursor:crosshair}
+.replay-working{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-family:var(--mono)}
+.replay-order{
+  display:inline-flex;align-items:center;gap:4px;border:1px dotted currentColor;border-radius:7px;
+  padding:1px 3px 1px 7px;font-variant-numeric:tabular-nums;
+}
+.replay-order button{
+  background:transparent;border:0;color:var(--dim);cursor:pointer;font-size:13px;line-height:1;padding:0 3px;
+}
+.replay-order button:hover{color:var(--red)}
+@media (max-width:640px){.replay-orders{flex-wrap:wrap}}
+/* r4-indicators2: multi-timeframe "wait for bar close" toggle in indicator inputs */
+.ind-settings .ind-mtf-wait input{width:auto;align-self:flex-start;margin:4px 0 0;accent-color:var(--primary)}
+/* r4-data: chart data export / pop-out menu, watchlist columns, popout window */
+.r4d-menu-wrap{position:relative;display:flex}
+#radarChartCard .r4d-menu-wrap .tvb-tip{left:auto;right:0;transform:translateY(-3px)}
+#radarChartCard .r4d-menu-wrap .chart-tool-btn:hover>.tvb-tip{transform:none}
+.r4d-menu{
+  position:absolute;top:calc(100% + 6px);right:0;z-index:92;min-width:236px;padding:4px;
+  display:flex;flex-direction:column;background:var(--card);border:1px solid var(--border2);
+  border-radius:12px;box-shadow:var(--shade-2);
+}
+.r4d-menu button{
+  display:flex;justify-content:space-between;align-items:baseline;gap:12px;padding:8px 10px;
+  background:none;border:none;border-radius:8px;color:var(--txt);font:inherit;font-size:13px;
+  text-align:left;cursor:pointer;
+}
+.r4d-menu button:hover,.r4d-menu button:focus-visible{background:rgb(var(--pRGB)/.1);outline:none}
+.r4d-menu small{color:var(--dim);font-size:var(--text-2xs);white-space:nowrap}
+html.lr-popout #fsBtn{display:none}
+.r4wl-chooser{
+  margin:0;padding:6px 8px 8px;border:1px solid var(--border2);border-radius:8px;
+  display:grid;grid-template-columns:1fr;gap:4px;font-size:var(--text-xs);
+}
+.r4wl-chooser legend{padding:0 4px;color:var(--dim);font-size:var(--text-2xs)}
+.r4wl-chooser label{display:flex;align-items:center;gap:6px;cursor:pointer}
+.r4wl .cs-wl-q{width:74px}
+.r4wl-c{width:50px;flex-shrink:0;text-align:right;font-family:var(--mono);font-size:var(--text-2xs)}
+.r4wl-c.up{color:var(--green)}
+.r4wl-c.dn{color:var(--red)}
+.r4wl-head,.r4wl-head:hover{background:none;border-color:transparent}
+.r4wl-head .cs-wl-main{cursor:default;padding-top:0;padding-bottom:0}
+.r4wl-badge{width:22px;flex-shrink:0}
+.r4wl-ghost{visibility:hidden}
+.r4wl-sort{
+  background:none;border:none;padding:0;color:var(--dim);font:inherit;font-size:var(--text-2xs);
+  cursor:pointer;white-space:nowrap;
+}
+.r4wl-sort:hover,.r4wl-sort.on{color:var(--txt)}
+.r4wl-sort.on.asc::after{content:' ▲';font-size:8px}
+.r4wl-sort.on.desc::after{content:' ▼';font-size:8px}
+
+/* r4-pine2: Pine table.new() overlay (features/charts/pine/overlay) */
+.pine-tables {
+  position: absolute;
+  pointer-events: none;
+  z-index: 3;
+  overflow: hidden;
+}
+.pine-table {
+  position: absolute;
+  border-collapse: collapse;
+  font-family: -apple-system, BlinkMacSystemFont, 'Trebuchet MS', Roboto, Ubuntu, sans-serif;
+  color: var(--txt, #d1d4dc);
+  margin: 6px;
+  max-width: calc(100% - 12px);
+}
+.pine-table td {
+  padding: 3px 6px;
+  white-space: pre;
+  line-height: 1.25;
+}
+.pine-pos-top_left { top: 0; left: 0; }
+.pine-pos-top_center { top: 0; left: 50%; transform: translateX(-50%); }
+.pine-pos-top_right { top: 0; right: 0; }
+.pine-pos-middle_left { top: 50%; left: 0; transform: translateY(-50%); }
+.pine-pos-middle_center { top: 50%; left: 50%; transform: translate(-50%, -50%); }
+.pine-pos-middle_right { top: 50%; right: 0; transform: translateY(-50%); }
+/* Clear of the chart library attribution logo in that corner. */
+.pine-pos-bottom_left { bottom: 30px; left: 0; }
+.pine-pos-bottom_center { bottom: 0; left: 50%; transform: translateX(-50%); }
+.pine-pos-bottom_right { bottom: 0; right: 0; }
+
+/* ---------- Accessibility: focus visibility and target sizes ---------- */
+.skip-link{position:absolute;left:8px;top:-48px;z-index:10000;padding:8px 14px;border-radius:8px;background:var(--primary);color:#fff;font-weight:700;text-decoration:none}
+.skip-link:focus{top:8px}
+main:focus{outline:none}
+a:focus-visible,[role="button"]:focus-visible,[tabindex]:not([tabindex="-1"]):focus-visible{outline:2px solid var(--primary);outline-offset:2px}
+.chart-wrap:focus-visible{outline:2px solid var(--primary);outline-offset:-2px}
+.sc-table tbody tr:focus-visible,tr[data-sym]:focus-visible,.tj-row:focus-visible{outline:2px solid var(--primary);outline-offset:-2px}
+.news-search:focus-visible,.sc-filters select:focus-visible,.sc-filters input:focus-visible{outline:2px solid var(--primary);outline-offset:1px}
+.modal-x{min-width:28px;min-height:28px;display:inline-flex;align-items:center;justify-content:center;border-radius:6px}
+.lk-btn{min-width:24px;min-height:24px}
+@media(pointer:coarse){
+  .modal-x,.lk-btn,.cs-wl-acts .chart-tool-btn{min-width:40px;min-height:40px}
+  .mc-ind .rc-ind-btn{min-height:40px}
+}
+.tab-loading{padding:28px 16px;text-align:center;color:var(--muted);font-size:13px}

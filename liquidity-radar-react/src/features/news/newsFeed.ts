@@ -440,7 +440,7 @@ function renderNewsList(): void {
         (n.img && !/logo|placeholder|\.svg/i.test(n.img) && safeUrl(n.img) !== '#'
           ? '<img class="news-thumb" src="' +
             esc(safeUrl(n.img)) +
-            '" alt="" loading="lazy" onerror="this.style.display=\'none\'">'
+            '" alt="" loading="lazy">'
           : '') +
         '</a>'
       )

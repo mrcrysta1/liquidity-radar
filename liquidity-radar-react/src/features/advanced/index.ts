@@ -11,7 +11,6 @@
 // renders into the Radar tab DOM (the app's established pattern).
 import { $ } from '../../utils/dom'
 import { poll } from '../../services/pollScheduler'
-import { fmtUsd as fmt } from '../charts/sidePanels/metrics'
 import { state } from '../../services/store'
 import {
   fetchCrossExchange,

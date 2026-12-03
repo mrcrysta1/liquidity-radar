@@ -5,9 +5,12 @@
 import { Fragment, useEffect, useRef, useState } from 'react'
 import { CvdBadge } from './CvdBadge'
 import { useFitMenu } from './useFitMenu'
+import { SERVER_BOT } from '../../features/selflearn/serverBot'
 import {
+  getShowBotTrades,
   getShowConfluence,
   getShowDelta,
+  getShowDepthHeatmap,
   getShowMLPrediction,
   getShowOBGauge,
   getShowRLPolicy,
@@ -15,8 +18,10 @@ import {
   getShowWhaleBubbles,
   getVolumeProfileSettings,
   onOverlayTogglesChange,
+  setShowBotTrades,
   setShowConfluence,
   setShowDelta,
+  setShowDepthHeatmap,
   setShowMLPrediction,
   setShowOBGauge,
   setShowRLPolicy,
@@ -24,7 +29,13 @@ import {
   setShowWhaleBubbles,
   setVolumeProfileSettings,
 } from '../../features/charts/overlayToggles'
-import { VP_ROWS_MAX, VP_ROWS_MIN, VP_VA_MAX, VP_VA_MIN } from '../../features/charts/volumeProfile'
+import {
+  VP_ROWS_MAX,
+  VP_ROWS_MIN,
+  VP_VA_MAX,
+  VP_VA_MIN,
+  isVpMode,
+} from '../../features/charts/volumeProfile'
 
 type Pane = {
   id: string
@@ -64,6 +75,29 @@ const PANES: Pane[] = [
     get: getShowVolumeProfile,
     set: setShowVolumeProfile,
   },
+  {
+    id: 'depth',
+    glyph: 'HM',
+    name: 'Depth heatmap',
+    hint: 'Resting order-book liquidity over time',
+    group: 'On the chart',
+    get: getShowDepthHeatmap,
+    set: setShowDepthHeatmap,
+  },
+  // Only where the server bot's database is configured (serverBot.ts).
+  ...(SERVER_BOT
+    ? [
+        {
+          id: 'bot',
+          glyph: 'BOT',
+          name: 'Bot trades',
+          hint: 'Server bot open trade: entry, SL, TP',
+          group: 'On the chart' as const,
+          get: getShowBotTrades,
+          set: setShowBotTrades,
+        },
+      ]
+    : []),
   {
     id: 'mtf',
     glyph: 'MTF',
@@ -137,6 +171,19 @@ function VolumeProfileSettings() {
   const s = getVolumeProfileSettings()
   return (
     <div className="ind-settings vp-settings">
+      <label>
+        <span>Range</span>
+        <select
+          value={s.mode}
+          onChange={(e) => {
+            if (isVpMode(e.target.value)) setVolumeProfileSettings({ mode: e.target.value })
+          }}
+        >
+          <option value="visible">Visible range</option>
+          <option value="session">Session (UTC day)</option>
+          <option value="all">All loaded</option>
+        </select>
+      </label>
       <NumField
         label="Rows"
         value={s.rows}

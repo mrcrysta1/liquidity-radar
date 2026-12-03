@@ -33,6 +33,21 @@ export class BinanceError extends Error {
   }
 }
 
+/**
+ * Setup rejections that mean "already so" or "cannot change right now while
+ * orders or a position are open" — the current setting stays and the bot goes on:
+ * -4046 no need to change margin type, -4059 no need to change position side,
+ * -4047 / -4048 margin type cannot change with open orders / a position,
+ * -4067 position side cannot change with open orders (the testnet also answers
+ * it to margin-type changes), -4068 position side cannot change with a position.
+ */
+export const SETUP_NON_FATAL: readonly number[] = Object.freeze([-4046, -4059, -4047, -4048, -4067, -4068])
+
+function tolerate(e: unknown, what: string): void {
+  if (!(e instanceof BinanceError) || !SETUP_NON_FATAL.includes(e.code)) throw e
+  if (e.code !== -4046 && e.code !== -4059) console.warn(`[futures] ${what} (${e.message})`)
+}
+
 type Params = Record<string, string | number | boolean | undefined>
 
 export interface SymbolRules {
@@ -62,6 +77,10 @@ export interface Fill {
   realizedPnl: number
   commission: number
   commissionAsset: string
+}
+
+interface ExchangeInfo {
+  symbols: Array<{ symbol: string; status?: string; pricePrecision: number; quantityPrecision: number; filters: Array<Record<string, string>> }>
 }
 
 export class Futures {
@@ -160,10 +179,28 @@ export class Futures {
     return body
   }
 
-  async rules(symbol: string): Promise<SymbolRules> {
-    const info = (await this.request('GET', '/fapi/v1/exchangeInfo', {}, false)) as {
-      symbols: Array<{ symbol: string; pricePrecision: number; quantityPrecision: number; filters: Array<Record<string, string>> }>
+  /** exchangeInfo, kept for 10 minutes: every market's setup reads it, and it is large. */
+  private infoAt = 0
+  private infoP: Promise<ExchangeInfo> | null = null
+  private exchangeInfo(): Promise<ExchangeInfo> {
+    if (!this.infoP || Date.now() - this.infoAt > 10 * 60_000) {
+      this.infoAt = Date.now()
+      this.infoP = (this.request('GET', '/fapi/v1/exchangeInfo', {}, false) as Promise<ExchangeInfo>).catch((e) => {
+        this.infoP = null
+        throw e
+      })
     }
+    return this.infoP
+  }
+
+  /** Symbols this venue lists and currently trades (status TRADING). */
+  async tradingSymbols(): Promise<Set<string>> {
+    const info = await this.exchangeInfo()
+    return new Set(info.symbols.filter((x) => x.status === undefined || x.status === 'TRADING').map((x) => x.symbol))
+  }
+
+  async rules(symbol: string): Promise<SymbolRules> {
+    const info = await this.exchangeInfo()
     const s = info.symbols.find((x) => x.symbol === symbol)
     if (!s) throw new Error(symbol + ' is not listed on ' + this.base)
     const f = (type: string) => s.filters.find((x) => x.filterType === type) || {}
@@ -189,28 +226,51 @@ export class Futures {
   async position(symbol: string): Promise<Position> {
     const rows = (await this.request('GET', '/fapi/v2/positionRisk', { symbol })) as Array<Record<string, string>>
     const p = rows.find((x) => x.symbol === symbol && (x.positionSide || 'BOTH') === 'BOTH') || rows[0] || {}
-    return {
-      symbol,
-      amt: Number(p.positionAmt || 0),
-      entry: Number(p.entryPrice || 0),
-      mark: Number(p.markPrice || 0),
-      unrealized: Number(p.unRealizedProfit || 0),
-    }
+    return toPosition(symbol, p)
   }
 
+  /**
+   * Every symbol's one-way position in one request: /fapi/v2/positionRisk
+   * without a symbol costs the same weight (5) as with one. Shared by all
+   * traders through a PositionBook.
+   */
+  async positions(): Promise<Position[]> {
+    const rows = (await this.request('GET', '/fapi/v2/positionRisk')) as unknown
+    if (!Array.isArray(rows)) throw new Error('positionRisk: unexpected response')
+    return (rows as Array<Record<string, string>>).filter((x) => x?.symbol && (x.positionSide || 'BOTH') === 'BOTH').map((x) => toPosition(x.symbol, x))
+  }
+
+  /**
+   * One-way mode, isolated margin and the leverage, for one symbol. Reads the
+   * current settings first and only changes what differs, so a symbol that is
+   * already set up never hits the "cannot change while orders/positions are
+   * open" rejections. A change the exchange refuses for that reason, or calls
+   * unnecessary, is not fatal (SETUP_NON_FATAL): the current setting is kept.
+   */
   async setup(symbol: string, leverage: number): Promise<void> {
-    await this.request('POST', '/fapi/v1/marginType', { symbol, marginType: 'ISOLATED' }).catch((e) => {
-      if (!(e instanceof BinanceError)) throw e
-      if (e.code === -4046) return // already isolated
-      // -4047 / -4048: margin type cannot change while orders / a position are
-      // open. Keep the current margin type rather than retrying startup forever.
-      if (e.code === -4047 || e.code === -4048) {
-        console.warn(`[futures] ${symbol}: margin type left unchanged (${e.message})`)
-        return
-      }
-      throw e
-    })
-    await this.request('POST', '/fapi/v1/leverage', { symbol, leverage })
+    await this.ensureOneWay()
+    let cur: Record<string, string> | undefined
+    try {
+      const rows = (await this.request('GET', '/fapi/v2/positionRisk', { symbol })) as unknown
+      if (Array.isArray(rows)) cur = rows.find((x) => x?.symbol === symbol && (x.positionSide || 'BOTH') === 'BOTH') ?? rows[0]
+    } catch {
+      cur = undefined // unknown: fall back to setting both
+    }
+    if (String(cur?.marginType ?? '').toLowerCase() !== 'isolated')
+      await this.request('POST', '/fapi/v1/marginType', { symbol, marginType: 'ISOLATED' }).catch((e) => tolerate(e, `${symbol}: margin type left unchanged`))
+    if (!(Number(cur?.leverage) === leverage)) await this.request('POST', '/fapi/v1/leverage', { symbol, leverage })
+  }
+
+  private oneWayChecked = false
+
+  /** The bot trades one-way (positionSide BOTH). Account-wide, so checked once per process. */
+  async ensureOneWay(): Promise<void> {
+    if (this.oneWayChecked) return
+    const r = (await this.request('GET', '/fapi/v1/positionSide/dual').catch(() => null)) as { dualSidePosition?: boolean | string } | null
+    if (r && (r.dualSidePosition === true || r.dualSidePosition === 'true'))
+      await this.request('POST', '/fapi/v1/positionSide/dual', { dualSidePosition: 'false' }).catch((e) => tolerate(e, 'position mode left at hedge'))
+    // Only a successful read counts: an unreadable mode is checked again next time.
+    if (r) this.oneWayChecked = true
   }
 
   async marketOrder(symbol: string, side: 'BUY' | 'SELL', quantity: string, reduceOnly = false, clientId?: string) {
@@ -225,15 +285,20 @@ export class Futures {
     })) as { orderId: number; avgPrice: string; executedQty: string; status: string; updateTime: number }
   }
 
-  /** Exchange-side stop or target that closes the whole position (Algo Order API). */
-  async bracketLeg(symbol: string, side: 'BUY' | 'SELL', type: 'STOP_MARKET' | 'TAKE_PROFIT_MARKET', triggerPrice: string, clientAlgoId: string) {
+  /**
+   * Exchange-side stop or target (Algo Order API): closes the whole position,
+   * or, with `quantity`, a reduce-only order of that size. Binance allows one
+   * closePosition stop per direction (-4130 on a second), so a replacement
+   * stop placed before the old one is cancelled must be sized.
+   */
+  async bracketLeg(symbol: string, side: 'BUY' | 'SELL', type: 'STOP_MARKET' | 'TAKE_PROFIT_MARKET', triggerPrice: string, clientAlgoId: string, quantity?: string) {
     return (await this.request('POST', '/fapi/v1/algoOrder', {
       algoType: 'CONDITIONAL',
       symbol,
       side,
       type,
       triggerPrice,
-      closePosition: 'true',
+      ...(quantity ? { quantity, reduceOnly: 'true' } : { closePosition: 'true' }),
       workingType: 'MARK_PRICE',
       priceProtect: 'true',
       clientAlgoId,
@@ -267,6 +332,11 @@ export class Futures {
     await this.request('DELETE', '/fapi/v1/algoOpenOrders', { symbol }).catch(() => {})
   }
 
+  /** Cancel one algo order (a stop being replaced by a trailed one). Throws on failure, so the caller can log it. */
+  async cancelAlgo(symbol: string, algoId: number): Promise<void> {
+    await this.request('DELETE', '/fapi/v1/algoOrder', { symbol, algoId })
+  }
+
   /** Whole account, as the Binance panel shows it (balances and positions). */
   async account(): Promise<unknown> {
     return this.request('GET', '/fapi/v2/account')
@@ -282,6 +352,12 @@ export class Futures {
     return Array.isArray(r) ? (r as never) : ((r as { orders?: never[] })?.orders ?? [])
   }
 
+  /** Funding paid (negative) or received (positive) on `symbol` in [startTime, endTime], USDT. */
+  async funding(symbol: string, startTime: number, endTime: number): Promise<number> {
+    const rows = (await this.request('GET', '/fapi/v1/income', { symbol, incomeType: 'FUNDING_FEE', startTime, endTime, limit: 1000 })) as Array<{ income: string; asset: string }>
+    return rows.filter((x) => x.asset === 'USDT').reduce((a, x) => a + Number(x.income), 0)
+  }
+
   async fills(symbol: string, startTime: number): Promise<Fill[]> {
     const rows = (await this.request('GET', '/fapi/v1/userTrades', { symbol, startTime, limit: 1000 })) as Array<Record<string, string | number | boolean>>
     return rows.map((x) => ({
@@ -295,6 +371,62 @@ export class Futures {
       commission: Number(x.commission),
       commissionAsset: String(x.commissionAsset),
     }))
+  }
+}
+
+function toPosition(symbol: string, p: Record<string, string>): Position {
+  return {
+    symbol,
+    amt: Number(p.positionAmt || 0),
+    entry: Number(p.entryPrice || 0),
+    mark: Number(p.markPrice || 0),
+    unrealized: Number(p.unRealizedProfit || 0),
+  }
+}
+
+/**
+ * The positions of every market, read with ONE request and shared by all
+ * traders in a tick, instead of one positionRisk request per market.
+ *
+ * Safety: the book is cleared at the start of every tick (bot.ts), so a read
+ * never crosses ticks, and within a tick it is refreshed once it is older than
+ * maxAgeMs. Traders use it only for their first read of the tick, before they
+ * act; every read after one of their own orders asks the exchange for that
+ * market alone. A market missing from the read, or a failed read, gives null:
+ * the trader then reads its own market as before — never an assumed "flat".
+ */
+export class PositionBook {
+  /** Requests sent (for tests and the run log). */
+  reads = 0
+  private readAll: () => Promise<Position[]>
+  private maxAgeMs: number
+  private clock: () => number
+  private at = -Infinity
+  private p: Promise<Map<string, Position>> | null = null
+
+  constructor(readAll: () => Promise<Position[]>, o: { maxAgeMs?: number; now?: () => number } = {}) {
+    this.readAll = readAll
+    this.maxAgeMs = o.maxAgeMs ?? 5_000
+    this.clock = o.now ?? Date.now
+  }
+
+  /** Drop what is held: the next get() reads again. */
+  clear(): void {
+    this.p = null
+  }
+
+  async get(symbol: string): Promise<Position | null> {
+    const now = this.clock()
+    if (!this.p || now - this.at > this.maxAgeMs) {
+      this.at = now
+      this.reads++
+      this.p = this.readAll().then((rows) => new Map(rows.map((r) => [r.symbol, r])))
+    }
+    try {
+      return (await this.p).get(symbol) ?? null
+    } catch {
+      return null
+    }
   }
 }
 

@@ -22,6 +22,7 @@ import {
 } from '../utils/indicators'
 import { baseOf, coinMeta } from '../utils/coins'
 import { $, showToast, closeModal } from '../utils/dom'
+import { softFail } from '../utils/log'
 import { computeAnalytics, renderAnalysis } from '../features/analysis'
 import { fetchNews, fetchTrending, fetchBreaking, wireNewsUI, primeNewsCache } from '../features/news/newsFeed'
 
@@ -30,7 +31,7 @@ import { mdPill, mdToggleDebug } from '../services/market'
 import { storageGet, storageSet } from '../services/storage'
 import { onTimeframeChange, syncChartTitle } from '../features/charts/timeframes'
 import { applyLayout, watchStageHeight } from '../features/charts/companionCharts'
-import { connectStreams, disconnectStreams } from '../services/streams'
+import { connectStreams, disconnectStreams, onTradePrint } from '../services/streams'
 import { fetchMarketCaps } from '../services/coingecko'
 import { fetchFuturesSnapshot } from '../services/futures'
 import { poll } from '../services/pollScheduler'
@@ -52,6 +53,8 @@ import {
   initChart,
   chartTheme,
   updateChartData,
+  isNewDataset,
+  showChartStatus,
   updateChartLast,
   renderHero,
   renderTicker,
@@ -65,7 +68,8 @@ import {
   mcChangeInterval,
   mcChangeSymbol,
 } from '../features/charts/multiCharts'
-import { switchTab, setSymbol, wireUserActions, getActiveTab, subscribeActiveTab } from '../features/actions/userActions'
+import { switchTab, setSymbol, wireUserActions, getActiveTab, subscribeActiveTab, subscribeSymbol } from '../features/actions/userActions'
+import { exitReplay } from '../features/charts/replay'
 import { analyzeSigCoin, onSigSearch, startAutoScan, switchSigMode, setSigFilter } from '../features/signals'
 import { renderMemeUniverse } from '../features/bubbles'
 import { pushMsg } from '../features/chat/log' // not ../features/chat: keeps the assistant out of the boot bundle
@@ -77,6 +81,11 @@ import { refreshInstrumentQuotes, refreshPerpQuotes } from '../services/instrume
 import { getShowMLPrediction, onOverlayTogglesChange } from '../features/charts/overlayToggles'
 import { checkRLPriceTick } from '../features/ml/rlStore'
 import { addAlert, checkAlerts, enableAlerts, removeAlert, renderAlerts, syncAlertLines } from '../features/alerts'
+import { noteAlertTrade } from '../features/alerts/alerts'
+import { syncBotTradeLines } from '../features/charts/botTradeLines'
+// Price alerts see every print of the charted coin, so a wick through a
+// level between two checks still counts as a cross.
+onTradePrint(noteAlertTrade);
 import { initTheme, selectPalette } from '../features/theme'
 import { initKeyboard } from '../features/keyboard'
 
@@ -108,7 +117,7 @@ function setWsStatus(){
   // The stream count still matters when diagnosing, so keep it on hover.
   pill.title=ok?(state.wsOpen+' live stream'+(state.wsOpen===1?'':'s')):'No live streams';
   // secondary: refresh health monitor + pill (non-disruptive augmentation)
-  try{mdPill()}catch(e){}
+  try{mdPill()}catch(e){softFail('mdPill',e)}
 }
 const streamCb={
   onStatus:setWsStatus,
@@ -126,6 +135,8 @@ const streamCb={
   onKlineLive:noteKlineLive,
   onChartLast:updateChartLast,
   onAnalytics:runAnalytics,
+  // The socket came back after missing bars: reload the series to fill them.
+  onKlineGap:()=>fetchKlines(state.symbol),
 };
 
 // Gold refreshes every 5s. Rebuilding the whole ticker tape for it re-created
@@ -163,12 +174,39 @@ document.addEventListener('click',e=>{
   const row=e.target.closest('tr[data-sym],.celeb-card[data-sym]');
   if(row)setSymbol(row.dataset.sym);
 });
+// Buttons rendered as HTML strings carry data-* attributes instead of inline
+// onclick handlers, so the page can run under a strict Content-Security-Policy.
+document.addEventListener('click',e=>{
+  const t=e.target;
+  if(!t||!t.closest)return;
+  const chart=t.closest('[data-chart-sym]');
+  if(chart){setSymbol(chart.dataset.chartSym);switchTab('radar');return;}
+  const filt=t.closest('[data-sigfilter]');
+  if(filt){setSigFilter(filt.dataset.sigfilter);return;}
+  const pal=t.closest('.pal-card[data-palette]');
+  if(pal)selectPalette(pal.dataset.palette);
+});
+// A news thumbnail that fails to load is hidden (error events don't bubble: capture).
+document.addEventListener('error',e=>{
+  const t=e.target;
+  if(t&&t.classList&&t.classList.contains('news-thumb'))t.style.display='none';
+},true);
+// Keyboard users reach the same rows with Tab; Enter or Space opens them.
+document.addEventListener('keydown',e=>{
+  if(e.key!=='Enter'&&e.key!==' ')return;
+  const row=e.target.closest&&e.target.closest('tr[data-sym],.celeb-card[data-sym]');
+  if(row&&row===e.target){e.preventDefault();setSymbol(row.dataset.sym);}
+});
 $('symSelect').addEventListener('change',e=>setSymbol(e.target.value));
 
 // The <TimeframePicker/> component owns the toolbar UI and state.tf; the
 // engine only supplies the reload when the interval changes.
+// Replay is a position in one market's bars; a new market or interval ends it.
+subscribeSymbol(exitReplay);
 onTimeframeChange(()=>{
+  exitReplay();
   resetCandles(); // the previous interval's bars must not stand in for this one's
+  updateChartData(true); // …nor stay on the chart while the new ones load
   fetchKlines(state.symbol);
   connectStreams(streamCb); // restart live kline stream at the new, consistent interval
 });
@@ -266,7 +304,7 @@ function init(){
   poll(renderMemeUniverse,20000);
   // The status pill follows the streams within seconds rather than on a 20s
   // poll, so a brief stall neither lingers on "Try" nor recovers late.
-  poll(function(){try{mdPill()}catch(e){}},3000);
+  poll(function(){try{mdPill()}catch(e){softFail('mdPill',e)}},3000);
   poll(fetchNews,300000);
 }
 
@@ -309,9 +347,9 @@ export function initApp(){
     onTickersStale(){
       $('topCoinsUpd').textContent=tickerFeed.freshness+' · '+new Date(tickerFeed.ts).toLocaleTimeString();
     },
-    onKlines(){ updateChartData(true);runAnalytics();mlOnCandles(state.symbol, state.tf, state.candles);syncAlertLines(); },
-    onKlineCache(){ syncAlertLines();
-      updateChartData(true);runAnalytics();
+    onKlines(){ updateChartData(isNewDataset());runAnalytics();mlOnCandles(state.symbol, state.tf, state.candles);syncAlertLines();syncBotTradeLines(); },
+    onKlineCache(){ syncAlertLines();syncBotTradeLines();
+      updateChartData(isNewDataset());runAnalytics();
       renderKlineBadge();
       showToast('Klines live stream down — showing cached data');
     },
@@ -327,10 +365,12 @@ export function initApp(){
         const secs=Math.ceil(cool/1000);
         const left=secs>90?Math.ceil(secs/60)+' min':secs+'s';
         $('legendOHLC').textContent='Binance rate limit — chart resumes in '+left;
+        showChartStatus('Binance rate limit — the chart resumes in '+left+'.');
         showToast('Binance rate limit reached — resuming in '+left);
         return;
       }
       $('legendOHLC').textContent='Chart data unavailable — retrying…';
+      showChartStatus('Chart data is unavailable. Retrying automatically.', ()=>fetchKlines(state.symbol));
       showToast('Klines unavailable — check network/Binance access');
     },
     onFR(){ runAnalytics();renderHero(); },

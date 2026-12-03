@@ -20,19 +20,21 @@
 // 'c<cell position>'), drawn by its own renderer over its own candles. The
 // active cell's set lives in the main chart's store; the two swap with it.
 import * as LightweightCharts from 'lightweight-charts'
+import { createZonedChart } from './zonedTimeScale'
+import { keepMainPane } from './chartPalette'
 import { isInstrument } from '../../constants/instruments'
 import { baseOf, coinMeta } from '../../utils/coins'
-import { pfmt } from '../../utils/format'
+import { fmt, pfmt, priceDecimals } from '../../utils/format'
 import { $ } from '../../utils/dom'
 import {
   barBefore,
-  chartTheme,
   createPriceSeries,
   legendCandles,
   legendExchange,
   legendSymbol,
   priceSeriesData,
   priceSeriesPoint,
+  syncPricePrecision,
   themePriceSeries,
 } from './chartRender'
 import { syncBaselineBase } from './series/lineFamily'
@@ -43,12 +45,16 @@ import {
   resetTvLastPrice,
   tvChartOptions,
   tvLastPrice,
-  tvWatermark,
+  syncTvWatermark,
   volumeColor,
 } from './chartPalette'
 import { LAYOUTS, MAX_CHARTS, cells, layoutSpec, rowCount } from './layouts'
 import { isDailyTf } from './timezone'
+import { chartSettings, subscribeChartSettings } from './chartSettings'
+import { settingsSeriesOptions } from './chartSettingsMath'
 import { loadCandles } from '../../services/marketData'
+import { replayNow, subscribeReplay } from './replay'
+import { countAtOrBefore } from './replayMath'
 import { mdSym, mdTf } from '../../services/market'
 import { klineHub } from '../../services/failover'
 import type { CandleFlat } from '../../services/market'
@@ -66,6 +72,11 @@ import type { IndicatorRenderer } from './indicators/render'
 import { panelIndicatorStore } from './indicators/panelStore'
 import { unmountCoinPickers } from '../../components/chart/mountCoinPicker'
 import { registerCrosshairSync } from './crosshairSync'
+import { getLinkGroup, getSyncOptions, registerTimeSync, setMainLinkKey, subscribeLinks } from './linkGroups'
+import type { TimeSyncHandle } from './linkGroups'
+import { mountLinkChip, unmountLinkChips } from '../../components/chart/mountLinkChip'
+import { createDrawingOverlay } from './drawings/overlay'
+import type { DrawingOverlay } from './drawings/overlay'
 
 type Any = any
 
@@ -110,6 +121,13 @@ interface Panel {
   hover: boolean
   /** Leave the crosshair-sync hub. */
   syncOff: (() => void) | null
+  /** Its place in its link group's time-range sync. */
+  timeLink: TimeSyncHandle | null
+  /** The main chart's drawings for this coin, read-only (./drawings/overlay). */
+  drawOv: DrawingOverlay | null
+
+  /** The bar-replay cut it was last drawn at ('' = live). */
+  cut: string
 }
 
 /** Live ticks redraw a panel's indicators at most this often. */
@@ -252,6 +270,12 @@ export function applyLayout(): void {
     subscribeTimeframe(persistSoon)
     subscribeChartStyle(persistSoon)
     subscribeSymbol(persistSoon)
+    // Linked cells follow the main chart's coin and interval (./linkGroups).
+    subscribeTimeframe(alignLinks)
+    subscribeSymbol(alignLinks)
+    subscribeLinks(alignLinks)
+    // Bar replay plays every cell to the same moment as the main chart.
+    subscribeReplay(syncReplayCells)
   }
   applyGrid()
   // Panel headers changed: the indicator buttons re-mount into them.
@@ -281,6 +305,7 @@ function applyGrid(): void {
   for (let i = panels.length - 1; i >= 0; i--) if (panels[i].pos >= spec.n) destroyPanel(i)
   for (let pos = 0; pos < spec.n; pos++) if (pos !== active && !panelAt(pos)) addPanel(pos)
   placeCells()
+  alignLinks()
   requestAnimationFrame(resizeAll)
 }
 
@@ -293,6 +318,16 @@ function placeCells(): void {
   wrap.style.order = String(active)
   wrap.style.gridColumn = 'span ' + (geom[active]?.span || 1)
   wrap.classList.toggle('is-active', spec.n > 1)
+  // The main chart takes the link group of the cell it sits in.
+  setMainLinkKey('c' + active)
+  let chip = wrap.querySelector<HTMLElement>(':scope > .rc-link-main')
+  if (!chip) {
+    chip = document.createElement('div')
+    chip.className = 'rc-link-main'
+    wrap.appendChild(chip)
+  }
+  chip.hidden = spec.n < 2
+  mountLinkChip(chip, 'c' + active)
   panels.forEach((p) => {
     if (!p.el) return
     p.el.style.order = String(p.pos)
@@ -396,6 +431,71 @@ export function restoreLayout(
   emit()
 }
 
+/**
+ * What the main chart shares with a cell in its link group: its coin and/or
+ * interval, per the layout's sync options. Companions have no controls of
+ * their own, so the main chart is what moves a group; a group without it
+ * lines up behind its first cell.
+ */
+function linkedSeed(pos: number, seed: CellCfg): CellCfg {
+  const o = getSyncOptions('layout')
+  const g = getLinkGroup('c' + pos)
+  if (!g || pos === active || g !== getLinkGroup('c' + active)) return seed
+  const main = mainCfg()
+  return {
+    ...seed,
+    sym: o.symbol && main.sym ? main.sym : seed.sym,
+    tf: o.interval ? main.tf : seed.tf,
+  }
+}
+
+/** Point every linked cell at its group's coin and interval. */
+function alignLinks(): void {
+  const o = getSyncOptions('layout')
+  if (!o.symbol && !o.interval) return
+  const lead = new Map<string, CellCfg>()
+  const mg = getLinkGroup('c' + active)
+  if (mg) lead.set(mg, mainCfg())
+  let moved = false
+  panels
+    .slice()
+    .sort((a, b) => a.pos - b.pos)
+    .forEach((p) => {
+      const g = getLinkGroup(p.slot)
+      if (!g) return
+      const l = lead.get(g)
+      if (!l) {
+        lead.set(g, { sym: p.sym, tf: p.tf, style: p.style })
+        return
+      }
+      const sym = o.symbol && l.sym ? l.sym : p.sym
+      const tf = o.interval ? l.tf : p.tf
+      if (sym === p.sym && tf === p.tf) return
+      p.sym = sym
+      p.tf = tf
+      relink(p)
+      moved = true
+    })
+  if (moved) persistSoon()
+}
+
+/** A cell's coin or interval changed under it: clear the old bars and load. */
+function relink(p: Panel): void {
+  syncTitle(p)
+  if (!p.chart || !p.candleSeries) return
+  // Old bars must not share the time scale with the new interval's, even
+  // for a moment (see chartRender updateChartData).
+  p.ind?.blank()
+  p.candleSeries.setData([])
+  p.volSeries?.setData([])
+  p.candles = []
+  p.shown = []
+  p.hover = false
+  p.drawOv?.redraw()
+  p.chart.applyOptions({ timeScale: { secondsVisible: isRangeCell(p) } })
+  reload(p)
+}
+
 function defaultFor(pos: number): CellCfg {
   const s = saved[pos]
   if (s) return s
@@ -406,7 +506,7 @@ function defaultFor(pos: number): CellCfg {
 function addPanel(pos: number): void {
   const grid = $('chartLayout')
   if (!grid) return
-  const seed = defaultFor(pos)
+  const seed = linkedSeed(pos, defaultFor(pos))
   const p: Panel = {
     id: idCounter++,
     pos,
@@ -432,6 +532,10 @@ function addPanel(pos: number): void {
     indAt: 0,
     hover: false,
     syncOff: null,
+    timeLink: null,
+    drawOv: null,
+
+    cut: '',
   }
   // No controls of its own: the toolbar drives whichever chart is active,
   // and clicking this one (or Enter/Space on it) makes it the active chart.
@@ -441,6 +545,7 @@ function addPanel(pos: number): void {
   cell.setAttribute('role', 'button')
   cell.innerHTML =
     '<div class="rc-head">' +
+    '<span class="rc-link"></span>' +
     '<span class="rc-title"></span>' +
     '<span class="rc-meta"></span>' +
     '</div>' +
@@ -453,6 +558,8 @@ function addPanel(pos: number): void {
   grid.insertBefore(cell, next ? next.el : null)
   p.el = cell
   panels.push(p)
+  const chip = cell.querySelector<HTMLElement>('.rc-link')
+  if (chip) mountLinkChip(chip, p.slot)
   // Panning or scaling a chart ends in a click too: only a press that stays
   // put picks the chart.
   let downX = 0
@@ -504,6 +611,10 @@ function destroyPanel(i: number): void {
   if (p.ro) p.ro.disconnect()
   p.syncOff?.()
   p.syncOff = null
+  p.timeLink?.off()
+  p.timeLink = null
+  p.drawOv?.dispose()
+  p.drawOv = null
   if (p.chart) {
     try {
       p.chart.remove()
@@ -511,7 +622,10 @@ function destroyPanel(i: number): void {
       /* already gone */
     }
   }
-  if (p.el) unmountCoinPickers(p.el)
+  if (p.el) {
+    unmountCoinPickers(p.el)
+    unmountLinkChips(p.el)
+  }
   p.el?.remove()
   panels.splice(i, 1)
 }
@@ -527,12 +641,11 @@ function initChart(p: Panel): void {
   if (!body) return
   // The main chart's TradingView look (./chartPalette), a size smaller.
   const tv: Any = tvChartOptions(undefined, () => isDailyTf(p.tf))
-  const chart: Any = LightweightCharts.createChart(body, {
+  const chart: Any = createZonedChart(LightweightCharts, body, () => isDailyTf(p.tf), {
     // Same reason as the main chart: let the library measure its own box so it
     // never writes inline sizes that outlive the layout that caused them.
     autoSize: true,
     ...tv,
-    ...tvWatermark(watermarkOf(p), 32),
     layout: { ...tv.layout, fontSize: 11 },
     // Range bars are spaced by the second (see series/rangeBars), like the main chart.
     timeScale: {
@@ -541,14 +654,24 @@ function initChart(p: Panel): void {
       secondsVisible: isRangeCell(p),
       rightOffset: 5,
     },
-    crosshair: { ...tv.crosshair, mode: 0 },
-    localization: { ...tv.localization, priceFormatter: (v: number) => pfmt(v) },
+    // Crosshair style and magnet follow the chart settings (tvChartOptions).
+    // Capped at the instrument's own precision, as on the main chart, so the
+    // decimals do not flip as a coin crosses 1.00.
+    localization: {
+      ...tv.localization,
+      priceFormatter: (v: number) => {
+        const last = p.shown[p.shown.length - 1]
+        return last && isFinite(v) ? fmt(v, Math.min(priceDecimals(v), priceDecimals(last.c))) : pfmt(v)
+      },
+    },
   } as Any)
+  keepMainPane(chart)
   p.chart = chart
   // The same series the main chart builds for this style, so a cell keeps its
   // look whether or not it is the active one.
   p.candleSeries = createPriceSeries(chart, p.style)
-  p.volSeries = chart.addHistogramSeries({
+  p.candleSeries.applyOptions(settingsSeriesOptions(chartSettings(), p.style))
+  p.volSeries = chart.addSeries(LightweightCharts.HistogramSeries, {
     priceFormat: { type: 'volume' },
     priceScaleId: 'vol',
     lastValueVisible: false,
@@ -570,6 +693,14 @@ function initChart(p: Panel): void {
   })
   p.ind.attach(chart)
   p.indOff = store.subscribe(() => drawIndicators(p))
+  p.drawOv = createDrawingOverlay({
+    host: body,
+    chart,
+    series: () => p.candleSeries,
+    bars: () => p.shown,
+    sym: () => p.sym,
+    tf: () => p.tf,
+  })
   chart.subscribeCrosshairMove((param: Any) =>
     hoverLegend(p, param.time && param.point ? param.time : null),
   )
@@ -579,6 +710,15 @@ function initChart(p: Panel): void {
     series: () => p.candleSeries,
     bars: () => legendCandles(p.style, p.shown),
     onSync: (t) => hoverLegend(p, t),
+  })
+  // Scrolling and zooming with the charts in its link group (./linkGroups).
+  p.timeLink = registerTimeSync({
+    scope: 'layout',
+    key: () => p.slot,
+    chart,
+    owns: (t) => body.contains(t),
+    times: () => p.shown.map((c) => Math.floor(c.t / 1000)),
+    syncable: () => !isRangeCell(p),
   })
   // autoSize keeps the bar spacing as the cell grows (full screen, a wider
   // window, a smaller layout), which left the candles bunched in the right
@@ -596,7 +736,10 @@ function initChart(p: Panel): void {
       // Torn down meanwhile (destroyPanel sets the token to -1).
       if (p.token === -1 || p.chart !== chart || !p.shown.length) return
       const r = chart.timeScale().getVisibleLogicalRange()
-      if (r && r.from <= 0) chart.timeScale().fitContent()
+      if (r && r.from <= 0) {
+        chart.timeScale().fitContent()
+        p.timeLink?.adopt()
+      }
     })
   })
   p.ro.observe(body)
@@ -675,8 +818,11 @@ const isRangeCell = (p: Panel): boolean => !!styleDef(p.style).rangeBars
  * the closed candles so the size holds still while the live one ticks.
  */
 function barsFor(p: Panel): CandleFlat[] {
-  const src = p.candles
+  const src = cellSource(p)
   if (!isRangeCell(p) || !src.length) return src
+  // Tick bars come from the focused symbol's trade stream only; a cell has
+  // none, so it shows its time candles rather than an empty chart.
+  if (p.style === 'tick') return src
   const n = src.length
   const manual = manualRangeFor(p.sym, p.style)
   const key = [p.style, p.sym, n, src[0].t, n > 1 ? src[n - 2].t : 0, manual ?? 'a'].join('|')
@@ -726,19 +872,63 @@ function pushRangeBars(p: Panel): void {
   p.shown = next
 }
 
+/**
+ * The cell's candles as of the replay's "now": every bar opened by then, the
+ * same moment the main chart is cut at. Live (all of them) outside replay.
+ */
+function cellSource(p: Panel): CandleFlat[] {
+  const now = replayNow()
+  return now == null ? p.candles : p.candles.slice(0, countAtOrBefore(p.candles, now))
+}
+
+/**
+ * Bar replay moved (or started / ended): redraw each cell at the new cut,
+ * keeping its view while stepping and returning to the latest bar when
+ * replay starts or ends.
+ */
+function syncReplayCells(): void {
+  const now = replayNow()
+  const cut = now == null ? '' : String(now)
+  panels.forEach((p) => {
+    if (cut === p.cut || !p.chart || !p.candleSeries) return
+    const modeChanged = (cut === '') !== (p.cut === '')
+    p.cut = cut
+    if (!p.candles.length) return
+    const ts = p.chart.timeScale()
+    const keep = ts.getVisibleLogicalRange()
+    p.shown = barsFor(p)
+    p.candleSeries.setData(priceSeriesData(p.style, p.shown))
+    p.volSeries?.setData(p.shown.map(volBar))
+    if (p.style === 'baseline') syncBaselineBase(p.chart, p.candleSeries, () => p.shown)
+    drawIndicators(p)
+    if (modeChanged) ts.scrollToRealTime()
+    else if (keep) ts.setVisibleLogicalRange(keep)
+    const last = p.shown[p.shown.length - 1]
+    if (last) tvLastPrice(p.candleSeries, last.c >= last.o)
+    liveLegend(p)
+  })
+}
+
 function draw(p: Panel, candles: CandleFlat[]): void {
   p.candles = candles.slice()
+  const now = replayNow()
+  p.cut = now == null ? '' : String(now)
   p.shown = barsFor(p)
   p.candleSeries.setData(priceSeriesData(p.style, p.shown))
+  syncPricePrecision(p.candleSeries, p.shown[p.shown.length - 1]?.c)
   // Baseline follows the mid of the visible range, as on the main chart.
   if (p.style === 'baseline') syncBaselineBase(p.chart, p.candleSeries, () => p.shown)
   p.volSeries.setData(p.shown.map(volBar))
   drawIndicators(p)
   p.chart.timeScale().fitContent()
-  p.chart.applyOptions(tvWatermark(watermarkOf(p), 32))
+  // A linked cell opens on its group's time range instead (audit U16: cells
+  // showing different stretches of time).
+  p.timeLink?.adopt()
+  syncTvWatermark(p.chart, watermarkOf(p), 32)
   const last = p.shown[p.shown.length - 1]
   if (last) tvLastPrice(p.candleSeries, last.c >= last.o)
   liveLegend(p)
+  p.drawOv?.redraw()
 }
 
 /** "BTCUSDT, 1h" behind the bars, as on the main chart. */
@@ -753,8 +943,9 @@ function legendHtml(p: Panel, c: CandleFlat, prev?: CandleFlat): string {
   const d = c.c - ref
   const pct = ref ? (d / ref) * 100 : 0
   const sign = (x: number) => (x >= 0 ? '+' : '\u2212')
+  // Classes for the chart settings' status-line switches (index.css r4-ux).
   const val = (k: string, x: number) =>
-    '<span class="leg-k">' + k + '</span><b style="color:' + col + '">' + pfmt(x) + '</b>'
+    '<span class="leg-k leg-o">' + k + '</span><b class="leg-o" style="color:' + col + '">' + pfmt(x) + '</b>'
   return (
     '<span class="leg-sym">' +
     legendSymbol(p.sym) +
@@ -767,7 +958,7 @@ function legendHtml(p: Panel, c: CandleFlat, prev?: CandleFlat): string {
     val('H', c.h) +
     val('L', c.l) +
     val('C', c.c) +
-    '<b style="color:' +
+    '<b class="leg-chg" style="color:' +
     col +
     '">' +
     sign(d) +
@@ -809,6 +1000,8 @@ function connect(p: Panel, token: number): void {
         arr.push(c)
         if (arr.length > 1500) arr.shift()
       }
+      // Replaying: the tape is kept but not drawn — the cell stays at the cut.
+      if (p.cut) return
       if (isRangeCell(p)) pushRangeBars(p)
       else {
         p.shown = arr
@@ -820,15 +1013,28 @@ function connect(p: Panel, token: number): void {
       const lb = p.shown[p.shown.length - 1]
       if (lb) tvLastPrice(p.candleSeries, lb.c >= lb.o)
       liveLegend(p)
+      p.drawOv?.redraw()
     })
   } catch (e) {
     /* stream cap reached: the panel keeps its REST snapshot */
   }
 }
 
-/** Companions size themselves via autoSize; kept so callers have one entry point. */
+/**
+ * Companions size themselves via autoSize; kept so callers have one entry
+ * point. Only a panel that has nothing in view yet is fitted (the same rule
+ * as its ResizeObserver): fitting all of them reset every companion's zoom
+ * on each tab switch.
+ */
 export function resizeAll(): void {
-  panels.forEach((p) => p.chart?.timeScale().fitContent())
+  panels.forEach((p) => {
+    const ts = p.chart?.timeScale()
+    const r = ts?.getVisibleLogicalRange()
+    if (ts && (!r || r.from <= 0)) {
+      ts.fitContent()
+      p.timeLink?.adopt()
+    }
+  })
 }
 
 /**
@@ -870,6 +1076,23 @@ export function watchStageHeight(): void {
 }
 
 /** Re-theme companions when the palette or light/dark mode changes. */
+/** A new chart time zone: redraw each companion so its day labels move (see reweightTimeScale). */
+export function companionReweight(): void {
+  panels.forEach((p) => {
+    if (!p.chart || !p.candleSeries || !p.candles.length) return
+    const ts = p.chart.timeScale()
+    const keep = ts.getVisibleLogicalRange()
+    p.candleSeries.setData([])
+    p.volSeries?.setData([])
+    p.ind?.blank()
+    draw(p, p.candles)
+    if (keep) ts.setVisibleLogicalRange(keep)
+  })
+}
+
+// Chart settings (the gear) re-theme the cells as they do the main chart.
+subscribeChartSettings(() => applyCompanionTheme())
+
 export function applyCompanionTheme(): void {
   const pal = chartPalette()
   panels.forEach((p) => {
@@ -877,9 +1100,9 @@ export function applyCompanionTheme(): void {
     const tv: Any = tvChartOptions(pal, () => isDailyTf(p.tf))
     p.chart.applyOptions({
       ...tv,
-      ...tvWatermark(watermarkOf(p), 32),
       layout: { ...tv.layout, fontSize: 11 },
     })
+    syncTvWatermark(p.chart, watermarkOf(p), 32, pal)
     if (p.candleSeries) {
       themePriceSeries(p.candleSeries, p.style)
       resetTvLastPrice(p.candleSeries)

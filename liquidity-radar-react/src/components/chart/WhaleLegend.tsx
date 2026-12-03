@@ -12,12 +12,12 @@ import {
   scanFurther,
   setWhaleMult,
 } from '../../features/whales/whaleFlow'
-import { bubbleRadius, whaleLegendCompact } from '../../features/whales/whaleMath'
+import { bubbleRadius, collectorState, whaleLegendCompact } from '../../features/whales/whaleMath'
 import { getShowWhaleBubbles, onOverlayTogglesChange } from '../../features/charts/overlayToggles'
+import { scaleNavSnapshot, subscribeScaleNav } from '../../features/charts/scaleNav'
 import { chartDayKey, fmtChartDate } from '../../features/charts/timezone'
 
 // Narrow charts: sit above the zoom/reset buttons (time axis + 8px + button row).
-const LIFTED = { bottom: 74 } as const
 const CHIP_BTN = {
   display: 'inline-flex',
   alignItems: 'center',
@@ -51,14 +51,21 @@ export function WhaleLegend() {
   useEffect(() => {
     const a = onWhaleFlowChange(() => force((n) => n + 1))
     const b = onOverlayTogglesChange(() => force((n) => n + 1))
+    // Indicator panes sit between the candles and the time axis: follow
+    // their height so the legend stays over the price pane.
+    const c = subscribeScaleNav(() => force((n) => n + 1))
     return () => {
       a()
       b()
+      c()
     }
   }, [])
+  const below = scaleNavSnapshot().tsH
+  const place = (compact: boolean) => ({ bottom: below + (compact ? 48 : 4) })
 
-  // On a narrow chart the full legend covers the zoom/reset buttons: it
-  // collapses to a one-line chip above them that expands on tap.
+  // The full legend covered about 40% of the plot's lower left (candles, the
+  // VAH/POC/VAL labels): it starts as a one-line chip everywhere and expands on
+  // tap. On a narrow chart the chip is also lifted above the zoom buttons.
   const [chartW, setChartW] = useState(0)
   const [open, setOpen] = useState(false)
   useEffect(() => {
@@ -80,16 +87,18 @@ export function WhaleLegend() {
   let gaps = 0
   for (let i = 1; i < cov.length; i++) if (cov[i].t0 - cov[i - 1].t1 > 60_000) gaps++
   const shown = v.orders.filter((o) => o.usd >= v.min).length
-  // The collector writes a heartbeat every ~10s; two minutes of silence means it stopped.
-  const stale = v.server && Math.max(now, v.serverUpdated) - v.serverUpdated > 120_000
+  // The collector writes a heartbeat every ~10s; two minutes of silence means
+  // it stopped. Days of silence is "history unavailable", with no stale date.
+  const srv = collectorState(!!v.server, v.serverUpdated, now)
+  const stale = srv === 'offline'
 
-  if (compact && !open)
+  if (!open)
     return (
       <div
         className="whale-legend"
         role="group"
         aria-label="Whale orders legend"
-        style={{ ...LIFTED, padding: '2px 4px', maxWidth: 'calc(100% - 90px)' }}
+        style={{ ...place(compact), padding: '2px 4px', maxWidth: 'calc(100% - 90px)' }}
       >
         <button
           type="button"
@@ -101,6 +110,14 @@ export function WhaleLegend() {
           {v.loading ? <i className="wl-spin" aria-hidden="true" /> : null}
           <span>Whales ≥ {cfmt(v.min)}</span>
           <span style={{ color: 'var(--dim)' }}>· {shown} orders</span>
+          {/* The collector being down is a small dot here, not a banner. */}
+          {stale ? (
+            <i
+              aria-label="collector offline"
+              title={'History collector last seen ' + since(v.serverUpdated)}
+              style={{ width: 6, height: 6, borderRadius: '50%', background: 'var(--amber)', display: 'inline-block' }}
+            />
+          ) : null}
         </button>
       </div>
     )
@@ -110,21 +127,19 @@ export function WhaleLegend() {
       className="whale-legend"
       role="group"
       aria-label="Whale orders legend"
-      style={compact ? LIFTED : undefined}
+      style={place(compact)}
     >
       <div className="wl-row">
-        {compact && (
-          <button
-            type="button"
-            style={{ ...CHIP_BTN, padding: '0 4px', marginLeft: 'auto', order: 9 }}
-            aria-expanded={true}
-            aria-label="Collapse the whale orders legend"
-            title="Collapse"
-            onClick={() => setOpen(false)}
-          >
-            ×
-          </button>
-        )}
+        <button
+          type="button"
+          style={{ ...CHIP_BTN, padding: '0 4px', marginLeft: 'auto', order: 9 }}
+          aria-expanded={true}
+          aria-label="Collapse the whale orders legend"
+          title="Collapse"
+          onClick={() => setOpen(false)}
+        >
+          ×
+        </button>
         <b className="wl-title">Whale orders</b>
         <span className="wl-key buy">Buy</span>
         <span className="wl-key sell">Sell</span>
@@ -156,14 +171,16 @@ export function WhaleLegend() {
         {v.loading ? <i className="wl-spin" aria-hidden="true" /> : null}
         {v.server && (
           <i
-            className={'wl-srv' + (stale ? ' off' : '')}
+            className={'wl-srv' + (srv !== 'live' ? ' off' : '')}
             title={
               stale
                 ? 'History collector last seen ' + since(v.serverUpdated)
-                : 'History from the 24/7 collector'
+                : srv === 'unavailable'
+                  ? 'Older whale history is unavailable; showing trades scanned here'
+                  : 'History from the 24/7 collector'
             }
           >
-            {stale ? 'collector offline' : 'server'}
+            {stale ? 'collector offline' : srv === 'unavailable' ? 'history unavailable' : 'server'}
           </i>
         )}
         <span>

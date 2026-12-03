@@ -116,7 +116,7 @@ bot refuses to start. There is no mainnet override.
 - Calibrated model expected value > 0 (and ≥ `BOT_MIN_EV`), plus the hard limits below.
 
 **Learning from every trade** (`src/bot/learning.ts`, `sql/005_bot_learning.sql`)
-- A setup turned down only by the model's verdict (EV, or the gate in gated mode)
+- A setup turned down only by the model's verdict (EV, or the gate in gated / hybrid mode)
   becomes a **shadow trade**: no order, resolved on market bars (target or stop first).
 - Every closed real or shadow trade updates an online win-probability
   **calibration** per symbol, side and regime (`bot_calibration`), which outlives retrains.
@@ -147,6 +147,77 @@ bot refuses to start. There is no mainnet override.
 - `npm run train` prints the same report without keys or a database.
 - `BOT_MODE=explore` trades the model's best idea anyway (testnet only), to
   gather real trade records.
+- `BOT_MODE=hybrid` places a real order only on a symbol whose gate passes, that
+  is in `BOT_REAL_SYMBOLS` (default all), and only while open risk across all
+  symbols stays ≤ `BOT_MAX_SIDE_RISK` per direction (1.5%) and ≤
+  `BOT_MAX_TOTAL_RISK` in total (2%) — the majors move together, so same-side
+  trades are one bet. Every other signal that passes the hard rules is a shadow
+  trade whose reject reason says why (gate, EV, heat, not listed); up to
+  horizon + 1 shadows per symbol are open at once, so none is dropped.
+
+**Trend strategy F1** (`BOT_STRATEGY=trend`, `src/bot/strategy.ts`, `sql/007_bot_trend.sql`)
+
+With `BOT_STRATEGY=trend` real orders come from fixed rules, not from the model;
+the model keeps deciding on every bar as **shadow trades only**, so calibration
+and the challenger cycle go on. Long only, 4h bars, BTC / ETH / SOL / BNB:
+- **Entry:** at a 4h close, close > EMA(300) and close > the highest high of the
+  previous 20 bars → market buy right after the close.
+- **Stop:** an exchange-side STOP_MARKET at entry − 3 × ATR14 (signal bar). No target.
+- **Trail:** at each 4h close, stop = max(stop, highest high since entry − 4 × ATR14);
+  it never moves down. The new stop is placed first, then the old one cancelled
+  by id; if placing fails the old stop stays and the next bar retries.
+- **Exit:** at a 4h close below the lowest low of the previous 10 bars, or not
+  above EMA(300) → market close. No time exit.
+- **Risk:** 0.5% of equity at the initial stop; the daily halt, drawdown kill
+  switch, portfolio heat cap (1.5% per side) and `BOT_REAL_SYMBOLS` apply, and the
+  round-trip cost against the 3 ATR stop must be ≤ `BOT_MAX_COST_R`. The model's
+  walk-forward gate and R:R rule do not apply (there is no target).
+- Trades are stored with mode `trend`, `tp` null and `sl` = the current stop;
+  exit reasons `sl` (initial stop), `trail` (raised stop) and `signal` (rule exit).
+- **Research** (Binance spot 4h, fees + slippage + funding, portfolio rules as above):
+  2019 – Jan 2026 +0.376R/trade, PF 2.12, 615 trades; sealed holdout Feb – Nov 2026
+  +0.179R/trade, PF 1.48, +4.5%, 63 trades — positive but **not significant** (t = 0.66).
+  `test/bot-strategy.test.ts` checks the live code against the research simulation.
+
+**Several strategies** (`BOT_STRATEGIES`, `src/bot/strategies.ts`, `src/bot/health.ts`, `sql/008_bot_strategies.sql`)
+
+`BOT_STRATEGIES` lists the strategies in priority order as `id[:state][@markets]`,
+each starting `live` or `shadow`, on `*` (all of `BOT_SYMBOLS`) or a comma list,
+separated by `;` — e.g. `f1:live@*;c6:shadow@*;c2:shadow@*;ml:shadow@BTCUSDT,ETHUSDT,SOLUSDT,BNBUSDT`
+(without market lists `,` also separates: `f1:live,ml:shadow`, which is what
+`BOT_STRATEGY=trend` means). The model's pipeline (training, walk-forward,
+challengers) runs only on the model's markets; elsewhere it is not loaded at all.
+Strategies: `f1` (above), `c2` (the bear-market short: BTC and the market below
+EMA(300), close under the 20-bar low; 3 ATR stop, trailed at the lowest low + 4
+ATR; exit on a close above the 10-bar high or EMA(300) — it reads BTC's bars on
+every market), `c6` (`src/bot/c6.ts`: F1's entries — on the bars where F1's
+own trade sequence is flat — taken only when a GBDT on `FEATURES_V2` at the
+signal bar rates P(F1 net R > 0) at least the training base rate; exits as F1;
+the model is trained in the background on every market's whole history and
+funding, F1 trades closed ≥ 7 days before, kept in `bot_state 'c6:model'` and
+retrained every 182 days; until it exists C6 decides nothing; a signal it turns
+down is only a `bot_events` line) and `ml`.
+Every strategy decides on every bar of its markets. A live strategy's signal is a
+real trade if every rule passes; any other signal (strategy in shadow, the
+market's one real position already held by another strategy, a risk rule said
+no) is that strategy's shadow trade, stored with its `strategy` id. A rule
+strategy's shadow is resolved by its own exit logic (trail, exit rule).
+- **Health** (`bot_state 'strategy:<id>'`, recomputed every minute from all closed
+  real and shadow trades): `live` → `probation` (still real, at **half the risk
+  per trade**) when the rolling 30-trade expectancy is under the strategy's
+  research p5 or the drawdown from its peak over the last 100 trades is over
+  p95; → `shadow` under p1 / over p99. Back to `live` only after
+  ≥ 30 new shadow trades since the demotion with expectancy > 0 and drawdown
+  within p95. A strategy without bands (the model) never moves on its own.
+  Every transition is a `bot_events` line. F1's bands are in `F1_HEALTH`.
+- Changing a strategy's state in `BOT_STRATEGIES` resets it to that state.
+- **Many markets:** markets the futures venue does not trade (exchangeInfo status
+  TRADING) are left out at startup with a warning. Closed bars are cached and
+  shared (`BarCache`): a market's bars are requested only when a new candle is
+  due (then just the missing bars), retried every 20 s while it is late — about
+  one public request per market per candle. Markets act in alphabetical order,
+  so when several real entries on one bar compete for the heat cap, the
+  tie-break is the symbol name.
 
 **How it trades**
 1. A market entry.
@@ -172,12 +243,13 @@ the database doesn't know about are closed.
 - Hourly equity, and an event log explaining each decision.
 
 **Setup**
-1. Run `sql/002_bot.sql`, then `sql/005_bot_learning.sql`, in Supabase.
+1. Run `sql/002_bot.sql`, then `sql/005_bot_learning.sql`, `sql/006_bot_journal.sql` (trade journal) , `sql/007_bot_trend.sql` (trend strategy) and `sql/008_bot_strategies.sql` (several strategies), in Supabase.
 2. Put your testnet keys in `.env` (Binance → Demo Trading → API Management).
-3. Choose the mode: `BOT_MODE=gated` (default, trades only a proven model) or
-   `BOT_MODE=explore` (trades its best idea anyway, to gather real testnet fills).
+3. Choose the mode: `BOT_MODE=gated` (default, trades only a proven model),
+   `BOT_MODE=explore` (trades its best idea anyway, to gather real testnet fills) or
+   `BOT_MODE=hybrid` (real only where proven and under the heat cap, shadow the rest).
 4. **Free, no server:** the repo's GitHub Actions workflow `.github/workflows/trading-bot.yml`
-   runs the bot non-stop: each run lasts 5 h 40 min (`BOT_RUN_MINUTES=340`, a GitHub job may
+   runs the bot non-stop: each run lasts 5 h 30 min (`BOT_RUN_MINUTES=330`, a GitHub job may
    last 6 h) and then starts the next run itself; an hourly cron only restarts the chain if it
    breaks (GitHub's cron alone ran a 15-minute schedule ~3 h apart). Add the secrets `DATABASE_URL`,
    `BINANCE_API_KEY`, `BINANCE_API_SECRET` under Settings → Secrets → Actions. GitHub's
@@ -190,6 +262,21 @@ curl -fsSL https://raw.githubusercontent.com/mrcrysta1/liquidity-radar/master/ra
 # first run creates radar-worker/.env and stops: fill it in, then run it again
 journalctl -u radar-bot -f      # watch decisions and trades
 ```
+
+**Alerts (optional):** create an incoming webhook (Discord: channel → Edit →
+Integrations → Webhooks → New Webhook → Copy URL; Slack: an app with Incoming
+Webhooks), then add it as the repository secret `BOT_ALERT_WEBHOOK` (Settings →
+Secrets and variables → Actions → New repository secret). Never put the URL in
+the repo or in `.env.example`. The bot then posts when the daily halt or the
+drawdown kill switch trips, when a strategy moves between live, probation and
+shadow, on `error` events (at most one per market per 30 min and 20 per hour)
+and a daily summary after each UTC day (`src/bot/alerts.ts`; the body has both
+`content` and `text`, so Discord and Slack-style hooks both work). A failed or
+slow webhook (5 s timeout) never affects trading. The workflow
+`.github/workflows/bot-watchdog.yml` checks the heartbeat every 30 min with the
+same `DATABASE_URL` secret and posts if it is older than 30 min (the bot cannot
+report its own silence); it never starts or cancels a run. Without the secret
+both do nothing. Disable the watchdog too when you stop the bot on purpose.
 
 The website's Self Learning tab shows the bot's trades and decisions (it reads
 the same Supabase tables) once `VITE_WHALE_DB_URL` / `VITE_WHALE_DB_KEY` are set.
@@ -205,6 +292,9 @@ Actions → "Bot self-test (testnet)" → Run workflow.
 ```bash
 npm test                              # tape reader, model, risk, trading loop, real SQL
 npm run train                         # walk-forward report (no keys needed)
+npm run audit                         # strategy audit: every strategy on the whole history, three cost levels,
+                                      #   keep / watch / retire (--no-ml skips the slow model run; --publish
+                                      #   stores it for the website, needs DATABASE_URL)
 node test/mock-supabase.ts 4790 90    # local stand-in: real Binance data, Supabase-style API
 ```
 

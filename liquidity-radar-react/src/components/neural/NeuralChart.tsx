@@ -6,13 +6,14 @@
 // flow, and a sentiment panel; Backtest runs the engine's own backtester.
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { createChart, CrosshairMode, LineStyle } from 'lightweight-charts'
-import type { IChartApi, IPriceLine, ISeriesApi, Time, UTCTimestamp } from 'lightweight-charts'
+import { createChart, createSeriesMarkers, CrosshairMode, LineStyle, CandlestickSeries, HistogramSeries, LineSeries } from 'lightweight-charts'
+import type { IChartApi, IPriceLine, ISeriesApi, ISeriesMarkersPluginApi, Time, UTCTimestamp } from 'lightweight-charts'
 import { state } from '../../services/store'
 import { baseOf } from '../../utils/coins'
 import { instrumentOf } from '../../constants/instruments'
 import { pfmt } from '../../utils/format'
 import { chartTheme } from '../../features/charts/chartRender'
+import { addBrandMark } from '../../features/charts/brandMark'
 import { series } from '../../features/selflearn/features'
 import { fibSwing } from '../../features/selflearn/patterns'
 import { getFeed, labelBars, retainFeed, tfMs, useFeed } from '../../features/selflearn/pageFeed'
@@ -20,6 +21,10 @@ import { STRATS } from '../../features/selflearn/strategy'
 import type { StratId } from '../../features/selflearn/strategy'
 import { runBt } from '../../features/selflearn/engine'
 import { useSL } from '../../features/selflearn/useSL'
+import { botLevels, botOverlayKey, botTradeMarkers } from '../../features/selflearn/botChart'
+import { BOT_POLL_MS, loadBotChart, planFor, SERVER_BOT } from '../../features/selflearn/botChartData'
+import type { BotChartData } from '../../features/selflearn/botChartData'
+import { storageGet, storageSet } from '../../services/storage'
 import { OrderFlow } from '../analysis/AnalysisViews'
 import { EquityCurve, Ico, SentimentPanel } from './parts'
 import { NI } from './icons'
@@ -39,6 +44,7 @@ const VIEWS: Array<[View, string, string]> = [
 ]
 const sec = (t: number) => Math.floor(t / 1000) as UTCTimestamp
 const pair = (s: string) => (instrumentOf(s) ? s : baseOf(s) + '/USDT')
+const BOT_KEY = 'lr-nnShowBotTrades'
 
 function Tool({ label, icon, on, onClick }: { label: string; icon: string; on?: boolean; onClick: () => void }) {
   return (
@@ -61,8 +67,14 @@ function ChartPane({ view, full, setFull }: { view: View; full: boolean; setFull
     hi: ISeriesApi<'Line'>
     lo: ISeriesApi<'Line'>
     lines: IPriceLine[]
+    marks: ISeriesMarkersPluginApi<Time>
+    botLines: IPriceLine[]
+    botMarks: ISeriesMarkersPluginApi<Time>
   } | null>(null)
   const [magnet, setMagnet] = useState(false)
+  // The server bot's trades (radar-worker), beside the in-browser engine's.
+  const [botOn, setBotOn] = useState(() => SERVER_BOT && storageGet<boolean>(BOT_KEY, true))
+  const [bot, setBot] = useState<BotChartData | null>(null)
 
   // Build once.
   useEffect(() => {
@@ -71,26 +83,32 @@ function ChartPane({ view, full, setFull }: { view: View; full: boolean; setFull
     const th = chartTheme()
     const chart = createChart(el, {
       autoSize: true,
-      layout: { background: { color: 'transparent' }, textColor: th.txt, fontSize: 11 },
+      layout: { background: { color: 'transparent' }, textColor: th.txt, fontSize: 11, attributionLogo: false },
       grid: { vertLines: { color: th.grid }, horzLines: { color: th.grid } },
       rightPriceScale: { borderColor: th.grid, scaleMargins: { top: 0.06, bottom: 0.34 } },
       timeScale: { borderColor: th.grid, timeVisible: true, secondsVisible: false, rightOffset: 4 },
       crosshair: { mode: CrosshairMode.Normal },
     })
-    const candles = chart.addCandlestickSeries({
+    addBrandMark(el)
+    const candles = chart.addSeries(CandlestickSeries, {
       upColor: th.up, downColor: th.dn, wickUpColor: th.up, wickDownColor: th.dn, borderVisible: false,
     })
-    const vol = chart.addHistogramSeries({ priceScaleId: 'vol', priceFormat: { type: 'volume' }, lastValueVisible: false, priceLineVisible: false })
+    const vol = chart.addSeries(HistogramSeries, { priceScaleId: 'vol', priceFormat: { type: 'volume' }, lastValueVisible: false, priceLineVisible: false })
     chart.priceScale('vol').applyOptions({ scaleMargins: { top: 0.68, bottom: 0.18 }, visible: false })
-    const rsi = chart.addLineSeries({ priceScaleId: 'rsi', color: '#a78bfa', lineWidth: 1, priceLineVisible: false, lastValueVisible: true })
+    const rsi = chart.addSeries(LineSeries, { priceScaleId: 'rsi', color: '#a78bfa', lineWidth: 1, priceLineVisible: false, lastValueVisible: true })
     chart.priceScale('rsi').applyOptions({ scaleMargins: { top: 0.85, bottom: 0.01 } })
     rsi.createPriceLine({ price: 70, color: 'rgba(255,77,94,.45)', lineWidth: 1, lineStyle: LineStyle.Dotted, axisLabelVisible: false, title: '' })
     rsi.createPriceLine({ price: 30, color: 'rgba(34,224,138,.45)', lineWidth: 1, lineStyle: LineStyle.Dotted, axisLabelVisible: false, title: '' })
-    const pred = chart.addLineSeries({ color: '#d06bff', lineWidth: 2, lineStyle: LineStyle.Dashed, priceLineVisible: false, lastValueVisible: true, title: 'Predicted' })
+    const pred = chart.addSeries(LineSeries, { color: '#d06bff', lineWidth: 2, lineStyle: LineStyle.Dashed, priceLineVisible: false, lastValueVisible: true, title: 'Predicted' })
     const band = { color: 'rgba(208,107,255,.35)', lineWidth: 1 as const, lineStyle: LineStyle.Dotted, priceLineVisible: false, lastValueVisible: false }
-    const hi = chart.addLineSeries(band)
-    const lo = chart.addLineSeries(band)
-    refs.current = { chart, candles, vol, rsi, pred, hi, lo, lines: [] }
+    const hi = chart.addSeries(LineSeries, band)
+    const lo = chart.addSeries(LineSeries, band)
+    // lightweight-charts v5: markers are a plugin on the series.
+    refs.current = {
+      chart, candles, vol, rsi, pred, hi, lo,
+      lines: [], marks: createSeriesMarkers(candles, []),
+      botLines: [], botMarks: createSeriesMarkers(candles, []),
+    }
     // Follow the light / dark switch.
     const mo = new MutationObserver(() => {
       const t = chartTheme()
@@ -178,7 +196,7 @@ function ChartPane({ view, full, setFull }: { view: View; full: boolean; setFull
         text: (t.side === 1 ? 'L ' : 'S ') + STRATS[t.strat].label,
       }))
       .sort((a, b) => (a.time as number) - (b.time as number))
-    r.candles.setMarkers(markers)
+    r.marks.setMarkers(markers)
     mine
       .filter((t) => t.closedAt == null)
       .forEach((t) => {
@@ -205,6 +223,57 @@ function ChartPane({ view, full, setFull }: { view: View; full: boolean; setFull
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tradeKey, view, feed.dataGen])
+
+  // Poll the bot while its overlay is on.
+  useEffect(() => {
+    if (!botOn) return
+    let live = true
+    const pull = () =>
+      loadBotChart()
+        .then((d) => live && setBot(d))
+        .catch(() => { /* keep the last good read; the next poll retries */ })
+    pull()
+    const id = setInterval(pull, BOT_POLL_MS)
+    return () => {
+      live = false
+      clearInterval(id)
+    }
+  }, [botOn])
+
+  // Bot trades on this market: entry / exit markers, and Entry / SL / TP lines
+  // for its open trade and live or paper plan. Own markers and lines, so the
+  // engine overlay above is untouched.
+  const botPlan = planFor(bot, feed.sym)
+  const botKey = botOn && bot ? botOverlayKey(bot.trades, botPlan, feed.sym) : ''
+  useEffect(() => {
+    const r = refs.current
+    if (!r) return
+    r.botLines.forEach((l) => r.candles.removePriceLine(l))
+    r.botLines = []
+    const cs = getFeed().candles
+    if (!botOn || !bot || !cs.length) {
+      r.botMarks.setMarkers([])
+      return
+    }
+    const sym = getFeed().sym
+    r.botMarks.setMarkers(
+      botTradeMarkers(bot.trades, sym, cs.map((k) => k.t)).map((m) => ({
+        time: sec(m.t) as Time, position: m.position, shape: m.shape, color: m.color, text: m.text,
+      })),
+    )
+    botLevels(bot.trades, planFor(bot, sym), sym).forEach((l) =>
+      r.botLines.push(
+        r.candles.createPriceLine({ price: l.price, color: l.color, lineWidth: 1, lineStyle: LineStyle.Dashed, axisLabelVisible: true, title: l.title }),
+      ),
+    )
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [botKey, feed.dataGen])
+
+  const toggleBot = () =>
+    setBotOn((on) => {
+      storageSet(BOT_KEY, !on)
+      return !on
+    })
 
   useEffect(() => {
     refs.current?.chart.applyOptions({ crosshair: { mode: magnet ? CrosshairMode.Magnet : CrosshairMode.Normal } })
@@ -251,6 +320,7 @@ function ChartPane({ view, full, setFull }: { view: View; full: boolean; setFull
         <Tool label="Fit all bars" icon={NI.fit} onClick={fit} />
         <Tool label="Back to live" icon={NI.live} onClick={toLive} />
         <Tool label="Save as PNG" icon={NI.camera} onClick={shot} />
+        {SERVER_BOT && <Tool label={(botOn ? 'Hide' : 'Show') + ' server bot trades'} icon={NI.cpu} on={botOn} onClick={toggleBot} />}
       </div>
       <div className="nn-plot">
         <div className="nn-legend">

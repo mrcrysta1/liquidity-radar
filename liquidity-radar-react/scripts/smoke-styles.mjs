@@ -26,7 +26,7 @@ import puppeteer from 'puppeteer-core'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const DIST = resolve(__dirname, '..', 'dist')
-const PORT = 8719
+const PORT = Number(process.env.SMOKE_PORT) || 8719
 const ORIGIN = `http://127.0.0.1:${PORT}`
 const SHOTS = process.env.STYLE_SHOTS || ''
 const MIME = {
@@ -188,7 +188,8 @@ function ink(rootSel) {
     if (!root) return { err: 'no root ' + rootSel }
     let cv = null
     let area = 0
-    root.querySelectorAll('canvas').forEach((c) => {
+    // Skip the drawings overlay (drawings/overlay): it covers the whole cell and is empty without drawings.
+    root.querySelectorAll('canvas:not(.r4dr-overlay)').forEach((c) => {
       const a = c.width * c.height
       if (a > area) {
         area = a
@@ -280,6 +281,8 @@ async function gotoCharts() {
 async function freshLoad(seed) {
   await page.evaluate((seed) => {
     localStorage.clear()
+    // The first-visit tour (features/onboarding/tour.ts) covers the toolbar.
+    localStorage.setItem('tour:v1', '1')
     for (const [k, v] of Object.entries(seed))
       localStorage.setItem(k, typeof v === 'string' ? v : JSON.stringify(v))
   }, seed)

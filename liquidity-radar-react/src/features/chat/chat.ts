@@ -6,6 +6,7 @@
 // in ./log (re-exported here) so the engine's welcome line does not pull this
 // module into the first-load bundle.
 import { COINS, HOT_LIST } from '../../constants/market'
+import { softFail } from '../../utils/log'
 import { instrumentOf } from '../../constants/instruments'
 import { latestNews } from '../news/newsFeed'
 import { marketBySymbol, resolveMarket } from '../../services/symbolIndex'
@@ -37,6 +38,8 @@ import { getMLState } from '../ml/store'
 import type { AIScore, CandleLike, Forecast } from '../../types/market'
 import { neuralVerdict } from '../signals/neuralSignal'
 import { pushMsg } from './log'
+import { botIntent, botReply } from './botContext'
+import { botSnapshot } from './botContextLive'
 
 // Same alias the sibling feature modules use for values that cross the
 // untyped engine boundary.
@@ -187,9 +190,16 @@ export async function generateReply(raw: string): Promise<string> {
   let coin: string | null = null
 
   if (/^(hi|hello|hey|yo|sup|gm|good morning)\s/.test(text) || has('help') || has('what can you do') || has('commands')) {
-    return 'I\'m <b>Radar AI</b>, your microstructure co-pilot. Try me with:<br><br>• Any market — <i>"analyze solana"</i>, <i>"how is gold looking?"</i>, <i>"compare eurusd and the dollar index"</i>, <i>"what is nvidia doing?"</i><br>• Any coin — <i>"pepe price"</i>, <i>"should I buy trump?"</i><br>• Indicators — <i>"explain rsi"</i>, <i>"current macd"</i>, <i>"bollinger squeeze?"</i><br>• Derivatives — <i>"funding rate"</i>, <i>"open interest"</i>, <i>"liquidation zones"</i><br>• Flow — <i>"whale activity"</i>, <i>"support and resistance"</i>, <i>"breakout levels"</i><br>• Signals — <i>"show signals"</i>, <i>"best signal"</i>, <i>"scan the market"</i><br>• Economics — <i>"what is inflation?"</i>, <i>"fed rates"</i>, <i>"nfp impact"</i><br>• Crypto basics — <i>"what is bitcoin?"</i>, <i>"explain defi"</i>, <i>"layer 2 scaling"</i><br>• Trading — <i>"position sizing"</i>, <i>"stop loss"</i>, <i>"take profit strategy"</i><br>• News — <i>"show news"</i>, <i>"forex events"</i>, <i>"what is happening today?"</i><br>• Conversation — <i>"tell me a joke"</i>, <i>"how to trade?"</i><br><br>I sweep 19 markets every 2 min — crypto, spot gold and silver, FX majors, the S&amp;P and Nasdaq, and crude — across 1H/4H/1D, track whale flow, and train a direction model on them in the background.'
+    return 'I\'m <b>Radar AI</b>, your microstructure co-pilot. Try me with:<br><br>• Any market — <i>"analyze solana"</i>, <i>"how is gold looking?"</i>, <i>"compare eurusd and the dollar index"</i>, <i>"what is nvidia doing?"</i><br>• Any coin — <i>"pepe price"</i>, <i>"should I buy trump?"</i><br>• Indicators — <i>"explain rsi"</i>, <i>"current macd"</i>, <i>"bollinger squeeze?"</i><br>• Derivatives — <i>"funding rate"</i>, <i>"open interest"</i>, <i>"liquidation zones"</i><br>• Flow — <i>"whale activity"</i>, <i>"support and resistance"</i>, <i>"breakout levels"</i><br>• Signals — <i>"show signals"</i>, <i>"best signal"</i>, <i>"scan the market"</i><br>• Testnet bot — <i>"how is the bot doing?"</i>, <i>"bot open trades"</i>, <i>"bot strategies"</i>, <i>"ready for real money?"</i><br>• Economics — <i>"what is inflation?"</i>, <i>"fed rates"</i>, <i>"nfp impact"</i><br>• Crypto basics — <i>"what is bitcoin?"</i>, <i>"explain defi"</i>, <i>"layer 2 scaling"</i><br>• Trading — <i>"position sizing"</i>, <i>"stop loss"</i>, <i>"take profit strategy"</i><br>• News — <i>"show news"</i>, <i>"forex events"</i>, <i>"what is happening today?"</i><br>• Conversation — <i>"tell me a joke"</i>, <i>"how to trade?"</i><br><br>I sweep 19 markets every 2 min — crypto, spot gold and silver, FX majors, the S&amp;P and Nasdaq, and crude — across 1H/4H/1D, track whale flow, and train a direction model on them in the background.'
   }
   if (has('thank')) return 'Anytime — Radar never sleeps.'
+  // The testnet bot: its status, open trades, strategies and go-live readiness,
+  // from the same records as the Self Learning tab (cached a minute).
+  const botQ = botIntent(raw)
+  if (botQ) {
+    const lines = botReply(botQ, await botSnapshot())
+    return lines.map(esc).join('<br>') + actionButtons([{ kind: 'tab', arg: 'selflearn' }])
+  }
   if ((has('what did i ask') || has('history') || has('remember') || has('repeat that') || has('what were we')) && state.mem.topics.length) {
     const last = state.mem.topics[state.mem.topics.length - 1]
     return 'From memory, your last question was: <i>"' + esc(String(last)) + '"</i>'
@@ -344,7 +354,7 @@ export async function generateReply(raw: string): Promise<string> {
     for (const k of ['DOGE', 'FLOKI', 'SHIB']) {
       const t = state.tickers[COINS[k].sym]
       let extra = ''
-      try { const d = await safeCtx(k); extra = ' · RSI ' + d.ai.rsi.toFixed(0) } catch (e) { /* ignore */ }
+      try { const d = await safeCtx(k); extra = ' · RSI ' + d.ai.rsi.toFixed(0) } catch (e) { softFail('chat', e) }
       s += '• <b>' + COINS[k].icon + ' ' + k + '</b> ' + (t ? chip('$' + pfmt(t.last)) + chip((t.pct > 0 ? '+' : '') + t.pct.toFixed(2) + '%', t.pct >= 0 ? 'hl-g' : 'hl-r') : '') + extra + '<br>'
     }
     s += '<br>DOGE is the canonical "Elon coin"; FLOKI and SHIB ride the same dog-themed beta. One tweet ≠ due diligence — size accordingly.'
@@ -386,7 +396,7 @@ export async function generateReply(raw: string): Promise<string> {
         else if (indMatch === 'bollinger' || indMatch === 'bb') s += '%B = ' + chip(a.bb.pctB.toFixed(0) + '%') + ' → ' + (a.bb.pctB > 80 ? 'stretched upper' : a.bb.pctB < 20 ? 'stretched lower' : 'mid-range')
         else s += 'ATR(14×15m) context available on the Analysis tab'
       }
-    } catch (e) { /* ignore */ }
+    } catch (e) { softFail('chat', e) }
     return s
   }
 
@@ -416,7 +426,7 @@ export async function generateReply(raw: string): Promise<string> {
       await ensureAnalysis(base)
       const L = (base === baseOf(state.symbol) && state._liq) ? (state._liq as LiqLike) : null
       if (L) return '💥 <b>' + base + ' liquidation clusters (heuristic):</b><br>• Long liqs: ' + chip('$' + pfmt(L.lz.lo) + ' – $' + pfmt(L.lz.hi)) + ' <span class="hl-g">below swing low</span><br>• Short liqs: ' + chip('$' + pfmt(L.sz.lo) + ' – $' + pfmt(L.sz.hi)) + ' <span class="hl-r">above swing high</span><br>• Open interest at play: ' + chip(cfmt(L.oiN)) + '<br><br>Price gravitates toward dense liquidation pools ("liquidity magnets"). Full breakdown: <b>Analysis tab</b>.'
-    } catch (e) { /* ignore */ }
+    } catch (e) { softFail('chat', e) }
     return '💥 Liquidation = forced closure when margin can\'t cover losses. Clusters form where over-leveraged positions sit; price often wicks into them before reversing. See the Analysis tab for estimated zones on the active symbol.'
   }
   if (has('leverage')) {
@@ -436,7 +446,7 @@ export async function generateReply(raw: string): Promise<string> {
       const px = state.tickers[(COINS[base] || {}).sym]
       const last = px ? px.last : (state._ai as AIScore | undefined) ? (state._ai as AIScore).last : null
       return '[LVL] <b>' + base + ' key levels (96x15m structure):</b><br>• Resistance: <span class="hl-r">' + chip('$' + pfmt(sr.res)) + '</span>' + (last ? ' (+' + ((sr.res / last - 1) * 100).toFixed(2) + '%)' : '') + '<br>• Support: <span class="hl-g">' + chip('$' + pfmt(sr.sup)) + '</span>' + (last ? ' (' + ((sr.sup / last - 1) * 100).toFixed(2) + '%)' : '') + '<br><br><b>Breakout playbook:</b> wait for a 15m candle to <i>close</i> beyond the level with expanding volume — wicks through don\'t count. Failed breakdowns that reclaim support are among the highest-probability reversals there are.'
-    } catch (e) { /* ignore */ }
+    } catch (e) { softFail('chat', e) }
     return '[S/R] Support/resistance are zones where pending orders historically absorb flow. Real breakouts need candle-close confirmation + volume expansion. Load a chart on the Radar tab and ask again for exact numbers.'
   }
 
@@ -512,7 +522,7 @@ export async function generateReply(raw: string): Promise<string> {
     try {
       const d = await safeCtx(base)
       return coinBrief(base, d) + '<br><br><span class="hl-a">⚠ Analysis only — never financial advice.</span>'
-    } catch (e) { /* ignore */ }
+    } catch (e) { softFail('chat', e) }
   }
 
   // === CONVERSATION ===
@@ -645,7 +655,7 @@ export async function generateReply(raw: string): Promise<string> {
         s += 'Source: cryptocurrency.cv — updates in real time.'
         return s
       }
-    } catch (e) { /* ignore */ }
+    } catch (e) { softFail('chat', e) }
     return 'News feed temporarily unavailable. Try the <b>News tab</b> for live updates.'
   }
   if (has('forex') || has('forex event') || has('macro event') || has('economic calendar') || has('this week event')) {
@@ -654,7 +664,7 @@ export async function generateReply(raw: string): Promise<string> {
       calData = (await jget2('https://nfs.faireconomy.media/ff_calendar_thisweek.json', { to: 10000, retries: 1, dedup: true })) as Array<{ impact?: string; title?: string; country?: string; date?: string; time?: string }> | null
       if (!calData || !calData.length) throw new Error('empty')
     } catch (e1) {
-      try { calData = (await fetchFromXoomar()) as unknown as Array<{ impact?: string; title?: string; country?: string; date?: string; time?: string }> } catch (e2) { /* ignore */ }
+      try { calData = (await fetchFromXoomar()) as unknown as Array<{ impact?: string; title?: string; country?: string; date?: string; time?: string }> } catch (e2) { softFail('chat', e2) }
     }
     if (calData && calData.length) {
       let s = '<b>This Week\'s Macro Events:</b><br><br>'
@@ -692,7 +702,7 @@ export async function generateReply(raw: string): Promise<string> {
         })
       }
       return s
-    } catch (e) { /* ignore */ }
+    } catch (e) { softFail('chat', e) }
     return 'Market overview temporarily unavailable. Check the Radar tab for live prices.'
   }
   if (has('opinion') || has('your opinion') || has('what do you think')) {
