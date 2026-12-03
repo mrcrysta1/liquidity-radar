@@ -38,7 +38,7 @@ export function CompareButton() {
       onPick={(sym) => addCompare(sym)}
       trigger={
         <span className="cmp-btn-face" title="Compare with another symbol">
-          <span aria-hidden="true">+</span> Compare
+          <span aria-hidden="true">+</span> <span className="tvb-label">Compare</span>
           {syms.length > 0 && <span className="rail-count">{syms.length}</span>}
         </span>
       }

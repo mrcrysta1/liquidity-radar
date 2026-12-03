@@ -1236,6 +1236,21 @@ html.radar-fs .cs-panel{height:100%;max-height:none}
   html.radar-fs #radarChartCard .sec-head{margin-bottom:4px;gap:6px}
   html.radar-fs #radarChartCard .sec-title{display:none}
   html.radar-fs .chart-stage{margin-top:4px}
+  html.radar-fs #radarChartCard{
+    padding:calc(4px + env(safe-area-inset-top,0px)) env(safe-area-inset-right,0px)
+      env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px);
+  }
+  html.radar-fs #radarChartCard .sec-head{padding:0 6px 4px}
+}
+/* Full screen on a phone or small tablet: left alone, the toolbars slide away
+   and the candles take the whole screen (chartRender: fs-idle). */
+@media(max-width:900px){
+  html.radar-fs.fs-idle #radarChartCard>.sec-head,
+  html.radar-fs.fs-idle #radarChartCard .chart-side,
+  html.radar-fs.fs-idle #radarChartCard .tv-drawbar,
+  html.radar-fs.fs-idle #radarChartCard>.sn-bar{display:none}
+  html.radar-fs.fs-idle #radarChartCard .chart-stage{margin-top:0}
+  html.radar-fs.fs-idle #radarChartCard{padding-top:env(safe-area-inset-top,0px)}
 }
 @media(max-width:360px){
   .cp-quote{display:none}
@@ -1487,6 +1502,10 @@ html.radar-fs .cs-panel{height:100%;max-height:none}
 .sn-mi-label{flex:1;min-width:0}
 .sn-kbd{font-family:var(--mono);font-size:10px;color:var(--dim)}
 .sn-msep{height:1px;margin:4px 6px;background:var(--border)}
+.dctx-menu{position:fixed;z-index:1300;width:210px}
+.dctx-menu .sn-mi{padding:8px 10px;font-size:13px}
+.dctx-menu .sn-mi:disabled{opacity:.45;cursor:default;background:transparent}
+.dctx-menu .dctx-danger{color:var(--red)}
 
 .sn-bar{
   display:flex;align-items:center;gap:6px;margin-top:8px;min-width:0;
@@ -4183,7 +4202,13 @@ td .sk,b .sk{display:inline-block;vertical-align:middle}
 [data-theme="light"] .rd-trade{background:var(--green);color:#fff}
 [data-theme="light"] .rd-trade svg path{stroke:#fff}
 @media(max-width:1100px){.rd-hero-stats{padding-left:0;border-left:none}.rd-hero-act{margin-left:0}}
-@media(max-width:640px){.rd-hero{gap:14px;padding:14px}.rd-hero-stats{gap:14px;flex-wrap:wrap}.rd-hero-act{width:100%}.rd-trade{margin-left:auto}}
+/* Phones: coin and price only (no 24h high / low / volume, trend or terminal
+   button), so the chart comes up straight under them. */
+@media(max-width:640px){
+  .rd-hero{gap:10px;padding:10px 12px;margin-bottom:8px}
+  .rd-hero-stats,.rd-hero-act{display:none}
+  .rd-hero-price b{font-size:24px}
+}
 
 /* metrics strip */
 /* A wrapping row rather than a fixed grid: the five cards stay on one row down to
@@ -5523,6 +5548,12 @@ html[data-palette="glass"] .tabbar{
 }
 html[data-palette="glass"][data-theme="light"] .tabbar{background:rgba(255,255,255,.62);box-shadow:inset 0 1px 0 #fff}
 html[data-palette="glass"] .modal-overlay{-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px)}
+/* Menus and pickers float over busy charts: frosted-through text was hard to
+   read, so they get a solid surface on every palette. */
+html[data-palette="glass"] :is(.cp-menu:not(.cp-inline),.hsearch-pop,.draw-menu,.ec-ccy-menu,.ind-menu,.layout-menu,.r4d-menu,.rail-menu,.sn-menu,.style-menu,.tf-menu,.dctx-menu){
+  background:#181c30;-webkit-backdrop-filter:none;backdrop-filter:none;
+}
+html[data-palette="glass"][data-theme="light"] :is(.cp-menu:not(.cp-inline),.hsearch-pop,.draw-menu,.ec-ccy-menu,.ind-menu,.layout-menu,.r4d-menu,.rail-menu,.sn-menu,.style-menu,.tf-menu,.dctx-menu){background:#fff}
 html[data-palette="glass"] .ai-fab{
   background:linear-gradient(135deg,rgba(10,132,255,.95),rgba(191,90,242,.9));
   box-shadow:0 10px 28px rgba(10,132,255,.45),inset 0 1px 0 rgba(255,255,255,.55);
@@ -6732,3 +6763,9 @@ a:focus-visible,[role="button"]:focus-visible,[tabindex]:not([tabindex="-1"]):fo
   .mc-ind .rc-ind-btn{min-height:40px}
 }
 .tab-loading{padding:28px 16px;text-align:center;color:var(--muted);font-size:13px}
+
+/* Phones: the chart card gives its padding to the plot, so the candles run
+   wider. */
+@media(max-width:640px){
+  #radarChartCard.card{padding:8px 6px 6px}
+}

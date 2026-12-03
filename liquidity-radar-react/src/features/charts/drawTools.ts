@@ -28,9 +28,9 @@ let magnetMode: MagnetMode = (() => {
   const v = storageGetRaw(MAGNET_KEY)
   return v === '2' ? 'strong' : v === '1' ? 'weak' : 'off'
 })()
-// Placing a drawing has always left its tool armed, so "stay in drawing mode"
-// starts on; turning it off returns to the cursor after each drawing.
-let stay = storageGetRaw(STAY_KEY) !== '0'
+// As on TradingView, a tool draws once and hands back the cursor; "stay in
+// drawing mode" (the lock) keeps it armed for repeat drawings.
+let stay = storageGetRaw(STAY_KEY) === '1'
 let favs: string[] = (() => {
   const v = storageGet<unknown>(FAVS_KEY, [])
   return Array.isArray(v) ? v.filter((id) => typeof id === 'string' && drawToolDef(id)) : []
@@ -169,6 +169,30 @@ export function onClearAllDrawings(fn: () => void): void {
 }
 export function clearAllDrawings(): void {
   if (onClearAll) onClearAll()
+}
+
+/**
+ * The chart's right-click (long-press on touch) menu, as on TradingView: on a
+ * drawing it offers that drawing's actions, elsewhere on the plot the chart's.
+ * x / y are viewport pixels.
+ */
+export interface DrawingMenu {
+  x: number
+  y: number
+  onDrawing: boolean
+}
+let menu: DrawingMenu | null = null
+export function drawingMenu(): DrawingMenu | null {
+  return menu
+}
+export function openDrawingMenu(m: DrawingMenu): void {
+  menu = m
+  emit()
+}
+export function closeDrawingMenu(): void {
+  if (!menu) return
+  menu = null
+  emit()
 }
 
 /** Line style of a drawing, set from the selection toolbar. */

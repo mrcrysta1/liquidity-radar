@@ -493,7 +493,7 @@ export function attachScaleNav(d: ScaleNavDeps): void {
     clearRange()
     closeScaleMenu()
   }
-  el.addEventListener('mousedown', moved, true)
+  el.addEventListener('pointerdown', moved, true)
   el.addEventListener('touchstart', moved, { capture: true, passive: true })
   el.addEventListener('wheel', moved, { capture: true, passive: true })
   const later = () => requestAnimationFrame(syncFromChart)

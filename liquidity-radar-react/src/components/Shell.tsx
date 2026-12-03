@@ -49,6 +49,7 @@ import { ChartSidePanel } from './chart/ChartSidePanel'
 import { AlertRailButton, DrawHistoryButtons } from './chart/ChartActions'
 import { ChartSettingsButton } from './chart/ChartSettingsButton'
 import { DrawingPropsBar } from './chart/DrawingPropsBar'
+import { DrawingContextMenu } from './chart/DrawingContextMenu'
 import { Footer } from './footer/Footer'
 import { DashHead } from './DashHead'
 import { Sidebar } from './Sidebar'
@@ -269,6 +270,7 @@ export function Shell() {
                 <span className="chart-draw-hint" id="drawHint"></span>
                 <Guard name="Whale legend"><WhaleLegend /></Guard>
                 <Guard name="Drawing properties"><DrawingPropsBar /></Guard>
+                <Guard name="Chart menu"><DrawingContextMenu /></Guard>
                 <Guard name="Chart navigation"><ChartNavOverlay /></Guard>
               </div>
             </div>

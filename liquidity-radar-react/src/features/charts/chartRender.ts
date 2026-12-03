@@ -69,6 +69,8 @@ import {
   onEditSelectedDrawing,
   onRedoDrawing,
   onUndoDrawing,
+  drawingMenu,
+  openDrawingMenu,
   setDrawTool,
   setDrawingCount,
   setDrawingHistory,
@@ -1175,7 +1177,7 @@ function watchForOlderHistory(): void {
     const moved = () => {
       userMovedChart = true
     }
-    el.addEventListener('mousedown', moved)
+    el.addEventListener('pointerdown', moved)
     el.addEventListener('wheel', moved, { passive: true })
     el.addEventListener('touchstart', moved, { passive: true })
   }
@@ -1632,8 +1634,85 @@ function exitNativeFs(): void {
   }
 }
 
+// ---- Full screen on a phone: the toolbars step aside ----
+// They took a quarter of a full-screen phone chart. As in TradingView's app,
+// they slide away when left alone; a tap on the chart brings them back and
+// another tap (or a few idle seconds) puts them away again. Never while a
+// menu or dialog from them is open.
+const FS_IDLE_MS = 2500
+const FS_PHONE = '(max-width: 900px)'
+const FS_OPEN_POPUPS =
+  '.cp-menu, .tf-menu, .ind-menu, .draw-menu, .layout-menu, .style-menu, .rail-menu, .sn-menu, ' +
+  '.dctx-menu, .dp-pop, dialog[open], .modal-overlay.open'
+let fsIdleTimer = 0
+let fsTap: { id: number; x: number; y: number; t: number } | null = null
+
+function setFsIdle(on: boolean): void {
+  const root = document.documentElement
+  if (root.classList.contains('fs-idle') === on) return
+  root.classList.toggle('fs-idle', on)
+  // The plot grows / shrinks: the split-layout stage height follows resize.
+  window.dispatchEvent(new Event('resize'))
+}
+
+function armFsIdle(): void {
+  clearTimeout(fsIdleTimer)
+  fsIdleTimer = 0
+  if (!isFullScreen() || !window.matchMedia?.(FS_PHONE).matches) return
+  fsIdleTimer = window.setTimeout(() => {
+    fsIdleTimer = 0
+    if (!isFullScreen()) return
+    if (document.querySelector(FS_OPEN_POPUPS) || getDrawTool()) armFsIdle()
+    else setFsIdle(true)
+  }, FS_IDLE_MS)
+}
+
+function watchFsActivity(): void {
+  const onPlot = (t: EventTarget | null): boolean => {
+    const el = t instanceof Element ? t : null
+    return !!el && !!el.closest('#chartWrap') && !el.closest('button, input, select, textarea, a, [role="button"], .legend')
+  }
+  document.addEventListener(
+    'pointerdown',
+    (e) => {
+      if (!isFullScreen()) return
+      if (onPlot(e.target)) fsTap = { id: e.pointerId, x: e.clientX, y: e.clientY, t: Date.now() }
+      // Using the toolbars keeps them up.
+      else if (!document.documentElement.classList.contains('fs-idle')) armFsIdle()
+    },
+    { capture: true, passive: true },
+  )
+  document.addEventListener(
+    'pointerup',
+    (e) => {
+      const tap = fsTap
+      fsTap = null
+      if (!tap || tap.id !== e.pointerId || !isFullScreen() || !window.matchMedia?.(FS_PHONE).matches) return
+      if (Math.hypot(e.clientX - tap.x, e.clientY - tap.y) > 10 || Date.now() - tap.t > 400) return
+      // Placing a drawing or picking one is not a request for the toolbars.
+      if (getDrawTool() || chartState.drawBuf.length) return
+      const wrap = $('chartWrap')
+      if (wrap) {
+        const r = wrap.getBoundingClientRect()
+        if (drawingAt(e.clientX - r.left, e.clientY - r.top) >= 0) return
+      }
+      if (document.documentElement.classList.contains('fs-idle')) {
+        setFsIdle(false)
+        armFsIdle()
+      } else if (!document.querySelector(FS_OPEN_POPUPS)) {
+        clearTimeout(fsIdleTimer)
+        setFsIdle(true)
+      }
+    },
+    { capture: true, passive: true },
+  )
+}
+
 function applyFsState(fs: boolean): void {
   document.documentElement.classList.toggle('radar-fs', fs)
+  clearTimeout(fsIdleTimer)
+  document.documentElement.classList.remove('fs-idle')
+  if (fs) armFsIdle()
   const btn = $('fsBtn')
   if (btn) {
     // The icon is drawn in CSS (a mask that follows html.radar-fs); the label
@@ -1682,6 +1761,7 @@ function initFullScreen(): void {
   }
   document.addEventListener('fullscreenchange', onNativeChange)
   document.addEventListener('webkitfullscreenchange', onNativeChange)
+  watchFsActivity()
 }
 
 export function resizeChart(): void {
@@ -2171,16 +2251,26 @@ function drawingAt(x: Any, y: Any, skipLocked = false): number {
 // the capture phase on #chartWrap: a press on a drawing (or on a handle of the
 // selected one) is taken from the chart and becomes a move; a press anywhere
 // else deselects and is left alone, so the chart pans as before.
+/** How long a touch rests on a drawing before its menu opens. */
+const LONG_PRESS_MS = 500
+
 function setupDrawSelect(wrap: HTMLElement): void {
   const local = (e: { clientX: number; clientY: number }): [number, number] => {
     const r = wrap.getBoundingClientRect()
     return [e.clientX - r.left, e.clientY - r.top]
   }
+  // A touch held still on a drawing opens its menu, as a right-click does.
+  let press = 0
+  const stopPress = () => {
+    if (press) clearTimeout(press)
+    press = 0
+  }
   const onMove = (e: PointerEvent) => {
     const drag = chartState._drag
     if (!drag || e.pointerId !== drag.pointerId) return
     let [x, y] = local(e)
-    if (!drag.moved && Math.hypot(x - drag.x0, y - drag.y0) < 3) return
+    if (!drag.moved && Math.hypot(x - drag.x0, y - drag.y0) < (e.pointerType === 'touch' ? 8 : 3)) return
+    stopPress()
     const d = currentDrawings()[drag.i]
     // Locked: it can be selected (to unlock it) but not moved.
     if (!d || d.locked) return
@@ -2218,6 +2308,7 @@ function setupDrawSelect(wrap: HTMLElement): void {
   const end = (e: PointerEvent) => {
     const drag = chartState._drag
     if (!drag || e.pointerId !== drag.pointerId) return
+    stopPress()
     chartState._drag = null
     window.removeEventListener('pointermove', onMove, true)
     window.removeEventListener('pointerup', end, true)
@@ -2265,7 +2356,44 @@ function setupDrawSelect(wrap: HTMLElement): void {
       window.addEventListener('pointermove', onMove, true)
       window.addEventListener('pointerup', end, true)
       window.addEventListener('pointercancel', end, true)
+      stopPress()
+      if (e.pointerType === 'touch') {
+        const { clientX, clientY } = e
+        press = window.setTimeout(() => {
+          press = 0
+          const drag = chartState._drag
+          if (!drag || drag.moved) return
+          end(new PointerEvent('pointerup', { pointerId: drag.pointerId }))
+          openDrawingMenu({ x: clientX, y: clientY, onDrawing: true })
+        }, LONG_PRESS_MS)
+      }
       redrawDrawings()
+    },
+    true,
+  )
+  // Right-click: the drawing's menu on a drawing, the chart's elsewhere on
+  // the plot. The price scale keeps its own menu (scaleNav).
+  wrap.addEventListener(
+    'contextmenu',
+    function (e) {
+      if (!chart || getDrawTool()) return
+      const t = e.target as Element | null
+      if (t && t.closest('button, input, select, textarea, a, [role="button"], .sn-menu')) return
+      const [x, y] = local(e)
+      const [cw] = drawCanvasSize()
+      const [px0, px1] = plotSpan(cw)
+      if (x < px0 || x > px1) return
+      e.preventDefault()
+      // A touch long-press has already opened it.
+      if (drawingMenu()) return
+      const i = drawingAt(x, y)
+      e.stopPropagation()
+      if (i >= 0 && chartState._sel !== i) {
+        flushNudge()
+        chartState._sel = i
+        redrawDrawings()
+      }
+      openDrawingMenu({ x: e.clientX, y: e.clientY, onDrawing: i >= 0 })
     },
     true,
   )

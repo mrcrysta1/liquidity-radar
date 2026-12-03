@@ -71,10 +71,10 @@ export function EconomicCalendar() {
       e.stopPropagation()
       setCcyOpen(false)
     }
-    document.addEventListener('mousedown', onDown, true)
+    document.addEventListener('pointerdown', onDown, true)
     document.addEventListener('keydown', onEsc, true)
     return () => {
-      document.removeEventListener('mousedown', onDown, true)
+      document.removeEventListener('pointerdown', onDown, true)
       document.removeEventListener('keydown', onEsc, true)
     }
   }, [ccyOpen])

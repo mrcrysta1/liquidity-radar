@@ -91,9 +91,9 @@ export function TimeframePicker() {
       setMenu(false)
     }
     document.addEventListener('keydown', onEsc, true)
-    document.addEventListener('mousedown', onDocDown, true)
+    document.addEventListener('pointerdown', onDocDown, true)
     return () => {
-      document.removeEventListener('mousedown', onDocDown, true)
+      document.removeEventListener('pointerdown', onDocDown, true)
       document.removeEventListener('keydown', onEsc, true)
     }
   }, [open])

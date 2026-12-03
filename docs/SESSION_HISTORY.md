@@ -18,6 +18,29 @@ Entry format:
 
 ---
 
+## 2026-12-04 — chart focus: independent split charts, one-shot tools, mobile full screen
+- Asked: "if I move one chart every chart moves ... individual behaviour";
+  popups should close on an outside tap; a drawing tool should draw once then
+  turn off, like TradingView; mobile: hide 24h change/volume/high/low, slimmer
+  price scale, minimal spacing; full screen should hide header/footer when
+  idle; coin search popup too transparent; right-click / hold menu on
+  drawings ("remove this and that"); TradingView indicator library search.
+- Done: split-layout cells start unlinked (no shared scroll/zoom unless the
+  user links them via the link chip); tools return to the cursor after one
+  drawing (lock = "stay in drawing mode" still repeats); outside-close
+  listeners use pointerdown so taps on the chart close menus on phones;
+  menus/pickers solid on the glass palette; new right-click / long-press menu
+  (drawing: clone, front/back, lock, hide, remove; chart: reset view,
+  undo/redo, remove all); phones: Radar header shows coin + price only,
+  10px scale font, tighter chart card; phone full screen: toolbars hide after
+  2.5 s idle, tap the chart to show/hide them.
+- Status/numbers: phone full-screen plot 626px -> 838px tall when idle;
+  Chrome checks: one-shot trend line, right-click menus, Remove, outside
+  close; lint 0 errors, engine 2056 + API 249 tests, build PASS.
+- Open: TradingView's public/community indicator library can't be synced (no
+  public API, scripts are TradingView's); paste any script's Pine source
+  into Indicators -> Pine instead.
+
 ## 2026-12-03 — price-action chart: custom Pine indicators + drawings vs TradingView
 - Asked: "I created some indicators, I want to add scripts of indicators ...
   test completely ... custom indicators will work ... drawings same concept
