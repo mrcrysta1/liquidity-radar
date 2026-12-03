@@ -2248,6 +2248,140 @@ plotchar(bar_index == 5, "c", "x", location.abovebar)`, c)
   })
 }
 
+// ---------------------------------------------------------------- pine: TradingView parity
+// Scripts as published on TradingView: the built-in MACD / Bollinger Bands
+// sources, UDT methods chained on results, maps, `float[]`, sessions,
+// anchored VWAP bands, linefill and ta.* inside `if barstate.islast`.
+{
+  const { runPine, inSession } = await import(src('features/charts/pine/runtime.ts'))
+  const c = Array.from({ length: 300 }, (_, i) => {
+    const o = 100 + Math.sin(i / 7) * 10 + i * 0.05
+    const cl = o + Math.cos(i / 3) * 2
+    return {
+      t: 1_700_000_000_000 + i * 900_000,
+      o,
+      h: Math.max(o, cl) + 1,
+      l: Math.min(o, cl) - 1,
+      c: cl,
+      v: 100 + (i % 9),
+    }
+  })
+  const run = (s, o = {}) => runPine('//@version=5\n' + s, c, {}, { period: '15', ...o })
+  const lastOf = (r, i = 0) => r.plots[i].values[r.plots[i].values.length - 1]
+
+  // display.* constants (TradingView's own MACD / BB use display.data_window).
+  const rd = run(
+    'indicator("d")\nx = input.int(9, "S", display = display.data_window)\nplot(close, display = display.status_line)',
+  )
+  eq('pine parity: display.data_window parses', rd.plots.length, 1)
+
+  // `float[]` is array<float>.
+  const ra = run(
+    'indicator("a")\nvar float[] b = array.new_float(0)\narray.push(b, close)\nint[] k = array.from(1, 2, 3)\nplot(array.size(b) + array.sum(k))',
+  )
+  eq('pine parity: float[] / int[] declarations', lastOf(ra), 300 + 6)
+
+  // Methods and fields chained on call results.
+  const ru = run(`indicator("u")
+type Zone
+    float top
+    float bottom
+method width(Zone z) =>
+    z.top - z.bottom
+var zs = array.new<Zone>()
+zs.push(Zone.new(close + 2, close))
+plot(zs.last().width())
+plot(zs.get(0).top - zs.first().bottom)`)
+  near('pine parity: method on a call result', lastOf(ru), 2)
+  ok('pine parity: field of a call result', Number.isFinite(lastOf(ru, 1)), lastOf(ru, 1))
+
+  // Maps.
+  const rm = run(`indicator("m")
+var m = map.new<string, float>()
+m.put("c", close)
+m.put("o", open)
+map.put(m, "x", 1)
+plot(m.get("c") - m.get("o"))
+plot(m.size())
+plot(m.contains("x") ? 1 : 0)
+plot(na(m.get("missing")) ? 1 : 0)
+plot(m.keys().size())`)
+  near('pine parity: map get', lastOf(rm), c[299].c - c[299].o)
+  eq(
+    'pine parity: map size / contains / missing / keys',
+    [1, 2, 3, 4].map((i) => lastOf(rm, i)),
+    [3, 1, 1, 3],
+  )
+
+  // ta.* inside `if barstate.islast` reads the source's history, as on TradingView.
+  const rl = run(`indicator("l")
+x = 0.0
+if barstate.islast
+    x := ta.sma(close, 20) + ta.highest(high, 10)
+plot(x)
+plot(ta.sma(close, 20) + ta.highest(high, 10))`)
+  near('pine parity: ta.sma/highest inside if barstate.islast', lastOf(rl), lastOf(rl, 1), 1e-9)
+
+  // time(tf, session) and inSession.
+  eq('pine parity: inSession day range', inSession(Date.UTC(2024, 0, 2, 10, 0), '0930-1600'), true)
+  eq('pine parity: inSession outside', inSession(Date.UTC(2024, 0, 2, 17, 0), '0930-1600'), false)
+  eq('pine parity: inSession overnight', inSession(Date.UTC(2024, 0, 2, 23, 0), '2200-0400'), true)
+  eq(
+    'pine parity: inSession day filter (Tue=3)',
+    inSession(Date.UTC(2024, 0, 2, 10, 0), '0930-1600:1'),
+    false,
+  )
+  const rt = run('indicator("t")\nplot(na(time(timeframe.period, "0000-0100")) ? 0 : 1)')
+  ok(
+    'pine parity: time() session filter',
+    rt.plots[0].values.some((v) => v === 1) && rt.plots[0].values.some((v) => v === 0),
+  )
+
+  // timeframe.change / in_seconds / flags.
+  const rtf = run(
+    'indicator("tf")\nplot(timeframe.change("D") ? 1 : 0)\nplot(timeframe.in_seconds())\nplot(timeframe.isintraday ? 1 : 0)',
+  )
+  const days = new Set(c.map((k) => Math.floor(k.t / 86400000))).size
+  eq(
+    'pine parity: timeframe.change("D") once per new day',
+    rtf.plots[0].values.filter((v) => v === 1).length,
+    days - 1,
+  )
+  eq('pine parity: timeframe.in_seconds() / isintraday', [lastOf(rtf, 1), lastOf(rtf, 2)], [900, 1])
+
+  // Anchored VWAP with bands.
+  const rv = run(
+    'indicator("v")\n[m, u, l] = ta.vwap(hlc3, timeframe.change("D"), 1)\nplot(m)\nplot(u)\nplot(l)',
+  )
+  ok(
+    'pine parity: vwap bands straddle the vwap',
+    lastOf(rv, 1) >= lastOf(rv) && lastOf(rv, 2) <= lastOf(rv),
+    [lastOf(rv), lastOf(rv, 1), lastOf(rv, 2)],
+  )
+
+  // str.* extras.
+  const rs = run(`indicator("s")
+a = str.replace_all("a-b-c", "-", "+")
+p = str.split("1,2,3", ",")
+plot(str.length(a) + array.size(p) + str.tonumber("2.5") + (str.startswith(a, "a+") ? 100 : 0))
+plot(str.pos("hello", "l"))
+plot(str.length(str.substring("abcdef", 1, 3)))`)
+  eq('pine parity: str.replace_all/split/tonumber/startswith', lastOf(rs), 5 + 3 + 2.5 + 100)
+  eq('pine parity: str.pos / substring', [lastOf(rs, 1), lastOf(rs, 2)], [2, 2])
+
+  // linefill between two lines.
+  const rf = run(`indicator("f", overlay = true)
+if barstate.islast
+    a = line.new(bar_index - 10, high, bar_index, high)
+    b = line.new(bar_index - 10, low, bar_index, low)
+    linefill.new(a, b, color.new(color.teal, 80))`)
+  eq(
+    'pine parity: linefill.new is drawn, not ignored',
+    [rf.drawings?.linefills?.length, rf.warnings.length],
+    [1, 0],
+  )
+}
+
 // ------------------------------------------------- per-panel indicator stores
 {
   // A Map-backed localStorage, seeded with a main-chart set saved before

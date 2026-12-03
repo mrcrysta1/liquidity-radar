@@ -162,8 +162,21 @@ export function lex(src: string): Tok[] {
             used += g[0].length
           }
         }
+        // `float[] a` is Pine's shorthand for `array<float> a` (an index
+        // always has an expression between the brackets, so this is unambiguous).
+        if (s.startsWith('[]', i + used)) {
+          v = 'array<' + v + '>'
+          used += 2
+        }
         out.push({ t: 'id', v, line: L, col })
         i += used
+        continue
+      }
+      // `.name` after a call or index: a method call or field on its result
+      // (`a.last().width()`, `pivots.get(0).price`).
+      if (ch === '.' && /[A-Za-z_]/.test(s[i + 1] ?? '')) {
+        out.push({ t: 'op', v: '.', line: L, col })
+        i++
         continue
       }
       const op = OPS.find((o) => s.startsWith(o, i))
@@ -206,8 +219,12 @@ export type Expr =
       id: number
       line: number
       col: number
+      /** A method call on an expression's value (`a.last().width()`); f is '.width'. */
+      recv?: Expr
     }
   | { k: 'idx'; e: Expr; i: Expr; id: number }
+  /** A field of an expression's value (`a.get(0).price`). */
+  | { k: 'get'; e: Expr; name: string; line: number; col: number }
   | { k: 'tuple'; items: Expr[] }
   /** `if` / `switch` used as an expression: the value of the branch taken. */
   | { k: 'block'; s: Stmt }
@@ -631,13 +648,56 @@ export function parse(src: string): Stmt[] {
   }
   function postfix(): Expr {
     let e = primary()
-    while (is('op', '[')) {
-      next()
-      const i = expr()
-      expect('op', ']')
-      e = { k: 'idx', e, i, id: nodeId++ }
+    for (;;) {
+      if (is('op', '[')) {
+        next()
+        const i = expr()
+        expect('op', ']')
+        e = { k: 'idx', e, i, id: nodeId++ }
+      } else if (is('op', '.') && at(1).t === 'id') {
+        next()
+        const t = next()
+        const parts = t.v.split('.')
+        const last = parts.pop()!
+        for (const name of parts) e = { k: 'get', e, name, line: t.line, col: t.col }
+        if (is('op', '(')) {
+          next()
+          const { args, named } = callArgs(t)
+          e = {
+            k: 'call',
+            f: '.' + last,
+            recv: e,
+            args,
+            named,
+            id: nodeId++,
+            line: t.line,
+            col: t.col,
+          }
+        } else e = { k: 'get', e, name: last, line: t.line, col: t.col }
+      } else return e
     }
-    return e
+  }
+  /** A call's arguments, after its '(' and up to and including its ')'. */
+  function callArgs(t: Tok): { args: Expr[]; named: Record<string, Expr> } {
+    const args: Expr[] = []
+    const named: Record<string, Expr> = {}
+    while (!is('op', ')')) {
+      if (is('nl') || is('indent') || is('dedent')) {
+        next()
+        continue
+      }
+      if (is('eof')) fail(`Missing ')' for ${t.v}(`, t)
+      if (is('id') && at(1).t === 'op' && at(1).v === '=') {
+        const n = next().v
+        next()
+        named[n] = expr()
+      } else args.push(expr())
+      if (is('op', ',')) next()
+      else if (is('eof')) fail(`Missing ')' for ${t.v}(`, t)
+      else if (!is('op', ')')) fail(`Expected ',' or ')' but found ${describe(peek())}`)
+    }
+    next()
+    return { args, named }
   }
   function primary(): Expr {
     const t = peek()
@@ -672,24 +732,7 @@ export function parse(src: string): Stmt[] {
       next()
       if (is('op', '(')) {
         next()
-        const args: Expr[] = []
-        const named: Record<string, Expr> = {}
-        while (!is('op', ')')) {
-          if (is('nl') || is('indent') || is('dedent')) {
-            next()
-            continue
-          }
-          if (is('eof')) fail(`Missing ')' for ${t.v}(`, t)
-          if (is('id') && at(1).t === 'op' && at(1).v === '=') {
-            const n = next().v
-            next()
-            named[n] = expr()
-          } else args.push(expr())
-          if (is('op', ',')) next()
-          else if (is('eof')) fail(`Missing ')' for ${t.v}(`, t)
-          else if (!is('op', ')')) fail(`Expected ',' or ')' but found ${describe(peek())}`)
-        }
-        next()
+        const { args, named } = callArgs(t)
         return { k: 'call', f: t.v, args, named, id: nodeId++, line: t.line, col: t.col }
       }
       return { k: 'id', v: t.v, line: t.line, col: t.col }

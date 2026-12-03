@@ -18,6 +18,27 @@ Entry format:
 
 ---
 
+## 2026-12-03 — price-action chart: custom Pine indicators + drawings vs TradingView
+- Asked: "I created some indicators, I want to add scripts of indicators ...
+  test completely ... custom indicators will work ... drawings same concept
+  as TradingView ... advanced premium behaviour".
+- Found: 17 TradingView-style v5 scripts through the Pine engine, 10/16 ran.
+  TradingView's own MACD and Bollinger Bands sources failed
+  (display.data_window); `float[]`, chained `a.last().width()`, map.*,
+  timeframe.change, time(tf, session), ta.vwap anchor/bands unsupported;
+  linefill.new ignored; ta.* inside `if barstate.islast` returned na (regression
+  channels / last-bar tables drew nothing); every pasted script was named
+  "My Indicator".
+- Done: all of the above added (display.*, `type[]`, method/field chains on
+  results, map.*, timeframe.change/in_seconds/from_seconds/is*, time() and
+  time_close() with sessions, anchored VWAP with stdev bands, str.* extras,
+  linefill.new drawn, window ta.* backfilled from the source's history, script
+  name follows indicator("…")). Drawings checked live: trend, fib, hline,
+  undo/redo, select+Delete, interval switch, reload — all fine (60 tools).
+- Status/numbers: 17/17 scripts run; 6 added in Chrome via the Pine editor,
+  0 errors; tsc, lint (0 errors), engine 2056 (+18 parity) + API 249 tests,
+  build PASS.
+
 ## 2026-12-03 — multi-chart: TradingView-style instant switching + maximize
 - Asked: "our chart can really create multiple issues ... find and resolve
   it ... same as TradingView premium".

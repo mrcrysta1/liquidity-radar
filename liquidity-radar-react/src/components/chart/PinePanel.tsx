@@ -45,13 +45,18 @@ export function PinePanel({ store = mainIndicatorStore }: { store?: IndicatorSto
   useEffect(() => subscribeSavedScripts(() => force((n) => n + 1)), [])
   useEffect(() => subscribePine(() => force((n) => n + 1)), [])
 
-  const setCode = (v: string) => {
-    setDraft({ code: v })
-    setCodeState(v)
-  }
   const setName = (v: string) => {
     setDraft({ name: v })
     setNameState(v)
+  }
+  const setCode = (v: string) => {
+    setDraft({ code: v })
+    setCodeState(v)
+    // The name follows the script's indicator("…") title, as on TradingView
+    // (a pasted script used to land as "My Indicator"), until typed over.
+    const auto = !name.trim() || name === 'My Indicator' || name === scriptTitle(code)
+    const next = scriptTitle(v)
+    if (auto && next !== 'Pine script' && next !== name) setName(next)
   }
   const setTarget = (next: { savedId?: string; uid?: string }) => {
     setDraft(next)
