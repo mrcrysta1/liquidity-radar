@@ -4,16 +4,47 @@ export const esc = (s: string): string =>
     (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!,
   )
 
+// toLocaleString with options builds a fresh Intl.NumberFormat on every call,
+// and the chart formats every axis label and legend value through here on
+// every paint. One formatter per digit count gives the same strings.
+const numFormats = new Map<number, Intl.NumberFormat>()
 export function fmt(n: number, d?: number): string {
   const digits = d == null ? 2 : d
   if (!isFinite(n)) return '—'
-  return n.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits })
+  let f = numFormats.get(digits)
+  if (!f) {
+    f = new Intl.NumberFormat('en-US', {
+      minimumFractionDigits: digits,
+      maximumFractionDigits: digits,
+    })
+    numFormats.set(digits, f)
+  }
+  return f.format(n)
+}
+
+/** The decimals pfmt shows for a price of this size. */
+export function priceDecimals(p: number): number {
+  // Decimals follow the magnitude, so a short is formatted like a long.
+  const a = Math.abs(p)
+  // Below a millionth, 8 decimals keep fewer than two digits (or none):
+  // show about four significant digits instead.
+  const tiny = a > 0 && a < 1e-6 ? Math.min(20, Math.ceil(-Math.log10(a)) + 3) : 0
+  return a >= 100 ? 2 : a >= 1 ? 4 : a >= 0.01 ? 5 : a >= 0.0001 ? 6 : tiny || 8
+}
+
+/**
+ * A lightweight-charts priceFormat for values the size of `p`. The axis places
+ * its ticks by minMove — left at the 0.01 default, a coin trading at 0.00001
+ * got an axis with almost no ticks or gridlines.
+ */
+export function priceFormatFor(p: number): { type: 'price'; precision: number; minMove: number } {
+  const precision = Math.min(12, priceDecimals(p))
+  return { type: 'price', precision, minMove: Number((10 ** -precision).toFixed(precision)) }
 }
 
 export function pfmt(p: number): string {
   if (!isFinite(p)) return '—'
-  const d = p >= 100 ? 2 : p >= 1 ? 4 : p >= 0.01 ? 5 : p >= 0.0001 ? 6 : 8
-  return fmt(p, d)
+  return fmt(p, priceDecimals(p))
 }
 
 export function cfmt(n: number): string {

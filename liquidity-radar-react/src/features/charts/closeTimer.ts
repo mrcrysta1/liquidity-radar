@@ -9,6 +9,10 @@ import { state } from '../../services/store'
 import { bucketEnd, tfDef } from '../../services/timeframe'
 import { getTimeframe } from './timeframes'
 import { isReplayOn } from './replay'
+import { chartPalette, mainPaneHeight } from './chartPalette'
+import { chartSettings } from './chartSettings'
+import { getChartStyle } from './chartStyle'
+import { heikinAshiBar } from './series/heikinAshi'
 
 type Any = any
 
@@ -48,12 +52,15 @@ export function mountCloseTimer(chart: Any, series: () => Any): void {
 export function updateCloseTimer(): void {
   if (!el || !deps) return
   const s = deps.series()
-  const last = state.candles[state.candles.length - 1]
+  const raw = state.candles[state.candles.length - 1]
   // Nothing to count down to while replaying history, or before data arrives.
-  if (!s || !last || isReplayOn()) {
+  if (!s || !raw || isReplayOn() || !chartSettings().countdown) {
     el.style.display = 'none'
     return
   }
+  // On Heikin Ashi the series (and the last-price label above this) shows the
+  // HA bar, whose close and colour differ from the raw candle's.
+  const last = getChartStyle() === 'heikin' ? heikinAshiBar(state.candles, raw) : raw
   let y: number | null
   try {
     y = s.priceToCoordinate(last.c)
@@ -71,11 +78,21 @@ export function updateCloseTimer(): void {
     /* scale not mounted */
   }
   const wrap = $('chartWrap')
-  const maxY = wrap ? wrap.clientHeight - 20 : 400
+  // The price pane only: below it sit the indicator panes (v5), and a
+  // countdown parked over an RSI pane reads as that pane's value.
+  const paneH = mainPaneHeight(deps.chart, wrap ? wrap.clientHeight : 400)
+  if (y < 0 || y > paneH) {
+    el.style.display = 'none'
+    return
+  }
+  const maxY = paneH - 20
   const def = tfDef(getTimeframe())
   const left = bucketEnd(last.t, def) - Date.now()
 
   el.style.display = 'block'
+  // Same colour as the last-price label it hangs under (see tvLastPrice).
+  const pal = chartPalette()
+  el.style.setProperty('--ct-bg', last.c >= last.o ? pal.up : pal.dn)
   el.style.width = width + 'px'
   // Sit just under the price label, which is centred on the price itself.
   el.style.top = Math.max(0, Math.min(maxY, y + 10)) + 'px'

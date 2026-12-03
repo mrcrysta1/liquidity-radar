@@ -188,6 +188,7 @@ export function AiAssistant() {
           <input
             type="text"
             id="chatInput"
+            aria-label="Ask Radar AI"
             ref={inputRef}
             placeholder="Ask anything, or say “open SOL”, “teach me RSI”…"
             autoComplete="off"

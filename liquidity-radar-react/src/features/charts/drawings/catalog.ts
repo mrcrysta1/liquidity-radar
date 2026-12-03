@@ -128,6 +128,22 @@ export const DRAW_TOOLS: DrawToolDef[] = [
     points: 3,
     color: PURPLE,
   },
+  {
+    id: 'schiff',
+    name: 'Schiff pitchfork',
+    group: 'Channels',
+    hint: 'Origin halfway up the first swing',
+    points: 3,
+    color: PURPLE,
+  },
+  {
+    id: 'modschiff',
+    name: 'Modified Schiff pitchfork',
+    group: 'Channels',
+    hint: 'Origin mid first swing',
+    points: 3,
+    color: PURPLE,
+  },
 
   // ---- Fibonacci ----
   {
@@ -188,6 +204,14 @@ export const DRAW_TOOLS: DrawToolDef[] = [
     points: 2,
     color: GREEN,
   },
+  {
+    id: 'gannsquare',
+    name: 'Gann square',
+    group: 'Gann',
+    hint: 'Quarters, diagonals and arcs',
+    points: 2,
+    color: GREEN,
+  },
 
   // ---- Shapes ----
   { id: 'rect', name: 'Rectangle', group: 'Shapes', hint: 'Zone or area', points: 2, color: CYAN },
@@ -223,6 +247,30 @@ export const DRAW_TOOLS: DrawToolDef[] = [
     points: -1,
     color: CYAN,
   },
+  {
+    id: 'arc',
+    name: 'Arc',
+    group: 'Shapes',
+    hint: 'Start, end, then the bulge',
+    points: 3,
+    color: CYAN,
+  },
+  {
+    id: 'rotrect',
+    name: 'Rotated rectangle',
+    group: 'Shapes',
+    hint: 'One side, then the width',
+    points: 3,
+    color: CYAN,
+  },
+  {
+    id: 'curve',
+    name: 'Curve',
+    group: 'Shapes',
+    hint: 'Start, end, then the pull',
+    points: 3,
+    color: CYAN,
+  },
 
   // ---- Patterns ----
   {
@@ -250,6 +298,14 @@ export const DRAW_TOOLS: DrawToolDef[] = [
     color: PURPLE,
   },
   {
+    id: 'trianglepat',
+    name: 'Triangle pattern',
+    group: 'Patterns',
+    hint: 'Four pivots, converging sides',
+    points: 4,
+    color: PURPLE,
+  },
+  {
     id: 'elliott5',
     name: 'Elliott impulse (1–5)',
     group: 'Patterns',
@@ -263,6 +319,30 @@ export const DRAW_TOOLS: DrawToolDef[] = [
     group: 'Patterns',
     hint: 'Four pivots',
     points: 4,
+    color: PURPLE,
+  },
+  {
+    id: 'elliotttri',
+    name: 'Elliott triangle (ABCDE)',
+    group: 'Patterns',
+    hint: 'Six pivots',
+    points: 6,
+    color: PURPLE,
+  },
+  {
+    id: 'threedrives',
+    name: 'Three drives pattern',
+    group: 'Patterns',
+    hint: 'Six pivots',
+    points: 6,
+    color: PURPLE,
+  },
+  {
+    id: 'cypher',
+    name: 'Cypher pattern',
+    group: 'Patterns',
+    hint: 'Five pivots: X A B C D',
+    points: 5,
     color: PURPLE,
   },
 
@@ -308,6 +388,47 @@ export const DRAW_TOOLS: DrawToolDef[] = [
     color: CYAN,
   },
 
+  {
+    id: 'avwap',
+    name: 'Anchored VWAP',
+    group: 'Projection',
+    hint: 'Click the anchor bar',
+    points: 1,
+    color: ORANGE,
+  },
+  {
+    id: 'fixedvp',
+    name: 'Fixed range volume profile',
+    group: 'Projection',
+    hint: 'First and last bar',
+    points: 2,
+    color: CYAN,
+  },
+  {
+    id: 'forecast',
+    name: 'Forecast',
+    group: 'Projection',
+    hint: 'From now to the target',
+    points: 2,
+    color: CYAN,
+  },
+  {
+    id: 'barspattern',
+    name: 'Bars pattern',
+    group: 'Projection',
+    hint: 'First bar, last bar, then where to copy',
+    points: 3,
+    color: ORANGE,
+  },
+  {
+    id: 'ghostfeed',
+    name: 'Ghost feed',
+    group: 'Projection',
+    hint: 'Path of future bars, dbl-click to end',
+    points: 0,
+    color: CYAN,
+  },
+
   // ---- Annotation ----
   {
     id: 'text',
@@ -344,10 +465,43 @@ export const DRAW_TOOLS: DrawToolDef[] = [
     color: RED,
   },
   {
+    id: 'note',
+    name: 'Note',
+    group: 'Annotation',
+    hint: 'Pinned note',
+    points: 1,
+    color: AMBER,
+    text: true,
+  },
+  {
+    id: 'flag',
+    name: 'Flag mark',
+    group: 'Annotation',
+    hint: 'Flag a bar',
+    points: 1,
+    color: RED,
+  },
+  {
     id: 'pricelabel',
     name: 'Price label',
     group: 'Annotation',
     hint: 'Tag a price',
+    points: 1,
+    color: AMBER,
+  },
+  {
+    id: 'pricenote',
+    name: 'Price note',
+    group: 'Annotation',
+    hint: 'Price, then the label',
+    points: 2,
+    color: AMBER,
+  },
+  {
+    id: 'icon',
+    name: 'Icon',
+    group: 'Annotation',
+    hint: 'Emoji marker — pick it in the toolbar',
     points: 1,
     color: AMBER,
   },

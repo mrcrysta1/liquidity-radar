@@ -3,7 +3,7 @@
 //
 // The engine mutates `state.crossEx` imperatively on its own poll, so this
 // polls it back — the same approach the chart's side panel uses.
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { state } from '../../services/store'
 import { cfmt, pfmt } from '../../utils/format'
 import type { CrossExRow } from '../../features/advanced/advancedData'

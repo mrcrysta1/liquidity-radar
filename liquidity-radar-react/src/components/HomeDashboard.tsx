@@ -12,9 +12,9 @@ import { state } from '../services/store'
 import { signalData } from '../features/signals'
 import { bookMetrics, fmtUsd, liquidityScore } from '../features/charts/sidePanels/metrics'
 import type { CrossExRow } from '../features/advanced/advancedData'
-import { latestNews } from '../features/news/newsFeed'
+import { latestNews, newsLoadPhase, retryNews } from '../features/news/newsFeed'
 import { COINS } from '../constants/market'
-import { baseOf, coinMeta } from '../utils/coins'
+import { baseOf } from '../utils/coins'
 import { cfmt, pfmt } from '../utils/format'
 import { getPinned, useFavorites, watchList } from '../features/favorites/favorites'
 import { useTick } from './useTick'
@@ -225,6 +225,11 @@ function LiquidityTile() {
 }
 
 function MoversTile() {
+  const [slow, setSlow] = useState(false)
+  useEffect(() => {
+    const id = setTimeout(() => setSlow(true), 20000)
+    return () => clearTimeout(id)
+  }, [])
   const tickers = state.tickers as Record<string, { last?: number; pct?: number }>
   // The engine mutates `tickers` in place, so a memo on it would never refresh.
   const rows = Object.keys(tickers)
@@ -232,6 +237,20 @@ function MoversTile() {
     .filter((r) => typeof r.pct === 'number' && r.last)
     .sort((a, b) => Math.abs(b.pct as number) - Math.abs(a.pct as number))
     .slice(0, 5)
+  if (!rows.length && slow)
+    return (
+      <Empty>
+        Market data hasn't arrived yet. The live feed may be blocked or offline —{' '}
+        <button
+          type="button"
+          className="dt-cta"
+          style={{ display: 'inline-flex', verticalAlign: 'middle' }}
+          onClick={() => location.reload()}
+        >
+          Reload
+        </button>
+      </Empty>
+    )
   if (!rows.length)
     return (
       <TileSkeleton shape="list" rows={5}>
@@ -363,6 +382,23 @@ function SentimentTile() {
 
 function NewsTile({ now }: { now: number }) {
   const items = latestNews()
+  const phase = newsLoadPhase()
+  if (!items.length && phase === 'error')
+    return (
+      <Empty>
+        News unavailable —{' '}
+        <button
+          type="button"
+          className="dt-cta"
+          style={{ display: 'inline-flex', verticalAlign: 'middle' }}
+          onClick={retryNews}
+        >
+          Retry
+        </button>
+      </Empty>
+    )
+  if (!items.length && phase === 'empty')
+    return <Empty>No headlines in the feeds right now.</Empty>
   if (!items.length)
     return (
       <TileSkeleton shape="news" rows={4}>
@@ -563,7 +599,7 @@ export function HomeHero() {
         <HomeIcon id="radar" size={30} />
       </span>
       <div className="home-hero-txt">
-        <h2>Dashboard</h2>
+        <h1>Dashboard</h1>
         <p>Every section at a glance — open one to go deeper</p>
       </div>
       <p className="home-hero-tag">

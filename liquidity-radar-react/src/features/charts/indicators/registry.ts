@@ -8,8 +8,26 @@
 import type { CandleFlat } from '../../../services/market'
 import type { Series } from './math'
 import {
+  FIB_RATIOS,
+  PATTERN_KINDS,
+  PATTERN_LABELS,
   aroon,
   atr,
+  autoTrendlines,
+  coppock,
+  dpo,
+  elderRay,
+  linregChannel,
+  massIndex,
+  autoFib,
+  chandelier,
+  chartPatterns,
+  fisher,
+  kst,
+  patternSeries,
+  pivotPoints,
+  zigzag,
+  zigzagLine,
   awesome,
   bollinger,
   bollingerPctB,
@@ -26,6 +44,7 @@ import {
   hma,
   ichimoku,
   keltner,
+  vwapBands,
   linreg,
   macd,
   mfi,
@@ -44,7 +63,6 @@ import {
   tsi,
   ultimate,
   vortex,
-  vwap,
   vwma,
   williamsR,
   wma,
@@ -52,6 +70,9 @@ import {
 } from './math.ts'
 
 export type SourceKey = 'close' | 'open' | 'high' | 'low' | 'hl2' | 'hlc3' | 'ohlc4' | 'volume'
+/** Volume Profile's range choices, by `mode` param value. */
+export const VP_RANGE_MODES = ['Visible range', 'Session', 'Fixed lookback']
+
 export const SOURCES: Array<{ key: SourceKey; label: string }> = [
   { key: 'close', label: 'Close' },
   { key: 'open', label: 'Open' },
@@ -70,6 +91,8 @@ export interface ParamDef {
   min: number
   max: number
   step: number
+  /** A choice rather than a number: the value is an index into these. */
+  options?: string[]
 }
 export interface OutputDef {
   key: string
@@ -80,7 +103,7 @@ export interface OutputDef {
    * · cloud (fill between the outputs named in `between`, drawn by a custom
    * series) · signal (a marker at each bar the series has a value).
    */
-  kind?: 'line' | 'histogram' | 'dots' | 'step' | 'cloud' | 'signal'
+  kind?: 'line' | 'histogram' | 'dots' | 'step' | 'cloud' | 'signal' | 'vprofile'
   /** Dashed, for band edges. */
   dashed?: boolean
   /** histogram: tint by sign (default) or by bar-to-bar slope. */
@@ -93,11 +116,21 @@ export interface OutputDef {
   marker?: { shape: 'arrowUp' | 'arrowDown' | 'circle'; position: 'aboveBar' | 'belowBar' }
   /** line width in px (default 2, 1 when dashed). */
   width?: number
+  /** Null bars break the line (whitespace) instead of being skipped, so one
+   *  series can draw separate segments: pivot periods, pattern outlines. */
+  gaps?: boolean
+  /** Price-pane line that still shows its value (and label) on the axis. */
+  axisLabel?: boolean
+  /** signal: marker text read per bar from another (undrawn) output of the
+   *  compute result, as an index into `texts`. */
+  labelFrom?: { key: string; texts: string[] }
   /** Per-bar colour overriding `color` (Pine plots coloured by condition). */
   colors?: Array<string | undefined>
   /** signal: individual markers (Pine plotshape) instead of one per value. */
   markers?: Array<{
     i: number
+    /** Bar open time (ms), when set: placed by time rather than index. */
+    t?: number
     shape: 'arrowUp' | 'arrowDown' | 'circle' | 'square'
     position: 'aboveBar' | 'belowBar'
     color: string
@@ -106,7 +139,7 @@ export interface OutputDef {
 }
 /** Outputs that hold a plain value per bar — legend rows and valid sources. */
 export const valueOutputs = (def: IndicatorDef): OutputDef[] =>
-  def.outputs.filter((o) => o.kind !== 'cloud' && o.kind !== 'signal')
+  def.outputs.filter((o) => o.kind !== 'cloud' && o.kind !== 'signal' && o.kind !== 'vprofile')
 export interface IndicatorDef {
   id: string
   name: string
@@ -125,6 +158,9 @@ export interface IndicatorDef {
   }>
   /** true when the indicator reads a configurable price source. */
   sourced: boolean
+  /** No higher-timeframe input: drawings tied to the chart's own bars
+   *  (ZigZag turns, patterns, trendlines, the volume profile). */
+  noMtf?: boolean
   compute(src: number[], candles: CandleFlat[], p: Record<string, number>): Record<string, Series>
 }
 
@@ -163,6 +199,9 @@ const RIBBON = [
   '#0B6FEA',
 ]
 
+/** Auto Fib levels, 0 → 1, in TradingView's default colours. */
+const FIB_COLORS = ['#787B86', '#F23645', '#FF9800', '#4CAF50', '#089981', '#00BCD4', '#787B86']
+
 export const INDICATORS: IndicatorDef[] = [
   {
     id: 'sma',
@@ -196,13 +235,20 @@ export const INDICATORS: IndicatorDef[] = [
   },
   {
     id: 'vwap',
-    name: 'VWAP (session)',
+    name: 'VWAP (anchored)',
     group: 'Moving averages',
-    params: [],
-    outputs: [{ key: 'v', label: 'VWAP', color: '#FF5252' }],
+    params: [
+      L('anchor', 'Reset: 1 day · 2 week · 3 month', 1, 1, 3),
+      M('bands', 'Bands (σ, 0 = off)', 0, 0, 4),
+    ],
+    outputs: [
+      { key: 'v', label: 'VWAP', color: '#FF5252' },
+      { key: 'u', label: 'Upper', color: 'rgba(255,82,82,.55)', dashed: true },
+      { key: 'l', label: 'Lower', color: 'rgba(255,82,82,.55)', dashed: true },
+    ],
     placement: 'overlay',
     sourced: false,
-    compute: (_s, c) => ({ v: vwap(c) }),
+    compute: (_s, c, p) => vwapBands(c, p.anchor ?? 1, p.bands ?? 0),
   },
   {
     id: 'bb',
@@ -225,7 +271,7 @@ export const INDICATORS: IndicatorDef[] = [
     id: 'keltner',
     name: 'Keltner Channels',
     group: 'Bands & channels',
-    params: [L('length', 'Length', 20), M('mult', 'Multiplier', 2, 0.5, 5)],
+    params: [L('length', 'Length', 20), M('mult', 'Multiplier', 2, 0.5, 5), L('atr', 'ATR length', 10)],
     outputs: [
       { key: 'u', label: 'Upper', color: '#5BA8F5', dashed: true },
       { key: 'm', label: 'Mid', color: 'rgba(91,168,245,.5)' },
@@ -234,7 +280,7 @@ export const INDICATORS: IndicatorDef[] = [
     placement: 'overlay',
     sourced: false,
     compute: (_s, c, p) => {
-      const k = keltner(c, p.length, p.mult)
+      const k = keltner(c, p.length, p.mult, p.atr ?? 10)
       return { u: k.upper, m: k.mid, l: k.lower }
     },
   },
@@ -557,6 +603,29 @@ export const INDICATORS: IndicatorDef[] = [
     },
   },
   {
+    id: 'pivotpts',
+    name: 'Pivot Points',
+    group: 'Trend',
+    params: [
+      L('kind', 'Type: 1 Trad · 2 Fib · 3 Woodie · 4 Camarilla', 1, 1, 4),
+      L('anchor', 'Period: 1 day · 2 week · 3 month', 1, 1, 3),
+    ],
+    outputs: [
+      { key: 'p', label: 'P', color: '#F0A04B', gaps: true, width: 1 },
+      { key: 'r1', label: 'R1', color: 'rgba(255,82,82,.8)', gaps: true, width: 1 },
+      { key: 'r2', label: 'R2', color: 'rgba(255,82,82,.65)', gaps: true, width: 1 },
+      { key: 'r3', label: 'R3', color: 'rgba(255,82,82,.5)', gaps: true, width: 1 },
+      { key: 'r4', label: 'R4', color: 'rgba(255,82,82,.4)', gaps: true, width: 1 },
+      { key: 's1', label: 'S1', color: 'rgba(52,195,143,.8)', gaps: true, width: 1 },
+      { key: 's2', label: 'S2', color: 'rgba(52,195,143,.65)', gaps: true, width: 1 },
+      { key: 's3', label: 'S3', color: 'rgba(52,195,143,.5)', gaps: true, width: 1 },
+      { key: 's4', label: 'S4', color: 'rgba(52,195,143,.4)', gaps: true, width: 1 },
+    ],
+    placement: 'overlay',
+    sourced: false,
+    compute: (_s, c, p) => pivotPoints(c, p.kind ?? 1, p.anchor ?? 1),
+  },
+  {
     id: 'adx',
     name: 'ADX / DMI',
     group: 'Trend',
@@ -768,6 +837,277 @@ export const INDICATORS: IndicatorDef[] = [
     sourced: false,
     compute: (_s, c, p) => ({ v: cmf(c, p.length) }),
   },
+  {
+    id: 'zigzag',
+    name: 'ZigZag',
+    group: 'Trend',
+    params: [M('dev', 'Deviation %', 5, 0.1, 50), L('depth', 'Depth', 10, 1, 200)],
+    outputs: [{ key: 'v', label: 'ZigZag', color: '#F0A04B' }],
+    placement: 'overlay',
+    sourced: false,
+    noMtf: true,
+    compute: (_s, c, p) => ({ v: zigzagLine(c, p.dev, p.depth) }),
+  },
+  {
+    id: 'autofib',
+    name: 'Auto Fib Retracement',
+    group: 'Trend',
+    params: [M('dev', 'Deviation %', 5, 0.1, 50), L('depth', 'Depth', 10, 1, 200)],
+    // One horizontal line per ratio, from the swing's first pivot onward.
+    outputs: FIB_RATIOS.map((r, k) => ({
+      key: 'f' + k,
+      label: String(r),
+      color: FIB_COLORS[k],
+      width: 1,
+      axisLabel: true,
+    })),
+    placement: 'overlay',
+    sourced: false,
+    noMtf: true,
+    compute: (_s, c, p) => {
+      const out: Record<string, Series> = {}
+      autoFib(c, p.dev, p.depth).series.forEach((s, k) => (out['f' + k] = s))
+      return out
+    },
+  },
+  {
+    id: 'chandelier',
+    name: 'Chandelier Exit',
+    group: 'Bands & channels',
+    params: [L('length', 'ATR period', 22), M('mult', 'ATR multiplier', 3, 0.5, 10)],
+    outputs: [
+      { key: 'l', label: 'Long stop', color: '#34C38F', kind: 'step', width: 1 },
+      { key: 's', label: 'Short stop', color: '#FF5252', kind: 'step', width: 1 },
+      {
+        key: 'buy',
+        label: 'Buy',
+        color: '#00E676',
+        kind: 'signal',
+        marker: { shape: 'arrowUp', position: 'belowBar' },
+      },
+      {
+        key: 'sell',
+        label: 'Sell',
+        color: '#FF1744',
+        kind: 'signal',
+        marker: { shape: 'arrowDown', position: 'aboveBar' },
+      },
+    ],
+    placement: 'overlay',
+    sourced: false,
+    compute: (_s, c, p) => {
+      const x = chandelier(c, p.length, p.mult)
+      return { l: x.long, s: x.short, buy: x.buy, sell: x.sell }
+    },
+  },
+  {
+    id: 'fisher',
+    name: 'Fisher Transform',
+    group: 'Oscillators',
+    params: [L('length', 'Length', 9, 2)],
+    outputs: [
+      { key: 'v', label: 'Fisher', color: '#5BA8F5' },
+      { key: 't', label: 'Trigger', color: '#F0A04B', width: 1 },
+    ],
+    placement: 'pane',
+    guides: [-1.5, -0.75, 0, 0.75, 1.5],
+    sourced: false,
+    compute: (_s, c, p) => {
+      const f = fisher(c, p.length)
+      return { v: f.fisher, t: f.trigger }
+    },
+  },
+  {
+    id: 'kst',
+    name: 'Know Sure Thing',
+    group: 'Oscillators',
+    params: [
+      L('r1', 'ROC 1', 10),
+      L('r2', 'ROC 2', 15),
+      L('r3', 'ROC 3', 20),
+      L('r4', 'ROC 4', 30),
+      L('s1', 'SMA 1', 10),
+      L('s2', 'SMA 2', 10),
+      L('s3', 'SMA 3', 10),
+      L('s4', 'SMA 4', 15),
+      L('sig', 'Signal', 9),
+    ],
+    outputs: [
+      { key: 'v', label: 'KST', color: '#26A69A' },
+      { key: 's', label: 'Signal', color: '#FF5252' },
+    ],
+    placement: 'pane',
+    guides: [0],
+    sourced: true,
+    compute: (s, _c, p) => {
+      const k = kst(s, p.r1, p.r2, p.r3, p.r4, p.s1, p.s2, p.s3, p.s4, p.sig)
+      return { v: k.line, s: k.signal }
+    },
+  },
+  {
+    id: 'patterns',
+    name: 'Auto Chart Patterns',
+    group: 'Trend',
+    params: [
+      M('dev', 'ZigZag deviation %', 3, 0.1, 50),
+      L('depth', 'ZigZag depth', 5, 1, 200),
+      M('tol', 'Level tolerance %', 1.5, 0.1, 10),
+    ],
+    // Two slots of two lines (see patternSeries), so neighbouring patterns
+    // stay separate outlines; the markers name each pattern.
+    outputs: [
+      { key: 'a0', label: 'Outline', color: '#F0A04B', gaps: true, width: 2 },
+      { key: 'b0', label: 'Neckline', color: 'rgba(240,160,75,.7)', gaps: true, width: 1, dashed: true },
+      { key: 'a1', label: 'Outline 2', color: '#F0A04B', gaps: true, width: 2 },
+      { key: 'b1', label: 'Neckline 2', color: 'rgba(240,160,75,.7)', gaps: true, width: 1, dashed: true },
+      {
+        key: 'bull',
+        label: 'Bullish pattern',
+        color: '#00E676',
+        kind: 'signal',
+        marker: { shape: 'arrowUp', position: 'belowBar' },
+        labelFrom: { key: 'code', texts: PATTERN_LABELS },
+      },
+      {
+        key: 'bear',
+        label: 'Bearish pattern',
+        color: '#FF1744',
+        kind: 'signal',
+        marker: { shape: 'arrowDown', position: 'aboveBar' },
+        labelFrom: { key: 'code', texts: PATTERN_LABELS },
+      },
+    ],
+    placement: 'overlay',
+    sourced: false,
+    noMtf: true,
+    compute: (_s, c, p) => {
+      const pats = chartPatterns(zigzag(c, p.dev, p.depth).pivots, p.tol)
+      const [a0, b0, a1, b1] = patternSeries(c.length, pats)
+      const bull: Series = Array(c.length).fill(null)
+      const bear: Series = Array(c.length).fill(null)
+      // `code` is not an output: it only feeds the markers' text.
+      const code: Series = Array(c.length).fill(null)
+      pats.forEach((x) => {
+        ;(x.bullish ? bull : bear)[x.at] = x.bullish ? c[x.at].l : c[x.at].h
+        code[x.at] = PATTERN_KINDS.indexOf(x.kind)
+      })
+      return { a0, b0, a1, b1, bull, bear, code }
+    },
+  },
+  // ---- r4-indicators2
+  {
+    id: 'vprofile',
+    name: 'Volume Profile',
+    group: 'Volume',
+    params: [
+      { key: 'mode', label: 'Range', default: 0, min: 0, max: 2, step: 1, options: VP_RANGE_MODES },
+      L('lookback', 'Fixed lookback (bars)', 200, 10, 5000),
+      L('rows', 'Rows', 48, 8, 200),
+      L('va', 'Value area %', 70, 10, 99),
+      L('width', 'Width %', 30, 5, 100),
+    ],
+    // Drawn by a custom series over the chart's bars (see ./vprofile): no
+    // per-bar values, so nothing for the legend or as a source.
+    outputs: [
+      {
+        key: 'vp',
+        label: 'Profile',
+        color: 'rgba(41,98,255,.42)',
+        colorDown: 'rgba(251,192,45,.42)',
+        kind: 'vprofile',
+      },
+    ],
+    placement: 'overlay',
+    sourced: false,
+    noMtf: true,
+    compute: () => ({}),
+  },
+  {
+    id: 'autotrend',
+    name: 'Auto Trendlines',
+    group: 'Trend',
+    params: [
+      M('dev', 'ZigZag deviation %', 3, 0.1, 50),
+      L('depth', 'ZigZag depth', 5, 1, 200),
+      F('tol', 'Touch tolerance %', 0.5, 0, 5, 0.1),
+    ],
+    outputs: [
+      { key: 'res', label: 'Resistance', color: '#F23645', width: 2 },
+      { key: 'sup', label: 'Support', color: '#089981', width: 2 },
+    ],
+    placement: 'overlay',
+    sourced: false,
+    noMtf: true,
+    compute: (_s, c, p) => {
+      const t = autoTrendlines(c, p.dev, p.depth, p.tol)
+      return { res: t.res, sup: t.sup }
+    },
+  },
+  {
+    id: 'lrc',
+    name: 'Linear Regression Channel',
+    group: 'Bands & channels',
+    params: [L('length', 'Length', 100, 2, 5000), M('dev', 'Deviations', 2, 0.1, 10)],
+    outputs: [
+      { key: 'u', label: 'Upper', color: '#F23645', width: 1 },
+      { key: 'm', label: 'LinReg', color: '#2962FF', width: 1, dashed: true },
+      { key: 'l', label: 'Lower', color: '#089981', width: 1 },
+    ],
+    placement: 'overlay',
+    sourced: true,
+    noMtf: true,
+    compute: (s, _c, p) => {
+      const r = linregChannel(s, p.length, p.dev)
+      return { u: r.upper, m: r.mid, l: r.lower }
+    },
+  },
+  {
+    id: 'elder',
+    name: 'Elder-Ray',
+    group: 'Oscillators',
+    params: [L('length', 'Length', 13)],
+    outputs: [
+      { key: 'bull', label: 'Bull power', color: '#26A69A', kind: 'histogram' },
+      { key: 'bear', label: 'Bear power', color: '#EF5350', kind: 'histogram' },
+    ],
+    placement: 'pane',
+    guides: [0],
+    sourced: false,
+    compute: (_s, c, p) => elderRay(c, p.length),
+  },
+  {
+    id: 'massindex',
+    name: 'Mass Index',
+    group: 'Volatility',
+    params: [L('ema', 'EMA length', 9), L('sum', 'Sum length', 25)],
+    outputs: [{ key: 'v', label: 'Mass', color: '#AB47BC' }],
+    placement: 'pane',
+    guides: [27, 26.5],
+    sourced: false,
+    compute: (_s, c, p) => ({ v: massIndex(c, p.ema, p.sum) }),
+  },
+  {
+    id: 'coppock',
+    name: 'Coppock Curve',
+    group: 'Oscillators',
+    params: [L('wma', 'WMA length', 10), L('long', 'Long RoC', 14), L('short', 'Short RoC', 11)],
+    outputs: [{ key: 'v', label: 'Coppock', color: '#2962FF' }],
+    placement: 'pane',
+    guides: [0],
+    sourced: true,
+    compute: (s, _c, p) => ({ v: coppock(s, p.wma, p.long, p.short) }),
+  },
+  {
+    id: 'dpo',
+    name: 'Detrended Price Osc',
+    group: 'Oscillators',
+    params: [L('length', 'Length', 21, 2)],
+    outputs: [{ key: 'v', label: 'DPO', color: '#43A047' }],
+    placement: 'pane',
+    guides: [0],
+    sourced: true,
+    compute: (s, _c, p) => ({ v: dpo(s, p.length) }),
+  },
 ]
 
 export const INDICATOR_GROUPS: Array<IndicatorDef['group']> = [
@@ -808,6 +1148,9 @@ export function sourceSeries(key: SourceKey, c: CandleFlat[]): number[] {
   }
 }
 
+/** Does an instance's def take a higher-timeframe input? */
+export const takesMtf = (def: IndicatorDef): boolean => !def.noMtf
+
 export function defaultParams(def: IndicatorDef): Record<string, number> {
   const p: Record<string, number> = {}
   def.params.forEach((x) => {
@@ -819,5 +1162,14 @@ export function defaultParams(def: IndicatorDef): Record<string, number> {
 /** "EMA 20", "MACD 12/26/9" — the label shown on the chip and in the legend. */
 export function instanceLabel(def: IndicatorDef, params: Record<string, number>): string {
   if (!def.params.length) return def.name
-  return def.name + ' ' + def.params.map((x) => params[x.key] ?? x.default).join('/')
+  return (
+    def.name +
+    ' ' +
+    def.params
+      .map((x) => {
+        const v = params[x.key] ?? x.default
+        return x.options ? (x.options[v] ?? v) : v
+      })
+      .join('/')
+  )
 }

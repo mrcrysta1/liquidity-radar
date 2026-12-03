@@ -13,11 +13,13 @@
 import { state } from '../../services/store'
 import { cfmt, pfmt } from '../../utils/format'
 import { getShowWhaleBubbles } from './overlayToggles'
+import { mainPaneHeight } from './chartPalette'
 // Range bars share the chart's time axis, so bubbles place against what is drawn.
 import { displayCandles } from './series/rangeView'
 import { getWhaleView, onWhaleFlowChange, syncWhaleSymbol } from '../whales/whaleFlow'
 import type { WhaleOrder } from '../whales/whaleFlow'
 import { bubbleRadius } from '../whales/whaleMath'
+import { fmtChartDate } from './timezone'
 
 
 type Any = any
@@ -93,8 +95,11 @@ function paint(): void {
   if (v.sym !== state.symbol) return
   const ts = chart.timeScale()
   const paneW: number = ts.width()
-  const paneH: number = ch - ts.height()
-  const spacing: number = ts.options().barSpacing || 6
+  // The price pane only: indicator panes (v5) sit below it on the same canvas.
+  const paneH: number = mainPaneHeight(chart, ch - ts.height())
+  // v5 does not write the zoom back to options().barSpacing: measure it.
+  const vr = ts.getVisibleLogicalRange()
+  const spacing: number = vr && vr.to > vr.from ? paneW / (vr.to - vr.from) : ts.options().barSpacing || 6
   const dur =
     candles.length > 1 ? candles[candles.length - 1].t - candles[candles.length - 2].t : 60_000
   const endT = candles[candles.length - 1].t + dur
@@ -117,7 +122,7 @@ function paint(): void {
     return x + ((t - c.t) / span - 0.5) * spacing * 0.8
   }
 
-  paintCoverage(ctx, v.coverage, candles[0].t, endT, xOf, paneW, paneH)
+  paintCoverage(ctx, v.coverage, candles[0].t, endT, xOf, paneW, paneH, v.loading)
 
   const list = v.orders
     .filter((o) => o.usd >= v.min && o.t >= candles[0].t && o.t < endT)
@@ -161,6 +166,7 @@ function paintCoverage(
   xOf: (t: number) => number | null,
   paneW: number,
   paneH: number,
+  loading: boolean,
 ): void {
   const now = Date.now()
   const gaps: Array<[number, number]> = []
@@ -194,11 +200,9 @@ function paintCoverage(
       ctx.stroke()
       ctx.setLineDash([])
     }
-    if (w > 130) {
-      ctx.fillStyle = 'rgba(143,163,191,.75)'
-      ctx.textAlign = 'center'
-      ctx.fillText('no whale data scanned', l + w / 2, paneH * 0.5)
-    }
+    // The shading alone marks the gap: a "no whale data scanned" caption on
+    // the candles read as debug output and was captured in every snapshot.
+    // The whale legend chip carries the coverage status in words.
   }
   ctx.restore()
 }
@@ -206,7 +210,9 @@ function paintCoverage(
 function onHover(param: Any): void {
   if (!tip) return
   const pt = param?.point
-  if (!pt || !drawn.length || !getShowWhaleBubbles()) {
+  // v5 gives the point relative to the hovered pane: only the price pane's
+  // coordinates line up with the bubbles.
+  if (!pt || (param.paneIndex ?? 0) !== 0 || !drawn.length || !getShowWhaleBubbles()) {
     tip.style.display = 'none'
     return
   }
@@ -224,7 +230,7 @@ function onHover(param: Any): void {
   const o = hit.o
   const buy = o.side === 'buy'
   const base = state.symbol.replace(/USDT$/, '')
-  const time = new Date(o.t).toLocaleString([], {
+  const time = fmtChartDate(o.t, {
     month: 'short',
     day: 'numeric',
     hour: '2-digit',

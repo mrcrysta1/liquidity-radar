@@ -5,9 +5,11 @@
 // delegated through the hooks wired by the engine via wireMarketHooks()
 // (the same pattern as userActions), so the engine stays pure orchestration.
 import { binancePerpOf, isInstrument } from '../constants/instruments'
+import { candlesTag, futuresSymbolOf, perUnitOi, perUnitPremium, symbolScoped } from './symbolScope'
 import { perpKlines } from './perpData'
 import { refreshSpotBasis, spotBasis } from './spotGold'
 import { yahooCandles } from './yahoo'
+import { isSynthetic, parseSynthetic, synthesize } from './syntheticSymbol'
 import { jget } from '../api/client'
 import { cooldownLeft } from '../api/rateLimit'
 import { state } from './store'
@@ -22,7 +24,7 @@ import {
   mdTf,
 } from './market'
 import type { CandleFlat } from './market'
-import { DEFAULT_TF, createFolder, mainFolder, resample, tfDef } from './timeframe'
+import { DEFAULT_TF, createFolder, mainFolder, mergeOlderPage, mergeReload, resample, tfDef } from './timeframe'
 import type { Folder } from './timeframe'
 import {
   fetchKlinesChain,
@@ -31,6 +33,7 @@ import {
   tickerChain,
   tickerFeed,
 } from './failover'
+import type { KlineReq } from './failover'
 import type { ChainResult } from './providerChain'
 
 export interface MarketHooks {
@@ -96,6 +99,7 @@ async function fetchBase(
   base: string,
   need: number,
   before = 0,
+  req?: KlineReq,
 ): Promise<{ rows: CandleFlat[]; source: KlineSource }> {
   // Metals, energy, FX, indices and equities are priced by Yahoo, not
   // Binance. Dispatching here — the one place candles enter the app — means
@@ -103,6 +107,17 @@ async function fetchBase(
   // non-crypto instrument without any of them knowing where the bars came
   // from. Yahoo has no endTime paging, so a history request past the first
   // page simply ends; the chart stops at the loaded range instead of looping.
+  // A ratio / spread (BTCUSDT/ETHUSDT) is its legs, fetched alike and joined
+  // on time (services/syntheticSymbol) — so paging, resampling and the
+  // compare lines all work on one without knowing.
+  const synth = parseSynthetic(sym, isInstrument)
+  if (synth) {
+    const [a, b] = await Promise.all([
+      fetchBase(synth.a, base, need, before, req),
+      synth.b ? fetchBase(synth.b, base, need, before, req) : Promise.resolve(null),
+    ])
+    return { rows: synthesize(synth, a.rows, b ? b.rows : null), source: null }
+  }
   if (isInstrument(sym)) {
     // Gold: Binance's gold perpetual (pages back like any Binance pair),
     // shifted onto the spot price (services/spotGold); Yahoo only if Binance
@@ -128,7 +143,7 @@ async function fetchBase(
     return { rows: await yahooCandles(sym, base, need), source: null }
   }
   // Binance → Bybit → OKX → last good copy (see services/failover).
-  const { data, ...source } = await fetchKlinesChain(sym, base, need, before)
+  const { data, ...source } = await fetchKlinesChain(sym, base, need, before, req)
   return { rows: data, source }
 }
 
@@ -152,12 +167,28 @@ export async function loadCandleWindow(
   return resample(rows, def).slice(-bars)
 }
 
+/**
+ * Up to `bars` candles of `tf` opening strictly before `before` (ms) — a
+ * window anywhere in history, e.g. bar replay's lower-interval sub-bars.
+ */
+export async function fetchKlineRows(
+  sym: string,
+  tf: string,
+  bars: number,
+  before: number,
+): Promise<CandleFlat[]> {
+  const def = tfDef(tf)
+  const { rows } = await fetchBase(sym, def.base, Math.max(1, bars) * def.factor, before - 1)
+  return resample(rows, def).filter((r) => r.t < before)
+}
+
 export async function loadCandles(
   sym: string,
   tf: string,
+  req?: KlineReq,
 ): Promise<{ candles: CandleFlat[]; folder: Folder; source: KlineSource }> {
   const def = tfDef(tf)
-  const { rows, source } = await fetchBase(sym, def.base, TARGET_CANDLES * def.factor)
+  const { rows, source } = await fetchBase(sym, def.base, TARGET_CANDLES * def.factor, 0, req)
   const folder = createFolder(def)
   folder.seed(rows)
   return { candles: resample(rows, def).slice(-MAX_KEEP), folder, source }
@@ -169,6 +200,11 @@ export async function loadCandles(
 let historyKey = ''
 let historyBusy = false
 let historyDone = false
+/**
+ * Bumped by every reset, so a page started before a symbol/interval change
+ * cannot, on landing, clear the busy flag of a page started after it.
+ */
+let historyRun = 0
 
 function historyIdent(): string {
   return mdSym(state.symbol) + '|' + mdTf(state.tf || DEFAULT_TF)
@@ -181,6 +217,7 @@ export function resetHistory(): void {
   historyKey = historyIdent()
   historyBusy = false
   historyDone = false
+  historyRun++
 }
 
 /**
@@ -199,42 +236,46 @@ export async function fetchOlderKlines(): Promise<number> {
     return 0
   }
   historyBusy = true
+  const run = historyRun
   try {
     const tf = mdTf(state.tf || DEFAULT_TF)
     const def = tfDef(tf)
-    // Strictly before the oldest bucket's open, so the older page resamples
-    // into whole buckets of its own and cannot half-fill the one we hold.
+    // Strictly before the oldest candle we hold. On a resampled interval that
+    // candle usually opens mid-bucket, so the page's last bucket is the rest
+    // of it — mergeOlderPage folds the two rather than drawing it twice.
     const { rows, source } = await fetchBase(
       state.symbol,
       def.base,
       PAGE_CANDLES * def.factor,
       oldest.t - 1,
+      // The user is dragging this chart back: ahead of background work, and
+      // dropped unsent if the symbol/interval changes first.
+      { priority: 'high', isStale: () => ident !== historyIdent() },
     )
-    if (ident !== historyIdent()) return 0 // symbol/interval changed mid-flight
+    // Symbol/interval changed mid-flight, or the candles were reloaded (a reset)
+    // and this page no longer abuts the oldest one held.
+    if (ident !== historyIdent() || run !== historyRun) return 0
     // Every provider failed and this is a cached copy: not proof the history
     // has ended, so leave it retryable rather than marking it done.
     if (source && (source.freshness === 'STALE' || source.freshness === 'OFFLINE')) return 0
-    const older = resample(rows, def).filter((c) => c.t < oldest.t)
-    if (!older.length) {
-      historyDone = true
-      return 0
-    }
-    // Trim the page rather than the array, so the count reported back is
+    // The page is trimmed rather than the array, so the count reported back is
     // exactly what was prepended and the viewport shift stays correct.
     const room = MAX_KEEP - state.candles.length
-    const add = older.length > room ? older.slice(-room) : older
-    if (!add.length) {
+    const { candles, added, merged } = mergeOlderPage(resample(rows, def), state.candles, def, room)
+    if (!added && !merged) {
       historyDone = true
       return 0
     }
-    state.candles = add.concat(state.candles)
+    // A page holding only the rest of our oldest bucket still merges, and
+    // leaves history open so the next drag keeps paging.
+    state.candles = candles
     mdStoreCandles(state.symbol, tf, state.candles)
-    return add.length
+    return added
   } catch (e) {
     mdDebug.log('klines', 'older page failed')
     return 0
   } finally {
-    historyBusy = false
+    if (run === historyRun) historyBusy = false
   }
 }
 
@@ -273,6 +314,29 @@ function schedulePrimaryProbe(key: string): void {
   }, PRIMARY_PROBE_MS)
 }
 
+/**
+ * A ratio / spread has no live socket (services/streams skips it), so its bars
+ * are reloaded this often instead. The reload merges into the same dataset, so
+ * the viewport stays put; two legs of REST history is the price of each one.
+ */
+const SYNTH_POLL_MS = 20_000
+
+function scheduleSynthPoll(key: string): void {
+  if (klineRetry) clearTimeout(klineRetry)
+  klineRetry = setTimeout(() => {
+    klineRetry = null
+    const tf = mdTf(state.tf || DEFAULT_TF)
+    if (mdSym(state.symbol) + '|' + tf !== key) return
+    // A hidden tab has nobody watching; check again later instead.
+    if (typeof document !== 'undefined' && document.hidden) scheduleSynthPoll(key)
+    else fetchKlines(state.symbol)
+  }, SYNTH_POLL_MS)
+}
+
+// Bumped by every load: a response that a newer load (another coin or
+// timeframe picked meanwhile) has superseded is dropped, never drawn.
+let klineSeq = 0
+
 export async function fetchKlines(sym: string): Promise<void> {
   // A newer request supersedes any pending retry.
   if (klineRetry) {
@@ -281,14 +345,25 @@ export async function fetchKlines(sym: string): Promise<void> {
   }
   const tf = mdTf(state.tf || DEFAULT_TF)
   const key = mdSym(sym) + '|' + tf
+  const seq = ++klineSeq
   try {
-    const { candles, folder, source } = await loadCandles(sym, tf)
+    // The visible chart's history jumps the Binance queue; once a newer load
+    // supersedes this one, its still-queued pages are dropped unsent (and the
+    // StaleRequestError lands in the seq check below).
+    const { candles, folder, source } = await loadCandles(sym, tf, {
+      priority: 'high',
+      isStale: () => seq !== klineSeq,
+    })
+    if (seq !== klineSeq) return
     if (!candles.length) throw new Error('empty')
-    state.candles = candles
+    // Same symbol and interval as on screen: merge, keeping paged-in history.
+    const reload = state.candlesKey === candlesTag(sym, tf) && state.candles.length > 0
+    state.candles = reload ? mergeReload(state.candles, candles, MAX_KEEP) : candles
+    state.candlesKey = candlesTag(sym, tf)
     mainFolder.key = key
     mainFolder.folder = folder
-    mdStoreCandles(state.symbol, tf, candles)
-    resetHistory()
+    mdStoreCandles(state.symbol, tf, state.candles)
+    if (!reload) resetHistory()
     if (source) setKlineFeed(key, source)
     if (source && (source.freshness === 'STALE' || source.freshness === 'OFFLINE')) {
       // Every provider failed; this is the last good copy. Show it as such
@@ -302,13 +377,16 @@ export async function fetchKlines(sym: string): Promise<void> {
     klineAttempt = 0
     hooks!.onKlines()
     if (source && !source.primary) schedulePrimaryProbe(key)
+    else if (isSynthetic(sym)) scheduleSynthPoll(key)
   } catch (e) {
+    if (seq !== klineSeq) return
     console.warn('klines', e)
     // REST fallback: serve recent cached candles so the chart isn't left blank
     const cached =
       mdCacheGet(state.symbol, tf) || md.candles[mdSym(state.symbol) + '|' + tf] || null
     if (cached && cached.length) {
       state.candles = cached
+      state.candlesKey = candlesTag(state.symbol, tf)
       mdDebug.log('klines', 'serving cached ' + state.symbol + ' ' + tf)
       if (!isInstrument(sym))
         setKlineFeed(key, { freshness: 'STALE', ts: Date.now(), name: 'cache', primary: false })
@@ -334,20 +412,30 @@ export async function fetchOB(): Promise<void> {
   // asking would just be a guaranteed 400 every poll — and whatever the
   // previous crypto symbol left in state has to go, or gold ends up skewed
   // by Bitcoin's funding rate.
-  if (isInstrument(state.symbol)) {
+  // A ratio / spread has no book or tape of its own either.
+  if (isInstrument(state.symbol) || isSynthetic(state.symbol)) {
     state.ob = { bids: [], asks: [] }
     return
   }
-  try {
-    const d = (await jget(
-      'https://api.binance.com/api/v3/depth?symbol=' + mdSym(state.symbol) + '&limit=15',
-    )) as { bids: Array<Array<string | number>>; asks: Array<Array<string | number>> }
-    const ob = { bids: d.bids.map((b) => [+b[0], +b[1]]), asks: d.asks.map((a) => [+a[0], +a[1]]) }
-    if (!mdStoreOB(state.symbol, ob)) return
-    state.ob = ob
-  } catch (e) {
-    console.warn('depth', e)
-  }
+  // Scoped to the symbol asked for: a late book for the previous coin must
+  // not land in this coin's slot (or under its md.ob key).
+  await symbolScoped(
+    () => state.symbol,
+    (sym) =>
+      jget('https://api.binance.com/api/v3/depth?symbol=' + mdSym(sym) + '&limit=15') as Promise<{
+        bids: Array<Array<string | number>>
+        asks: Array<Array<string | number>>
+      }>,
+    (d, sym) => {
+      const ob = { bids: d.bids.map((b) => [+b[0], +b[1]]), asks: d.asks.map((a) => [+a[0], +a[1]]) }
+      if (!mdStoreOB(sym, ob)) return
+      state.ob = ob
+    },
+    (e) => {
+      console.warn('depth', e)
+      state.ob = { bids: [], asks: [] }
+    },
+  )
 }
 
 export async function fetchFR(): Promise<void> {
@@ -357,18 +445,27 @@ export async function fetchFR(): Promise<void> {
   // previous crypto symbol left in state has to go, or gold ends up skewed
   // by Bitcoin's funding rate.
   // Gold is the exception: its perpetual (XAUUSDT) has real funding.
-  const frSym = binancePerpOf(state.symbol) ?? state.symbol
-  if (isInstrument(state.symbol) && frSym === state.symbol) {
+  // PEPE/SHIB/BONK… trade on futures as 1000-unit contracts (symbolScope).
+  const fut = futuresSymbolOf(state.symbol)
+  if (!fut) {
     state.fr = null
     return
   }
-  try {
-    state.fr = await jget('https://fapi.binance.com/fapi/v1/premiumIndex?symbol=' + frSym)
-    hooks!.onFR()
-  } catch (e) {
-    console.warn('premiumIndex', e)
-    hooks!.onFRfail()
-  }
+  await symbolScoped(
+    () => state.symbol,
+    () => jget('https://fapi.binance.com/fapi/v1/premiumIndex?symbol=' + fut.sym),
+    (d) => {
+      state.fr = perUnitPremium(d as object, fut.mult)
+      hooks!.onFR()
+    },
+    (e) => {
+      // Clear rather than keep: what is in state.fr may be the previous
+      // coin's funding, and analytics would go on reading it as this one's.
+      console.warn('premiumIndex', e)
+      state.fr = null
+      hooks!.onFRfail()
+    },
+  )
 }
 
 export async function fetchOI(): Promise<void> {
@@ -377,18 +474,24 @@ export async function fetchOI(): Promise<void> {
   // asking would just be a guaranteed 400 every poll — and whatever the
   // previous crypto symbol left in state has to go, or gold ends up skewed
   // by Bitcoin's funding rate.
-  const oiSym = binancePerpOf(state.symbol) ?? state.symbol
-  if (isInstrument(state.symbol) && oiSym === state.symbol) {
+  const fut = futuresSymbolOf(state.symbol)
+  if (!fut) {
     state.oi = null
     return
   }
-  try {
-    state.oi = await jget('https://fapi.binance.com/fapi/v1/openInterest?symbol=' + oiSym)
-    hooks!.onOI()
-  } catch (e) {
-    console.warn('openInterest', e)
-    hooks!.onOIfail()
-  }
+  await symbolScoped(
+    () => state.symbol,
+    () => jget('https://fapi.binance.com/fapi/v1/openInterest?symbol=' + fut.sym),
+    (d) => {
+      state.oi = perUnitOi(d as object, fut.mult)
+      hooks!.onOI()
+    },
+    (e) => {
+      console.warn('openInterest', e)
+      state.oi = null
+      hooks!.onOIfail()
+    },
+  )
 }
 
 export async function fetchFG(): Promise<void> {
@@ -419,29 +522,50 @@ export async function fetchWhales(): Promise<void> {
   // asking would just be a guaranteed 400 every poll — and whatever the
   // previous crypto symbol left in state has to go, or gold ends up skewed
   // by Bitcoin's funding rate.
-  if (isInstrument(state.symbol)) {
+  if (isInstrument(state.symbol) || isSynthetic(state.symbol)) {
     state.whales = []
     return
   }
-  try {
-    const trades = (await jget(
-      'https://api.binance.com/api/v3/trades?symbol=' + state.symbol + '&limit=1000',
-    )) as Array<{ id: unknown; time: unknown; price: unknown; qty: unknown; isBuyerMaker: unknown }>
-    const big: WhaleTape[] = trades
-      .map((t) => ({
-        id: t.id,
-        time: Number(t.time),
-        price: Number(t.price),
-        qty: Number(t.qty),
-        usd: Number(t.price) * Number(t.qty),
-        maker: t.isBuyerMaker,
-      }))
-      .filter((t) => t.usd >= 50000)
-      .sort((a, b) => b.time - a.time)
-      .slice(0, 40)
-    state.whales = big
-    hooks!.onWhales()
-  } catch (e) {
-    console.warn('trades', e)
-  }
+  // A failure keeps the tape (it is this coin's — setSymbol clears it on a
+  // switch); a late tape for a coin the user has left is dropped.
+  await symbolScoped(
+    () => state.symbol,
+    (sym) =>
+      jget('https://api.binance.com/api/v3/trades?symbol=' + sym + '&limit=1000') as Promise<
+        Array<{ id: unknown; time: unknown; price: unknown; qty: unknown; isBuyerMaker: unknown }>
+      >,
+    (trades) => {
+      const big: WhaleTape[] = trades
+        .map((t) => ({
+          id: t.id,
+          time: Number(t.time),
+          price: Number(t.price),
+          qty: Number(t.qty),
+          usd: Number(t.price) * Number(t.qty),
+          maker: t.isBuyerMaker,
+        }))
+        .filter((t) => t.usd >= 50000)
+        .sort((a, b) => b.time - a.time)
+        .slice(0, 40)
+      state.whales = big
+      hooks!.onWhales()
+    },
+    (e) => {
+      console.warn('trades', e)
+    },
+  )
+}
+
+/**
+ * Drop the charted candles before loading another symbol or interval, so
+ * nothing (technical alerts, analytics, the scanner) reads the previous
+ * market's bars as this one's while the new ones are in flight. The live
+ * kline socket only patches a non-empty array, and every reader already
+ * copes with the empty array the app boots with.
+ */
+export function resetCandles(): void {
+  state.candles = []
+  state.candlesKey = ''
+  mainFolder.key = ''
+  mainFolder.folder = null
 }

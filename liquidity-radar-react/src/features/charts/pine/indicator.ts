@@ -21,7 +21,8 @@ import type { CandleFlat } from '../../../services/market'
 import type { IndicatorDef, OutputDef } from '../indicators/registry'
 import type { Series } from '../indicators/math'
 import { runPine } from './runtime.ts'
-import type { InputValue, PineInput, PineResult } from './runtime.ts'
+import type { InputValue, PineInput, PineResult, PineShape, StrategyReport } from './runtime.ts'
+import { onSecurityData, requestSecurity, securityData } from './securityFeed.ts'
 
 export const PINE_TYPE = 'pine'
 /** Longest script kept (characters) — it is persisted with the chart. */
@@ -41,6 +42,13 @@ export interface PineStatus {
   inputs: PineInput[]
   warnings: string[]
   error?: string
+  /** Where the error is, when known (1-based). */
+  errorLine?: number
+  errorCol?: number
+  /** A strategy() script: trades, equity and summary (Strategy Tester). */
+  strategy?: StrategyReport
+  /** alertcondition() series of the last run. */
+  alertconditions?: PineResult['alertconditions']
   /** Time of the last full run, ms. */
   ms?: number
 }
@@ -48,6 +56,9 @@ export interface PineStatus {
 interface Built {
   def: IndicatorDef
   status: PineStatus
+  /** The run itself and the candles it ran over (drawings, bgcolor, barcolor). */
+  result?: PineResult
+  candles?: CandleFlat[]
 }
 
 /** Titles end up in legend HTML: keep them plain text. */
@@ -74,11 +85,100 @@ function outputKind(style: string): OutputDef['kind'] {
 }
 
 /** Turn a run into an IndicatorDef whose compute hands back its series. */
+/**
+ * Series computed over `run` candles, re-indexed onto `cs`. Same candles: as
+ * is. A bar both share with a different close means another coin's run: no
+ * values at all, rather than its line on these bars.
+ */
+export function alignByTime(
+  series: Record<string, Series>,
+  run: CandleFlat[],
+  cs: CandleFlat[],
+): Record<string, Series> {
+  const n = run.length
+  if (!n || !cs.length) return series
+  if (cs.length === n && cs[0].t === run[0].t && cs[0].c === run[0].c && cs[n - 1].t === run[n - 1].t)
+    return series
+  const at = new Map<number, number>()
+  for (let i = 0; i < n; i++) at.set(run[i].t, i)
+  let checked = false
+  for (let k = 0; k < cs.length - 1 && !checked; k++) {
+    const j = at.get(cs[k].t)
+    if (j == null || j === n - 1) continue
+    if (run[j].c !== cs[k].c) {
+      const empty: Record<string, Series> = {}
+      for (const key in series) empty[key] = new Array(cs.length).fill(null)
+      return empty
+    }
+    checked = true
+  }
+  const out: Record<string, Series> = {}
+  for (const key in series) {
+    const src = series[key]
+    out[key] = cs.map((c) => {
+      const j = at.get(c.t)
+      return j == null ? null : (src[j] ?? null)
+    })
+  }
+  return out
+}
+
+const plotKey = (k: string) => 'p' + k.replace(/\W+/g, '_')
+
+/**
+ * Strategy fills as chart markers: an arrow at each entry (up below the bar
+ * for a long, down above it for a short) and at each exit, labelled with
+ * the order id as TradingView labels them.
+ */
+export function tradeShapes(rep: StrategyReport): PineShape[] {
+  const out: PineShape[] = []
+  for (const t of rep.trades) {
+    const long = t.dir === 'long'
+    out.push({
+      bar: t.entryBar,
+      text: t.entryId,
+      color: long ? '#2962ff' : '#f23645',
+      position: long ? 'below' : 'above',
+      shape: long ? 'arrowUp' : 'arrowDown',
+    })
+    if (t.exitBar != null)
+      out.push({
+        bar: t.exitBar,
+        text: t.exitId,
+        color: '#9c27b0',
+        position: long ? 'above' : 'below',
+        shape: long ? 'arrowDown' : 'arrowUp',
+      })
+  }
+  return out
+}
+
 function build(inst: PineInstance, r: PineResult, candles: CandleFlat[], ms?: number): Built {
   const outputs: OutputDef[] = []
   const series: Record<string, Series> = {}
+  // fill(): a cloud between the two plots (or two hlines, as flat series).
+  // First, so the lines draw over the shading.
+  r.fills?.forEach((f, i) => {
+    const side = (ref: string, tag: string) => {
+      if (!ref.startsWith('hline:')) return plotKey(ref)
+      const h = r.hlines[Number(ref.slice(6))]
+      const k = 'fill' + i + tag
+      series[k] = new Array(candles.length).fill(h ? h.price : null)
+      return k
+    }
+    const color = f.color || 'rgba(41,98,255,0.15)'
+    outputs.push({
+      key: 'fill' + i,
+      label: cleanTitle(f.title || 'Fill'),
+      color,
+      colorDown: color,
+      kind: 'cloud',
+      between: [side(f.plot1, 'a'), side(f.plot2, 'b')],
+      colors: f.colors,
+    })
+  })
   r.plots.forEach((p) => {
-    const key = 'p' + p.key.replace(/\W+/g, '_')
+    const key = plotKey(p.key)
     outputs.push({
       key,
       label: cleanTitle(p.title),
@@ -89,7 +189,8 @@ function build(inst: PineInstance, r: PineResult, candles: CandleFlat[], ms?: nu
     })
     series[key] = p.values
   })
-  if (r.shapes.length) {
+  const shapes = r.strategy ? r.shapes.concat(tradeShapes(r.strategy)) : r.shapes
+  if (shapes.length) {
     // Markers need a value to sit against: the bar's high/low on the price
     // pane; in a pane of its own, the script's first plot (so the hidden
     // carrier series never stretches the pane's scale).
@@ -97,7 +198,7 @@ function build(inst: PineInstance, r: PineResult, candles: CandleFlat[], ms?: nu
     const guide = r.hlines[0]?.price ?? 0
     const vals: Series = new Array(candles.length).fill(null)
     const markers: NonNullable<OutputDef['markers']> = []
-    r.shapes.forEach((s) => {
+    shapes.forEach((s) => {
       const c = candles[s.bar]
       if (!c) return
       const v = r.overlay ? (s.position === 'above' ? c.h : c.l) : (first?.[s.bar] ?? guide)
@@ -105,6 +206,7 @@ function build(inst: PineInstance, r: PineResult, candles: CandleFlat[], ms?: nu
       if (vals[s.bar] == null) vals[s.bar] = v
       markers.push({
         i: s.bar,
+        t: c.t,
         position: s.position === 'above' ? 'aboveBar' : 'belowBar',
         shape: s.shape,
         color: s.color,
@@ -113,6 +215,18 @@ function build(inst: PineInstance, r: PineResult, candles: CandleFlat[], ms?: nu
     })
     outputs.push({ key: 'shapes', label: 'Shapes', color: '#2962ff', kind: 'signal', markers })
     series.shapes = vals
+  }
+  // A script that only draws (bgcolor, labels, lines, boxes, tables) still
+  // needs a series for its drawings to hang off (./overlay): an invisible
+  // carrier — the closes on the price pane, a flat line in a pane.
+  const draws = r.drawings
+  if (!outputs.length && (r.bgcolors || draws)) {
+    const ys = draws
+      ? [...draws.labels.map((l) => l.y), ...draws.lines.flatMap((l) => [l.y1, l.y2]), ...draws.boxes.flatMap((b) => [b.top, b.bottom])]
+      : []
+    const flat = ys.length ? (Math.min(...ys) + Math.max(...ys)) / 2 : 0
+    outputs.push({ key: 'draw', label: 'Drawings', color: '#2962ff', kind: 'signal', markers: [] })
+    series.draw = candles.map((c) => (r.overlay ? c.c : flat))
   }
   const title = cleanTitle(inst.title || r.title)
   const def: IndicatorDef = {
@@ -124,11 +238,24 @@ function build(inst: PineInstance, r: PineResult, candles: CandleFlat[], ms?: nu
     placement: r.overlay ? 'overlay' : 'pane',
     sourced: false,
     hlines: r.hlines.map((h) => ({ ...h, title: cleanTitle(h.title || '').slice(0, 24) })),
-    compute: () => series,
+    // Results come from a worker, so the chart may already hold different
+    // candles (history paged in, the 5000-bar cap, another coin): line them
+    // up by time rather than by index.
+    compute: (_src, cs) => alignByTime(series, candles, cs),
   }
   return {
     def,
-    status: { title, overlay: r.overlay, inputs: r.inputs, warnings: r.warnings, ms },
+    status: {
+      title,
+      overlay: r.overlay,
+      inputs: r.inputs,
+      warnings: r.warnings,
+      strategy: r.strategy,
+      alertconditions: r.alertconditions,
+      ms,
+    },
+    result: r,
+    candles,
   }
 }
 
@@ -145,7 +272,10 @@ function failed(inst: PineInstance, e: unknown, overlay: boolean, inputs: PineIn
     compute: () => ({}),
   }
   const error = e instanceof Error ? e.message : String(e)
-  return { def, status: { title, overlay, inputs, warnings: [], error } }
+  const at = e as { line?: unknown; col?: unknown } | null
+  const errorLine = typeof at?.line === 'number' ? at.line : undefined
+  const errorCol = typeof at?.col === 'number' ? at.col : undefined
+  return { def, status: { title, overlay, inputs, warnings: [], error, errorLine, errorCol } }
 }
 
 // ---- probe runs (no chart needed) ----
@@ -204,6 +334,8 @@ interface Live extends Built {
   last: string
   at: number
   throttle: number
+  /** request.security() bars arrived since this run: run again. */
+  stale?: boolean
 }
 const live = new Map<string, Live>()
 const statusListeners: Array<() => void> = []
@@ -215,7 +347,179 @@ export function subscribePine(fn: () => void): () => void {
   }
 }
 const statusKey = (s: PineStatus) =>
-  (s.error || '') + '|' + s.warnings.join(',') + '|' + s.inputs.map((i) => i.key).join(',')
+  (s.error || '') +
+  '|' +
+  s.warnings.join(',') +
+  '|' +
+  s.inputs.map((i) => i.key).join(',') +
+  // A strategy's results change with the bars: the tester listens here too.
+  (s.strategy ? '|' + s.strategy.trades.length + ':' + s.strategy.summary.netProfit : '')
+
+// ---- the chart a script runs on (syminfo / timeframe) ----
+let chartSym = ''
+let chartPeriod = ''
+/** The chart's symbol and interval id ("1h", "1d"…), as live runs report them. */
+export function setPineChart(symbol: string, tf: string): void {
+  chartSym = symbol
+  chartPeriod = pinePeriod(tf)
+}
+/** Pine's spelling of an interval: minutes as a number, then S / D / W / M. */
+export function pinePeriod(tf: string): string {
+  const m = /^(\d+)([smhdwM])$/.exec(tf || '')
+  if (!m) return ''
+  const n = Number(m[1])
+  switch (m[2]) {
+    case 's':
+      return n + 'S'
+    case 'm':
+      return String(n)
+    case 'h':
+      return String(n * 60)
+    case 'd':
+      return n === 1 ? 'D' : n + 'D'
+    case 'w':
+      return n === 1 ? 'W' : n + 'W'
+    default:
+      return n === 1 ? 'M' : n + 'M'
+  }
+}
+/** The price step for these candles: one unit of the last close's last decimal. */
+function mintickOf(candles: CandleFlat[]): number {
+  const c = candles[candles.length - 1]?.c
+  if (!c || !isFinite(c)) return 0.01
+  const a = Math.abs(c)
+  const d = a >= 100 ? 2 : a >= 1 ? 4 : a >= 0.01 ? 5 : a >= 0.0001 ? 6 : 8
+  return Number((10 ** -d).toFixed(d))
+}
+function runOpts(candles: CandleFlat[], uid?: string) {
+  const keys = uid ? secKeys.get(uid) : undefined
+  const security =
+    keys && candles.length ? securityData(keys, candles[0].t, candles[candles.length - 1].t) : undefined
+  return { ticker: chartSym, period: chartPeriod, mintick: mintickOf(candles), security }
+}
+
+// ---- request.security(): bars fetched on the page (./securityFeed) ----
+/** The keys each instance's last run asked for. */
+const secKeys = new Map<string, string[]>()
+function afterRun(uid: string, r: PineResult | undefined, candles: CandleFlat[]): void {
+  if (!r) return
+  if (r.securityKeys) secKeys.set(uid, r.securityKeys)
+  else secKeys.delete(uid)
+  if (r.securityNeeds?.length && candles.length)
+    requestSecurity(r.securityNeeds, candles[0].t, candles[candles.length - 1].t)
+}
+// New bars for a key: every script that reads it runs again.
+onSecurityData((key) => {
+  let any = false
+  live.forEach((l, uid) => {
+    if (secKeys.get(uid)?.includes(key)) {
+      l.stale = true
+      any = true
+    }
+  })
+  if (any) resultListeners.slice().forEach((fn) => fn())
+})
+
+// ---- the worker: live runs happen off the main thread ----
+// Each changed candle set posts one run; the chart keeps drawing the last
+// result until the answer arrives, then redraws (onPineResult). Where there
+// is no Worker (tests under Node, old browsers) runs stay synchronous.
+interface Job {
+  inst: PineInstance
+  sig: string
+  shape: string
+  last: string
+  candles: CandleFlat[]
+}
+let worker: Worker | null | undefined
+let jobSeq = 0
+const jobs = new Map<number, Job>()
+/** The newest job per instance; an older answer is dropped. */
+const inFlight = new Map<string, number>()
+/** Instances removed while a run was in flight. */
+const removed = new Set<string>()
+const resultListeners: Array<() => void> = []
+/** Called when a worker run finishes, so the chart can redraw with it. */
+export function onPineResult(fn: () => void): () => void {
+  resultListeners.push(fn)
+  return () => {
+    const i = resultListeners.indexOf(fn)
+    if (i !== -1) resultListeners.splice(i, 1)
+  }
+}
+
+function pineWorker(): Worker | null {
+  if (worker !== undefined) return worker
+  try {
+    worker =
+      typeof Worker === 'function'
+        ? new Worker(new URL('./pine.worker.ts', import.meta.url), { type: 'module' })
+        : null
+  } catch {
+    worker = null
+  }
+  if (worker) {
+    worker.onmessage = (e: MessageEvent) => onWorkerResult(e.data)
+    // A worker that cannot start: fall back to running on the page.
+    worker.onerror = () => {
+      worker?.terminate()
+      worker = null
+      jobs.clear()
+      inFlight.clear()
+    }
+  }
+  return worker
+}
+
+function store(inst: PineInstance, b: Built, ms: number, job: Omit<Job, 'inst' | 'candles'>): void {
+  b.status.ms = ms
+  const prev = live.get(inst.uid)
+  live.set(inst.uid, {
+    ...b,
+    sig: job.sig,
+    shape: job.shape,
+    last: job.last,
+    at: Date.now(),
+    throttle: Math.min(10000, Math.max(1000, ms * 10)),
+  })
+  if (!prev || statusKey(prev.status) !== statusKey(b.status)) {
+    // Told after the draw that found it, not during it.
+    queueMicrotask(() => statusListeners.slice().forEach((fn) => fn()))
+  }
+}
+
+function onWorkerResult(msg: {
+  id: number
+  result?: PineResult
+  error?: string
+  line?: number
+  col?: number
+  ms: number
+}): void {
+  const job = jobs.get(msg.id)
+  jobs.delete(msg.id)
+  if (!job) return
+  if (inFlight.get(job.inst.uid) === msg.id) inFlight.delete(job.inst.uid)
+  // Removed meanwhile (forgetPine): nothing to store. A result for an edited
+  // script is stored but not drawn — pineLive checks the signature.
+  if (removed.delete(job.inst.uid)) return
+  let b: Built
+  if (msg.error != null || !msg.result) {
+    const m = pineMeta(job.inst)
+    const err = Object.assign(new Error(msg.error || 'Script failed'), { line: msg.line, col: msg.col })
+    b = failed(job.inst, err, m.status.overlay, m.status.inputs)
+  } else {
+    try {
+      b = build(job.inst, msg.result, job.candles)
+      afterRun(job.inst.uid, msg.result, job.candles)
+    } catch (e) {
+      const m = pineMeta(job.inst)
+      b = failed(job.inst, e, m.status.overlay, m.status.inputs)
+    }
+  }
+  store(job.inst, b, Math.round(msg.ms), job)
+  resultListeners.slice().forEach((fn) => fn())
+}
 
 /** The def to draw with, computed over `candles` (cached/throttled). */
 export function pineLive(inst: PineInstance, candles: CandleFlat[]): IndicatorDef {
@@ -227,35 +531,45 @@ export function pineLive(inst: PineInstance, candles: CandleFlat[]): IndicatorDe
   const last = [lc.o, lc.h, lc.l, lc.c, lc.v].join(':')
   const prev = live.get(inst.uid)
   const now = Date.now()
-  if (prev && prev.sig === sig && prev.shape === shape) {
+  if (prev && prev.sig === sig && prev.shape === shape && !prev.stale) {
     if (prev.last === last) return prev.def
     // Only the forming bar moved: a slow script is not re-run on every tick.
     if (now - prev.at < prev.throttle) return prev.def
   }
+  const w = pineWorker()
+  if (w) {
+    // Until the worker answers, draw the last result for this script (or its
+    // declared outputs, empty, for a script never run yet).
+    const shown = prev && prev.sig === sig ? prev.def : pineMeta(inst).def
+    // One run at a time per script: a live chart changes its last bar on
+    // every tick, and re-posting each time superseded every run before it
+    // could land. When this one answers, the next draw sends the latest bars.
+    if (inFlight.has(inst.uid)) return shown
+    const id = ++jobSeq
+    const bars = candles.map((k) => ({ t: k.t, o: k.o, h: k.h, l: k.l, c: k.c, v: k.v }))
+    jobs.set(id, { inst, sig, shape, last, candles })
+    inFlight.set(inst.uid, id)
+    w.postMessage({
+      id,
+      script: inst.script || '',
+      candles: bars,
+      inputs: inst.pineInputs || {},
+      opts: runOpts(candles, inst.uid),
+    })
+    return shown
+  }
   const t0 = Date.now()
   let b: Built
   try {
-    b = build(inst, runPine(inst.script || '', candles, inst.pineInputs), candles)
+    const r = runPine(inst.script || '', candles, inst.pineInputs, runOpts(candles, inst.uid))
+    b = build(inst, r, candles)
+    afterRun(inst.uid, r, candles)
   } catch (e) {
     const m = pineMeta(inst)
     b = failed(inst, e, m.status.overlay, m.status.inputs)
   }
-  const ms = Date.now() - t0
-  b.status.ms = ms
-  const entry: Live = {
-    ...b,
-    sig,
-    shape,
-    last,
-    at: Date.now(),
-    throttle: Math.min(10000, Math.max(1000, ms * 10)),
-  }
-  live.set(inst.uid, entry)
-  if (!prev || statusKey(prev.status) !== statusKey(b.status)) {
-    // Told after the draw that found it, not during it.
-    queueMicrotask(() => statusListeners.slice().forEach((fn) => fn()))
-  }
-  return entry.def
+  store(inst, b, Date.now() - t0, { sig, shape, last })
+  return live.get(inst.uid)!.def
 }
 
 /** Latest known status for an instance: its live run, else a probe run. */
@@ -268,4 +582,16 @@ export function pineStatus(inst: PineInstance): PineStatus {
 /** Drop the cached run for an instance (it was removed). */
 export function forgetPine(uid: string): void {
   live.delete(uid)
+  secKeys.delete(uid)
+  if (inFlight.delete(uid)) removed.add(uid)
+}
+
+/**
+ * What an instance's last live run drew besides its plots — drawings,
+ * bgcolor, barcolor — and the candles it ran over (./overlay maps them by
+ * time onto whatever the chart now shows). null before its first run.
+ */
+export function pineDrawState(uid: string): { result: PineResult; candles: CandleFlat[] } | null {
+  const l = live.get(uid)
+  return l?.result && l.candles ? { result: l.result, candles: l.candles } : null
 }

@@ -1,8 +1,6 @@
 // Small shared pieces for the Neural Net and Self Learning pages.
 import type { ReactNode } from 'react'
 import { state } from '../../services/store'
-import { baseOf, coinMeta } from '../../utils/coins'
-import { instrumentOf } from '../../constants/instruments'
 import { signalData } from '../../features/signals/signals'
 import { useTick } from '../useTick'
 import { NI } from './icons'

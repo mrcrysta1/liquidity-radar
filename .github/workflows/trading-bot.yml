@@ -1,14 +1,114 @@
 # The testnet trading bot, run by GitHub Actions — free for this public repo,
 # no server or PC needed. It runs NON-STOP: each run keeps the bot going for
-# 5 h 40 min (a GitHub job may last 6 h), then starts the next run itself, so
+# 5 h 30 min (a GitHub job may last 6 h), then starts the next run itself, so
 # the bot is always connected. GitHub's own cron is unreliable for short jobs
 # (runs came ~3 h apart instead of every 15 min); here it is only an hourly
 # safety net that restarts the chain if it ever breaks.
 #
 # The bot ticks every 15 s: mirrors the Binance Demo account for the website,
-# manages any open trade, and decides on each newly closed 5-minute candle
-# (BOT_INTERVAL). BOT_MIN_EV=any: it takes the better side on every candle
-# while flat — a testing setting; fees make 5m trading lose on average.
+# manages any open trade, and decides on each newly closed 4-hour candle
+# (BOT_INTERVAL) for 24 markets (BOT_SYMBOLS; any the futures testnet does not
+# trade is left out at startup with a warning). Bars are cached between ticks
+# and fetched once per market per new candle. Markets act in alphabetical
+# order, so when several real entries on one bar compete for the heat cap the
+# tie-break is the symbol name (as in the research portfolio).
+#
+# STRATEGIES (BOT_STRATEGIES, radar-worker/src/bot/strategies.ts): every
+# strategy decides on every bar; a live one's signal is a real trade if every
+# rule passes (one real position per market, first by priority), any other
+# signal is that strategy's shadow trade. Health (src/bot/health.ts) demotes a
+# live strategy whose rolling 30-trade expectancy or drawdown leaves its
+# research bands, and promotes it back only on 30 new good shadow trades.
+# Probation (rolling 30 under p5 or drawdown over p95) halves its risk per trade.
+#   f1  live, all 24 markets — bands: rolling 30 p5 -0.33R / p1 -0.43R,
+#       100-trade drawdown p95 22.1R / p99 27.7R (expected ~+0.10R).
+#   c6  shadow, all 24 markets: research strategy C6 — F1's entries, taken
+#       only when a GBDT model (FEATURES_V2 at the signal bar, seed 7) rates
+#       P(F1 net R > 0) at least its training base rate; exits as F1. The model
+#       is trained in the background on every market's whole history (F1
+#       trades closed >= 7 days before), kept in bot_state 'c6:model' and
+#       retrained every 182 days — not on every run; C6 decides nothing until
+#       it exists. Research 2021+: +0.218R, PF 1.62, Sharpe 1.10 (F1 0.76).
+#       Bands: rolling 30 p5 -0.32R / p1 -0.45R, drawdown p95 21.4R / p99 26.7R.
+#   f1x shadow, all 24 markets: F1 with the rule exit on the prior 15-bar low
+#       instead of 10 (research round 3); everything else as F1. Its shadow
+#       trades are independent of F1's. Bands (exitN 15, dev + HOLD-NEW):
+#       rolling 30 p5 -0.35R / p1 -0.45R, drawdown p95 23.2R / p99 29.3R.
+#   c2  shadow, all 24 markets: research strategy C2, the bear-market mirror of
+#       F1 (short when BTC and the market are below EMA(300) and the close
+#       breaks the 20-bar low; 3 ATR stop, 4 ATR trail; exit above the 10-bar
+#       high or EMA(300)). Thin edge (dev +0.047R, PF 1.15, t = 1.08): paper
+#       only; bands p5 -0.38R / p1 -0.47R, drawdown p95 26.1R / p99 31.3R.
+#   ml  RETIRED from paper trading 2026-11-23 (no measurable skill over
+#       2018-2026; networks kept in bot_backups #1/#2). When enabled it ran
+#       shadow on all 24 markets (6 bars a day each: ~144 shadow decisions a
+#       day of learning data). Its walk-forward (~4-7 s per market) and
+#       training are heavy, so with BOT_LEARN_BACKGROUND they never run inside
+#       startup: the tick loop runs them one at a time, at least 60 s apart
+#       across all markets (trader.ts heavyJobs, shared with C6). A fresh
+#       market needs ~2 such slots before the model decides there (first run:
+#       ~45 min for all 24); later, the 24-hourly walk-forwards and 4-hourly
+#       challengers are ~30 slots per 4 h, well inside the 5 h 30 min run.
+#   x1  EXPERIMENTAL, shadow, all 24 markets (src/bot/experimental.ts): F1
+#       entries only while BTCUSDT closes above its EMA(300).
+#   x2  EXPERIMENTAL, shadow, all 24 markets: F1 entries only when the
+#       breakout bar's volume is >= 1.5x its 20-bar average.
+#       No health bands: never promoted automatically. They are candidates
+#       to be judged by `npm run audit` and their own paper trades.
+#
+# REAL (demo) TRADES: research strategy F1 (f1:live,
+# radar-worker/src/bot/strategy.ts), long only, on all 24 markets:
+#   entry  4h close > EMA(300) and > the highest high of the previous 20 bars
+#          → market buy right after the close
+#   stop   entry − 3 × ATR14, exchange-side; no take-profit, no time exit
+#   trail  each 4h close: stop = max(stop, highest high since entry − 4 × ATR14)
+#   exit   4h close < lowest low of the previous 10 bars, or ≤ EMA(300) → market
+#   risk   0.75%/trade at the initial stop; daily halt, drawdown kill switch and
+#          the heat cap below apply (not the model's walk-forward gate)
+# Research (fees, slippage, funding): 2019–Jan 2026 +0.376R/trade, PF 2.12;
+# sealed holdout Feb–Nov 2026 +0.179R/trade, PF 1.48, +4.5%, 63 trades — not
+# significant (t = 0.66). Round 2: on 10 markets never used in development
+# (HOLD-NEW: APT ATOM DOGE FIL LINK LTC OP SUI TRX XRP), 2019–Jan 2026, 834
+# trades, +0.169R/trade, PF 1.45, t ≈ 2.2. XAUUSDT is dropped: too little
+# history for F1.
+#
+# THE MODEL keeps running beside it as SHADOW trades only (no orders), so
+# calibration and the challenger cycle continue. Its settings below (bracket,
+# EV bar, R:R, cooldown) now shape only those shadow trades. Before trend mode:
+# HYBRID: a demo trade only on a market whose
+# walk-forward gate passes (expectancy >= 0.05R, PF >= 1.15, recent blocks
+# positive), at EV >= 0.1R after fees with the setup rules passing, and only
+# while open risk stays under the portfolio heat cap (1.5% of equity per
+# direction, 2% in total: BTC/ETH/SOL/BNB move ~0.9 together, so same-side
+# trades on one bar are one big bet). Every other signal is a shadow trade, so
+# it learns from all of them at no cost. (Explore mode, 2026-11-01, traded
+# without a proven edge; gated mode before it placed no trades at all.) Bracket 1.5 / 2.25 ATR (1:1.5) with a
+# 2-day time exit, entries only at EV >= 0.1R after fees. Chosen by a sweep
+# (2026-10-28) of 15m/1h/4h × six brackets × EV bars: 15m had no
+# profitable setting and 1h one marginal one; on 4h this setting was positive
+# out of sample for BTC (+0.18R/trade, 93 trades) and gold (+0.17R, 70) and
+# negative for ETH, SOL and BNB. It learns from
+# every closed real and shadow trade and trains a challenger every 4 h or
+# every 20 closed trades. Clear a tripped kill switch with npm run reset-risk.
+# Requires radar-worker/sql/005_bot_learning.sql, 006_bot_journal.sql,
+# 007_bot_trend.sql, 008_bot_strategies.sql, 009_market_context.sql,
+# 010_econ_events.sql and 011_news_signals.sql (all applied by this workflow
+# on every run).
+#
+# MARKET CONTEXT (src/context/, research plan P3): every 15 min, in the
+# background, BTC's state on 15m / 1h / 4h, its measured correlation with every
+# market (with a 99% change test), gold (XAUUSDT; the testnet host from here),
+# the dollar index and Treasury yields (Yahoo), and a 7-class regime → bot_state
+# 'context:latest' and one market_context row per 4h bar. Report only: no
+# strategy reads it. BOT_CONTEXT=0 turns it off.
+#
+# NEWS (src/news/, research plan P4): hourly, in the background, the Forex
+# Factory weekly calendar (forecast, previous) and the agency calendar
+# (actuals, revisions) → econ_events; with the FRED_API_KEY secret, a one-off
+# backfill of US release dates since 2019 and FOMC decisions; for every
+# release over 24 h old, BTC / ETH / gold returns at +15 min, 1 h, 4 h, 24 h
+# and their size against the 30 days before → econ_reactions. Report only.
+# BOT_NEWS=0 turns it off.
 #
 # GitHub's runners are in the US, where Binance's main API is blocked; the
 # futures testnet host and the public market-data mirror are reachable, and the
@@ -16,6 +116,9 @@
 #
 # Secrets (Settings → Secrets and variables → Actions):
 #   DATABASE_URL, BINANCE_API_KEY, BINANCE_API_SECRET
+#   BOT_ALERT_WEBHOOK (optional): a Discord or Slack incoming-webhook URL for
+#   halts, strategy state changes, errors and a daily summary (src/bot/alerts.ts);
+#   unset = no alerts. bot-watchdog.yml uses it too, for a stale heartbeat.
 # Stop it: Actions → Trading bot → "…" → Disable workflow, then cancel the
 # running run.
 name: Trading bot (testnet)
@@ -67,29 +170,123 @@ jobs:
         working-directory: radar-worker
     steps:
       - uses: actions/checkout@v4
+        with:
+          # The job holds exchange and database secrets; keep the repo token off disk.
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 24
           cache: npm
           cache-dependency-path: radar-worker/package-lock.json
       - run: npm ci --omit=dev
+      # Idempotent (IF NOT EXISTS), so applying it on every run is harmless and
+      # keeps the schema in step with the code.
+      - name: Apply the learning schema
+        run: node scripts/apply-sql.mjs sql/005_bot_learning.sql
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      - name: Apply the journal schema
+        run: node scripts/apply-sql.mjs sql/006_bot_journal.sql
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      - name: Apply the trend-strategy schema
+        run: node scripts/apply-sql.mjs sql/007_bot_trend.sql
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      - name: Apply the multi-strategy schema
+        run: node scripts/apply-sql.mjs sql/008_bot_strategies.sql
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      - name: Apply the market-context schema
+        run: node scripts/apply-sql.mjs sql/009_market_context.sql
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      - name: Apply the economic-events schema
+        run: node scripts/apply-sql.mjs sql/010_econ_events.sql
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      - name: Apply the news-signals schema (N1, paper only)
+        run: node scripts/apply-sql.mjs sql/011_news_signals.sql
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
       - run: echo "BOT_STARTED=$(date +%s)" >> "$GITHUB_ENV"
-      - name: Run the bot (5 h 40 min)
+      # Time budget: the bot stops its loop 330 min after it starts; this step
+      # is killed at 345 min if a last tick or shutdown hangs (a step timeout
+      # FAILS the step, it does not cancel the job, so the hand-over below still
+      # runs); the job limit of 355 min leaves room for setup and the hand-over.
+      # Never raise BOT_RUN_MINUTES without keeping >= 10 min under the step limit.
+      - name: Run the bot (5 h 30 min)
+        timeout-minutes: 345
         run: node src/bot.ts
         env:
-          BOT_RUN_MINUTES: '340'
-          BOT_MODE: explore
-          BOT_SYMBOLS: BTCUSDT,XAUUSDT
-          BOT_INTERVAL: 5m
-          BOT_MIN_EV: any
+          BOT_RUN_MINUTES: '330'
+          # Strategies in priority order, id:state@markets (';' between them):
+          # F1 places the real orders everywhere; C6 (F1 filtered by its GBDT),
+          # F1X, C2 and the model paper-trade everywhere. A live strategy
+          # that leaves its health bands is demoted to shadow (and promoted
+          # back after 30 good shadow trades); bot_state 'strategy:<id>'.
+          # A strategy configured shadow is never promoted automatically
+          # (C2 went live that way on 2026-11-17; back to paper 2026-11-21).
+          # Hybrid keeps the portfolio heat cap (2.4% per side, 3.15% total).
+          # F1F (2026-11-23): F1 + market-input logistic filter, paper only.
+          # The model ('ml') was retired from paper trading on 2026-11-23 (no
+          # skill 2018-2026, docs/research/ml-skill-2026-11-21.md); its networks
+          # and corrections are kept (bot_backups #1, #2). Add 'ml:shadow@*'
+          # back to restart it.
+          BOT_STRATEGIES: 'f1:live@*;c6:shadow@*;f1f:shadow@*;f1x:shadow@*;c2:shadow@*;x1:shadow@*;x2:shadow@*'
+          # The model's walk-forward and training run from the tick loop, one
+          # heavy job per minute across all markets, not inside startup.
+          BOT_LEARN_BACKGROUND: '1'
+          BOT_MODE: hybrid
+          BOT_SYMBOLS: BTCUSDT,ETHUSDT,SOLUSDT,BNBUSDT,AAVEUSDT,ADAUSDT,ARBUSDT,AVAXUSDT,BCHUSDT,DOTUSDT,ETCUSDT,INJUSDT,NEARUSDT,UNIUSDT,APTUSDT,ATOMUSDT,DOGEUSDT,FILUSDT,LINKUSDT,LTCUSDT,OPUSDT,SUIUSDT,TRXUSDT,XRPUSDT
+          BOT_INTERVAL: 4h
+          BOT_MIN_EV: '0.1'
           BOT_MIN_MARGIN: '100'
+          # RISK (2026-11-01): the owner's target is ~30%/year, so risk per
+          # trade rises from 0.5% to 0.75% (1.5x; returns and drawdowns in %
+          # scale with it). The other limits in % of equity scale by the same
+          # 1.5x, so the bot behaves as before, only bigger: research F1
+          # max drawdown was ~12-31% at 0.5% risk, so expect ~18-46% at 0.75%
+          # (drawdown in R is unchanged; each R is 1.5x larger in %).
+          RISK_PER_TRADE: '0.0075'
+          # Daily halt 3% -> 4.5%: the same ~6 stops in a day as before.
+          MAX_DAILY_LOSS: '0.045'
+          # Drawdown kill switch 15% -> 22% (1.5x, rounded down): still ~29R,
+          # about F1's 100-trade drawdown p99 (27.7R), so it trips on a broken
+          # strategy rather than on ordinary bad luck. Reset: npm run reset-risk.
+          MAX_DRAWDOWN: '0.22'
+          BOT_SL_ATR: '1.5'
+          BOT_TP_ATR: '2.25'
+          BOT_HORIZON: '12'
+          # 2.25 / 1.5 = 1:1.5 before fees, about 1:1.35 after them on 4h bars.
+          BOT_MIN_RR: '1.3'
+          BOT_MAX_COST_R: '0.15'
+          BOT_COOLDOWN_MIN: '240'
+          BOT_MAX_OPEN: '4'
+          BOT_MAX_TRADES_DAY: '10'
+          # Portfolio heat: three 0.75% trades per side, as in the research (it
+          # used three 0.5% trades). The small margin over 2.25% / 3% is for
+          # stops rounded to the tick size, which can push one trade's risk a
+          # hair over 0.75% (both scaled 1.5x from 1.6% / 2.1%).
+          BOT_MAX_SIDE_RISK: '0.024'
+          BOT_MAX_TOTAL_RISK: '0.0315'
+          BOT_SHADOW: '1'
+          # One decision per bar, each shadow open at most BOT_HORIZON bars:
+          # 13 per market leaves room to shadow every signal.
+          BOT_SHADOW_MAX_OPEN: '13'
+          BOT_LEARN_EVERY_MIN: '240'
+          BOT_LEARN_EVERY_TRADES: '20'
           FUTURES_BASE: https://testnet.binancefuture.com
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           BINANCE_API_KEY: ${{ secrets.BINANCE_API_KEY }}
           BINANCE_API_SECRET: ${{ secrets.BINANCE_API_SECRET }}
-      # Hand over, even if the bot step failed — but not if someone cancelled the
-      # run, and not after a crash on startup (that would just loop; the hourly
-      # safety net retries instead).
+          # Optional; empty when the secret is not set = alerts off.
+          BOT_ALERT_WEBHOOK: ${{ secrets.BOT_ALERT_WEBHOOK }}
+          # Optional: a free FRED key (fred.stlouisfed.org) for the one-off news backfill since 2019.
+          FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
+      # Hand over, even if the bot step failed or hit its step timeout — but not
+      # if someone cancelled the run, and not after a crash on startup (that
+      # would just loop; the hourly safety net retries instead).
       - name: Start the next run
         if: ${{ !cancelled() }}
         env:
@@ -98,4 +295,32 @@ jobs:
           ran=$(( $(date +%s) - BOT_STARTED ))
           echo "bot ran ${ran}s"
           if [ "$ran" -lt 600 ]; then echo "too short, not chaining; the hourly run will retry"; exit 0; fi
+          gh workflow run trading-bot.yml -R "$GITHUB_REPOSITORY" --ref master -f chained=true
+
+  # The hand-over above cannot run when GitHub loses the bot's runner
+  # (2026-11-11 23:51 UTC: "The hosted runner lost communication with the
+  # server" — the job fails mid-step and the chain stops until the hourly
+  # safety net, which GitHub fired only 4 h later). This job runs on a fresh
+  # runner after the bot job ends: if that job failed after running at least
+  # 10 min and no other run is going or queued, it starts the next one. Not
+  # after a cancel (stopping the bot on purpose) and not after a quick crash
+  # (that would loop; the hourly run retries instead).
+  relay:
+    needs: bot
+    if: ${{ always() && needs.bot.result == 'failure' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          job=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/${{ github.run_id }}/jobs" -q '.jobs[] | select(.name == "bot") | [.started_at, .completed_at] | @tsv')
+          start=$(date -d "$(echo "$job" | cut -f1)" +%s)
+          end=$(date -d "$(echo "$job" | cut -f2)" +%s)
+          ran=$(( end - start ))
+          echo "bot job ran ${ran}s and failed"
+          if [ "$ran" -lt 600 ]; then echo "too short, not chaining; the hourly run will retry"; exit 0; fi
+          n=$(gh run list -R "$GITHUB_REPOSITORY" --workflow trading-bot.yml --limit 20             --json databaseId,status             -q '[.[] | select(.status != "completed") | select(.databaseId != ${{ github.run_id }})] | length')
+          if [ "$n" -gt 0 ]; then echo "another run is already going or queued: nothing to do"; exit 0; fi
+          echo "starting the next run"
           gh workflow run trading-bot.yml -R "$GITHUB_REPOSITORY" --ref master -f chained=true

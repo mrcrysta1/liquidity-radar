@@ -5,9 +5,10 @@
 // light color sets and the right set is applied based on the current theme,
 // re-applied on theme toggle. Charts read the live CSS variables via
 // getComputedStyle so they follow too.
-import { applyChartTheme, isLightTheme } from '../charts/chartRender'
-import { applyCompanionTheme } from '../charts/companionCharts'
-import { mcApplyTheme } from '../charts/multiCharts'
+import { applyChartTheme, isLightTheme, reweightTimeScale } from '../charts/chartRender'
+import { applyCompanionTheme, companionReweight } from '../charts/companionCharts'
+import { mcApplyTheme, mcReweight } from '../charts/multiCharts'
+import { subscribeChartTz } from '../charts/timezone'
 import { applySigAnaTheme } from '../signals'
 import { storageGetRaw, storageSetRaw } from '../../services/storage'
 import { $, closeModal, openModal } from '../../utils/dom'
@@ -72,7 +73,7 @@ export const PALETTES: Palette[] = [
       pink: '#FF7A1A',
       txt: '#EAF1FB',
       muted: '#93A6C4',
-      dim: '#6B7FA3',
+      dim: '#7487A9',
     },
     light: {
       bg: '#EEF3FA',
@@ -89,7 +90,7 @@ export const PALETTES: Palette[] = [
       pink: '#C2410C',
       txt: '#0F1B2D',
       muted: '#4B5B73',
-      dim: '#6E7D94',
+      dim: '#606E85',
     },
   },
   {
@@ -135,7 +136,7 @@ export const PALETTES: Palette[] = [
       pink: '#FFB020',
       txt: '#EEF0F3',
       muted: '#9AA1AC',
-      dim: '#6E7683',
+      dim: '#7F8692',
     },
     light: {
       bg: '#F7F5F2',
@@ -152,7 +153,7 @@ export const PALETTES: Palette[] = [
       pink: '#B45309',
       txt: '#1C1F24',
       muted: '#555E69',
-      dim: '#7A828C',
+      dim: '#697079',
     },
   },
   {
@@ -193,7 +194,7 @@ export const PALETTES: Palette[] = [
       pink: '#F472B6',
       txt: '#EFEAFB',
       muted: '#A99FC9',
-      dim: '#6F6494',
+      dim: '#857BA6',
     },
     light: {
       bg: '#FAF7FF',
@@ -210,7 +211,7 @@ export const PALETTES: Palette[] = [
       pink: '#DB2777',
       txt: '#241A38',
       muted: '#6B5E85',
-      dim: '#9A8CB5',
+      dim: '#75698E',
     },
   },
   {
@@ -251,7 +252,7 @@ export const PALETTES: Palette[] = [
       pink: '#FB7185',
       txt: '#F7EDE6',
       muted: '#BBA396',
-      dim: '#8A7263',
+      dim: '#978173',
     },
     light: {
       bg: '#FBF7F4',
@@ -268,7 +269,7 @@ export const PALETTES: Palette[] = [
       pink: '#DB2777',
       txt: '#2A1C14',
       muted: '#79655A',
-      dim: '#A89081',
+      dim: '#816C5F',
     },
   },
   {
@@ -300,7 +301,7 @@ export const PALETTES: Palette[] = [
       pink: '#FF4081',
       txt: '#E8EEF9',
       muted: '#8FA3BF',
-      dim: '#5A6E8F',
+      dim: '#7586A3',
     },
     light: {
       bg: '#F0F2F5',
@@ -317,7 +318,7 @@ export const PALETTES: Palette[] = [
       pink: '#DB2777',
       txt: '#1F2937',
       muted: '#6B7280',
-      dim: '#9CA3AF',
+      dim: '#656D7A',
     },
   },
   {
@@ -349,7 +350,7 @@ export const PALETTES: Palette[] = [
       pink: '#F472B6',
       txt: '#F1F5F9',
       muted: '#94A3B8',
-      dim: '#556078',
+      dim: '#798296',
     },
     light: {
       bg: '#F7F8FA',
@@ -366,7 +367,7 @@ export const PALETTES: Palette[] = [
       pink: '#DB2777',
       txt: '#16181D',
       muted: '#5D6572',
-      dim: '#9AA1AD',
+      dim: '#6C717B',
     },
   },
   {
@@ -398,7 +399,7 @@ export const PALETTES: Palette[] = [
       pink: '#EC4899',
       txt: '#E7EAF6',
       muted: '#9AA3C0',
-      dim: '#5C6585',
+      dim: '#7F86A1',
     },
     light: {
       bg: '#F4F5FB',
@@ -415,7 +416,7 @@ export const PALETTES: Palette[] = [
       pink: '#DB2777',
       txt: '#171A2E',
       muted: '#5B6180',
-      dim: '#979DB8',
+      dim: '#696E86',
     },
   },
   {
@@ -447,7 +448,7 @@ export const PALETTES: Palette[] = [
       pink: '#F472B6',
       txt: '#E6F3F0',
       muted: '#9FBDB8',
-      dim: '#5E7A75',
+      dim: '#78918C',
     },
     light: {
       bg: '#F1F8F6',
@@ -464,7 +465,7 @@ export const PALETTES: Palette[] = [
       pink: '#DB2777',
       txt: '#0F2420',
       muted: '#4E736C',
-      dim: '#8AA49F',
+      dim: '#5C7570',
     },
   },
   {
@@ -496,7 +497,7 @@ export const PALETTES: Palette[] = [
       pink: '#FB7185',
       txt: '#EAF0F9',
       muted: '#9AA8C0',
-      dim: '#5E6B85',
+      dim: '#7E8AA0',
     },
     light: {
       bg: '#F7F8FC',
@@ -513,7 +514,7 @@ export const PALETTES: Palette[] = [
       pink: '#DB2777',
       txt: '#171B27',
       muted: '#5C6576',
-      dim: '#98A0B0',
+      dim: '#6B7180',
     },
   },
   {
@@ -647,9 +648,9 @@ export function renderPalettePicker(): void {
     return (
       '<div class="pal-card' +
       (p.id === cur ? ' active' : '') +
-      '" onclick="selectPalette(\'' +
+      '" data-palette="' +
       p.id +
-      '\')">' +
+      '">' +
       '<div class="pal-sw">' +
       p.sw
         .map(function (c) {
@@ -680,6 +681,16 @@ export function initTheme(): void {
     document.documentElement.setAttribute('data-theme', 'light')
   }
   applyPalette(storageGetRaw(PALETTE_KEY) || 'navy')
+  // A new chart time zone re-applies the charts' options (formatters included).
+  subscribeChartTz(function () {
+    applyChartTheme()
+    applyCompanionTheme()
+    mcApplyTheme()
+    // Tick weights (where day labels go) are per zone: recompute them.
+    reweightTimeScale()
+    companionReweight()
+    mcReweight()
+  })
   $('paletteBtn')!.addEventListener('click', function () {
     renderPalettePicker()
     openModal('thModal')

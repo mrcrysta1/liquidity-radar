@@ -7,15 +7,17 @@
 import * as LightweightCharts from 'lightweight-charts'
 import { getNeuralRead, neuralAdjustment, neuralVerdict, setNeuralAllowed, trainOneNeural } from './neuralSignal'
 import { instrumentOf, isInstrument } from '../../constants/instruments'
+import { isSynthetic } from '../../services/syntheticSymbol'
 import { loadCandleWindow } from '../../services/marketData'
-import { COINS } from '../../constants/market'
 import { esc, pfmt, cfmt, chgHtml } from '../../utils/format'
+import { safeUrl } from '../../utils/url'
 import { aiComposite, calcATR, forecastFrom } from '../../utils/indicators'
 import { TF_MINUTES, closedOnly, scoreTimeframe as scoreTF } from './scoring'
 import { CALL_TTL, advanceCall, learnedWeights, termStats, winRate } from './outcomes'
 import type { GradedCall, SigCall, WinRate } from './outcomes'
 import { baseOf } from '../../utils/coins'
 import { $ } from '../../utils/dom'
+import { createLatest } from '../../utils/latest'
 import { jget } from '../../api/client'
 import { fetchKlineRows } from '../../services/failover'
 import { resolveMarketText } from '../markets/catalog'
@@ -24,6 +26,7 @@ import { state } from '../../services/store'
 import { md, mdTf, mdVal } from '../../services/market'
 import { storageGet, storageSet } from '../../services/storage'
 import { chartTheme, mapCandle } from '../charts/chartRender'
+import { addBrandMark } from '../charts/brandMark'
 
 type Any = any
 
@@ -153,7 +156,8 @@ function getWhaleFlow(sym: string): Promise<Any> {
   // Metals, FX, indices and equities have no public trade tape. Returning
   // null leaves the whale term out of the blend rather than scoring them
   // against a zero they never had the chance to earn.
-  if (isInstrument(sym)) return Promise.resolve(null)
+  // A ratio / spread (BTCUSDT/ETHUSDT) has no tape of its own either.
+  if (isInstrument(sym) || isSynthetic(sym)) return Promise.resolve(null)
   const cached = whaleFlowCache[sym]
   if (cached && Date.now() - cached.ts < 30000) return cached
   return jget('https://api.binance.com/api/v3/trades?symbol=' + sym + '&limit=500').then(function (trades: Any) {
@@ -223,7 +227,7 @@ function scanKlineFetch(sym: string, tfKey: string): Promise<Any[]> {
     scanCache[key] = { ts: Date.now(), candles: state.candles.slice() }
     return Promise.resolve(scanCache[key].candles)
   }
-  if (isInstrument(sym)) {
+  if (isInstrument(sym) || isSynthetic(sym)) {
     // marketData knows where each instrument is priced: gold is Binance's
     // perpetual shifted onto spot (the chart's price), the rest Yahoo.
     return loadCandleWindow(sym, tfKey, 60).then(function (candles) {
@@ -342,7 +346,7 @@ export function scanSignals(): void {
       // One market's worth of deep history, fetched only for whichever
       // market is actually being trained this sweep.
       const loadDeep = function (sym: string): Promise<Any[]> {
-        if (isInstrument(sym)) return loadCandleWindow(sym, '1h', 400) as Promise<Any[]>
+        if (isInstrument(sym) || isSynthetic(sym)) return loadCandleWindow(sym, '1h', 400) as Promise<Any[]>
         return fetchKlineRows(sym, '1h', 400)
           .then(function (data: Any) {
             return data.map((k: Any) => ({ t: k[0], o: +k[1], h: +k[2], l: +k[3], c: +k[4], v: +k[5] })).filter(mdVal.candle)
@@ -418,6 +422,11 @@ export function signalHitRate(): (WinRate & { open: number }) | null {
   return w.n >= 10 ? { ...w, open: calls.open.length } : null
 }
 
+/** The scanner's graded record on one market, and for one conviction tier across markets (the Signals cards' evidence line). */
+export function callRecord(sym: string, tier?: string): { market: WinRate; tier: WinRate | null } {
+  return { market: winRate(calls.done.filter((c) => c.sym === sym)), tier: tier ? winRate(calls.done.filter((c) => c.tier === tier)) : null }
+}
+
 /** The record behind the scanner's learning, for the UI and the docs. */
 export function signalLearning() {
   return {
@@ -448,7 +457,7 @@ function renderSignals(): void {
       ['all', 'All'], ['BUY', 'Buy'], ['SELL', 'Sell'], ['WAIT', 'Watch'],
     ] as Array<[string, string]>).map(function (f) {
       return '<button class="sig-chip ' + f[0].toLowerCase() + (sigFilter === f[0] ? ' on' : '') +
-        '" onclick="setSigFilter(&quot;' + f[0] + '&quot;)">' + f[1] +
+        '" data-sigfilter="' + f[0] + '">' + f[1] +
         '<i>' + (counts[f[0]] || 0) + '</i></button>'
     }).join('')
   }
@@ -539,7 +548,7 @@ function renderSignals(): void {
       + forecastHtml
       + learnHtml
       + '<div class="sc-master"><span class="sc-master-label">Master</span><span class="sc-master-signal" style="color:' + (type === 'BUY' ? 'var(--green)' : type === 'SELL' ? 'var(--red)' : 'var(--amber)') + '">' + type + ' (' + (s.score > 0 ? '+' : '') + s.score + ')</span></div>'
-      + '<div class="sc-actions"><button class="sc-action-btn" onclick="setSymbol(\'' + s.sym + '\');switchTab(\'radar\')">View Chart</button></div>'
+      + '<div class="sc-actions"><button class="sc-action-btn" data-chart-sym="' + s.sym + '">View Chart</button></div>'
       + '</div>'
   }).join('')
 }
@@ -548,6 +557,25 @@ function renderSignals(): void {
 let sigSearchTimer: Any = null
 let sigAnaChart: Any = null
 let sigAnaCandleSeries: Any = null
+let sigAnaObserver: ResizeObserver | null = null
+// Only the newest analysis may paint: analysing BTC then ETH must not let a
+// slow BTC answer land under ETH.
+const sigAnaRun = createLatest()
+
+/** Drop the analysis chart and its resize observer, if one is up. */
+function disposeSigAnaChart(): void {
+  if (sigAnaObserver) sigAnaObserver.disconnect()
+  if (sigAnaChart) {
+    try {
+      sigAnaChart.remove()
+    } catch (e) {
+      /* already detached */
+    }
+  }
+  sigAnaObserver = null
+  sigAnaChart = null
+  sigAnaCandleSeries = null
+}
 
 export function switchSigMode(mode: string): void {
   document.querySelectorAll<HTMLElement>('.sig-mode-tab').forEach((t) => { t.classList.toggle('active', t.dataset.sigmode === mode) })
@@ -568,13 +596,16 @@ export function analyzeSigCoin(input: string): void {
   const sym = resolveSigSym(input)
   if (!sym || sym === 'USDT') return
   const el = $('sigAnalysisResult')!
+  const run = sigAnaRun.start()
+  // The result area is about to be replaced; the old chart goes with it.
+  disposeSigAnaChart()
   el.innerHTML = '<div style="text-align:center;padding:40px;color:var(--dim)">Analyzing ' + marketLabel(sym) + '...</div>'
   const tfs = ['1h', '4h', '1d']
   const tfLabels = ['1H', '4H', '1D']
   const tfPromises: Promise<Any>[] = tfs.map(function (tf) {
     // Gold, FX and the other instruments are not exchange pairs; their candles
     // come through marketData, which knows where each one is priced.
-    const rows: Promise<Any> = isInstrument(sym)
+    const rows: Promise<Any> = isInstrument(sym) || isSynthetic(sym)
       ? loadCandleWindow(sym, tf, 120).then((cs) => cs.map((c) => [c.t, c.o, c.h, c.l, c.c, c.v]))
       : fetchKlineRows(sym, tf, 120)
     return rows.then(function (data: Any) {
@@ -593,13 +624,14 @@ export function analyzeSigCoin(input: string): void {
     })
   })
   // The crypto news endpoint has nothing to say about the S&P or the euro.
-  const newsPromise: Promise<Any> = isInstrument(sym)
+  const newsPromise: Promise<Any> = isInstrument(sym) || isSynthetic(sym)
     ? Promise.resolve(null)
     : jget('https://cryptocurrency.cv/api/news?coin=' + baseOf(sym).toLowerCase()).catch(function () {
     return { articles: [] }
   })
   const whalePromise = getWhaleFlow(sym)
   Promise.all(tfPromises.concat([newsPromise, whalePromise])).then(function (results) {
+    if (!sigAnaRun.isCurrent(run)) return
     const tfData = results.slice(0, 3)
     const newsResult = results[3]
     const whale = results[4]
@@ -641,7 +673,7 @@ export function analyzeSigCoin(input: string): void {
     const chg = t ? chgHtml(t.pct) : ''
     const newsItems = (newsResult && newsResult.articles) ? newsResult.articles.slice(0, 5) : []
     const newsHtml = newsItems.map((n: Any) => {
-      return '<div class="sig-news-item"><a class="snb" href="' + esc(n.link || n.url || '#') + '" target="_blank" rel="noopener" style="cursor:pointer">' + esc(n.title || '') + '</a><br><span style="color:var(--dim);font-size:11px">' + esc(n.source || '') + ' · ' + esc(n.timeAgo || n.pubDate || '') + '</span></div>'
+      return '<div class="sig-news-item"><a class="snb" href="' + esc(safeUrl(n.link || n.url)) + '" target="_blank" rel="noopener noreferrer" style="cursor:pointer">' + esc(n.title || '') + '</a><br><span style="color:var(--dim);font-size:11px">' + esc(n.source || '') + ' · ' + esc(n.timeAgo || n.pubDate || '') + '</span></div>'
     }).join('')
     let whaleHtml = ''
     if (whale && whale.buyUsd) {
@@ -663,8 +695,11 @@ export function analyzeSigCoin(input: string): void {
       + '<div class="disclaimer" style="margin-top:14px">Analysis from multi-indicator confluence across multiple timeframes. Not financial advice.</div>'
       + '</div>'
     el.innerHTML = html
-    setTimeout(() => renderSigAnaChart(tfData[0].candles, sym), 100)
+    setTimeout(() => {
+      if (sigAnaRun.isCurrent(run)) renderSigAnaChart(tfData[0].candles, sym)
+    }, 100)
   }).catch(function (e) {
+    if (!sigAnaRun.isCurrent(run)) return
     console.warn('Analysis failed:', e)
     el.innerHTML = '<div style="text-align:center;padding:40px;color:var(--dim)"><b style="color:var(--red)">Analysis Failed</b><br><span style="font-size:12px;margin-top:6px;display:block">Could not load data for ' + marketLabel(sym) + '. Check the symbol and try again.</span></div>'
   })
@@ -673,21 +708,24 @@ export function analyzeSigCoin(input: string): void {
 function renderSigAnaChart(candles: Any[], sym: string): void {
   const el = $('sigAnaChartWrap')
   if (!el || !(window as Any).LightweightCharts || !candles.length) return
+  disposeSigAnaChart()
   try {
     const th = chartTheme()
     const c = LightweightCharts.createChart(el, {
       width: el.clientWidth,
       height: 300,
-      layout: { background: { type: LightweightCharts.ColorType.Solid, color: th.bg }, textStyle: { color: th.txt } } as Any,
+      layout: { background: { type: LightweightCharts.ColorType.Solid, color: th.bg }, textStyle: { color: th.txt }, attributionLogo: false } as Any,
       grid: { vertLines: { color: th.grid }, horzLines: { color: th.grid } },
       crosshair: { mode: 0 },
       rightPriceScale: { borderColor: th.border },
       timeScale: { timeVisible: true, secondsVisible: false },
     })
-    const cs = c.addCandlestickSeries({ upColor: th.up, downColor: th.dn, borderVisible: false, wickUpColor: th.up, wickDownColor: th.dn })
+    const cs = c.addSeries(LightweightCharts.CandlestickSeries, { upColor: th.up, downColor: th.dn, borderVisible: false, wickUpColor: th.up, wickDownColor: th.dn })
     cs.setData(candles.map(mapCandle))
+    addBrandMark(el)
     c.timeScale().fitContent()
-    new ResizeObserver(() => { if (el.clientWidth) c.applyOptions({ width: el.clientWidth }) }).observe(el)
+    sigAnaObserver = new ResizeObserver(() => { if (el.clientWidth) c.applyOptions({ width: el.clientWidth }) })
+    sigAnaObserver.observe(el)
     sigAnaChart = c
     sigAnaCandleSeries = cs
   } catch (e) {

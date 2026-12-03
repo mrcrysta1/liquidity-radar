@@ -1,5 +1,5 @@
 // Right-hand side panel on the price-action chart: an icon rail that opens
-// Order book, Liquidity, Futures or Structure — the Pro terminal's side tabs,
+// Order book, Liquidity, Futures, Structure or Watchlist — the Pro terminal's side tabs,
 // built on this app's own market state.
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
@@ -18,8 +18,11 @@ import type { Level } from '../../features/charts/sidePanels/metrics'
 import { storageGetRaw, storageSetRaw } from '../../services/storage'
 import { syncStageHeight } from '../../features/charts/companionCharts'
 import { CHART_TABS, useTick } from '../useTick'
+import { WatchlistPanel } from './WatchlistPanel'
+import { ChartIntel } from '../charts/ChartsViews'
+import { DrawingObjectsPanel } from './DrawingObjectsPanel'
 
-type TabId = 'book' | 'liquidity' | 'futures' | 'structure'
+type TabId = 'book' | 'liquidity' | 'futures' | 'structure' | 'watchlist' | 'intel' | 'objects'
 
 const S = {
   fill: 'none',
@@ -54,6 +57,29 @@ function TabIcon({ id }: { id: TabId }) {
         />
       </svg>
     )
+  if (id === 'watchlist')
+    return (
+      <svg {...p}>
+        <path
+          d="M12 3.5l2.6 5.3 5.8.8-4.2 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.2-4.1 5.8-.8L12 3.5Z"
+          stroke="var(--amber)"
+          {...S}
+        />
+      </svg>
+    )
+  if (id === 'intel')
+    return (
+      <svg {...p}>
+        <path d="M12 3.5a6 6 0 0 0-3.5 10.9V17h7v-2.6A6 6 0 0 0 12 3.5ZM9.5 20.5h5" stroke="var(--cyan)" {...S} />
+      </svg>
+    )
+  if (id === 'objects')
+    return (
+      <svg {...p}>
+        <path d="M4 5.5h16M7 12h13M10 18.5h10" stroke="var(--cyan)" {...S} />
+        <path d="M4 5.5v13h6M4 12h3" stroke="var(--cyan)" strokeWidth="1.4" fill="none" />
+      </svg>
+    )
   if (id === 'futures')
     return (
       <svg {...p}>
@@ -75,7 +101,18 @@ const TABS: Array<{ id: TabId; label: string }> = [
   { id: 'liquidity', label: 'Liquidity' },
   { id: 'futures', label: 'Futures' },
   { id: 'structure', label: 'Structure' },
+  { id: 'watchlist', label: 'Watchlist' },
+  { id: 'intel', label: 'Chart intelligence' },
+  { id: 'objects', label: 'Objects' },
 ]
+
+/**
+ * Tabs that open as a drawer over the chart's right side instead of beside it.
+ * Chart intelligence is a read you glance at: as a column it squeezed the
+ * chart to ~340px (audit U11). Stacked on a portrait phone it is in the flow
+ * like the rest (index.css r4-ux).
+ */
+const DRAWER_TABS = new Set<TabId>(['intel'])
 
 const OPEN_KEY = 'lr-chartSide'
 const TAB_KEY = 'lr-chartSideTab'
@@ -99,16 +136,19 @@ export function ChartSidePanel({ tools }: { tools?: ReactNode }) {
 
   // The stage sizes itself differently with the panel out, and it is a plain
   // element in the shell rather than part of this component's tree.
+  // A drawer floats over the chart, so the stage keeps its size for it.
+  const drawer = open && DRAWER_TABS.has(tab)
   useEffect(() => {
     const stage = rootRef.current?.parentElement
     if (!stage) return
-    stage.classList.toggle('side-open', open)
+    stage.classList.toggle('side-open', open && !drawer)
+    stage.classList.toggle('side-drawer', drawer)
     syncStageHeight()
     return () => {
-      stage.classList.remove('side-open')
+      stage.classList.remove('side-open', 'side-drawer')
       syncStageHeight()
     }
-  }, [open])
+  }, [open, drawer])
 
   const pick = (id: TabId) => {
     if (open && tab === id) {
@@ -133,13 +173,16 @@ export function ChartSidePanel({ tools }: { tools?: ReactNode }) {
             <span className="cs-rail-sep" aria-hidden="true" />
           </>
         )}
-        <div className="cs-tabs" role="tablist" aria-label="Chart side panels">
+        {/* Each button opens or closes its panel, so they are toggle buttons
+            (aria-pressed), not tabs: a closed rail had every "tab" unselected. */}
+        <div className="cs-tabs" role="group" aria-label="Chart side panels">
           {TABS.map((t) => (
             <button
               key={t.id}
               type="button"
-              role="tab"
-              aria-selected={open && tab === t.id}
+              aria-pressed={open && tab === t.id}
+              aria-controls="cs-panel"
+              aria-expanded={open && tab === t.id}
               className={'cs-rail-btn' + (open && tab === t.id ? ' on' : '')}
               title={t.label}
               aria-label={t.label}
@@ -153,8 +196,9 @@ export function ChartSidePanel({ tools }: { tools?: ReactNode }) {
       </div>
       {open && (
         <div
-          className="cs-panel"
-          role="tabpanel"
+          className={'cs-panel' + (drawer ? ' cs-drawer' : '')}
+          id="cs-panel"
+          role="region"
           aria-label={TABS.find((t) => t.id === tab)?.label}
         >
           <div className="cs-head">
@@ -180,6 +224,9 @@ export function ChartSidePanel({ tools }: { tools?: ReactNode }) {
             {tab === 'liquidity' && <LiquidityPanel />}
             {tab === 'futures' && <FuturesPanel now={now} />}
             {tab === 'structure' && <StructurePanel />}
+            {tab === 'watchlist' && <WatchlistPanel />}
+            {tab === 'intel' && <ChartIntel />}
+            {tab === 'objects' && <DrawingObjectsPanel />}
           </div>
         </div>
       )}

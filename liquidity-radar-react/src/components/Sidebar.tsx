@@ -8,12 +8,14 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { storageGetRaw, storageSetRaw } from '../services/storage'
 import { LogoMark } from './Logo'
 import { getActiveTab, subscribeActiveTab, switchTab } from '../features/actions/userActions'
+import { trapFocus } from '../utils/dom'
 
 type TabId =
   | 'home'
   | 'radar'
   | 'multichart'
   | 'signals'
+  | 'screener'
   | 'market'
   | 'bubbles'
   | 'analysis'
@@ -64,6 +66,12 @@ function NavIcon({ id }: { id: TabId }) {
       return (
         <svg {...p}>
           <path d="M13.2 2.8 4.6 13.4h5.6l-1.4 7.8 8.6-10.6h-5.6l1.4-7.8Z" {...S} />
+        </svg>
+      )
+    case 'screener':
+      return (
+        <svg {...p}>
+          <path d="M3.6 5.2h16.8l-6.4 7.4v5.6l-4 2v-7.6L3.6 5.2Z" {...S} />
         </svg>
       )
     case 'market':
@@ -139,6 +147,7 @@ const NAV: Array<{ id: TabId; label: string; key: string; group: string }> = [
   { id: 'radar', label: 'Radar', key: 'R', group: 'main' },
   { id: 'multichart', label: 'Charts', key: 'C', group: 'main' },
   { id: 'signals', label: 'Signals', key: 'S', group: 'trade' },
+  { id: 'screener', label: 'Screener', key: '', group: 'trade' },
   { id: 'analysis', label: 'Analysis', key: 'A', group: 'trade' },
   { id: 'neuralnet', label: 'Neural Net', key: '', group: 'trade' },
   { id: 'selflearn', label: 'Self Learning', key: '', group: 'trade' },
@@ -174,6 +183,7 @@ export function Sidebar() {
   const [drag, setDrag] = useState(0)
   const startY = useRef<number | null>(null)
   const listRef = useRef<HTMLDivElement>(null)
+  const sheetRef = useRef<HTMLDivElement>(null)
 
   const closeSheet = useCallback(() => {
     startY.current = null
@@ -208,7 +218,12 @@ export function Sidebar() {
       if (e.key === 'Escape') closeSheet()
     }
     document.addEventListener('keydown', onKey, true)
-    return () => document.removeEventListener('keydown', onKey, true)
+    // It is a modal dialog: keep Tab inside it and hand focus back on close.
+    const release = sheetRef.current ? trapFocus(sheetRef.current) : null
+    return () => {
+      document.removeEventListener('keydown', onKey, true)
+      release?.()
+    }
   }, [sheet, closeSheet])
 
   const toggle = () => {
@@ -294,6 +309,7 @@ export function Sidebar() {
       />
       <div
         className={'navsheet' + (sheet ? ' show' : '')}
+        ref={sheetRef}
         role="dialog"
         aria-modal="true"
         aria-label="More sections"
@@ -407,6 +423,13 @@ export function Sidebar() {
         <div className="sidenav-foot">
           <span>Liquidity Radar v5.0</span>
           <small>Powered by Zain</small>
+          {/* Required by the charting library's licence: our charts hide its logo (features/charts/brandMark). */}
+          <small>
+            Charts by{' '}
+            <a href="https://www.tradingview.com/" target="_blank" rel="noopener noreferrer">
+              TradingView
+            </a>
+          </small>
         </div>
       </aside>
     </>

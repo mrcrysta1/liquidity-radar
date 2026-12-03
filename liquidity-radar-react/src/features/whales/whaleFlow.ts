@@ -22,6 +22,7 @@ import { state } from '../../services/store'
 import { storageGetRaw, storageSetRaw } from '../../services/storage'
 import { jget } from '../../api/client'
 import { isInstrument } from '../../constants/instruments'
+import { isSynthetic } from '../../services/syntheticSymbol'
 import { autoThreshold, groupAggTrades } from './whaleMath'
 import type { Agg, WhaleOrder } from './whaleMath'
 
@@ -444,7 +445,9 @@ async function backfill(g: number, s: string, earliest: number, budget: number):
     let cursor = newest[0].a - 1
     let pages = 1
     let oldestT = newest[0].T
-    while (pages < budget && cursor >= 0 && oldestT > earliest) {
+    // Re-check the generation every round: a coin switch (resetWhaleFlow) must
+    // stop this loop before it requests another batch of the old coin's pages.
+    while (g === gen && pages < budget && cursor >= 0 && oldestT > earliest) {
       const batch: number[] = []
       let c = cursor
       while (batch.length < CONCURRENCY && pages + batch.length < budget) {
@@ -524,20 +527,21 @@ export function syncWhaleSymbol(s: string, earliest: number): void {
   held = -1
   load(s)
   emit()
-  if (isInstrument(s)) return
+  // Ratio / spread symbols have no trade tape to scan.
+  if (isInstrument(s) || isSynthetic(s)) return
   earliestT = earliest
   void backfill(gen, s, earliest, AUTO_PAGES)
 }
 
 /** Scan another batch of history, continuing past what is already covered. */
 export function scanFurther(): void {
-  if (!sym || loading || isInstrument(sym)) return
+  if (!sym || loading || isInstrument(sym) || isSynthetic(sym)) return
   void backfill(gen, sym, earliestT, MORE_PAGES)
 }
 
 /** Whether older chart history exists that the tape has not been scanned for. */
 export function canScanFurther(): boolean {
-  if (!coverage.length || loading) return false
+  if (!sym || !coverage.length || loading) return false
   return Math.min(...coverage.map((c) => c.t0)) > earliestT + 60_000
 }
 
@@ -611,9 +615,25 @@ export function ingestWhaleAgg(
   if (!flushTimer) flushTimer = setTimeout(flushLive, 250)
 }
 
-/** A symbol switch: drop the half-read tape and the live coverage run. */
+/**
+ * A symbol switch: drop the half-read tape and the live coverage run, and
+ * retire the old coin's backfill now rather than when the new coin's candles
+ * reach syncWhaleSymbol. Bumping the generation makes every in-flight request
+ * for the old coin stop and discard its result; clearing `sym` makes the next
+ * syncWhaleSymbol start a fresh backfill even when it names the same coin again
+ * (A -> B -> A before B's candles land), so `loading` — released here because
+ * the retired backfill no longer will — is always owned by a live backfill.
+ */
 export function resetWhaleFlow(): void {
   liveCov = null
   pending = []
   held = -1
+  if (!sym) return
+  save()
+  sym = ''
+  gen++
+  if (loading) {
+    loading = false
+    emit()
+  }
 }
