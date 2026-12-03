@@ -337,6 +337,17 @@ function scheduleSynthPoll(key: string): void {
 // timeframe picked meanwhile) has superseded is dropped, never drawn.
 let klineSeq = 0
 
+// Bars handed over by a layout cell that becomes the main chart
+// (companionCharts.activateCell): drawn at once, so the swap does not sit on
+// the previous coin while the fresh load runs. One-shot and short-lived.
+const HANDOFF_MS = 5000
+let handoff: { key: string; at: number; candles: CandleFlat[]; folder: Folder | null } | null = null
+export function handOffCandles(sym: string, tf: string, candles: CandleFlat[], folder: Folder | null): void {
+  handoff = candles.length
+    ? { key: mdSym(sym) + '|' + mdTf(tf), at: Date.now(), candles: candles.slice(), folder }
+    : null
+}
+
 export async function fetchKlines(sym: string): Promise<void> {
   // A newer request supersedes any pending retry.
   if (klineRetry) {
@@ -346,6 +357,16 @@ export async function fetchKlines(sym: string): Promise<void> {
   const tf = mdTf(state.tf || DEFAULT_TF)
   const key = mdSym(sym) + '|' + tf
   const seq = ++klineSeq
+  const h = handoff
+  handoff = null
+  if (h && h.key === key && Date.now() - h.at < HANDOFF_MS && !state.candles.length) {
+    state.candles = h.candles
+    state.candlesKey = candlesTag(sym, tf)
+    mainFolder.key = key
+    mainFolder.folder = h.folder
+    resetHistory()
+    hooks!.onKlines()
+  }
   try {
     // The visible chart's history jumps the Binance queue; once a newer load
     // supersedes this one, its still-queued pages are dropped unsent (and the

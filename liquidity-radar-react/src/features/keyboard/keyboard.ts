@@ -10,6 +10,7 @@ import { toggleDock } from '../chat/dock'
 import { redoDrawing, setDrawTool, undoDrawing } from '../charts/drawTools'
 import { isReplayOn, step as stepReplay } from '../charts/replay'
 import { saveCurrentLayout } from '../charts/savedLayouts'
+import { isMaximized, toggleMaximize } from '../charts/companionCharts'
 import { state } from '../../services/store'
 import { baseOf } from '../../utils/coins'
 
@@ -106,6 +107,8 @@ export function initKeyboard(): void {
   document.addEventListener('keydown', function (e) {
     if (e.key === 'Escape') {
       if (isFullScreen()) setFullScreen(false)
+      // A modal or full screen closes first; the next Escape restores the grid.
+      else if (isMaximized() && !document.querySelector('.modal-overlay.open')) toggleMaximize(false)
       const modals = document.querySelectorAll('.modal-overlay.open')
       modals.forEach((m) => m.classList.remove('open'))
       return
@@ -124,6 +127,15 @@ export function initKeyboard(): void {
         return
       e.preventDefault()
       resetChartView()
+      return
+    }
+    // Alt+Enter maximizes the active chart of a multi-chart layout, as on
+    // TradingView; again restores the grid.
+    if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.key === 'Enter') {
+      if (typing || !document.querySelector('#chartLayout.multi')) return
+      if (!document.querySelector('.tab-section.active .chart-host #radarChartCard')) return
+      e.preventDefault()
+      toggleMaximize()
       return
     }
     // Drawing tools, Alt+letter as on TradingView.

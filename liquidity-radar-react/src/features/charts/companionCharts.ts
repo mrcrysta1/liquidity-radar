@@ -52,10 +52,11 @@ import { LAYOUTS, MAX_CHARTS, cells, layoutSpec, rowCount } from './layouts'
 import { isDailyTf } from './timezone'
 import { chartSettings, subscribeChartSettings } from './chartSettings'
 import { settingsSeriesOptions } from './chartSettingsMath'
-import { loadCandles } from '../../services/marketData'
+import { handOffCandles, loadCandles } from '../../services/marketData'
+import { candlesTag } from '../../services/symbolScope'
 import { replayNow, subscribeReplay } from './replay'
 import { countAtOrBefore } from './replayMath'
-import { mdSym, mdTf } from '../../services/market'
+import { mdCacheGet, mdCachePut, mdSym, mdTf } from '../../services/market'
 import { klineHub } from '../../services/failover'
 import type { CandleFlat } from '../../services/market'
 import { TIMEFRAMES, tfDef } from '../../services/timeframe'
@@ -314,6 +315,9 @@ function applyGrid(): void {
   grid.style.minHeight = ''
   syncStageHeight()
   grid.classList.toggle('multi', spec.n > 1)
+  // A new layout shows all of its charts.
+  maxed = false
+  grid.classList.remove('maxed')
 
   for (let i = panels.length - 1; i >= 0; i--) if (panels[i].pos >= spec.n) destroyPanel(i)
   for (let pos = 0; pos < spec.n; pos++) if (pos !== active && !panelAt(pos)) addPanel(pos)
@@ -341,6 +345,19 @@ function placeCells(): void {
   }
   chip.hidden = spec.n < 2
   mountLinkChip(chip, 'c' + active)
+  let maxBtn = wrap.querySelector<HTMLButtonElement>(':scope > .rc-max')
+  if (!maxBtn) {
+    maxBtn = document.createElement('button')
+    maxBtn.type = 'button'
+    maxBtn.className = 'rc-max'
+    maxBtn.addEventListener('click', (e) => {
+      e.stopPropagation()
+      toggleMaximize()
+    })
+    wrap.appendChild(maxBtn)
+  }
+  maxBtn.hidden = spec.n < 2
+  syncMaxBtn()
   panels.forEach((p) => {
     if (!p.el) return
     p.el.style.order = String(p.pos)
@@ -362,6 +379,12 @@ export function activateCell(pos: number): void {
   const incoming: CellCfg = { sym: p.sym, tf: p.tf, style: p.style }
   const mainSet = serializeIndicators(mainIndicatorStore.getIndicators())
   const cellSet = serializeIndicators(panelIndicatorStore(p.slot).getIndicators())
+  // Swap bars in memory, as TradingView does: the main chart draws this cell's
+  // bars at once and the cell it leaves gets the main chart's, instead of both
+  // sitting on "Loading…" for a fresh fetch. Each still refreshes behind.
+  handOffCandles(p.sym, p.tf, p.candles, p.folder)
+  const mainBars = state.candles.slice()
+  const mainTag = state.candlesKey
 
   destroyPanel(panels.indexOf(p))
   panelIndicatorStore('c' + pos).replace([])
@@ -370,7 +393,7 @@ export function activateCell(pos: number): void {
   active = pos
   // A layout shrinking past the active cell lands here: the cell it leaves
   // is about to be dropped, so don't build a chart only to destroy it.
-  if (from < layout) addPanel(from)
+  if (from < layout) addPanel(from, (q) => (mainTag === candlesTag(q.sym, mdTf(q.tf)) ? mainBars : []))
   placeCells()
 
   mainIndicatorStore.replace(cellSet)
@@ -389,6 +412,31 @@ export function activateCell(pos: number): void {
   }
   persist()
   emit()
+}
+
+// ---- Maximize (TradingView's Alt+Enter) ------------------------------
+// The active chart fills the whole grid; the other cells stay alive (sockets,
+// drawings, indicators) behind it and come back as they were.
+let maxed = false
+export function isMaximized(): boolean {
+  return maxed
+}
+function syncMaxBtn(): void {
+  const b = $('chartWrap')?.querySelector<HTMLButtonElement>(':scope > .rc-max')
+  if (!b) return
+  b.textContent = maxed ? '⤡' : '⤢'
+  b.title = (maxed ? 'Restore layout' : 'Maximize chart') + ' (Alt+Enter)'
+  b.setAttribute('aria-pressed', String(maxed))
+}
+export function toggleMaximize(on = !maxed): void {
+  const grid = $('chartLayout')
+  if (!grid) return
+  const next = on && layoutSpec(layout).n > 1
+  if (next === maxed) return
+  maxed = next
+  grid.classList.toggle('maxed', maxed)
+  syncMaxBtn()
+  requestAnimationFrame(resizeAll)
 }
 
 /** A layout as data: what every cell shows and which one is active. */
@@ -528,7 +576,7 @@ function defaultFor(pos: number): CellCfg {
   return { sym: FALLBACK_SYMS[(pos - 1 + n) % n], tf: getTimeframe(), style: getChartStyle() }
 }
 
-function addPanel(pos: number): void {
+function addPanel(pos: number, seedBars?: (p: Panel) => CandleFlat[]): void {
   const grid = $('chartLayout')
   if (!grid) return
   const seed = linkedSeed(pos, defaultFor(pos))
@@ -612,6 +660,7 @@ function addPanel(pos: number): void {
     }
   })
   syncTitle(p)
+  if (seedBars) p.candles = seedBars(p)
   initChart(p)
 }
 
@@ -775,7 +824,13 @@ function initChart(p: Panel): void {
     })
   })
   p.ro.observe(body)
-  reload(p)
+  // Bars handed over by activateCell, or loaded for this pair in the last
+  // moments (a layout switched back, a cell re-added), show now; the load
+  // below refreshes them.
+  if (!p.candles.length) p.candles = (mdCacheGet(p.sym, p.tf) || []).slice()
+  const seeded = p.candles.length > 0
+  if (seeded) draw(p, p.candles)
+  reload(p, seeded)
 }
 
 /**
@@ -800,14 +855,14 @@ function hoverLegend(p: Panel, time: Any): void {
 /** Retry delays after a failed load (ms); the last one repeats. */
 const RETRY_MS = [2000, 5000, 15000, 30000]
 
-function reload(p: Panel): void {
+function reload(p: Panel, seeded = false): void {
   const token = ++tokenCounter
   p.token = token
   if (p.retry) clearTimeout(p.retry)
   p.retry = null
   closeWs(p)
   const legend = p.el?.querySelector('.rc-legend') as HTMLElement | null
-  if (legend) legend.textContent = 'Loading…'
+  if (legend && !seeded) legend.textContent = 'Loading…'
   // Background priority; a load superseded before its turn is dropped unsent.
   loadCandles(p.sym, p.tf, { isStale: () => p.token !== token })
     .then(({ candles, folder }) => {
@@ -815,6 +870,7 @@ function reload(p: Panel): void {
       if (p.token !== token || !p.candleSeries) return
       p.fails = 0
       p.folder = folder
+      mdCachePut(p.sym, p.tf, candles.slice())
       draw(p, candles)
       connect(p, token)
     })

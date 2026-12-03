@@ -18,6 +18,21 @@ Entry format:
 
 ---
 
+## 2026-12-03 — multi-chart: TradingView-style instant switching + maximize
+- Asked: "our chart can really create multiple issues ... find and resolve
+  it ... same as TradingView premium".
+- Found (live Chrome on production, 4-chart layout): clicking a cell made the
+  cell it left sit on "Loading…" ~5 s (its bars had just been on screen) and
+  the main chart showed the old coin ~2 s under SYNCING; no way to maximize
+  one chart of a layout.
+- Done: cell click swaps bars in memory (main chart draws the cell's bars at
+  once via handOffCandles; the vacated cell gets the main chart's), both still
+  refresh behind; cells reuse bars loaded for the same pair in the last 45 s
+  (layout switched back, cell re-added). Maximize the active chart: Alt+Enter,
+  the button by the link chip, Escape restores.
+- Status/numbers: swap now ~0.2 s, no "Loading…"; tsc, lint (0 errors),
+  engine 2038 + API 249 tests, build, smoke:layout 12/12 PASS.
+
 ## 2026-12-03 — multi-chart audit and fixes
 - Asked: "improve the trading view chart ... if multi chart use so it
   creating issues ... find all his problems and resolve on the spot".
