@@ -18,6 +18,21 @@ Entry format:
 
 ---
 
+## 2026-12-03 — finish pending work, ship live
+- Asked: "lets do it and complete all tasks and merge to the live smartly
+  handle all the things".
+- Done: merged #202 (smoke skips tour), #201 (P0 bot safety; supersedes
+  #154, closed). Strict CSP now enforced: the only violation on production
+  across all 17 tabs was WebAssembly, so script-src gains
+  'wasm-unsafe-eval'; frame-ancestors folded into the same header.
+- Status/numbers: production check in headless Chrome, all tabs, 1 Report-Only
+  violation (WASM) before the change.
+- Open: SUPABASE_SERVICE_ROLE_KEY in Vercel (account card / chat account
+  context are blank without it); deferred audit items still need the owner
+  (Sentry account, off-site backups, durable rate limit, etc.).
+
+---
+
 ## 2026-12-02 — pending-work sweep: layout smoke fixed
 - Asked: "check if any pending features or in-progress task or any missing
   functionality … resolve and finish".
