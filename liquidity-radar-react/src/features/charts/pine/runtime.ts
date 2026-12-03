@@ -135,6 +135,7 @@ type Val =
   | Val[]
   | FnRef
   | PineArray
+  | PineMap
   | PineObj
   | DrawRef
   | null
@@ -167,6 +168,10 @@ class PineArray {
     this.items = items
   }
 }
+/** A Pine map — a reference type, like arrays (`map.new<string, float>()`). */
+class PineMap {
+  m = new Map<string | number | boolean, Val>()
+}
 /** Ids plot()/hline() return, so fill() can name what it shades between. */
 const PLOT_REF = '\u0001plot:'
 const HLINE_REF = '\u0001hline:'
@@ -179,6 +184,72 @@ interface FnRef {
   body: Stmt[]
 }
 const NA = NaN
+/**
+ * True when `t` (ms, UTC) is inside a Pine session string: "0930-1600",
+ * "0930-1200,1300-1600", "2200-0400" (overnight), "0930-1600:23456" (days,
+ * 1 = Sunday), "24x7".
+ */
+export function inSession(t: number, session: string): boolean {
+  const sp = session.trim()
+  if (!sp || /^24x7$/i.test(sp)) return true
+  const [ranges, days] = sp.split(':')
+  const d = new Date(t)
+  if (days && !days.includes(String(d.getUTCDay() + 1))) return false
+  const mins = d.getUTCHours() * 60 + d.getUTCMinutes()
+  return ranges.split(',').some((r) => {
+    const m = /^(\d{2})(\d{2})-(\d{2})(\d{2})$/.exec(r.trim())
+    if (!m) return false
+    const a = +m[1] * 60 + +m[2]
+    const b = +m[3] * 60 + +m[4]
+    return a < b ? mins >= a && mins < b : a === b ? true : mins >= a || mins < b
+  })
+}
+/** Which `tf` period the time `t` (ms, UTC) falls in — for timeframe.change. */
+function tfBucket(t: number, tf: string): number {
+  const m = /^(\d*)([SDWM]?)$/.exec(tf)
+  const k = m && m[1] ? Number(m[1]) : 1
+  const day = t / 86400000
+  switch (m?.[2]) {
+    case 'D':
+      return Math.floor(day / k)
+    case 'W':
+      // Weeks start on Monday (1970-01-01 was a Thursday).
+      return Math.floor((day + 3) / (7 * k))
+    case 'M': {
+      const d = new Date(t)
+      return Math.floor((d.getUTCFullYear() * 12 + d.getUTCMonth()) / k)
+    }
+    default:
+      return Math.floor(t / (tfMs(tf) || 60000))
+  }
+}
+/** Window ta.* functions whose first argument is the source series (see backfill). */
+const BACKFILL = new Set([
+  'sma',
+  'wma',
+  'swma',
+  'alma',
+  'change',
+  'mom',
+  'roc',
+  'highest',
+  'lowest',
+  'highestbars',
+  'lowestbars',
+  'sum',
+  'stdev',
+  'variance',
+  'dev',
+  'rising',
+  'falling',
+  'linreg',
+  'percentrank',
+  'percentile_nearest_rank',
+  'percentile_linear_interpolation',
+  'median',
+  'mode',
+  'range',
+])
 const num = (v: Val): number =>
   typeof v === 'number' ? v : typeof v === 'boolean' ? (v ? 1 : 0) : NaN
 const isNa = (v: Val) => v == null || (typeof v === 'number' && Number.isNaN(v))
@@ -246,6 +317,10 @@ const CONSTS: Record<string, Val> = {
   'size.auto': 'auto',
   'display.all': 'all',
   'display.none': 'none',
+  'display.data_window': 'data_window',
+  'display.pane': 'pane',
+  'display.price_scale': 'price_scale',
+  'display.status_line': 'status_line',
   'format.price': 'price',
   'format.volume': 'volume',
   'format.percent': 'percent',
@@ -612,8 +687,18 @@ export function runPine(
   let depth = 0
   const deadline = Date.now() + (opts.maxMs ?? 2500)
   const mintick = opts.mintick && opts.mintick > 0 ? opts.mintick : 0.01
+  const periodTf = normTf(opts.period ?? '') ?? ''
+  const periodUnit = /[SDWM]$/.exec(periodTf)?.[0] ?? ''
   const SYMINFO: Record<string, Val> = {
     'timeframe.period': opts.period ?? '',
+    'timeframe.multiplier': Number(/^\d+/.exec(periodTf)?.[0] ?? 1),
+    'timeframe.isintraday': !periodUnit || periodUnit === 'S',
+    'timeframe.isminutes': !!periodTf && !periodUnit,
+    'timeframe.isseconds': periodUnit === 'S',
+    'timeframe.isdaily': periodUnit === 'D',
+    'timeframe.isweekly': periodUnit === 'W',
+    'timeframe.ismonthly': periodUnit === 'M',
+    'timeframe.isdwm': periodUnit === 'D' || periodUnit === 'W' || periodUnit === 'M',
     'syminfo.ticker': opts.ticker ?? '',
     'syminfo.tickerid': opts.ticker ?? '',
     'syminfo.mintick': mintick,
@@ -757,7 +842,7 @@ export function runPine(
       }
       return v
     }
-    const allOf = /^(label|line|box|table)\.all$/.exec(name)
+    const allOf = /^(label|line|box|table|linefill)\.all$/.exec(name)
     if (allOf) return new PineArray(drawings.all(allOf[1] as DrawKind))
     const s = seriesAt(name, i)
     if (s !== undefined) return s
@@ -803,6 +888,20 @@ export function runPine(
     return w
   }
   const mean = (w: number[]) => w.reduce((a, b) => a + b, 0) / w.length
+  /**
+   * A window ta.* call that does not run on every bar (inside `if
+   * barstate.islast`, a loop, a branch) reads its source's own history, as on
+   * TradingView: when that source is a series with a full history (close,
+   * hl2, a global variable), the bars the call skipped are filled in from it.
+   */
+  const backfill = (c: CS, src: Expr | undefined): void => {
+    if (!src || src.k !== 'id' || bar === 0 || c.hist[bar - 1] !== undefined) return
+    if (localScope?.has(src.v)) return
+    const g = globals.get(src.v)
+    if (!g && seriesAt(src.v, 0) === undefined) return
+    for (let k = bar - 1; k >= 0 && c.hist[k] === undefined; k--)
+      c.hist[k] = num(g ? (g[k] ?? NA) : seriesAt(src.v, k)!)
+  }
   const T = {
     sma(c: CS, src: number, len: number) {
       const w = win(H(c, src), len)
@@ -1057,16 +1156,29 @@ export function runPine(
       const r = Hh[bar] - Ll[bar]
       return r === 0 ? 0 : ((Cc[bar] - O[bar]) / r) * V[bar]
     },
-    vwap(c: CS, src: number) {
+    /**
+     * Session VWAP (resets each UTC day), or anchored: `anchor` true starts a
+     * new period. With `mult`, [vwap, upper, lower] bands at mult standard
+     * deviations, as ta.vwap(source, anchor, stdev_mult) on TradingView.
+     */
+    vwap(c: CS, src: number, anchor?: boolean, mult?: number) {
       const d = Math.floor(candles[bar].t / 86400000)
-      if (c.st.day !== d) {
-        c.st.day = d
+      const reset = anchor === undefined ? c.st.day !== d : anchor || c.st.v == null
+      c.st.day = d
+      if (reset) {
         c.st.pv = 0
         c.st.v = 0
+        c.st.pv2 = 0
       }
-      c.st.pv += src * V[bar]
-      c.st.v += V[bar]
-      return c.st.v ? c.st.pv / c.st.v : NA
+      if (!Number.isNaN(src) && V[bar] > 0) {
+        c.st.pv += src * V[bar]
+        c.st.v += V[bar]
+        c.st.pv2 += src * src * V[bar]
+      }
+      const vw = c.st.v ? c.st.pv / c.st.v : NA
+      if (mult === undefined) return vw
+      const sd = c.st.v ? Math.sqrt(Math.max(0, c.st.pv2 / c.st.v - vw * vw)) : NA
+      return [vw, vw + mult * sd, vw - mult * sd]
     },
     crossover(c: CS, a: number, b: number) {
       const ha = H(c.sub('a'), a)
@@ -1327,7 +1439,7 @@ export function runPine(
       case 'ta.obv':
         return T.obv(c)
       case 'ta.vwap':
-        return T.vwap(c, seriesAt('hlc3', bar)!)
+        return T.vwap(c, seriesAt('hlc3', bar)!) as number
       case 'ta.accdist':
         return T.accdist(c)
       case 'ta.pvt':
@@ -1350,6 +1462,57 @@ export function runPine(
   // as in current Pine; out of range is a runtime error, as in Pine. slice()
   // returns a copy rather than Pine's live view (writes through a slice do
   // not reach the source array).
+  function mapCall(node: Extract<Expr, { k: 'call' }>, fn: string, args: Val[]): Val {
+    if (fn.startsWith('new')) return new PineMap()
+    const mp = args[0]
+    if (!(mp instanceof PineMap))
+      throw new PineError(
+        `map.${fn}: ` +
+          (isNa(mp) ? 'the map is na (was it created with map.new?)' : 'expects a map'),
+        node.line,
+        node.col,
+      )
+    const m = mp.m
+    const key = (v: Val) =>
+      typeof v === 'number' || typeof v === 'boolean' || typeof v === 'string' ? v : String(v)
+    switch (fn) {
+      case 'put': {
+        const prev = m.get(key(args[1]))
+        if (m.size >= 50000 && !m.has(key(args[1])))
+          throw new PineError('Map size is over the 50000 limit', node.line, node.col)
+        m.set(key(args[1]), args[2])
+        return prev ?? NA
+      }
+      case 'get':
+        return m.get(key(args[1])) ?? NA
+      case 'contains':
+        return m.has(key(args[1]))
+      case 'remove': {
+        const prev = m.get(key(args[1]))
+        m.delete(key(args[1]))
+        return prev ?? NA
+      }
+      case 'size':
+        return m.size
+      case 'clear':
+        m.clear()
+        return null
+      case 'keys':
+        return new PineArray([...m.keys()])
+      case 'values':
+        return new PineArray([...m.values()])
+      case 'copy': {
+        const c = new PineMap()
+        m.forEach((v, k) => c.m.set(k, v))
+        return c
+      }
+      case 'put_all': {
+        if (args[1] instanceof PineMap) args[1].m.forEach((v, k) => m.set(k, v))
+        return null
+      }
+    }
+    return UNHANDLED as unknown as Val
+  }
   function arrayCall(
     node: Extract<Expr, { k: 'call' }>,
     fn: string,
@@ -1596,6 +1759,31 @@ export function runPine(
       return null
     }
     if (f.startsWith('array.')) return arrayCall(node, f.slice(6), args, named)
+    if (f.startsWith('map.')) return mapCall(node, f.slice(4), args)
+    if (f === 'time' || f === 'time_close') {
+      // time(timeframe, session): the bar's time, or na outside the session.
+      // Sessions are read in UTC, the exchange time of the crypto feeds.
+      const t = candles[bar].t + (f === 'time_close' ? tfMs(periodTf) : 0)
+      const sess = a(1, 'session')
+      if (sess !== undefined && !isNa(sess) && !inSession(candles[bar].t, String(sess))) return NA
+      return t
+    }
+    if (f === 'timeframe.change') {
+      const tf = normTf(String(a(0, 'timeframe', '')))
+      if (!tf) return false
+      return bar > 0 && tfBucket(candles[bar].t, tf) !== tfBucket(candles[bar - 1].t, tf)
+    }
+    if (f === 'timeframe.in_seconds') {
+      const tf = normTf(String(a(0, 'timeframe', opts.period ?? '')))
+      return tf ? tfMs(tf) / 1000 : NA
+    }
+    if (f === 'timeframe.from_seconds') {
+      const sec = an(0, 'seconds')
+      if (!(sec > 0)) return NA
+      if (sec % 604800 === 0) return sec / 604800 === 1 ? 'W' : sec / 604800 + 'W'
+      if (sec % 86400 === 0) return sec / 86400 === 1 ? 'D' : sec / 86400 + 'D'
+      return sec % 60 === 0 ? String(sec / 60) : sec + 'S'
+    }
     if (f === 'fill') {
       const p1 = a(0, 'plot1') ?? a(0, 'hline1')
       const p2 = a(1, 'plot2') ?? a(1, 'hline2')
@@ -1786,13 +1974,13 @@ export function runPine(
       }
       return null
     }
-    if (/^(label|line|box|table)\./.test(f)) {
+    if (/^(label|line|box|table|linefill)\./.test(f)) {
       const r = drawings.call(f, (i, nm) => a(i, nm))
       if (r !== NOT_DRAWING) return r as Val
       if (!res.warnings.includes(f)) res.warnings.push(f)
       return null
     }
-    if (IGNORED.has(f) || /^(linefill|polyline|chart\.point)\./.test(f)) {
+    if (IGNORED.has(f) || /^(polyline|chart\.point)\./.test(f)) {
       if (!res.warnings.includes(f)) res.warnings.push(f)
       return null
     }
@@ -1825,6 +2013,75 @@ export function runPine(
         const v = args[Number(k) + 1]
         return typeof v === 'number' ? fmtNum(v, fm ? String(fm).trim() : undefined) : String(v ?? '')
       })
+    if (f.startsWith('str.')) {
+      const sv = String(a(0) ?? '')
+      switch (f) {
+        case 'str.startswith':
+          return sv.startsWith(String(a(1)))
+        case 'str.endswith':
+          return sv.endsWith(String(a(1)))
+        case 'str.pos': {
+          const i = sv.indexOf(String(a(1)))
+          return i < 0 ? NA : i
+        }
+        case 'str.substring': {
+          const b = an(1, 'begin_pos', 0)
+          const en = a(2, 'end_pos')
+          return sv.substring(b, en === undefined ? undefined : num(en))
+        }
+        case 'str.replace': {
+          const tg = String(a(1, 'target', ''))
+          const rp = String(a(2, 'replacement', ''))
+          let occ = an(3, 'occurrence', 0)
+          let from = 0
+          for (;;) {
+            const i = tg ? sv.indexOf(tg, from) : -1
+            if (i < 0) return sv
+            if (occ-- === 0) return sv.slice(0, i) + rp + sv.slice(i + tg.length)
+            from = i + tg.length
+          }
+        }
+        case 'str.replace_all': {
+          const tg = String(a(1, 'target', ''))
+          return tg ? sv.split(tg).join(String(a(2, 'replacement', ''))) : sv
+        }
+        case 'str.split':
+          return new PineArray(sv.split(String(a(1, 'separator', ''))))
+        case 'str.trim':
+          return sv.trim()
+        case 'str.tonumber': {
+          const x = sv.trim() === '' ? NaN : Number(sv)
+          return Number.isFinite(x) ? x : NA
+        }
+        case 'str.repeat': {
+          const k = Math.max(0, Math.floor(an(1, 'repeat', 0)))
+          return Array(k)
+            .fill(sv)
+            .join(String(a(2, 'separator', '')))
+        }
+        case 'str.match': {
+          try {
+            return new RegExp(String(a(1, 'regex', ''))).exec(sv)?.[0] ?? ''
+          } catch {
+            return ''
+          }
+        }
+        case 'str.format_time': {
+          const d = new Date(an(0, 'time', candles[bar].t))
+          const p2 = (x: number) => String(x).padStart(2, '0')
+          const fmt = String(a(1, 'format', "yyyy-MM-dd'T'HH:mm:ssZ"))
+          return fmt
+            .replace(/yyyy/g, String(d.getUTCFullYear()))
+            .replace(/MM/g, p2(d.getUTCMonth() + 1))
+            .replace(/dd/g, p2(d.getUTCDate()))
+            .replace(/HH/g, p2(d.getUTCHours()))
+            .replace(/mm/g, p2(d.getUTCMinutes()))
+            .replace(/ss/g, p2(d.getUTCSeconds()))
+            .replace(/'T'/g, 'T')
+            .replace(/Z/g, '+0000')
+        }
+      }
+    }
     if (f === 'str.upper') return String(a(0)).toUpperCase()
     if (f === 'str.lower') return String(a(0)).toLowerCase()
     if (f === 'str.contains') return String(a(0)).includes(String(a(1)))
@@ -1841,6 +2098,7 @@ export function runPine(
       const name = f.slice(3)
       if (!(name in T)) return UNHANDLED
       const c = cs(node.id)
+      if (BACKFILL.has(name)) backfill(c, node.args[0] ?? node.named.source)
       const hlc3 = seriesAt('hlc3', bar)!
       switch (name) {
         case 'tr':
@@ -1859,8 +2117,16 @@ export function runPine(
           return T[name]()
         case 'wpr':
           return T.wpr(c, an(0, 'length', 14))
-        case 'vwap':
-          return T.vwap(c, an(0, 'source', hlc3))
+        case 'vwap': {
+          const anc = a(1, 'anchor')
+          const mult = a(2, 'stdev_mult')
+          return T.vwap(
+            c,
+            an(0, 'source', hlc3),
+            anc === undefined ? undefined : truthy(anc),
+            mult === undefined ? undefined : num(mult),
+          )
+        }
         case 'macd':
           return T.macd(c, an(0), an(1), an(2), an(3))
         case 'stoch':
@@ -2029,6 +2295,22 @@ export function runPine(
         return lookup(e.v, 0, e.line, e.col)
       case 'tuple':
         return e.items.map(evalExpr)
+      case 'get': {
+        const o = evalExpr(e.e)
+        if (!(o instanceof PineObj)) {
+          if (isNa(o))
+            throw new PineError(`Cannot access field '${e.name}' of an na object`, e.line, e.col)
+          throw new PineError(`No field '${e.name}' on this value`, e.line, e.col)
+        }
+        if (!(e.name in o.f))
+          throw new PineError(
+            `Type '${o.type}' has no field '${e.name}'` +
+              hint(didYouMean(e.name, Object.keys(o.f))),
+            e.line,
+            e.col,
+          )
+        return o.f[e.name]
+      }
       case 'un': {
         const v = evalExpr(e.e)
         return e.op === 'not' ? !truthy(v) : -num(v)
@@ -2084,6 +2366,27 @@ export function runPine(
         return i < 0 ? NA : (buf[i] ?? NA)
       }
       case 'call': {
+        if (e.recv) {
+          // A method on an expression's value: `a.last().width()`.
+          const rv = evalExpr(e.recv)
+          const m = e.f.slice(1)
+          const um = fns.get(m)
+          if (um?.method) return callUser(um, e, [rv])
+          if (rv instanceof PineObj && m === 'copy') return new PineObj(rv.type, { ...rv.f })
+          const ns =
+            rv instanceof PineArray
+              ? 'array'
+              : rv instanceof PineMap
+                ? 'map'
+                : rv instanceof DrawRef
+                  ? rv.kind
+                  : ''
+          if (!ns) {
+            if (isNa(rv)) throw new PineError(`Cannot call '${m}()' on an na value`, e.line, e.col)
+            throw new PineError(`Unknown method '${m}()'`, e.line, e.col)
+          }
+          return invoke(e, ns + '.' + m, rv)
+        }
         if (e.f === 'request.security' || e.f === 'security') return security(e)
         if (fns.has(e.f)) return callUser(fns.get(e.f)!, e)
         let f = e.f
@@ -2107,35 +2410,48 @@ export function runPine(
             if (um?.method) return callUser(um, e, [recv])
             if (recv instanceof PineObj && m === 'copy') return new PineObj(recv.type, { ...recv.f })
             if (recv instanceof PineArray) f = 'array.' + m
+            else if (recv instanceof PineMap) f = 'map.' + m
             else if (recv instanceof DrawRef) f = recv.kind + '.' + m
             else recv = UNHANDLED
           }
         }
-        const args = e.args.map(evalExpr)
-        if (recv !== UNHANDLED) args.unshift(recv)
-        const named: Record<string, Val> = {}
-        for (const k in e.named) named[k] = evalExpr(e.named[k])
-        let r: Val | typeof UNHANDLED
-        try {
-          r = callBuiltin(f === e.f ? e : { ...e, f }, args, named)
-        } catch (err) {
-          // A slip inside a built-in (bad argument types) still names the call.
-          if (err instanceof PineError) throw err
-          throw new PineError(`${e.f}: ${err instanceof Error ? err.message : String(err)}`, e.line, e.col)
-        }
-        if (r === UNHANDLED) {
-          const known = [
-            ...OTHER_FNS,
-            ...ARRAY_FNS,
-            ...Object.keys(T).map((k) => 'ta.' + k),
-            ...Object.keys(M).map((k) => 'math.' + k),
-            ...fns.keys(),
-          ]
-          throw new PineError(`Unsupported function '${e.f}'` + hint(didYouMean(e.f, known)), e.line, e.col)
-        }
-        return r
+        return invoke(e, f, recv)
       }
     }
+  }
+  /** Run built-in `f` for call node `e`, with `recv` (a method's receiver) first. */
+  function invoke(e: Extract<Expr, { k: 'call' }>, f: string, recv: Val | typeof UNHANDLED): Val {
+    const args = e.args.map(evalExpr)
+    if (recv !== UNHANDLED) args.unshift(recv)
+    const named: Record<string, Val> = {}
+    for (const k in e.named) named[k] = evalExpr(e.named[k])
+    let r: Val | typeof UNHANDLED
+    try {
+      r = callBuiltin(f === e.f ? e : { ...e, f }, args, named)
+    } catch (err) {
+      // A slip inside a built-in (bad argument types) still names the call.
+      if (err instanceof PineError) throw err
+      throw new PineError(
+        `${e.f}: ${err instanceof Error ? err.message : String(err)}`,
+        e.line,
+        e.col,
+      )
+    }
+    if (r === UNHANDLED) {
+      const known = [
+        ...OTHER_FNS,
+        ...ARRAY_FNS,
+        ...Object.keys(T).map((k) => 'ta.' + k),
+        ...Object.keys(M).map((k) => 'math.' + k),
+        ...fns.keys(),
+      ]
+      throw new PineError(
+        `Unsupported function '${e.f}'` + hint(didYouMean(e.f, known)),
+        e.line,
+        e.col,
+      )
+    }
+    return r
   }
   function callUser(fn: FnRef, node: Extract<Expr, { k: 'call' }>, pre: Val[] = []): Val {
     if (depth > 64) throw new PineError(`Function '${fn.name}' calls itself too deeply`, node.line)

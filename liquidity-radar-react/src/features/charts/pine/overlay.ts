@@ -156,6 +156,7 @@ class PineDrawPrimitive {
       const W: number = scope.mediaSize.width
       const H: number = scope.mediaSize.height
       ctx.save()
+      for (const lf of d.linefills ?? []) this.drawLinefill(ctx, lf, W, H)
       for (const b of d.boxes) this.drawBox(ctx, b, W)
       for (const l of d.lines) this.drawLine(ctx, l, W, H)
       for (const l of d.labels) this.drawLabel(ctx, l, W)
@@ -163,13 +164,57 @@ class PineDrawPrimitive {
     })
   }
 
+  /** The area between two lines (extensions included), as linefill.new on TradingView. */
+  private drawLinefill(
+    ctx: CanvasRenderingContext2D,
+    lf: NonNullable<PineDrawingsOut['linefills']>[number],
+    W: number,
+    H: number,
+  ): void {
+    const a = this.lineEnds(lf.a, W, H)
+    const b = this.lineEnds(lf.b, W, H)
+    if (!a || !b) return
+    ctx.fillStyle = lf.color
+    ctx.beginPath()
+    ctx.moveTo(a[0], a[1])
+    ctx.lineTo(a[2], a[3])
+    // Back along the second line from the matching end, so the shape never twists.
+    const same = a[2] - a[0] >= 0 === b[2] - b[0] >= 0
+    ctx.lineTo(same ? b[2] : b[0], same ? b[3] : b[1])
+    ctx.lineTo(same ? b[0] : b[2], same ? b[1] : b[3])
+    ctx.closePath()
+    ctx.fill()
+  }
+
   private drawLine(ctx: CanvasRenderingContext2D, l: PineDrawingsOut['lines'][number], W: number, H: number): void {
     if (!l.color) return
+    const e = this.lineEnds(l, W, H)
+    if (!e) return
+    const [x1, y1, x2, y2] = e
+    const w = Math.max(1, Math.min(10, l.width))
+    ctx.strokeStyle = l.color
+    ctx.lineWidth = w
+    dash(ctx, l.style, w)
+    ctx.beginPath()
+    ctx.moveTo(x1, y1)
+    ctx.lineTo(x2, y2)
+    ctx.stroke()
+    ctx.setLineDash([])
+    if (l.style === 'arrow_right' || l.style === 'arrow_both') arrowHead(ctx, x1, y1, x2, y2, w)
+    if (l.style === 'arrow_left' || l.style === 'arrow_both') arrowHead(ctx, x2, y2, x1, y1, w)
+  }
+
+  /** A line's end points in pixels, run out to the pane's edges where it extends. */
+  private lineEnds(
+    l: PineDrawingsOut['lines'][number],
+    W: number,
+    H: number,
+  ): [number, number, number, number] | null {
     let x1 = this.x(l.t1)
     let x2 = this.x(l.t2)
     let y1 = this.y(l.y1)
     let y2 = this.y(l.y2)
-    if (x1 == null || x2 == null || y1 == null || y2 == null) return
+    if (x1 == null || x2 == null || y1 == null || y2 == null) return null
     const ext = l.extend
     if (ext !== 'none') {
       if (x1 === x2) {
@@ -191,17 +236,7 @@ class PineDrawPrimitive {
         }
       }
     }
-    const w = Math.max(1, Math.min(10, l.width))
-    ctx.strokeStyle = l.color
-    ctx.lineWidth = w
-    dash(ctx, l.style, w)
-    ctx.beginPath()
-    ctx.moveTo(x1, y1)
-    ctx.lineTo(x2, y2)
-    ctx.stroke()
-    ctx.setLineDash([])
-    if (l.style === 'arrow_right' || l.style === 'arrow_both') arrowHead(ctx, x1, y1, x2, y2, w)
-    if (l.style === 'arrow_left' || l.style === 'arrow_both') arrowHead(ctx, x2, y2, x1, y1, w)
+    return [x1, y1, x2, y2]
   }
 
   private drawBox(ctx: CanvasRenderingContext2D, b: PineDrawingsOut['boxes'][number], W: number): void {

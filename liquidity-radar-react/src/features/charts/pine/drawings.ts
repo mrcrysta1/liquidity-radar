@@ -20,7 +20,7 @@ export class DrawRef {
     this.id = id
   }
 }
-export type DrawKind = 'label' | 'line' | 'box' | 'table'
+export type DrawKind = 'label' | 'line' | 'box' | 'table' | 'linefill'
 type XLoc = 'bar_index' | 'bar_time'
 type Extend = 'none' | 'left' | 'right' | 'both'
 
@@ -73,6 +73,12 @@ export interface PineTableCell {
   text_halign: string
   text_valign: string
   tooltip: string
+}
+/** linefill.new(line1, line2, color): the area between two lines, shaded. */
+interface FillObj {
+  line1: number
+  line2: number
+  color: string
 }
 interface TableObj {
   position: string
@@ -137,11 +143,17 @@ export interface PineTableOut {
   /** rows × columns; null = an empty cell. */
   cells: Array<Array<PineTableCell | null>>
 }
+export interface PineLinefillOut {
+  a: PineLineOut
+  b: PineLineOut
+  color: string
+}
 export interface PineDrawingsOut {
   labels: PineLabelOut[]
   lines: PineLineOut[]
   boxes: PineBoxOut[]
   tables: PineTableOut[]
+  linefills?: PineLinefillOut[]
 }
 
 /** How the runtime reads a call's arguments: positional index, then name. */
@@ -241,9 +253,18 @@ export function createDrawings(h: Helpers) {
   const lines = new Map<number, LineObj>()
   const boxes = new Map<number, BoxObj>()
   const tables = new Map<number, TableObj>()
+  const fills = new Map<number, FillObj>()
   const limit = { label: DEFAULT_DRAW_LIMIT, line: DEFAULT_DRAW_LIMIT, box: DEFAULT_DRAW_LIMIT }
   const mapOf = (k: DrawKind): Map<number, object> =>
-    k === 'label' ? labels : k === 'line' ? lines : k === 'box' ? boxes : tables
+    k === 'label'
+      ? labels
+      : k === 'line'
+        ? lines
+        : k === 'box'
+          ? boxes
+          : k === 'linefill'
+            ? fills
+            : tables
 
   const str = (v: unknown, def = '') => (v == null || (typeof v === 'number' && Number.isNaN(v)) ? def : String(v))
   const field = (k: string, v: unknown): unknown =>
@@ -254,7 +275,7 @@ export function createDrawings(h: Helpers) {
     m.set(id, o)
     if (kind !== 'table') {
       // Pine's garbage collection: the oldest objects past the limit go.
-      const max = limit[kind]
+      const max = kind === 'linefill' ? MAX_DRAW_LIMIT : limit[kind]
       while (m.size > max) m.delete(m.keys().next().value as number)
     } else if (m.size > MAX_TABLES) h.fail(`More than ${MAX_TABLES} tables`)
     return new DrawRef(kind, id)
@@ -278,7 +299,8 @@ export function createDrawings(h: Helpers) {
     const dot = f.indexOf('.')
     const kind = f.slice(0, dot) as DrawKind
     const fn = f.slice(dot + 1)
-    if (!['label', 'line', 'box', 'table'].includes(kind)) return NOT_DRAWING
+    if (!['label', 'line', 'box', 'table', 'linefill'].includes(kind)) return NOT_DRAWING
+    if (kind === 'linefill') return fillCall(fn, a)
     if (fn === 'new') {
       if (kind === 'label') {
         const yloc = a(4, 'yloc')
@@ -380,6 +402,35 @@ export function createDrawings(h: Helpers) {
     return NOT_DRAWING
   }
 
+  function fillCall(fn: string, a: ArgFn): unknown {
+    const lineId = (v: unknown): number => {
+      if (v instanceof DrawRef && v.kind === 'line') return v.id
+      if (v == null || (typeof v === 'number' && Number.isNaN(v))) return -1
+      return h.fail('linefill.new expects two line ids')
+    }
+    if (fn === 'new')
+      return add('linefill', fills, {
+        line1: lineId(a(0, 'line1')),
+        line2: lineId(a(1, 'line2')),
+        color: a(2, 'color') === undefined ? 'rgba(41,98,255,0.20)' : h.color(a(2, 'color')),
+      })
+    const ref = a(0, 'id')
+    if (fn === 'delete') {
+      if (ref instanceof DrawRef && ref.kind === 'linefill') fills.delete(ref.id)
+      return null
+    }
+    const o = obj<FillObj>(ref, 'linefill')
+    if (fn === 'set_color') {
+      if (o) o.color = h.color(a(1, 'color'))
+      return null
+    }
+    if (fn === 'get_line1' || fn === 'get_line2') {
+      const id = o ? (fn === 'get_line1' ? o.line1 : o.line2) : -1
+      return lines.has(id) ? new DrawRef('line', id) : NaN
+    }
+    return NOT_DRAWING
+  }
+
   function tableCall(fn: string, ref: unknown, a: ArgFn): unknown {
     const t = obj<TableObj>(ref, 'table')
     if (fn === 'cell') {
@@ -446,6 +497,7 @@ export function createDrawings(h: Helpers) {
   /** Everything still alive, x positions as times over `bars`. */
   function output(bars: Bar[]): PineDrawingsOut | undefined {
     if (!labels.size && !lines.size && !boxes.size && !tables.size) return undefined
+    const lineOut = new Map<number, PineLineOut>()
     const n = bars.length
     const step = n > 1 ? bars[n - 1].t - bars[n - 2].t : 60000
     const timeOf = (x: number, xloc: XLoc): number => {
@@ -487,9 +539,9 @@ export function createDrawings(h: Helpers) {
         tooltip: l.tooltip,
       })
     }
-    for (const l of lines.values()) {
+    for (const [id, l] of lines) {
       if (!ok(l.x1, l.y1, l.x2, l.y2)) continue
-      out.lines.push({
+      const lo: PineLineOut = {
         t1: timeOf(l.x1, l.xloc),
         y1: l.y1,
         t2: timeOf(l.x2, l.xloc),
@@ -498,7 +550,14 @@ export function createDrawings(h: Helpers) {
         color: l.color,
         style: l.style,
         width: l.width,
-      })
+      }
+      out.lines.push(lo)
+      lineOut.set(id, lo)
+    }
+    for (const fl of fills.values()) {
+      const la = lineOut.get(fl.line1)
+      const lb = lineOut.get(fl.line2)
+      if (la && lb && fl.color) (out.linefills ??= []).push({ a: la, b: lb, color: fl.color })
     }
     for (const b of boxes.values()) {
       if (!ok(b.left, b.top, b.right, b.bottom)) continue
