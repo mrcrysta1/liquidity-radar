@@ -128,6 +128,11 @@ interface Panel {
 
   /** The bar-replay cut it was last drawn at ('' = live). */
   cut: string
+  /** Failed loads in a row (backoff for the retry), and its pending timer. */
+  fails: number
+  retry: ReturnType<typeof setTimeout> | null
+  /** When a live-bar gap last forced a reload (throttle). */
+  gapAt: number
 }
 
 /** Live ticks redraw a panel's indicators at most this often. */
@@ -190,6 +195,14 @@ function cleanCfg(p: Any): CellCfg | null {
 function mainCfg(): CellCfg {
   return { sym: String(state.symbol || ''), tf: getTimeframe(), style: getChartStyle() }
 }
+
+/**
+ * What linked cells follow: the main chart, or — while restoreLayout builds
+ * the grid before handing the main chart its new coin — the incoming setup,
+ * so linked cells load the new coin once instead of the old one first.
+ */
+let restoring: CellCfg | null = null
+const leadCfg = (): CellCfg => restoring || mainCfg()
 
 const panelAt = (pos: number) => panels.find((p) => p.pos === pos)
 
@@ -361,13 +374,19 @@ export function activateCell(pos: number): void {
   placeCells()
 
   mainIndicatorStore.replace(cellSet)
-  if (incoming.style !== getChartStyle()) setChartStyle(incoming.style)
-  // Coin and timeframe both changing: one load of the new pair, not a load
-  // of the old coin at the new timeframe first (fast clicking queued those
-  // behind each other and kept the old candles on screen).
-  const symChange = !!incoming.sym && incoming.sym !== state.symbol
-  if (incoming.tf !== getTimeframe()) setTimeframe(incoming.tf, { reload: !symChange })
-  if (symChange) void setSymbol(incoming.sym, { keepTab: true })
+  // Linked cells follow the incoming pair, not the half-changed main chart.
+  restoring = incoming
+  try {
+    if (incoming.style !== getChartStyle()) setChartStyle(incoming.style)
+    // Coin and timeframe both changing: one load of the new pair, not a load
+    // of the old coin at the new timeframe first (fast clicking queued those
+    // behind each other and kept the old candles on screen).
+    const symChange = !!incoming.sym && incoming.sym !== state.symbol
+    if (incoming.tf !== getTimeframe()) setTimeframe(incoming.tf, { reload: !symChange })
+    if (symChange) void setSymbol(incoming.sym, { keepTab: true })
+  } finally {
+    restoring = null
+  }
   persist()
   emit()
 }
@@ -420,13 +439,19 @@ export function restoreLayout(
   saved = cellsNext
   layout = spec.n
   active = a
-  applyGrid()
-
-  if (incoming.style !== getChartStyle()) setChartStyle(incoming.style)
-  // One load of the new pair, as in activateCell.
-  const symChange = !!incoming.sym && incoming.sym !== state.symbol
-  if (incoming.tf !== getTimeframe()) setTimeframe(incoming.tf, { reload: !symChange })
-  if (symChange) void setSymbol(incoming.sym, { keepTab: true })
+  // Until the main chart holds the incoming pair (the timeframe changes before
+  // the coin), linked cells follow the incoming setup, not the half-changed one.
+  restoring = incoming
+  try {
+    applyGrid()
+    if (incoming.style !== getChartStyle()) setChartStyle(incoming.style)
+    // One load of the new pair, as in activateCell.
+    const symChange = !!incoming.sym && incoming.sym !== state.symbol
+    if (incoming.tf !== getTimeframe()) setTimeframe(incoming.tf, { reload: !symChange })
+    if (symChange) void setSymbol(incoming.sym, { keepTab: true })
+  } finally {
+    restoring = null
+  }
   persist()
   emit()
 }
@@ -441,7 +466,7 @@ function linkedSeed(pos: number, seed: CellCfg): CellCfg {
   const o = getSyncOptions('layout')
   const g = getLinkGroup('c' + pos)
   if (!g || pos === active || g !== getLinkGroup('c' + active)) return seed
-  const main = mainCfg()
+  const main = leadCfg()
   return {
     ...seed,
     sym: o.symbol && main.sym ? main.sym : seed.sym,
@@ -455,7 +480,7 @@ function alignLinks(): void {
   if (!o.symbol && !o.interval) return
   const lead = new Map<string, CellCfg>()
   const mg = getLinkGroup('c' + active)
-  if (mg) lead.set(mg, mainCfg())
+  if (mg) lead.set(mg, leadCfg())
   let moved = false
   panels
     .slice()
@@ -536,6 +561,9 @@ function addPanel(pos: number): void {
     drawOv: null,
 
     cut: '',
+    fails: 0,
+    retry: null,
+    gapAt: 0,
   }
   // No controls of its own: the toolbar drives whichever chart is active,
   // and clicking this one (or Enter/Space on it) makes it the active chart.
@@ -603,10 +631,14 @@ function destroyPanel(i: number): void {
   if (!p) return
   p.token = -1
   closeWs(p)
+  if (p.retry) clearTimeout(p.retry)
+  p.retry = null
   if (p.indOff) p.indOff()
   p.indOff = null
   if (p.indTimer) clearTimeout(p.indTimer)
   p.indTimer = null
+  // Before chart.remove(): it removes its series and drops its Pine listener.
+  p.ind?.dispose()
   p.ind = null
   if (p.ro) p.ro.disconnect()
   p.syncOff?.()
@@ -765,9 +797,14 @@ function hoverLegend(p: Panel, time: Any): void {
   }
 }
 
+/** Retry delays after a failed load (ms); the last one repeats. */
+const RETRY_MS = [2000, 5000, 15000, 30000]
+
 function reload(p: Panel): void {
   const token = ++tokenCounter
   p.token = token
+  if (p.retry) clearTimeout(p.retry)
+  p.retry = null
   closeWs(p)
   const legend = p.el?.querySelector('.rc-legend') as HTMLElement | null
   if (legend) legend.textContent = 'Loading…'
@@ -776,6 +813,7 @@ function reload(p: Panel): void {
     .then(({ candles, folder }) => {
       // A later symbol/interval change, or a teardown, wins over this response.
       if (p.token !== token || !p.candleSeries) return
+      p.fails = 0
       p.folder = folder
       draw(p, candles)
       connect(p, token)
@@ -784,7 +822,14 @@ function reload(p: Panel): void {
       // Superseded (including a dropped, never-sent load): nothing to report.
       if (p.token !== token) return
       console.warn('companion load', e)
-      if (legend) legend.textContent = 'Data unavailable'
+      if (legend) legend.textContent = 'Data unavailable, retrying…'
+      // A failed cell used to stay blank (and without a socket) until the
+      // layout changed: try again, backing off, while it is still this load.
+      const wait = RETRY_MS[Math.min(p.fails++, RETRY_MS.length - 1)]
+      p.retry = setTimeout(() => {
+        p.retry = null
+        if (p.token === token) reload(p)
+      }, wait)
     })
 }
 
@@ -995,6 +1040,15 @@ function connect(p: Panel, token: number): void {
       const c = p.folder ? p.folder.push(raw) : raw
       const arr = p.candles
       const lastT = arr.length ? arr[arr.length - 1].t : -Infinity
+      // Bars missed while the socket was down (sleep, reconnect, a bar that
+      // closed between the snapshot and the subscribe): reload rather than
+      // set the next bar beside a hole. At most once a minute per cell.
+      const step = arr.length > 1 ? arr[arr.length - 1].t - arr[arr.length - 2].t : 0
+      if (step > 0 && c.t > lastT + step * 1.5 && Date.now() - p.gapAt > 60000) {
+        p.gapAt = Date.now()
+        reload(p)
+        return
+      }
       if (c.t === lastT) arr[arr.length - 1] = c
       else if (c.t > lastT) {
         arr.push(c)

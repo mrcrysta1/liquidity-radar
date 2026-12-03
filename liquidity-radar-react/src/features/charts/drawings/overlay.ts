@@ -60,7 +60,10 @@ export function createDrawingOverlay(o: DrawingOverlayOpts): DrawingOverlay {
   let times: number[] = []
   const barTimes = (): number[] => {
     const b = o.bars()
-    if (b !== timesOf || times.length !== b.length) {
+    // Same array, same length can still be new bars: a capped live array
+    // pushes one and drops the oldest. The first bar's time tells.
+    const first = b.length ? Math.floor(b[0].t / 1000) : 0
+    if (b !== timesOf || times.length !== b.length || times[0] !== first) {
       timesOf = b
       times = b.map((k) => Math.floor(k.t / 1000))
     }

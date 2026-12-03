@@ -18,6 +18,26 @@ Entry format:
 
 ---
 
+## 2026-12-03 — multi-chart audit and fixes
+- Asked: "improve the trading view chart ... if multi chart use so it
+  creating issues ... find all his problems and resolve on the spot".
+- Done: Charts-tab workspace: failed panels retry (were blank for good),
+  gold/FX/index panels load (old loader refused them), gap after a socket
+  drop reloads, refresh merges every bar and pauses off-tab, trimmed live
+  bars redraw (drawings/linked ranges drifted), cache copies (panel and
+  main chart shared one array), live RSI over the full series, legend back
+  to the live bar, volume colours follow the theme, 300 bars loaded.
+  Split layouts: failed cells retry with backoff, gap reload, linked cells
+  open on the leader's current window, saved-layout / cell-click no longer
+  loads linked cells on the old coin first. Indicator renderers now dispose
+  (Pine listener leak). Drawing overlay time cache, keyboard guard on #mcGrid.
+- Status/numbers: tsc, engine 2038 + API 249 tests, build, smoke:layout
+  12/12 PASS; live Chrome check of both views, 0 errors.
+- Open: retry path verified by code only (backup providers answered when
+  Binance was blocked).
+
+---
+
 ## 2026-12-03 — finish pending work, ship live
 - Asked: "lets do it and complete all tasks and merge to the live smartly
   handle all the things".
