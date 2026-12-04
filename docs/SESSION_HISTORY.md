@@ -18,6 +18,21 @@ Entry format:
 
 ---
 
+## 2026-12-04 — Android app (APK) with an install link
+- Asked: "make an Android mobile app ... fast, optimized ... give me the link
+  to install"; then "make apk".
+- Done: android/ — a Trusted Web Activity (androidbrowserhelper 2.5.0) that
+  opens the live site full screen (no browser bar), splash in brand colour;
+  .github/workflows/android-apk.yml builds, signs, verifies and publishes the
+  fixed release `android-latest`; public/.well-known/assetlinks.json proves
+  the app owns the site. Signing key (PKCS#12, alias upload) kept outside the
+  repo at C:\Users\SUPER COMPUTER\liquidity-radar-android-key.
+- Status/numbers: web build PASS, assetlinks.json in dist; the APK builds in
+  CI once the two secrets are set.
+- Open: owner sets ANDROID_KEYSTORE_B64 / ANDROID_KEYSTORE_PASSWORD secrets
+  (agent was not permitted to); back up the key folder — losing it means the
+  app can't be updated over an existing install.
+
 ## 2026-12-04 — chart focus: independent split charts, one-shot tools, mobile full screen
 - Asked: "if I move one chart every chart moves ... individual behaviour";
   popups should close on an outside tap; a drawing tool should draw once then

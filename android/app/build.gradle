@@ -1,0 +1,59 @@
+// Liquidity Radar for Android: a Trusted Web Activity that opens the live
+// site (https://liquidity-radar-seven.vercel.app) full screen in Chrome's
+// engine. Every web deploy reaches the app at once; the APK only changes for
+// the icon, name or version. Signing comes from CI secrets (see
+// .github/workflows/android-apk.yml); without them the release is unsigned.
+plugins {
+    id 'com.android.application'
+}
+
+def host = 'liquidity-radar-seven.vercel.app'
+def ks = System.getenv('ANDROID_KEYSTORE_FILE')
+
+android {
+    namespace 'com.liquidityradar.app'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId 'com.liquidityradar.app'
+        minSdk 21
+        targetSdk 34
+        versionCode Integer.parseInt(System.getenv('APK_VERSION_CODE') ?: '1')
+        versionName System.getenv('APK_VERSION_NAME') ?: '1.0'
+        manifestPlaceholders = [
+            hostName: host,
+            launchUrl: 'https://' + host + '/?source=android',
+        ]
+        // Quotes escaped: aapt drops bare double quotes from string resources.
+        def statements = '[{ "relation": ["delegate_permission/common.handle_all_urls"], "target": { "namespace": "web", "site": "https://' + host + '" } }]'
+        resValue 'string', 'asset_statements', statements.replace('"', '\\"')
+    }
+
+    signingConfigs {
+        release {
+            if (ks) {
+                storeFile file(ks)
+                storeType 'pkcs12'
+                storePassword System.getenv('ANDROID_KEYSTORE_PASSWORD')
+                keyAlias 'upload'
+                keyPassword System.getenv('ANDROID_KEYSTORE_PASSWORD')
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            if (ks) signingConfig signingConfigs.release
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    implementation 'com.google.androidbrowserhelper:androidbrowserhelper:2.5.0'
+}

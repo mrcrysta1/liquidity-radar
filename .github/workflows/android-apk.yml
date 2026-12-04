@@ -1,0 +1,81 @@
+# Builds the Android app (android/, a Trusted Web Activity over the live site)
+# and publishes it as a GitHub release. The newest APK is always at:
+#   https://github.com/mrcrysta1/liquidity-radar/releases/download/android-latest/LiquidityRadar.apk
+# Signing key: repo secrets ANDROID_KEYSTORE_B64 (base64 PKCS#12, alias
+# "upload") and ANDROID_KEYSTORE_PASSWORD. Its SHA-256 fingerprint is in
+# liquidity-radar-react/public/.well-known/assetlinks.json; a different key
+# makes Android show the browser bar and blocks updates over the old install.
+name: Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [master]
+    paths:
+      - 'android/**'
+      - '.github/workflows/android-apk.yml'
+  # Pull requests build and verify the APK but publish nothing.
+  pull_request:
+    paths:
+      - 'android/**'
+      - '.github/workflows/android-apk.yml'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-apk
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Signing key
+        env:
+          KS_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+        run: |
+          if [ -z "$KS_B64" ]; then
+            echo "::error::ANDROID_KEYSTORE_B64 secret is missing"
+            exit 1
+          fi
+          echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/release.p12"
+
+      - name: Build APK
+        env:
+          ANDROID_KEYSTORE_FILE: ${{ runner.temp }}/release.p12
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          APK_VERSION_CODE: ${{ github.run_number }}
+          APK_VERSION_NAME: 1.0.${{ github.run_number }}
+        run: gradle -p android assembleRelease --no-daemon
+
+      - name: Check signature
+        run: |
+          APK=android/app/build/outputs/apk/release/app-release.apk
+          "$ANDROID_HOME"/build-tools/$(ls "$ANDROID_HOME"/build-tools | sort -V | tail -1)/apksigner verify --print-certs "$APK" | tee certs.txt
+          # Must be the key in assetlinks.json, or the app shows a browser bar.
+          grep -qi "SHA-256 digest: bd7619881849b1220f5036ef795079b8050b32736574137675dcd31618dcea36" certs.txt
+          cp "$APK" LiquidityRadar.apk
+          rm -f "$RUNNER_TEMP/release.p12"
+
+      - name: Publish release
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # One fixed release, replaced on every build, so the download link
+          # never changes. Kept off "Latest" (that is the web app's release).
+          TAG=android-latest
+          gh release delete "$TAG" --yes --cleanup-tag 2>/dev/null || true
+          gh release create "$TAG" LiquidityRadar.apk             --target "$GITHUB_SHA"             --title "Liquidity Radar for Android 1.0.${{ github.run_number }}"             --notes "Install: open this page on your Android phone, tap LiquidityRadar.apk, allow installs from your browser if asked, then Install. The app opens the live site, so web updates arrive without reinstalling."             --latest=false
