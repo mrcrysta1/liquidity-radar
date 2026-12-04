@@ -18,6 +18,22 @@ Entry format:
 
 ---
 
+## 2026-12-04 — real Android app (not a browser web app)
+- Asked: "make an actual app ... not the browser web app ... build completely
+  actual application".
+- Done: Capacitor 9 native shell (liquidity-radar-react/android,
+  capacitor.config.ts): the built UI ships inside the APK and runs in the app's
+  own WebView — no Chrome, no URL bar; own icon/splash/status bar; Android back
+  button closes full screen / dialogs / menus first (src/native.ts); /api/*
+  calls go to the live deployment, which now answers the app origin
+  https://localhost (api/_cors.mjs, +5 API tests); app offers new versions
+  itself. Same package + key as the first APK, so it installs over it. Old TWA
+  project (root android/) removed. CI rebuilds the APK on every web change.
+- Status/numbers: tsc, lint 0 errors, engine 2056 + API 254 tests, build PASS,
+  web smoke 0 page errors. APK built in CI (no Android SDK on this PC).
+- Open: optional secrets VITE_WHALE_DB_URL / VITE_WHALE_DB_KEY for sign-in in
+  the app; Google sign-in redirect is not wired for the app yet.
+
 ## 2026-12-04 — Android app (APK) with an install link
 - Asked: "make an Android mobile app ... fast, optimized ... give me the link
   to install"; then "make apk".

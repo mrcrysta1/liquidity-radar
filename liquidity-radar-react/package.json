@@ -19,6 +19,11 @@
     "verify": "npm run lint && tsc --noEmit && npm test && npm run build && npm run check:bundle && npm run smoke"
   },
   "dependencies": {
+    "@capacitor/android": "^9.0.0",
+    "@capacitor/app": "^9.0.2",
+    "@capacitor/core": "^9.0.0",
+    "@capacitor/splash-screen": "^9.0.2",
+    "@capacitor/status-bar": "^9.0.2",
     "@supabase/supabase-js": "^2.117.2",
     "@tensorflow/tfjs": "^4.22.0",
     "lightweight-charts": "^5.2.1",
@@ -27,6 +32,7 @@
     "react-dom": "^19.2.8"
   },
   "devDependencies": {
+    "@capacitor/cli": "^9.0.0",
     "@eslint/js": "^10.0.1",
     "@types/matter-js": "^0.20.2",
     "@types/node": "^24.13.3",

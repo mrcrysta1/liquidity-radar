@@ -15,6 +15,7 @@
 // seconds feels broken even when it is fast; token-by-token feels immediate.
 
 import { knowledge, knowledgeFor, runAgent } from './_brain.mjs'
+import { appCors } from './_cors.mjs'
 
 /**
  * The providers, in default order. Model ids (override with the *_MODEL env):
@@ -388,6 +389,8 @@ export function buildMessages(body) {
 }
 
 export default async function handler(req, res) {
+  // The Android app's preflight / CORS headers (./_cors.mjs).
+  if (appCors(req, res)) return
   if (req.method !== 'POST') {
     // The size of the knowledge pack this deployment carries: a deploy check, nothing private.
     res.status(405).json({ error: 'method', message: 'POST only', knowledge: knowledge().length })

@@ -13,6 +13,7 @@
 import { lookup } from 'node:dns/promises'
 import { isIP } from 'node:net'
 import { clientIp, createRateLimiter, requestAllowed } from './chat.mjs'
+import { appCors } from './_cors.mjs'
 
 const TIMEOUT_MS = 5_000
 /** Request body cap (the message is capped at 500 chars client-side). */
@@ -81,6 +82,8 @@ async function readBody(req) {
 }
 
 export default async function handler(req, res) {
+  // The Android app's preflight / CORS headers (./_cors.mjs).
+  if (appCors(req, res)) return
   res.setHeader('cache-control', 'no-store')
   if (req.method !== 'POST') return res.status(405).json({ error: 'POST only' })
   // Same gate as the chat proxy: only the app itself relays.

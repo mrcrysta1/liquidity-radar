@@ -1,10 +1,15 @@
-# Builds the Android app (android/, a Trusted Web Activity over the live site)
-# and publishes it as a GitHub release. The newest APK is always at:
+# Builds the Android app and publishes it as a GitHub release. The app is the
+# built web app (liquidity-radar-react/dist) packaged inside a native
+# Capacitor shell (liquidity-radar-react/android), so it is rebuilt on every
+# web change that reaches master. The newest APK is always at:
 #   https://github.com/mrcrysta1/liquidity-radar/releases/download/android-latest/LiquidityRadar.apk
-# Signing key: repo secrets ANDROID_KEYSTORE_B64 (base64 PKCS#12, alias
-# "upload") and ANDROID_KEYSTORE_PASSWORD. Its SHA-256 fingerprint is in
-# liquidity-radar-react/public/.well-known/assetlinks.json; a different key
-# makes Android show the browser bar and blocks updates over the old install.
+# Installed apps offer the update themselves (src/native.ts reads the
+# "(build N)" in the release title).
+#
+# Secrets: ANDROID_KEYSTORE_B64 (base64 PKCS#12, alias "upload") and
+# ANDROID_KEYSTORE_PASSWORD sign it — never change that key, or installed
+# apps can't update. Optional: VITE_WHALE_DB_URL / VITE_WHALE_DB_KEY (the same
+# public Supabase values as on Vercel) turn on sign-in and the server bot.
 name: Android APK
 
 on:
@@ -12,35 +17,56 @@ on:
   push:
     branches: [master]
     paths:
-      - 'android/**'
+      - 'liquidity-radar-react/**'
       - '.github/workflows/android-apk.yml'
   # Pull requests build and verify the APK but publish nothing.
   pull_request:
     paths:
-      - 'android/**'
+      - 'liquidity-radar-react/android/**'
+      - 'liquidity-radar-react/capacitor.config.ts'
+      - 'liquidity-radar-react/src/native.ts'
       - '.github/workflows/android-apk.yml'
 
 permissions:
   contents: write
 
 concurrency:
-  group: android-apk
-  cancel-in-progress: false
+  group: android-apk-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: liquidity-radar-react
+    env:
+      # Above the first (web-wrapper) APK's codes, so it updates over them.
+      VERSION_CODE: ${{ github.run_number }}0
     steps:
       - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: liquidity-radar-react/package-lock.json
 
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '21'
 
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.7'
+      - name: Build the web app
+        env:
+          VITE_WHALE_DB_URL: ${{ secrets.VITE_WHALE_DB_URL }}
+          VITE_WHALE_DB_KEY: ${{ secrets.VITE_WHALE_DB_KEY }}
+        run: |
+          npm ci
+          npm run build
+
+      - name: Copy it into the Android project
+        run: npx cap sync android
 
       - name: Signing key
         env:
@@ -53,20 +79,24 @@ jobs:
           echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/release.p12"
 
       - name: Build APK
+        working-directory: liquidity-radar-react/android
         env:
           ANDROID_KEYSTORE_FILE: ${{ runner.temp }}/release.p12
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          APK_VERSION_CODE: ${{ github.run_number }}
-          APK_VERSION_NAME: 1.0.${{ github.run_number }}
-        run: gradle -p android assembleRelease --no-daemon
+          APK_VERSION_CODE: ${{ env.VERSION_CODE }}
+          APK_VERSION_NAME: 2.0.${{ github.run_number }}
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon
 
       - name: Check signature
         run: |
           APK=android/app/build/outputs/apk/release/app-release.apk
-          "$ANDROID_HOME"/build-tools/$(ls "$ANDROID_HOME"/build-tools | sort -V | tail -1)/apksigner verify --print-certs "$APK" | tee certs.txt
-          # Must be the key in assetlinks.json, or the app shows a browser bar.
+          BT="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)"
+          "$BT/apksigner" verify --print-certs "$APK" | tee certs.txt
           grep -qi "SHA-256 digest: bd7619881849b1220f5036ef795079b8050b32736574137675dcd31618dcea36" certs.txt
           cp "$APK" LiquidityRadar.apk
+          ls -l LiquidityRadar.apk
           rm -f "$RUNNER_TEMP/release.p12"
 
       - name: Publish release
@@ -78,4 +108,8 @@ jobs:
           # never changes. Kept off "Latest" (that is the web app's release).
           TAG=android-latest
           gh release delete "$TAG" --yes --cleanup-tag 2>/dev/null || true
-          gh release create "$TAG" LiquidityRadar.apk             --target "$GITHUB_SHA"             --title "Liquidity Radar for Android 1.0.${{ github.run_number }}"             --notes "Install: open this page on your Android phone, tap LiquidityRadar.apk, allow installs from your browser if asked, then Install. The app opens the live site, so web updates arrive without reinstalling."             --latest=false
+          gh release create "$TAG" LiquidityRadar.apk \
+            --target "$GITHUB_SHA" \
+            --title "Liquidity Radar for Android 2.0.${{ github.run_number }} (build ${VERSION_CODE})" \
+            --notes "Install: open this page on your Android phone, tap LiquidityRadar.apk, allow installs from your browser if asked, then Install. The app checks this page and offers new versions itself." \
+            --latest=false
