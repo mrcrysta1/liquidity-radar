@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Liquidity Radar</string>
+    <string name="title_activity_main">Liquidity Radar</string>
+    <string name="package_name">com.liquidityradar.app</string>
+    <string name="custom_url_scheme">com.liquidityradar.app</string>
+</resources>

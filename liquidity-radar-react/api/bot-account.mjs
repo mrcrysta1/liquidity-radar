@@ -13,6 +13,7 @@
 // Without them: 503 { error: 'not_configured' }, and the card says the account
 // view is unavailable.
 import { clientIp, createRateLimiter, requestAllowed } from './chat.mjs'
+import { appCors } from './_cors.mjs'
 
 const TIMEOUT_MS = 8_000
 // The card polls every 15 s and the chat once a minute, per open tab.
@@ -114,6 +115,8 @@ export async function readPrivateState(keys, env = process.env) {
 }
 
 export default async function handler(req, res) {
+  // The Android app's preflight / CORS headers (./_cors.mjs).
+  if (appCors(req, res)) return
   res.setHeader('cache-control', 'no-store')
   res.setHeader('x-content-type-options', 'nosniff')
   if (req.method !== 'GET') return res.status(405).json({ error: 'method', message: 'GET only' })

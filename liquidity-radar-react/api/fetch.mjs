@@ -6,6 +6,7 @@
 // Only the app itself may use it (same origin gate as api/chat.mjs), with a
 // per-IP rate limit, so it is not an open relay for the allow-listed hosts.
 import { clientIp, createRateLimiter, requestAllowed } from './chat.mjs'
+import { appCors } from './_cors.mjs';
 
 const ALLOW = new Set([
   'nfs.faireconomy.media', // Forex Factory calendar JSON
@@ -167,6 +168,8 @@ export function targetParam(query) {
 }
 
 export default async function handler(req, res) {
+  // The Android app's preflight / CORS headers (./_cors.mjs).
+  if (appCors(req, res)) return;
   if (req.method && req.method !== 'GET' && req.method !== 'HEAD') {
     res.setHeader('allow', 'GET');
     return send(res, fail(405, 'GET only'), false);

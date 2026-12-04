@@ -2,6 +2,10 @@ import { createRoot } from 'react-dom/client'
 import './index.css'
 import App from './App.tsx'
 import { bootPopout } from './features/charts/popout'
+import { initNativeApp, isNativeApp } from './native'
+
+// The Android app: /api/ routing, back button, update check (./native).
+initNativeApp()
 
 // A `?popout=1` window is the chart alone (features/charts/popout).
 bootPopout()
@@ -36,7 +40,8 @@ window.addEventListener('load', () => {
 // Installable app + offline shell (public/sw.js). Production builds only: in
 // dev a worker would sit between Vite and the browser. It never caches market
 // data, and it does not force a reload when a new version takes over.
-if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+// Not in the Android app: its files are already on the phone.
+if (import.meta.env.PROD && !isNativeApp && 'serviceWorker' in navigator) {
   window.addEventListener('load', () => {
     navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => {})
   })

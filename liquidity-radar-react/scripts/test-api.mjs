@@ -796,6 +796,20 @@ ok(!pro.allowedUrl('https://api.allorigins.win/raw?url=x'), 'pro allow: allorigi
   for (const k of ['SUPABASE_URL', 'SUPABASE_SERVICE_ROLE_KEY', 'VITE_WHALE_DB_URL']) delete process.env[k]
 }
 
+// ---- Android app CORS (api/_cors.mjs) ----
+{
+  const { appCors } = await import(mod('api/_cors.mjs'))
+  let r = mockRes()
+  ok(appCors({ method: 'OPTIONS', headers: { origin: 'https://localhost' } }, r) === true && r.statusCode === 204 && r.ended, 'cors: app preflight answered 204')
+  ok(r.headers['access-control-allow-origin'] === 'https://localhost' && /POST/.test(r.headers['access-control-allow-methods']), 'cors: preflight headers')
+  r = mockRes()
+  ok(appCors({ method: 'POST', headers: { origin: 'https://localhost' } }, r) === false && r.headers['access-control-allow-origin'] === 'https://localhost', 'cors: app request gets ACAO and continues')
+  r = mockRes()
+  ok(appCors({ method: 'OPTIONS', headers: { origin: 'https://evil.example' } }, r) === false && !r.headers['access-control-allow-origin'], 'cors: other origins get nothing')
+  r = mockRes()
+  ok(appCors({ method: 'GET', headers: {} }, r) === false && !Object.keys(r.headers).length, 'cors: same-origin untouched')
+}
+
 globalThis.fetch = realFetch
 console.error = realError
 
