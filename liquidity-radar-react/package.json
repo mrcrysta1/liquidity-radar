@@ -24,6 +24,7 @@
     "@capacitor/core": "^9.0.0",
     "@capacitor/splash-screen": "^9.0.2",
     "@capacitor/status-bar": "^9.0.2",
+    "@capgo/capacitor-updater": "9.0.2",
     "@supabase/supabase-js": "^2.117.2",
     "@tensorflow/tfjs": "^4.22.0",
     "lightweight-charts": "^5.2.1",

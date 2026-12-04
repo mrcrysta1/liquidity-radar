@@ -18,6 +18,24 @@ Entry format:
 
 ---
 
+## 2026-12-04 — app updates itself (no download + reinstall each time)
+- Asked: "make auto update app, not user any time download and again and
+  again install app".
+- Done: live updates with @capgo/capacitor-updater 9.0.2 (self-hosted, no
+  Capgo cloud, stats off). CI publishes web-<commit>.zip next to the APK on
+  the android-latest release; src/native.ts checks it 8 s after launch and
+  on every resume (30 min apart), downloads in the background and switches
+  on the next background/reopen. A build that fails to start is rolled
+  back. Only a native-shell change (fingerprint of android/,
+  capacitor.config.ts and Capacitor plugin versions, in the release title
+  and the APK versionName "-n<hash>") still offers a new APK.
+  Decision logic in services/appUpdateMath.ts (+10 tests).
+- Status/numbers: lint 0 errors, tsc, engine 2073 + API 254 tests, build,
+  bundle budgets, smoke PASS. APK build verified in CI on the PR.
+- Open: installed apps (2.0.7 and older) need ONE last manual install of
+  this version; after that, updates arrive by themselves. Android does not
+  allow a silent APK install outside the Play Store.
+
 ## 2026-12-04 — mobile responsiveness: content overflowing the screen
 - Asked: "mobile version is not responsive ... content overflow vertically
   and horizontally ... resolve the responsive bug".

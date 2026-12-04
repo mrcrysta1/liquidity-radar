@@ -5,10 +5,14 @@
 // websockets — is already absolute and works as on the website.
 //
 // Also: the Android back button closes what is open (full-screen chart,
-// dialogs, menus) before leaving the app, and a newer APK on the release page
-// is offered once per launch.
+// dialogs, menus) before leaving the app, and the app updates itself: a new
+// web build is downloaded in the background and switched to the next time
+// the app is backgrounded or reopened — no reinstall. Only a change to the
+// native shell (rare) still needs a new APK, which is then offered.
 import { Capacitor } from '@capacitor/core'
 import { App } from '@capacitor/app'
+import { CapacitorUpdater } from '@capgo/capacitor-updater'
+import { planUpdate, type Release } from './services/appUpdateMath'
 
 export const isNativeApp = Capacitor.isNativePlatform()
 
@@ -46,30 +50,62 @@ function handleBackButton(): void {
   })
 }
 
-/** The release title ends in "(build N)"; N is the APK's versionCode. */
-async function offerUpdate(): Promise<void> {
+/** The commit this web build came from (set by the APK workflow). */
+const WEB_VERSION = (import.meta.env.VITE_WEB_VERSION as string | undefined) || ''
+/** Look again when the app comes back after this long. */
+const RECHECK_MS = 30 * 60_000
+
+let lastCheck = 0
+let checking = false
+let apkOffered = false
+
+/** Download a web build and make it the one the app opens next. */
+async function stageWebUpdate(version: string, url: string, checksum?: string): Promise<void> {
+  const { bundles } = await CapacitorUpdater.list()
+  const have = bundles.find((b) => b.version === version && (b.status === 'success' || b.status === 'pending'))
+  const bundle = have ?? (await CapacitorUpdater.download({ url, version, ...(checksum ? { checksum } : {}) }))
+  await CapacitorUpdater.next({ id: bundle.id })
+}
+
+async function checkForUpdate(): Promise<void> {
+  if (checking || Date.now() - lastCheck < RECHECK_MS) return
+  checking = true
+  lastCheck = Date.now()
   try {
     const [info, res] = await Promise.all([
       App.getInfo(),
       fetch(RELEASE_API, { headers: { accept: 'application/vnd.github+json' } }),
     ])
     if (!res.ok) return
-    const rel = (await res.json()) as { name?: string }
-    const latest = Number(/\(build (\d+)\)/.exec(rel.name || '')?.[1])
-    if (!latest || latest <= Number(info.build)) return
-    if (window.confirm('A new version of Liquidity Radar is available. Download it now?')) {
-      // A link off the app's own origin opens in the system browser.
-      window.location.href = APK_URL
+    const plan = planUpdate((await res.json()) as Release, {
+      webVersion: WEB_VERSION,
+      versionName: info.version,
+      build: Number(info.build),
+    })
+    if (plan.kind === 'web' && WEB_VERSION) await stageWebUpdate(plan.version, plan.url, plan.checksum)
+    else if (plan.kind === 'apk' && !apkOffered) {
+      apkOffered = true
+      if (window.confirm('A new version of Liquidity Radar needs a one-time install. Download it now?')) {
+        // A link off the app's own origin opens in the system browser.
+        window.location.href = APK_URL
+      }
     }
   } catch {
-    /* offline or rate-limited: try again next launch */
+    // Offline, rate-limited or a failed download: try again in 5 minutes.
+    lastCheck = Date.now() - RECHECK_MS + 5 * 60_000
+  } finally {
+    checking = false
   }
 }
 
 export function initNativeApp(): void {
   if (!isNativeApp) return
+  // First: this web build started, so the updater keeps it (a build that
+  // never gets here is rolled back to the previous one).
+  void CapacitorUpdater.notifyAppReady()
   document.documentElement.classList.add('native-app')
   routeApiCalls()
   handleBackButton()
-  setTimeout(() => void offerUpdate(), 8000)
+  setTimeout(() => void checkForUpdate(), 8000)
+  void App.addListener('resume', () => void checkForUpdate())
 }

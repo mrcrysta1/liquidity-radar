@@ -19,6 +19,20 @@ const config: CapacitorConfig = {
       backgroundColor: '#060E1C',
       showSpinner: false,
     },
+    // Self-hosted live updates (src/native.ts drives them from the GitHub
+    // release): nothing is sent to Capgo's cloud, no automatic checks.
+    CapacitorUpdater: {
+      autoUpdate: false,
+      statsUrl: '',
+      updateUrl: '',
+      channelUrl: '',
+      // A new web build that has not started within 15 s is rolled back.
+      appReadyTimeout: 15000,
+      autoDeleteFailed: true,
+      autoDeletePrevious: true,
+      // A new APK starts from its own bundled web build.
+      resetWhenUpdate: true,
+    },
     StatusBar: {
       backgroundColor: '#060E1C',
       style: 'DARK',
