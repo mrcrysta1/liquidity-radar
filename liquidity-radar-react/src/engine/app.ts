@@ -27,6 +27,7 @@ import { computeAnalytics, renderAnalysis } from '../features/analysis'
 import { fetchNews, fetchTrending, fetchBreaking, wireNewsUI, primeNewsCache } from '../features/news/newsFeed'
 
 import { state } from '../services/store'
+import { restoreSnapshot, startSnapshots } from '../services/snapshot'
 import { mdPill, mdToggleDebug } from '../services/market'
 import { storageGet, storageSet } from '../services/storage'
 import { onTimeframeChange, syncChartTitle } from '../features/charts/timeframes'
@@ -242,6 +243,11 @@ function init(){
       try { fn() } catch (e) { console.warn('boot wave ' + label, e) }
     }, ms)
   }
+
+  // Instant start (services/snapshot): the prices and chart saved last time
+  // are on screen before the first request; wave 0 replaces them.
+  if (restoreSnapshot()) { renderTicker(); renderHero(); renderTopCoins(); }
+  startSnapshots();
 
   // Wave 0 — the screen the user is looking at. Price, chart, live stream.
   fetchTickers();

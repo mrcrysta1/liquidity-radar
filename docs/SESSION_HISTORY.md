@@ -18,6 +18,19 @@ Entry format:
 
 ---
 
+## 2026-12-04 — instant start (app shows last data at once, like WhatsApp)
+- Asked: "original APK ... not page reload ... storage like WhatsApp,
+  Instagram"; then "add instant start".
+- Done: services/snapshot (+ pure snapshotMath): the busiest 400 tickers,
+  the main chart's last 400 bars and fear & greed are saved on the device
+  every 30 s and when the app goes to the background; on launch they are put
+  on screen before the first request (ticker feed reads STALE · saved until
+  live data lands, which then merges in). Works on the website and the APK.
+- Status/numbers: Chrome, reopened with all network blocked: chart, ticker
+  bar, BTC price tile and movers drawn in ~0.7 s; snapshot ~42 KB; 0 page
+  errors. +7 unit tests (engine 2063, API 254), lint 0 errors, build PASS.
+- Open: order book / cross-exchange / signals tiles still wait for live data.
+
 ## 2026-12-04 — real Android app (not a browser web app)
 - Asked: "make an actual app ... not the browser web app ... build completely
   actual application".
