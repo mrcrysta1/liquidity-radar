@@ -18,6 +18,22 @@ Entry format:
 
 ---
 
+## 2026-12-05 — app page slides / bounces when held (should feel native)
+- Asked: "if I hold, complete page is moving upward downward and left and
+  right ... looks like a page, not a local app ... 100% width and height".
+- Found: page width is exactly the screen (no element wider); the movement
+  was the WebView's overscroll stretch, pinch/double-tap zoom (then the view
+  pans sideways) and long-press text selection.
+- Done: html never scrolls sideways (overflow-x hidden, no sideways
+  overscroll). In the app only (html.native-app): no overscroll stretch,
+  no double-tap zoom, pinch zoom off via the viewport tag (src/native.ts),
+  no long-press selection/callout except in text fields. The website keeps
+  zoom and pull-to-refresh.
+- Status/numbers: lint 0 errors, tsc, engine 2073 + API 254 tests, build,
+  bundle budgets, smoke PASS; sticky header still sticks in app mode.
+- Open: web-only change — reaches installed apps by self-update once the
+  fixed APK (#213) is installed.
+
 ## 2026-12-04 — app updates itself (no download + reinstall each time)
 - Asked: "make auto update app, not user any time download and again and
   again install app".

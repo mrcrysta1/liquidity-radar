@@ -29,6 +29,13 @@ function routeApiCalls(): void {
   }
 }
 
+/** No pinch zoom in the app: the screen is the page, as in a native app
+ *  (zooming let the whole view slide around). The website keeps zoom. */
+function lockViewport(): void {
+  const meta = document.querySelector<HTMLMetaElement>('meta[name="viewport"]')
+  if (meta) meta.content = 'width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover'
+}
+
 /** Esc is what every dialog, menu and the full-screen chart already close on. */
 function escape(): void {
   // On document: it bubbles on to window listeners too.
@@ -104,6 +111,7 @@ export function initNativeApp(): void {
   // never gets here is rolled back to the previous one).
   void CapacitorUpdater.notifyAppReady()
   document.documentElement.classList.add('native-app')
+  lockViewport()
   routeApiCalls()
   handleBackButton()
   setTimeout(() => void checkForUpdate(), 8000)
