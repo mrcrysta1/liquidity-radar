@@ -4490,6 +4490,23 @@ if barstate.islast
   eq('pine gradient: clamped at the ends', RT.gradientColor(150, 0, 100, '#000000', '#ffffff'), 'rgba(255,255,255,1.00)')
 }
 
+// ---- instant start snapshot (services/snapshotMath) ----
+{
+  const S = await import(src('services/snapshotMath.ts'))
+  const tk = { A: { last: 1, pct: 0, qvol: 5 }, B: { last: 2, pct: 1, qvol: 50 }, C: { last: 3, pct: 2, qvol: 20 }, D: { last: NaN, pct: 0, qvol: 999 } }
+  eq('snap: busiest tickers kept', Object.keys(S.pickTickers(tk, 2)), ['B', 'C'])
+  eq('snap: focused coin always kept', Object.keys(S.pickTickers(tk, 1, ['A'])).sort(), ['A', 'B'])
+  const now = Date.UTC(2026, 11, 4)
+  const bar = (t) => ({ t, o: 1, h: 2, l: 0.5, c: 1.5, v: 3 })
+  const good = { v: 1, at: now - 60_000, tickers: { B: tk.B, X: { last: -1, pct: 0, qvol: 1 } }, chart: { sym: 'BTCUSDT', tf: '15m', bars: [bar(1), bar(2), { t: 3 }] }, fg: { value: 40 } }
+  const p = S.parseSnapshot(good, now)
+  eq('snap: parse keeps valid tickers only', Object.keys(p.tickers), ['B'])
+  eq('snap: parse drops broken bars', p.chart.bars.length, 2)
+  eq('snap: too old is ignored', S.parseSnapshot({ ...good, at: now - 4 * 24 * 3600_000 }, now), null)
+  eq('snap: junk is ignored', [S.parseSnapshot(null, now), S.parseSnapshot({ v: 2, at: now }, now), S.parseSnapshot('x', now)], [null, null, null])
+  eq('snap: empty snapshot is ignored', S.parseSnapshot({ v: 1, at: now, tickers: {}, chart: null }, now), null)
+}
+
 // ---- r3-sync: link groups (features/charts/linkGroupsMath) ----
 {
   const L = await import(src('features/charts/linkGroupsMath.ts'))
