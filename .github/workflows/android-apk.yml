@@ -3,8 +3,12 @@
 # Capacitor shell (liquidity-radar-react/android), so it is rebuilt on every
 # web change that reaches master. The newest APK is always at:
 #   https://github.com/mrcrysta1/liquidity-radar/releases/download/android-latest/LiquidityRadar.apk
-# Installed apps offer the update themselves (src/native.ts reads the
-# "(build N)" in the release title).
+# Installed apps update themselves (src/native.ts): the release also carries
+# web-<commit>.zip, the built web app, which the app downloads in the
+# background and switches to on its next background/reopen — no reinstall.
+# Only when the native shell changes (the "(native H)" fingerprint in the
+# title: android/, capacitor.config.ts, Capacitor plugins) is a new APK
+# offered instead.
 #
 # Secrets: ANDROID_KEYSTORE_B64 (base64 PKCS#12, alias "upload") and
 # ANDROID_KEYSTORE_PASSWORD sign it — never change that key, or installed
@@ -25,6 +29,8 @@ on:
       - 'liquidity-radar-react/android/**'
       - 'liquidity-radar-react/capacitor.config.ts'
       - 'liquidity-radar-react/src/native.ts'
+      - 'liquidity-radar-react/src/services/appUpdateMath.ts'
+      - 'liquidity-radar-react/package.json'
       - '.github/workflows/android-apk.yml'
 
 permissions:
@@ -57,13 +63,28 @@ jobs:
           distribution: temurin
           java-version: '21'
 
+      - name: Native fingerprint and web version
+        run: |
+          # Everything that only a new APK can change. Hashing git's blob ids
+          # (not the files) keeps it identical on every OS and checkout.
+          NATIVE=$( { git ls-files -s android capacitor.config.ts; \
+            jq -c '[.packages | to_entries[] | select(.key | test("node_modules/@(capacitor|capgo)/")) | [.key, .value.version]]' package-lock.json; } \
+            | sha256sum | cut -c1-8)
+          echo "NATIVE=$NATIVE" >> "$GITHUB_ENV"
+          echo "WEB_VERSION=${GITHUB_SHA::12}" >> "$GITHUB_ENV"
+          echo "native $NATIVE, web ${GITHUB_SHA::12}"
+
       - name: Build the web app
         env:
           VITE_WHALE_DB_URL: ${{ secrets.VITE_WHALE_DB_URL }}
           VITE_WHALE_DB_KEY: ${{ secrets.VITE_WHALE_DB_KEY }}
+          VITE_WEB_VERSION: ${{ env.WEB_VERSION }}
         run: |
           npm ci
           npm run build
+          # The live-update bundle: index.html at the zip root.
+          (cd dist && zip -qr "../web-$WEB_VERSION.zip" .)
+          ls -l "web-$WEB_VERSION.zip"
 
       - name: Copy it into the Android project
         run: npx cap sync android
@@ -84,7 +105,8 @@ jobs:
           ANDROID_KEYSTORE_FILE: ${{ runner.temp }}/release.p12
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           APK_VERSION_CODE: ${{ env.VERSION_CODE }}
-          APK_VERSION_NAME: 2.0.${{ github.run_number }}
+          # "-n<fingerprint>" tells the app which native shell it is.
+          APK_VERSION_NAME: 2.0.${{ github.run_number }}-n${{ env.NATIVE }}
         run: |
           chmod +x gradlew
           ./gradlew assembleRelease --no-daemon
@@ -108,8 +130,8 @@ jobs:
           # never changes. Kept off "Latest" (that is the web app's release).
           TAG=android-latest
           gh release delete "$TAG" --yes --cleanup-tag 2>/dev/null || true
-          gh release create "$TAG" LiquidityRadar.apk \
+          gh release create "$TAG" LiquidityRadar.apk "web-$WEB_VERSION.zip" \
             --target "$GITHUB_SHA" \
-            --title "Liquidity Radar for Android 2.0.${{ github.run_number }} (build ${VERSION_CODE})" \
-            --notes "Install: open this page on your Android phone, tap LiquidityRadar.apk, allow installs from your browser if asked, then Install. The app checks this page and offers new versions itself." \
+            --title "Liquidity Radar for Android 2.0.${{ github.run_number }} (build ${VERSION_CODE}) (native ${NATIVE})" \
+            --notes "Install: open this page on your Android phone, tap LiquidityRadar.apk, allow installs from your browser if asked, then Install. After that the app updates itself in the background; web-*.zip is that update, not something to install." \
             --latest=false

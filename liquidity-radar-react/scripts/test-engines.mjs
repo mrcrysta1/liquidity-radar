@@ -4507,6 +4507,35 @@ if barstate.islast
   eq('snap: empty snapshot is ignored', S.parseSnapshot({ v: 1, at: now, tickers: {}, chart: null }, now), null)
 }
 
+// ---- Android app self-update (services/appUpdateMath) ----
+{
+  const U = await import(src('services/appUpdateMath.ts'))
+  const D = 'a'.repeat(64)
+  const rel = (native, web) => ({
+    name: 'Liquidity Radar for Android 2.0.9 (build 90)' + (native ? ` (native ${native})` : ''),
+    assets: [
+      { name: 'LiquidityRadar.apk', browser_download_url: 'https://x/apk' },
+      ...(web ? [{ name: `web-${web}.zip`, browser_download_url: 'https://x/web.zip', digest: 'sha256:' + D }] : []),
+    ],
+  })
+  const run = (webVersion, versionName, build = 80) => ({ webVersion, versionName, build })
+  eq('update: native fingerprint read from versionName', U.nativeOf('2.0.8-n0a1b2c3d'), '0a1b2c3d')
+  eq('update: older APK has no fingerprint', U.nativeOf('2.0.7'), null)
+  eq('update: same web build → nothing', U.planUpdate(rel('0a1b2c3d', 'abc1234def56'), run('abc1234def56', '2.0.8-n0a1b2c3d')), { kind: 'none' })
+  eq(
+    'update: new web build, same native → web update with checksum',
+    U.planUpdate(rel('0a1b2c3d', 'fff1234def56'), run('abc1234def56', '2.0.8-n0a1b2c3d')),
+    { kind: 'web', version: 'fff1234def56', url: 'https://x/web.zip', checksum: D },
+  )
+  eq('update: native changed → APK, not a web bundle', U.planUpdate(rel('99999999', 'fff1234def56'), run('abc1234def56', '2.0.8-n0a1b2c3d')), { kind: 'apk' })
+  eq('update: older APK without fingerprint → APK once', U.planUpdate(rel('0a1b2c3d', 'fff1234def56'), run('', '2.0.7')), { kind: 'apk' })
+  eq('update: old-style release, newer build → APK', U.planUpdate(rel(null, null), run('x', '2.0.7', 70)), { kind: 'apk' })
+  eq('update: old-style release, same build → nothing', U.planUpdate(rel(null, null), run('x', '2.0.9', 90)), { kind: 'none' })
+  eq('update: no web asset → nothing', U.planUpdate(rel('0a1b2c3d', null), run('abc', '2.0.8-n0a1b2c3d')), { kind: 'none' })
+  const noDigest = rel('0a1b2c3d', 'fff1234def56'); delete noDigest.assets[1].digest
+  eq('update: no digest → no checksum', U.planUpdate(noDigest, run('abc', '2.0.8-n0a1b2c3d')), { kind: 'web', version: 'fff1234def56', url: 'https://x/web.zip' })
+}
+
 // ---- r3-sync: link groups (features/charts/linkGroupsMath) ----
 {
   const L = await import(src('features/charts/linkGroupsMath.ts'))
