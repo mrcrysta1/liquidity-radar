@@ -10,5 +10,9 @@ public class MainActivity extends BridgeActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         EdgeToEdge.enable(this);
+        // The WebView scales every font by the phone's font-size setting, which
+        // pushes the layout past the screen (text and tables overflow). The
+        // layout is sized for the phone width itself, so keep text at 100%.
+        getBridge().getWebView().getSettings().setTextZoom(100);
     }
 }

@@ -18,6 +18,24 @@ Entry format:
 
 ---
 
+## 2026-12-04 — mobile responsiveness: content overflowing the screen
+- Asked: "mobile version is not responsive ... content overflow vertically
+  and horizontally ... resolve the responsive bug".
+- Found (headless Chrome, every tab at 320/360/390/412/600/768/900 px):
+  9 tables and 2 card strips wider than the screen, cut off at the right
+  (Market Watch, ML forecast, cross-exchange, liquidations, top coins,
+  futures, meme coins, wishlist, strategy tiles, timeframe cards); the
+  multi-chart price label ran over its icons. No page-level sideways scroll,
+  and the bottom bar covers nothing. In the app, the phone's font-size
+  setting enlarged all text (WebView text zoom), pushing content off-screen.
+- Done: index.css phone (≤640), small-phone (≤340) and tablet (641–900)
+  rules: secondary columns hidden, tighter cells, strips become 2-column
+  grids, price label wraps. MainActivity locks WebView text zoom to 100%.
+  Desktop unchanged; the screener keeps its frozen-column scroll.
+- Status/numbers: 0 cut-off tables at 320–900 px. lint 0 errors, tsc, engine
+  2063 + API 254 tests, build, bundle budgets, smoke PASS.
+- Open: text-zoom change ships with the next APK build (automatic on merge).
+
 ## 2026-12-04 — instant start (app shows last data at once, like WhatsApp)
 - Asked: "original APK ... not page reload ... storage like WhatsApp,
   Instagram"; then "add instant start".

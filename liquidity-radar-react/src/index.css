@@ -6769,3 +6769,66 @@ a:focus-visible,[role="button"]:focus-visible,[tabindex]:not([tabindex="-1"]):fo
 @media(max-width:640px){
   #radarChartCard.card{padding:8px 6px 6px}
 }
+
+/* Phones: every table and strip fits the screen, so nothing is cut off at
+   the right edge or needs a sideways swipe. Secondary columns are hidden
+   (the full table is still on desktop); the strip carousels become grids.
+   The screener keeps its frozen-column scroll — it is a wide data grid. */
+@media(max-width:640px){
+  .coins-table,.coins-table.cmc-table{min-width:0}
+  .coins-table th,.coins-table td{padding:9px 5px}
+  .coins-table th{letter-spacing:.04em}
+  .coin-cell{gap:7px}
+  .cmc-rank{width:22px}
+  .cmc-pill{min-width:0;padding:3px 7px}
+  .cmc-table th:nth-child(2),.cmc-table td:nth-child(2){text-align:left}
+  /* Top coins: #, coin, price, 24h. */
+  #mkTop .coins-table th:nth-child(4),#mkTop .coins-table td:nth-child(4),
+  #mkTop .coins-table th:nth-child(n+6),#mkTop .coins-table td:nth-child(n+6){display:none}
+  /* Futures: #, contract, mark, 24h. */
+  #mkFut .coins-table th:nth-child(n+5),#mkFut .coins-table td:nth-child(n+5){display:none}
+  /* Meme coins: coin, price, 24h, signal. */
+  #mkMeme .coins-table th:nth-child(4),#mkMeme .coins-table td:nth-child(4),
+  #mkMeme .coins-table th:nth-child(6),#mkMeme .coins-table td:nth-child(6),#mkMeme .coin-ci{display:none}
+  #mkMeme .coin-nm .cs{display:none}
+  #mkMeme .coins-table td:nth-child(5) .badge{white-space:nowrap;padding:2px 5px;letter-spacing:0}
+  /* Wishlist: no rank or volume; priority and pin stay. */
+  .cwl .coins-table th:nth-child(1),.cwl .coins-table td:nth-child(1),
+  .cwl .coins-table th:nth-child(5),.cwl .coins-table td:nth-child(5){display:none}
+  /* Radar market watch: no volume or trend line. */
+  .rd-watch th,.rd-watch td{padding-left:5px;padding-right:5px}
+  .rd-watch th:nth-child(5),.rd-watch td:nth-child(5),
+  .rd-watch th:nth-child(6),.rd-watch td:nth-child(6){display:none}
+  .fc-table th,.fc-table td{padding-left:4px;padding-right:4px}
+  .fc-table td{font-size:12px}
+  /* ML forecast: no σ range; liquidations: no fill price; venues: no volume
+     or funding. */
+  #fcRows td:nth-child(4),.fc-table:has(#fcRows) th:nth-child(4),
+  .fc-table:has(#advLiqBody) th:nth-child(3),#advLiqBody td:nth-child(3):not(:only-child),
+  .dt-table th:nth-child(3),.dt-table td:nth-child(3),
+  .dt-table th:nth-child(5),.dt-table td:nth-child(5){display:none}
+  /* Strategy tiles and timeframe cards: two per row instead of a swipe strip. */
+  .rd-strat-grid{display:grid;grid-template-columns:1fr 1fr;overflow:visible}
+  .rd-strat-grid button{gap:8px;padding:10px}
+  .rd-strat-ico{width:32px;height:32px}
+  .an-mtfg{grid-template-columns:1fr 1fr;overflow:visible}
+  .an-mtfg>:last-child:nth-child(odd){grid-column:1/-1}
+  /* Multi-chart header: the 24h change wraps under the price, not over the icons. */
+  .mc-px{flex-wrap:wrap;row-gap:0}
+}
+/* Small phones (≤340px): drop the rank column and coin icons, smaller digits. */
+@media(max-width:340px){
+  .coins-table td,.fc-table td,.rd-watch td{font-size:11px}
+  .cmc-price{font-size:11.5px}
+  .coins-table th,.coins-table td,.rd-watch th,.rd-watch td{padding-left:3px;padding-right:3px}
+  .coins-table .cmc-rank,.rd-watch th:first-child,.rd-watch td:first-child{display:none}
+  .coins-table .coin-ci,.coins-table .cmc-ci{display:none}
+  #mkMeme .coins-table td:nth-child(5) .badge{font-size:9px}
+}
+/* Tablets: the market tables fit the card; top coins drop circulating supply,
+   and the venue table (half width here) drops funding. */
+@media(min-width:641px) and (max-width:900px){
+  .coins-table.cmc-table{min-width:0}
+  #mkTop .coins-table th:nth-child(7),#mkTop .coins-table td:nth-child(7),
+  .dt-table th:nth-child(5),.dt-table td:nth-child(5){display:none}
+}
