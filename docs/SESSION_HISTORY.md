@@ -18,6 +18,18 @@ Entry format:
 
 ---
 
+## 2026-12-05 — app would not open after updating to 2.0.9
+- Asked: "after update the latest version app is not opening".
+- Found: installed the released APK on an emulator in CI — it crashed at
+  start: R8 (release minify, on since #209) stripped WorkManager's Room
+  database class that the updater plugin (#212) needs
+  (NoSuchMethodException: WorkDatabase_Impl.<init>).
+- Done: minify off in android/app/build.gradle. Every APK is now opened on
+  an emulator in CI (android/launch-check.sh) and is only published if it
+  starts and keeps running — a crashing build can't reach phones again.
+- Open: 2.0.9 can't self-update (it crashes first), so phones need ONE
+  manual install of the fixed APK.
+
 ## 2026-12-04 — app updates itself (no download + reinstall each time)
 - Asked: "make auto update app, not user any time download and again and
   again install app".

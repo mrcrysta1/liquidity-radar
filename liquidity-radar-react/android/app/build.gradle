@@ -40,8 +40,11 @@ android {
     buildTypes {
         release {
             if (ks) signingConfig signingConfigs.release
-            minifyEnabled true
-            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            // No R8 shrinking: Capacitor plugins and their libraries (e.g. the
+            // updater's WorkManager/Room) are found by reflection, and R8
+            // stripped them — the 2.0.9 APK crashed on launch. Size barely
+            // changes; most of the APK is the web app.
+            minifyEnabled false
         }
     }
 }
