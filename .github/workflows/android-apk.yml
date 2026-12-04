@@ -121,6 +121,24 @@ jobs:
           ls -l LiquidityRadar.apk
           rm -f "$RUNNER_TEMP/release.p12"
 
+      # Open the APK on an emulator first: a build that crashes on launch is
+      # never published (2.0.9 was, and could not even update itself).
+      - name: Enable KVM for the emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Launch check on an emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          working-directory: liquidity-radar-react
+          script: bash android/launch-check.sh LiquidityRadar.apk
+
       - name: Publish release
         if: github.event_name != 'pull_request'
         env:
