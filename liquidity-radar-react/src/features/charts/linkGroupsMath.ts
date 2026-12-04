@@ -25,11 +25,10 @@ export interface LinkState {
 }
 
 /**
- * New charts start in group A with only the time range synced: cells in a
- * layout then share one time window out of the box (audit U16), while their
- * coins and intervals stay their own until the user links them.
+ * New charts start unlinked, as on TradingView: scrolling or zooming one cell
+ * leaves the others where they are until the user puts them in a group.
  */
-export const DEFAULT_GROUP: LinkGroup = 'A'
+export const DEFAULT_GROUP: LinkGroup = null
 export const DEFAULT_OPTS: SyncOptions = { symbol: false, interval: false, time: true }
 
 const KEY_RE = /^(c|mc)\d{1,2}$/

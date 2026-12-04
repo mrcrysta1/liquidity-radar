@@ -4504,7 +4504,7 @@ if barstate.islast
   eq('link: parsed groups', p.groups, { c1: 'B', mc0: null })
   eq('link: parsed opts keep good bools', p.opts.layout, { symbol: true, interval: false, time: true })
   eq('link: junk scope opts default', p.opts.mc, { symbol: false, interval: false, time: true })
-  eq('link: unset key is in the default group', L.groupOf(p.groups, 'c3'), 'A')
+  eq('link: unset key starts unlinked', L.groupOf(p.groups, 'c3'), null)
   eq('link: explicit none stays none', L.groupOf(p.groups, 'mc0'), null)
   // Removing grid panel 1 of 4: panels 2 and 3 move up with their groups.
   eq(

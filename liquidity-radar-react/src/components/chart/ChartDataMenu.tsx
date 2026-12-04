@@ -55,10 +55,10 @@ export function ChartDataMenu() {
       e.stopPropagation()
       setOpen(false)
     }
-    document.addEventListener('mousedown', onDown, true)
+    document.addEventListener('pointerdown', onDown, true)
     document.addEventListener('keydown', onEsc, true)
     return () => {
-      document.removeEventListener('mousedown', onDown, true)
+      document.removeEventListener('pointerdown', onDown, true)
       document.removeEventListener('keydown', onEsc, true)
     }
   }, [open])

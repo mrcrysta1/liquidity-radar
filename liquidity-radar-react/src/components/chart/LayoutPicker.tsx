@@ -63,9 +63,9 @@ export function LayoutPicker() {
       setOpen(false)
     }
     document.addEventListener('keydown', onEsc, true)
-    document.addEventListener('mousedown', onDown, true)
+    document.addEventListener('pointerdown', onDown, true)
     return () => {
-      document.removeEventListener('mousedown', onDown, true)
+      document.removeEventListener('pointerdown', onDown, true)
       document.removeEventListener('keydown', onEsc, true)
     }
   }, [open])

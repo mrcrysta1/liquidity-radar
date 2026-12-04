@@ -21,6 +21,10 @@ type Any = any
 export const TV_FONT =
   "-apple-system, BlinkMacSystemFont, 'Trebuchet MS', Roboto, Ubuntu, sans-serif"
 export const TV_FONT_SIZE = 12
+/** Phones: a smaller scale font keeps the price axis narrow and the plot wide. */
+const PHONE_FONT_SIZE = 10
+const chartFontSize = (): number =>
+  typeof window !== 'undefined' && window.matchMedia?.('(max-width: 640px)').matches ? PHONE_FONT_SIZE : TV_FONT_SIZE
 
 export interface ChartPalette {
   bg: string
@@ -137,7 +141,7 @@ export function tvChartOptions(
     layout: {
       background: st.layout.background,
       textColor: p.txt,
-      fontSize: TV_FONT_SIZE,
+      fontSize: chartFontSize(),
       fontFamily: TV_FONT,
       // v5's pane divider defaults to #E0E3EB: a bright line on the dark theme.
       panes: { separatorColor: p.border, separatorHoverColor: 'rgba(178,181,189,0.2)' },
