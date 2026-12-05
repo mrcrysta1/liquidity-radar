@@ -6847,3 +6847,16 @@ a:focus-visible,[role="button"]:focus-visible,[tabindex]:not([tabindex="-1"]):fo
 .tsc-table td.tsc-g1{color:var(--dim)}
 .tsc-table tr.tsc-first td{border-top:1px solid var(--border)}
 @media(max-width:640px){.tsc-table th,.tsc-table td{font-size:11px;padding-left:3px;padding-right:3px}}
+/* The page never slides sideways (a stray wide element or a sideways
+   overscroll can no longer shift the whole view). */
+html{overflow-x:hidden;overscroll-behavior-x:none}
+
+/* Android app: behave like an app, not a web page. The view is fixed to the
+   screen — no stretch/bounce when dragging past the top or bottom, no
+   double-tap zoom (pinch zoom is off via the viewport tag, src/native.ts),
+   and holding a finger down does not select text or pop the browser's
+   callout. Text fields stay selectable. */
+html.native-app,html.native-app body{overscroll-behavior:none}
+html.native-app{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+html.native-app body{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+html.native-app :is(input,textarea,select,[contenteditable="true"]){-webkit-user-select:text;user-select:text;-webkit-touch-callout:default}
