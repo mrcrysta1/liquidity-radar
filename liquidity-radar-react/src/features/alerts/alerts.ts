@@ -27,6 +27,9 @@ import { COINS } from '../../constants/market'
 import { isInstrument } from '../../constants/instruments'
 import { isSynthetic } from '../../services/syntheticSymbol'
 import { symOf, watchList } from '../favorites/favorites'
+import { tscTitle } from '../../services/tscMath'
+import { isNativeApp } from '../../native'
+import { nativeNotify, nativeNotifyAllowed, playAlertChime, requestNativeNotify } from './nativeNotify'
 import {
   ALERT_LIMITS,
   DEFAULT_COOLDOWN_MIN,
@@ -36,6 +39,8 @@ import {
   condLabel,
   evalPrice,
   evalTechnical,
+  isTscCond,
+  tscRuleHit,
   evalWatchTech,
   evalWatchlist,
   freqOf,
@@ -274,7 +279,14 @@ function notifyCtor(title: string, opts: NotificationOptions): void {
   }
 }
 
-function notify(title: string, body: string): void {
+function notify(title: string, body: string, sym?: string): void {
+  // The app: a system notification with the channel's sound and vibration.
+  if (isNativeApp) {
+    void nativeNotify(title, body, sym)
+    showToast(title + ' — ' + body)
+    return
+  }
+  playAlertChime()
   try {
     const opts: NotificationOptions = { body: body, tag: 'lr-alert', icon: '/icon-192.png' }
     const sw = 'serviceWorker' in navigator ? navigator.serviceWorker : null
@@ -339,6 +351,8 @@ function evaluate(fetchMore: boolean): void {
     let barT: number | undefined
     /** Price the {{close}} placeholder reports. */
     let close: number | undefined
+    /** Notification title when it says more than the rule's name (TSC). */
+    let title = ''
     if (r.kind === 'price' && r.sym) {
       const t = tickerOf(r.sym)
       if (t) {
@@ -347,6 +361,20 @@ function evaluate(fetchMore: boolean): void {
         detail = /pct/.test(r.condition)
           ? r.sym + ' 24h ' + t.pct.toFixed(2) + '% · $' + pfmt(t.last)
           : r.sym + ' now $' + pfmt(t.last)
+      }
+    } else if (r.kind === 'technical' && r.sym && isTscCond(r.condition)) {
+      // TSC: judged on the last closed bar; the alert names grade and lines.
+      const c = candlesFor(r)
+      if (c && c.length >= MIN_TECH_CANDLES) {
+        const h = tscRuleHit(r, c)
+        hit = !!h
+        barT = c[c.length - 2]?.t
+        close = c[c.length - 2]?.c
+        if (h) {
+          title = tscTitle(h) + ' | ' + r.sym + ' ' + (r.tf || '15m')
+          detail =
+            'Entry line: ' + pfmt(h.entry) + ' · Normal ' + (h.side === 'BUY' ? 'low' : 'high') + ': ' + pfmt(h.opp)
+        }
       }
     } else if (r.kind === 'technical' && r.sym) {
       const c = candlesFor(r)
@@ -410,12 +438,14 @@ function evaluate(fetchMore: boolean): void {
             interval: r.tf || '',
             time: new Date(now).toISOString(),
           })
-        : (r.kind === 'cond'
+        : title
+          ? detail
+          : (r.kind === 'cond'
             ? (r.conds || []).map(condText).join(' AND ')
             : condLabel(r.tech || r.condition) + ' ' + r.value + (r.value2 != null ? '/' + r.value2 : '')) +
           ' — ' +
           detail
-      fired.push({ id: 'ev-' + now + '-' + r.id, ruleId: r.id, name: ruleName(r), ts: now, message, sym: r.sym })
+      fired.push({ id: 'ev-' + now + '-' + r.id, ruleId: r.id, name: title || ruleName(r), ts: now, message, sym: r.sym })
       if (r.webhook) hooks.push({ url: r.webhook, message })
     }
     return st.next
@@ -433,7 +463,7 @@ function evaluate(fetchMore: boolean): void {
   if (changed) saveRules(next)
   if (fired.length) {
     storageSet(LOG_KEY, [...fired, ...loadLog()].slice(0, LOG_MAX))
-    fired.forEach((e) => notify(e.name, e.message))
+    fired.forEach((e) => notify(e.name, e.message, e.sym))
   }
   hooks.forEach((h) => sendWebhook(h.url, h.message))
   if (changed || fired.length) renderAlerts()
@@ -691,14 +721,25 @@ export function renderAlerts(): void {
   }
   const ok = 'Notification' in window && Notification.permission === 'granted'
   notifOk = ok
-  const st = $('alPermState')
-  if (st) {
-    st.textContent = notifOk ? 'on' : 'off'
-    st.style.color = notifOk ? 'var(--green)' : 'var(--dim)'
+  const paint = (on: boolean) => {
+    const st = $('alPermState')
+    if (st) {
+      st.textContent = on ? 'on' : 'off'
+      st.style.color = on ? 'var(--green)' : 'var(--dim)'
+    }
   }
+  if (isNativeApp) void nativeNotifyAllowed().then(paint)
+  else paint(notifOk)
 }
 
 export function enableAlerts(): void {
+  if (isNativeApp) {
+    void requestNativeNotify().then((ok) => {
+      renderAlerts()
+      showToast(ok ? 'Phone notifications on — alerts will ring and vibrate' : 'Notifications are off for this app in Android settings')
+    })
+    return
+  }
   if (!('Notification' in window)) { showToast('Desktop notifications not supported in this browser'); return }
   Notification.requestPermission().then(function (p) {
     if (p === 'granted') { notifOk = true; renderAlerts(); showToast('Desktop notifications enabled') }

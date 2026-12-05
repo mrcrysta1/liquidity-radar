@@ -7,6 +7,7 @@
 // time where a theme colour fits, so indicators re-tint with the rest of the app.
 import type { CandleFlat } from '../../../services/market'
 import type { Series } from './math'
+import { tscSignals } from '../../../services/tscMath.ts'
 import {
   FIB_RATIOS,
   PATTERN_KINDS,
@@ -69,7 +70,12 @@ import {
   zscore,
 } from './math.ts'
 
-export type SourceKey = 'close' | 'open' | 'high' | 'low' | 'hl2' | 'hlc3' | 'ohlc4' | 'volume'
+/** TSC indicator: the "Show grades" choices and the minimum grade of each. */
+const TSC_SHOW = ['100% only', '100% and 50%', 'All (incl. weak)']
+const TSC_MIN = [100, 50, 1]
+const TSC_TEXTS = ['WEAK', '50%', '100%']
+
+export type SourceKey ='close' | 'open' | 'high' | 'low' | 'hl2' | 'hlc3' | 'ohlc4' | 'volume'
 /** Volume Profile's range choices, by `mode` param value. */
 export const VP_RANGE_MODES = ['Visible range', 'Session', 'Fixed lookback']
 
@@ -992,6 +998,64 @@ export const INDICATORS: IndicatorDef[] = [
         code[x.at] = PATTERN_KINDS.indexOf(x.kind)
       })
       return { a0, b0, a1, b1, bull, bear, code }
+    },
+  },
+  {
+    // The owner's MT5 TSC scanner (services/tscMath): outside bars graded
+    // 100% / 50% / weak, with the newest signal's entry line.
+    id: 'tsc',
+    name: 'TSC Outside Bar (grades)',
+    group: 'Trend',
+    params: [
+      { key: 'min', label: 'Show grades', default: 2, min: 0, max: 2, step: 1, options: TSC_SHOW },
+      { key: 'lines', label: 'Entry line (0 = off)', default: 1, min: 0, max: 1, step: 1 },
+    ],
+    outputs: [
+      { key: 'entry', label: 'Entry line', color: '#F0B90B', kind: 'step', gaps: true, width: 1, axisLabel: true },
+      { key: 'opp', label: 'Normal bar end', color: 'rgba(240,185,11,.45)', kind: 'step', gaps: true, width: 1, dashed: true },
+      {
+        key: 'buy',
+        label: 'TSC buy (long)',
+        color: '#00E676',
+        kind: 'signal',
+        marker: { shape: 'arrowUp', position: 'belowBar' },
+        labelFrom: { key: 'code', texts: TSC_TEXTS },
+      },
+      {
+        key: 'sell',
+        label: 'TSC sell (short)',
+        color: '#FF1744',
+        kind: 'signal',
+        marker: { shape: 'arrowDown', position: 'aboveBar' },
+        labelFrom: { key: 'code', texts: TSC_TEXTS },
+      },
+    ],
+    placement: 'overlay',
+    sourced: false,
+    noMtf: true,
+    compute: (_s, c, p) => {
+      const n = c.length
+      const buy: Series = Array(n).fill(null)
+      const sell: Series = Array(n).fill(null)
+      const entry: Series = Array(n).fill(null)
+      const opp: Series = Array(n).fill(null)
+      // `code` only feeds the markers' text (an index into TSC_TEXTS).
+      const code: Series = Array(n).fill(null)
+      // Closed bars only: the forming bar can still change its grade.
+      const hits = tscSignals(c.slice(0, -1), TSC_MIN[p.min] ?? 1)
+      for (const h of hits) {
+        if (h.side === 'BUY') buy[h.i] = c[h.i].l
+        else sell[h.i] = c[h.i].h
+        code[h.i] = h.grade === 100 ? 2 : h.grade === 50 ? 1 : 0
+      }
+      const last = hits[hits.length - 1]
+      if (last && p.lines) {
+        for (let i = last.i; i < n; i++) {
+          entry[i] = last.entry
+          opp[i] = last.opp
+        }
+      }
+      return { entry, opp, buy, sell, code }
     },
   },
   // ---- r4-indicators2

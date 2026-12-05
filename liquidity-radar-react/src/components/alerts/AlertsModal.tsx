@@ -20,11 +20,14 @@ import {
   clearAlertLog,
   enableAlerts,
   removeAlert,
+  renderAlerts,
   toggleAlert,
 } from '../../features/alerts'
 import type { AlertCond, AlertKind } from '../../features/alerts'
-import { CONDS_BY_KIND, TECH_CONDS, condLabel } from '../../features/alerts/rules'
+import { CONDS_BY_KIND, TECH_CONDS, condLabel, isTscCond, tscGradeLabel } from '../../features/alerts/rules'
 import type { AlertFreq, TechCond } from '../../features/alerts/rules'
+import { alertSoundOn, requestNativeNotify, setAlertSound } from '../../features/alerts/nativeNotify'
+import { isNativeApp } from '../../native'
 import {
   CHANNEL_OPS,
   COND_OPS,
@@ -42,7 +45,13 @@ import type { OutputPick, PinePick } from '../../features/alerts/condRuntime'
 import { chartDrawings } from '../../features/charts/chartRender'
 import { CoinPicker } from '../chart/CoinPicker'
 
-const TECH_TFS = ['1m', '5m', '15m', '30m', '1h', '4h', '1d']
+const TECH_TFS = ['1m', '5m', '15m', '30m', '45m', '1h', '4h', '1d']
+/** TSC rules: the lowest grade that fires (the rule's value). */
+const TSC_GRADES: Array<[string, string]> = [
+  ['100', 'Grade 100% only'],
+  ['50', 'Grades 100% + 50%'],
+  ['1', 'All grades (incl. weak)'],
+]
 const COOLDOWNS = [0, 1, 5, 15, 60, 240]
 const FREQ_LABEL: Record<AlertFreq, string> = {
   once: 'Only once',
@@ -308,6 +317,7 @@ export function AlertsModal() {
   const [sym, setSym] = useState(state.symbol)
   const [value, setValue] = useState('')
   const [value2, setValue2] = useState('')
+  const [sound, setSound] = useState(alertSoundOn)
   const [tf, setTf] = useState('15m')
   const [freq, setFreq] = useState<AlertFreq>('once')
   const [cooldown, setCooldown] = useState(15)
@@ -376,8 +386,9 @@ export function AlertsModal() {
   }
 
   const submit = () => {
-    const v = needsValue ? Number(value) : 0
-    if (needsValue && (value.trim() === '' || !Number.isFinite(v))) {
+    const tsc = isTscCond(shown)
+    const v = tsc ? Number(['100', '50', '1'].includes(value) ? value : '50') : needsValue ? Number(value) : 0
+    if (needsValue && !tsc && (value.trim() === '' || !Number.isFinite(v))) {
       showToast('Enter a numeric value')
       return
     }
@@ -416,12 +427,14 @@ export function AlertsModal() {
       showToast(err)
       return
     }
+    // The app: ask for notification permission with the first alert (once).
+    if (isNativeApp) void requestNativeNotify().then(() => renderAlerts())
     showToast(
       'Alert set: ' +
         (kind === 'watchlist' ? 'watchlist' : isCond ? state.symbol : sym.toUpperCase()) +
         ' ' +
         (isCond ? rows.length + ' condition' + (rows.length > 1 ? 's' : '') : condLabel(shown)) +
-        (needsValue ? ' ' + value : ''),
+        (needsValue ? ' ' + (tsc ? tscGradeLabel(v) : value) : ''),
     )
     setValue('')
     setValue2('')
@@ -518,7 +531,15 @@ export function AlertsModal() {
                 id="alDir"
                 className="pf-input"
                 value={cond}
-                onChange={(e) => setCond(e.target.value as AlertCond)}
+                onChange={(e) => {
+                  const c = e.target.value as AlertCond
+                  setCond(c)
+                  // TSC: a grade, not a number; fires on every new signal by default.
+                  if (isTscCond(c)) {
+                    if (!['100', '50', '1'].includes(value)) setValue('50')
+                    if (freq === 'once') setFreq('close')
+                  }
+                }}
                 style={{ flex: '1 1 150px' }}
                 aria-label="Condition"
               >
@@ -557,7 +578,23 @@ export function AlertsModal() {
                   ))}
                 </select>
               )}
-              {needsValue && (
+              {needsValue && isTscCond(shown) && (
+                <select
+                  id="alPrice"
+                  aria-label="Lowest grade that alerts"
+                  className="pf-input"
+                  value={['100', '50', '1'].includes(value) ? value : '50'}
+                  onChange={(e) => setValue(e.target.value)}
+                  style={{ flex: '1 1 150px' }}
+                >
+                  {TSC_GRADES.map(([v, l]) => (
+                    <option key={v} value={v}>
+                      {l}
+                    </option>
+                  ))}
+                </select>
+              )}
+              {needsValue && !isTscCond(shown) && (
                 <input
                   id="alPrice"
                   aria-label="Alert value"
@@ -660,13 +697,22 @@ export function AlertsModal() {
             Set Alert
           </button>
           <div className="al-perm" id="alPerm">
-            Desktop notifications: <b id="alPermState">off</b> —{' '}
+            {isNativeApp ? 'Phone notifications' : 'Desktop notifications'}: <b id="alPermState">off</b> —{' '}
             <button className="al-enable-btn" onClick={() => enableAlerts()}>
               Enable
             </button>
+            {!isNativeApp && (
+              <label className="al-sound">
+                <input type="checkbox" checked={sound} onChange={(e) => { setSound(e.target.checked); setAlertSound(e.target.checked) }} />{' '}
+                Sound
+              </label>
+            )}
           </div>
           <div style={{ marginTop: '8px', fontSize: '11px', color: 'var(--dim)' }}>
-            Checked live and fire desktop notifications + toasts. &quot;Crosses&quot; waits for the price to
+            {isNativeApp
+              ? 'Alerts ring and vibrate while the app is open or recently used; Android stops a closed app. '
+              : ''}
+            Checked live and fire notifications + toasts. &quot;Crosses&quot; waits for the price to
             move through the level; &quot;above/below&quot; fires as soon as it is there.
           </div>
           <div className="al-list" id="alList" onClick={onListClick}></div>

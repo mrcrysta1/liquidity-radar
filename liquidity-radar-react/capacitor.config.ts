@@ -33,6 +33,11 @@ const config: CapacitorConfig = {
       // A new APK starts from its own bundled web build.
       resetWhenUpdate: true,
     },
+    // Alert notifications (src/features/alerts/nativeNotify.ts).
+    LocalNotifications: {
+      smallIcon: 'ic_stat_alert',
+      iconColor: '#22D3EE',
+    },
     StatusBar: {
       backgroundColor: '#060E1C',
       style: 'DARK',

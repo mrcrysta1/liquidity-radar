@@ -18,6 +18,32 @@ Entry format:
 
 ---
 
+## 2026-12-05 — phone notifications with sound + the owner's TSC indicator
+- Asked: "add a reminder ... show the notification of our app and also sound
+  ... as an alert" (level 1: while the app is open/recent), and "add this
+  indicator" — their Python/MT5 TSC scanner (outside-bar grades 100/50/weak,
+  entry line, Discord scoreboard, alerts on 100%+50%).
+- Done:
+  - Notifications: @capacitor/local-notifications 9 — fired alerts post a
+    real Android notification (high-importance channel: sound, vibration,
+    lock screen, heads-up; tap opens that market). Permission asked with
+    the first alert / "Enable". Website: browser notification + a chime
+    (Sound toggle in the alerts modal). features/alerts/nativeNotify.ts,
+    status-bar icon res/drawable/ic_stat_alert.xml.
+  - TSC: services/tscMath.ts (exact port of tsc_grade/find_latest), chart
+    indicator "TSC Outside Bar (grades)" (markers BUY/SELL with 100%/50%/
+    WEAK, latest entry + opposite line), alert conditions "TSC long (buy)",
+    "TSC short (sell)", "TSC buy or sell" with a grade picker (judged on
+    closed bars; message: "TSC 100% BUY | XAUUSD 15m — Entry line ·
+    Normal low"), and a TSC Scanner card on Signals (EURUSD, GBPUSD, XAUUSD
+    × 5m/15m/30m/45m/1h scoreboard; "Alert me" adds one ≥50% rule per cell).
+    45m added to the alert timeframes.
+- Status/numbers: lint 0 errors, tsc, engine 2090 (+17 TSC) + API 254
+  tests, build, bundle budgets, smoke PASS; scanner verified on live data at
+  360 px.
+- Open: native plugin added → one APK install (the app offers it). Alerts
+  still stop when Android closes the app (level 2 = server + push, later).
+
 ## 2026-12-05 — app would not open after updating to 2.0.9
 - Asked: "after update the latest version app is not opening".
 - Found: installed the released APK on an emulator in CI — it crashed at
