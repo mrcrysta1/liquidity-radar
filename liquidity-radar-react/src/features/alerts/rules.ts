@@ -8,6 +8,8 @@
 // (used by the unit tests) resolves specifiers literally.
 import { calcRSI, emaArr, macdSeries, smaArr } from '../../utils/indicators.ts'
 import { candlesMatch } from '../../services/symbolScope.ts'
+import { tscAt } from '../../services/tscMath.ts'
+import type { Bar as TscBar, TscHit } from '../../services/tscMath.ts'
 import { MAX_MESSAGE, condText, isExpired, normalizeConds, validWebhookUrl } from './conditions.ts'
 import type { Cond } from './conditions.ts'
 
@@ -39,6 +41,9 @@ export type TechCond =
   | 'close_below_sma'
   | 'move_up_pct'
   | 'move_down_pct'
+  | 'tsc_long'
+  | 'tsc_short'
+  | 'tsc_any'
 /** any_technical: a technical condition (`tech`) on any favourite. */
 export type WatchCond = 'any_pct_24h_above' | 'any_pct_24h_below' | 'count_above_pct' | 'any_technical'
 export type AlertCond = PriceCond | TechCond | WatchCond | 'conditions'
@@ -62,7 +67,30 @@ export const TECH_CONDS: TechCond[] = [
   'close_below_sma',
   'move_up_pct',
   'move_down_pct',
+  'tsc_long',
+  'tsc_short',
+  'tsc_any',
 ]
+/** TSC outside-bar signals (services/tscMath); the rule's value is the
+ *  lowest grade that fires: 100, 50 or 1 (weak). */
+export const isTscCond = (c: string | undefined): boolean => !!c && c.startsWith('tsc_')
+
+/**
+ * The TSC signal a rule fires on: on the last closed bar (always — a forming
+ * bar's grade can still change), in the rule's direction, at or above its
+ * grade. null when there is none.
+ */
+export function tscRuleHit(
+  rule: Pick<AlertRule, 'condition' | 'value'>,
+  candles: TscBar[],
+): TscHit | null {
+  const closed = candles.slice(0, -1)
+  const h = tscAt(closed, closed.length - 1)
+  if (!h || h.grade < (rule.value || 50)) return null
+  if (rule.condition === 'tsc_long' && h.side !== 'BUY') return null
+  if (rule.condition === 'tsc_short' && h.side !== 'SELL') return null
+  return h
+}
 export const WATCH_CONDS: WatchCond[] = [
   'any_pct_24h_above',
   'any_pct_24h_below',
@@ -269,11 +297,21 @@ export function normalizeRules(raw: unknown): AlertRule[] {
   return out
 }
 
-export const condLabel = (c: string): string => c.replace(/_/g, ' ').replace('pct', '%')
+const TSC_LABELS: Record<string, string> = {
+  tsc_long: 'TSC long (buy)',
+  tsc_short: 'TSC short (sell)',
+  tsc_any: 'TSC buy or sell',
+}
+export const condLabel = (c: string): string => TSC_LABELS[c] ?? c.replace(/_/g, ' ').replace('pct', '%')
 
 /** Short human name, e.g. "BTCUSDT crosses above 70000" or "ETHUSDT 1h rsi above 70". */
+/** "≥ 50%" / "all grades" — a TSC rule's grade threshold in words. */
+export const tscGradeLabel = (v: number): string => (v <= 1 ? 'all grades' : '≥ ' + v + '%')
+
 export function ruleName(r: AlertRule): string {
-  const v = r.value + (r.value2 != null ? '/' + r.value2 : '')
+  const v = isTscCond(r.tech || r.condition)
+    ? tscGradeLabel(r.value)
+    : r.value + (r.value2 != null ? '/' + r.value2 : '')
   if (r.kind === 'cond') return r.sym + ' ' + (r.tf || '15m') + ' ' + (r.conds || []).map(condText).join(' AND ')
   if (r.kind === 'watchlist' && r.tech)
     return 'Watchlist ' + (r.tf || '15m') + ': any ' + condLabel(r.tech) + ' ' + v
@@ -353,6 +391,7 @@ export function evalTechnical(
   candles: { c: number }[],
 ): boolean {
   if (!candles || candles.length < MIN_TECH_CANDLES) return false
+  if (isTscCond(rule.condition)) return !!tscRuleHit(rule, candles as TscBar[])
   // On bar close: the last candle is still forming, judge the one before.
   const bars = rule.onClose ? candles.slice(0, -1) : candles
   if (bars.length < MIN_TECH_CANDLES) return false
