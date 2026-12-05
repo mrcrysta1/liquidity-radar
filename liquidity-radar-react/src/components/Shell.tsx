@@ -62,6 +62,7 @@ import { RadarHero, RadarLower, RadarMetrics, RadarSide } from './radar/RadarVie
 import { QuickTools, WorkspaceHead } from './charts/ChartsViews'
 import { MultiChartGrid } from './chart/MultiChartGrid'
 import { SignalsBoard, SignalsHead } from './signals/SignalsViews'
+import { TscScanner } from './signals/TscScanner'
 import { AccountMenu } from './auth/AccountMenu'
 import { initAuth } from '../features/auth/session'
 import {
@@ -373,6 +374,7 @@ export function Shell() {
       
         <div id="sigAutoView">
           <Guard name="Signal scanner"><SignalsBoard /></Guard>
+          <Guard name="TSC scanner"><WhenTab tab="signals"><TscScanner /></WhenTab></Guard>
           <div className="disclaimer sg-disc">Signals are generated from multi-indicator confluence (RSI, MACD, EMA, BB, volume, divergence). This is algorithmic analysis — not financial advice. Always do your own research.</div>
           {/* The engine still renders its own card list into these; kept for its writes, not shown. */}
           <div className="sg-legacy" hidden>

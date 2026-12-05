@@ -4507,6 +4507,37 @@ if barstate.islast
   eq('snap: empty snapshot is ignored', S.parseSnapshot({ v: 1, at: now, tickers: {}, chart: null }, now), null)
 }
 
+// ---- TSC outside-bar signal (services/tscMath) + its alert rules ----
+{
+  const T = await import(src('services/tscMath.ts'))
+  const R = await import(src('features/alerts/rules.ts'))
+  // N: o 10 h 12 l 8 c 11 (body 10–11, range 8–12)
+  const N = { o: 10, h: 12, l: 8, c: 11 }
+  eq('tsc: bull close above N high = 100% BUY', T.tscGrade(N, { o: 9, h: 13, l: 7, c: 12.5 }), { side: 'BUY', grade: 100 })
+  eq('tsc: bull close above N body = 50% BUY', T.tscGrade(N, { o: 9, h: 13, l: 7, c: 11.5 }), { side: 'BUY', grade: 50 })
+  eq('tsc: bull close inside N body = weak', T.tscGrade(N, { o: 9, h: 13, l: 7, c: 10.5 }), { side: 'BUY', grade: 1 })
+  eq('tsc: bear close below N low = 100% SELL', T.tscGrade(N, { o: 11, h: 13, l: 7, c: 7.5 }), { side: 'SELL', grade: 100 })
+  eq('tsc: bear close below N body = 50% SELL', T.tscGrade(N, { o: 11, h: 13, l: 7, c: 9 }), { side: 'SELL', grade: 50 })
+  eq('tsc: not an outside bar = none', T.tscGrade(N, { o: 9, h: 12, l: 7, c: 12 }), null)
+  eq('tsc: doji outside bar = none', T.tscGrade(N, { o: 10, h: 13, l: 7, c: 10 }), null)
+  const flat = (k) => ({ o: 10, h: 12.5, l: 7.5, c: 10.2, t: k })
+  const bars = [flat(0), flat(1), { ...N, t: 2 }, { o: 9, h: 13, l: 7, c: 12.5, t: 3 }, { o: 12, h: 12.6, l: 11.8, c: 12.2, t: 4 }]
+  const hit = T.tscAt(bars, 3)
+  eq('tsc: entry = N high, opp = N low on a buy', [hit.entry, hit.opp], [12, 8])
+  eq('tsc: latest signal and its age', (({ side, grade, age }) => ({ side, grade, age }))(T.tscLatest(bars, 1)), { side: 'BUY', grade: 100, age: 1 })
+  eq('tsc: grade filter', T.tscLatest(bars, 100)?.grade, 100)
+  eq('tsc: title', T.tscTitle({ side: 'SELL', grade: 1 }), 'TSC WEAK SELL')
+  // Alert rule: judged on the last CLOSED bar (the forming one is ignored).
+  const formingAfter = [...bars.slice(0, 4), { o: 12.5, h: 12.7, l: 12.4, c: 12.6, t: 9 }]
+  eq('tsc rule: long fires on closed 100% buy', !!R.tscRuleHit({ condition: 'tsc_long', value: 50 }, formingAfter), true)
+  eq('tsc rule: short ignores a buy', R.tscRuleHit({ condition: 'tsc_short', value: 50 }, formingAfter), null)
+  eq('tsc rule: forming bar is not judged', R.tscRuleHit({ condition: 'tsc_any', value: 1 }, bars.slice(0, 4)), null)
+  const weak = [...bars.slice(0, 3), { o: 9, h: 13, l: 7, c: 10.5, t: 3 }, { o: 10, h: 10.2, l: 9.9, c: 10, t: 4 }]
+  eq('tsc rule: weak below the grade does not fire', R.tscRuleHit({ condition: 'tsc_any', value: 50 }, weak), null)
+  eq('tsc rule: weak fires when all grades allowed', R.tscRuleHit({ condition: 'tsc_any', value: 1 }, weak)?.grade, 1)
+  eq('tsc rule: label', R.condLabel('tsc_long'), 'TSC long (buy)')
+}
+
 // ---- Android app self-update (services/appUpdateMath) ----
 {
   const U = await import(src('services/appUpdateMath.ts'))

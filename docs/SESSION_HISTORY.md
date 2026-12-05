@@ -18,6 +18,48 @@ Entry format:
 
 ---
 
+## 2026-12-05 — every element more responsive (before merging #215)
+- Asked: "before merge, improve every element's responsiveness; the app
+  should be more responsive".
+- Found (audit of every tab, 360×760 portrait and 740×360 landscape: tap
+  sizes, text size, overlaps): phone landscape left ~180 px of 360 for
+  content (sticky header 114 + tab bar 63); ~20 controls under a finger's
+  size (Chart/View-all links, multi-chart sync and close buttons, Neural
+  Net / Self Learning segment buttons, calendar filters, news chips,
+  screener stars).
+- Done (index.css): landscape phones — header scrolls away, ticker strip
+  hidden, tab bar one slim icon+label row (header 53, tab bar 43). Touch
+  screens — small buttons get 32–36 px height; dense ones (stars, chips,
+  link buttons) get an invisible larger hit area so rows stay compact.
+- Status/numbers: lint 0 errors, tsc, engine 2090 + API 254 tests, bundle
+  budgets, smoke PASS (0 js errors). Shipped in PR #215.
+
+## 2026-12-05 — phone notifications with sound + the owner's TSC indicator
+- Asked: "add a reminder ... show the notification of our app and also sound
+  ... as an alert" (level 1: while the app is open/recent), and "add this
+  indicator" — their Python/MT5 TSC scanner (outside-bar grades 100/50/weak,
+  entry line, Discord scoreboard, alerts on 100%+50%).
+- Done:
+  - Notifications: @capacitor/local-notifications 9 — fired alerts post a
+    real Android notification (high-importance channel: sound, vibration,
+    lock screen, heads-up; tap opens that market). Permission asked with
+    the first alert / "Enable". Website: browser notification + a chime
+    (Sound toggle in the alerts modal). features/alerts/nativeNotify.ts,
+    status-bar icon res/drawable/ic_stat_alert.xml.
+  - TSC: services/tscMath.ts (exact port of tsc_grade/find_latest), chart
+    indicator "TSC Outside Bar (grades)" (markers BUY/SELL with 100%/50%/
+    WEAK, latest entry + opposite line), alert conditions "TSC long (buy)",
+    "TSC short (sell)", "TSC buy or sell" with a grade picker (judged on
+    closed bars; message: "TSC 100% BUY | XAUUSD 15m — Entry line ·
+    Normal low"), and a TSC Scanner card on Signals (EURUSD, GBPUSD, XAUUSD
+    × 5m/15m/30m/45m/1h scoreboard; "Alert me" adds one ≥50% rule per cell).
+    45m added to the alert timeframes.
+- Status/numbers: lint 0 errors, tsc, engine 2090 (+17 TSC) + API 254
+  tests, build, bundle budgets, smoke PASS; scanner verified on live data at
+  360 px.
+- Open: native plugin added → one APK install (the app offers it). Alerts
+  still stop when Android closes the app (level 2 = server + push, later).
+
 ## 2026-12-05 — app page slides / bounces when held (should feel native)
 - Asked: "if I hold, complete page is moving upward downward and left and
   right ... looks like a page, not a local app ... 100% width and height".
