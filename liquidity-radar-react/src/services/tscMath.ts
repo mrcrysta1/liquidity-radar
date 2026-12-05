@@ -90,3 +90,38 @@ export const tscGradeText = (g: TscGrade): string => (g === 1 ? 'WEAK' : g + '%'
 /** "TSC 100% BUY" — the alert / scoreboard title. */
 export const tscTitle = (h: Pick<TscHit, 'side' | 'grade'>): string =>
   'TSC ' + tscGradeText(h.grade) + ' ' + h.side
+
+export type LineSeries = Array<number | null>
+export interface TscLines {
+  buyEntry: LineSeries[]
+  buyOpp: LineSeries[]
+  sellEntry: LineSeries[]
+  sellOpp: LineSeries[]
+}
+
+/**
+ * The candle lines each signal draws: from its normal bar (N) to `len` bars
+ * past the signal, at the entry level and at N's other end. Signals of a
+ * side take turns over `slots` series so neighbouring signals' lines stay
+ * separate (a newer signal cuts the older one in its slot, leaving a gap).
+ */
+export function tscLines(n: number, hits: TscHit[], len: number, slots = 3): TscLines {
+  const mk = () => Array.from({ length: slots }, () => Array<number | null>(n).fill(null))
+  const out: TscLines = { buyEntry: mk(), buyOpp: mk(), sellEntry: mk(), sellOpp: mk() }
+  if (len <= 0) return out
+  const turn = { BUY: 0, SELL: 0 }
+  for (const h of hits) {
+    const s = turn[h.side]++ % slots
+    const E = (h.side === 'BUY' ? out.buyEntry : out.sellEntry)[s]
+    const O = (h.side === 'BUY' ? out.buyOpp : out.sellOpp)[s]
+    const from = Math.max(0, h.i - 1)
+    const to = Math.min(n - 1, h.i + len)
+    if (from > 0) E[from - 1] = O[from - 1] = null
+    for (let i = from; i <= to; i++) {
+      E[i] = h.entry
+      O[i] = h.opp
+    }
+    if (to + 1 < n) E[to + 1] = O[to + 1] = null
+  }
+  return out
+}

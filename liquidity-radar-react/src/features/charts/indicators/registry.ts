@@ -7,7 +7,7 @@
 // time where a theme colour fits, so indicators re-tint with the rest of the app.
 import type { CandleFlat } from '../../../services/market'
 import type { Series } from './math'
-import { tscSignals } from '../../../services/tscMath.ts'
+import { tscLines, tscSignals } from '../../../services/tscMath.ts'
 import {
   FIB_RATIOS,
   PATTERN_KINDS,
@@ -74,6 +74,13 @@ import {
 const TSC_SHOW = ['100% only', '100% and 50%', 'All (incl. weak)']
 const TSC_MIN = [100, 50, 1]
 const TSC_TEXTS = ['WEAK', '50%', '100%']
+/** Series per side for the candle lines (neighbouring signals take turns). */
+const TSC_SLOTS = 4
+const tscLineOutputs = (key: string, label: string, color: string, dim: string): OutputDef[] =>
+  Array.from({ length: TSC_SLOTS }, (_, k) => [
+    { key: key + 'E' + k, label: label + ' entry line', color, gaps: true, width: 2 },
+    { key: key + 'O' + k, label: label + ' normal-bar end', color: dim, gaps: true, width: 1, dashed: true },
+  ]).flat()
 
 export type SourceKey ='close' | 'open' | 'high' | 'low' | 'hl2' | 'hlc3' | 'ohlc4' | 'volume'
 /** Volume Profile's range choices, by `mode` param value. */
@@ -1002,17 +1009,19 @@ export const INDICATORS: IndicatorDef[] = [
   },
   {
     // The owner's MT5 TSC scanner (services/tscMath): outside bars graded
-    // 100% / 50% / weak, with the newest signal's entry line.
+    // 100% / 50% / weak. Every signal draws its candle lines from the normal
+    // bar: the entry level (solid) and N's other end (dashed), green for a
+    // buy, red for a sell.
     id: 'tsc',
     name: 'TSC Outside Bar (grades)',
     group: 'Trend',
     params: [
       { key: 'min', label: 'Show grades', default: 2, min: 0, max: 2, step: 1, options: TSC_SHOW },
-      { key: 'lines', label: 'Entry line (0 = off)', default: 1, min: 0, max: 1, step: 1 },
+      L('len', 'Line length (bars, 0 = off)', 20, 0, 500),
     ],
     outputs: [
-      { key: 'entry', label: 'Entry line', color: '#F0B90B', kind: 'step', gaps: true, width: 1, axisLabel: true },
-      { key: 'opp', label: 'Normal bar end', color: 'rgba(240,185,11,.45)', kind: 'step', gaps: true, width: 1, dashed: true },
+      ...tscLineOutputs('buy', 'Buy', '#00E676', 'rgba(0,230,118,.55)'),
+      ...tscLineOutputs('sell', 'Sell', '#FF1744', 'rgba(255,23,68,.55)'),
       {
         key: 'buy',
         label: 'TSC buy (long)',
@@ -1037,8 +1046,6 @@ export const INDICATORS: IndicatorDef[] = [
       const n = c.length
       const buy: Series = Array(n).fill(null)
       const sell: Series = Array(n).fill(null)
-      const entry: Series = Array(n).fill(null)
-      const opp: Series = Array(n).fill(null)
       // `code` only feeds the markers' text (an index into TSC_TEXTS).
       const code: Series = Array(n).fill(null)
       // Closed bars only: the forming bar can still change its grade.
@@ -1048,14 +1055,15 @@ export const INDICATORS: IndicatorDef[] = [
         else sell[h.i] = c[h.i].h
         code[h.i] = h.grade === 100 ? 2 : h.grade === 50 ? 1 : 0
       }
-      const last = hits[hits.length - 1]
-      if (last && p.lines) {
-        for (let i = last.i; i < n; i++) {
-          entry[i] = last.entry
-          opp[i] = last.opp
-        }
+      const ln = tscLines(n, hits, p.len ?? 20, TSC_SLOTS)
+      const out: Record<string, Series> = { buy, sell, code }
+      for (let k = 0; k < TSC_SLOTS; k++) {
+        out['buyE' + k] = ln.buyEntry[k]
+        out['buyO' + k] = ln.buyOpp[k]
+        out['sellE' + k] = ln.sellEntry[k]
+        out['sellO' + k] = ln.sellOpp[k]
       }
-      return { entry, opp, buy, sell, code }
+      return out
     },
   },
   // ---- r4-indicators2

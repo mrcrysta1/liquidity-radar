@@ -4536,6 +4536,12 @@ if barstate.islast
   eq('tsc rule: weak below the grade does not fire', R.tscRuleHit({ condition: 'tsc_any', value: 50 }, weak), null)
   eq('tsc rule: weak fires when all grades allowed', R.tscRuleHit({ condition: 'tsc_any', value: 1 }, weak)?.grade, 1)
   eq('tsc rule: label', R.condLabel('tsc_long'), 'TSC long (buy)')
+  // Candle lines: from the normal bar to len bars past the signal, per signal.
+  const L = T.tscLines(10, [{ side: 'BUY', grade: 100, i: 3, entry: 12, opp: 8 }, { side: 'BUY', grade: 50, i: 6, entry: 14, opp: 9 }], 2, 2)
+  eq('tsc lines: first signal in slot 0 from N bar', L.buyEntry[0], [null, null, 12, 12, 12, 12, null, null, null, null])
+  eq('tsc lines: next signal takes slot 1', L.buyEntry[1], [null, null, null, null, null, 14, 14, 14, 14, null])
+  eq('tsc lines: opposite end', L.buyOpp[0][2], 8)
+  eq('tsc lines: length 0 draws none', T.tscLines(5, [{ side: 'SELL', grade: 1, i: 2, entry: 1, opp: 2 }], 0).sellEntry[0].every((v) => v == null), true)
 }
 
 // ---- Android app self-update (services/appUpdateMath) ----
