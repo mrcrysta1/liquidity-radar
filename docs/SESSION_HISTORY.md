@@ -18,6 +18,22 @@ Entry format:
 
 ---
 
+## 2026-12-05 — every element more responsive (before merging #215)
+- Asked: "before merge, improve every element's responsiveness; the app
+  should be more responsive".
+- Found (audit of every tab, 360×760 portrait and 740×360 landscape: tap
+  sizes, text size, overlaps): phone landscape left ~180 px of 360 for
+  content (sticky header 114 + tab bar 63); ~20 controls under a finger's
+  size (Chart/View-all links, multi-chart sync and close buttons, Neural
+  Net / Self Learning segment buttons, calendar filters, news chips,
+  screener stars).
+- Done (index.css): landscape phones — header scrolls away, ticker strip
+  hidden, tab bar one slim icon+label row (header 53, tab bar 43). Touch
+  screens — small buttons get 32–36 px height; dense ones (stars, chips,
+  link buttons) get an invisible larger hit area so rows stay compact.
+- Status/numbers: lint 0 errors, tsc, engine 2090 + API 254 tests, bundle
+  budgets, smoke PASS (0 js errors). Shipped in PR #215.
+
 ## 2026-12-05 — phone notifications with sound + the owner's TSC indicator
 - Asked: "add a reminder ... show the notification of our app and also sound
   ... as an alert" (level 1: while the app is open/recent), and "add this
