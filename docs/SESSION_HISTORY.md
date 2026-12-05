@@ -18,6 +18,22 @@ Entry format:
 
 ---
 
+## 2026-12-05 — TSC candle lines not showing
+- Asked: "why it is not showing TSC candle lines" (after "where is my
+  indicator" — answered: Indicators → search "TSC").
+- Found: the indicator drew only one entry line (newest signal), thin and
+  easy to miss; and gap lines never broke in lightweight-charts v5 (it joins
+  across whitespace) — so per-signal lines would have been joined by
+  diagonal/vertical strokes (also affected Auto Chart Patterns and pivots).
+- Done: every TSC signal draws its candle lines from the normal bar for
+  "Line length" bars (default 20): entry level solid, normal-bar other end
+  dashed; green for buys, red for sells (services/tscMath tscLines, 4 slots
+  per side). indicators/render: the point before a gap goes transparent, so
+  every `gaps` line really breaks.
+- Status/numbers: lint 0 errors, tsc, engine 2094 (+4) + API 254 tests,
+  build, bundle budgets, smoke PASS; checked on a live 15m chart at 390 px.
+- Open: web-only — reaches the app by self-update.
+
 ## 2026-12-05 — every element more responsive (before merging #215)
 - Asked: "before merge, improve every element's responsiveness; the app
   should be more responsive".

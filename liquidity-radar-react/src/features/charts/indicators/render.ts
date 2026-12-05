@@ -610,8 +610,15 @@ export function createIndicatorRenderer(
           const v = values[i]
           const time = Math.floor(candles[i].t / 1000)
           if (v == null || !isFinite(v)) {
-            // Whitespace: the line breaks here instead of joining across.
-            if (out.gaps) data.push({ time })
+            if (out.gaps) {
+              // The library joins a line across whitespace, drawing each
+              // stretch in the colour of the point it starts from — so the
+              // last point before a gap goes transparent: the join to the
+              // next segment is invisible and the line really breaks.
+              const last = data[data.length - 1]
+              if (last && last.value != null) last.color = 'transparent'
+              data.push({ time })
+            }
             continue
           }
           const point: Any = { time, value: v }
