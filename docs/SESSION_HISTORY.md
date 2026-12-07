@@ -44,6 +44,15 @@ Entry format:
     multichart cell indicator button, breaking links → ≥32 px.
   - Market / signals / neural chip strips scroll sideways with a hidden
     scrollbar: right edge now fades to show there is more.
+  - Radar (all sizes, seen at tablet): a few seconds after load the cards
+    under Market Overview piled on top of each other (Trade Summary over
+    Fear & Greed, Multi-Timeframe over the direction model, its checklist
+    squeezed to ~60 px). Cause: the lazy-loaded Go-live readiness card CSS
+    (components/neural/ReadinessCard.css) also defined global `.rd-row` /
+    `.rd-sub`, so once it loaded Radar's layout rows became its
+    72px | 1fr | 220px grid. Its rules are now scoped to its own list
+    (`.rd-list>.rd-row`, `.rd-sub:has(+.rd-list)`). Checked 768x1024,
+    820x1180, 1024x768, 1280x800, 1440x900 after that CSS loads.
 - Status/numbers: page horizontal scroll 0 on every tab x viewport (before
   and after). Touch targets <32 px (excl. Price Action chart): screener
   50 → 0 (phone/tablet), 43 → 0 (landscape); news 7 → 1 (calendar checkbox
