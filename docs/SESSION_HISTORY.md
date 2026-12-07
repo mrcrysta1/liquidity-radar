@@ -40,12 +40,11 @@ Entry format:
     scale): large counts now compact (-10.00M).
   - Touch targets: "+" compare, interval buttons and caret ≥ 32 px.
 - Status/numbers: lint 0 errors, tsc, engine 2094 + API 254 tests, build,
-  bundle budgets, smoke PASS.
+  bundle budgets, smoke, smoke:styles (23 styles x dark/light), smoke:layout
+  PASS, 0 app errors. (A first styles run killed by low memory showed false
+  footprint/sessionvp failures; clean rerun passed.)
 - Open: VAH/POC/VAL labels can touch the legend when a level sits at the top
-  of the chart (cosmetic, not changed). smoke:styles / smoke:layout were cut
-  short by low memory on the laptop; the partial run flagged the footprint
-  style blank ("Loading…") and one sessionvp long task. Unconfirmed: needs a
-  clean rerun (and a master baseline) before merging.
+  of the chart (cosmetic, not changed).
 
 ## 2026-12-05 — TSC candle lines not showing
 - Asked: "why it is not showing TSC candle lines" (after "where is my
