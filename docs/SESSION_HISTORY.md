@@ -18,6 +18,21 @@ Entry format:
 
 ---
 
+## 2026-12-08 — Volume-profile labels clear of the legend
+- Asked: "resolve the issues please smartly" (the one item left open by the
+  Price Action audit, PR #217).
+- Done: POC/VAH/VAL labels were painted at the top-left of the plot, exactly
+  where the legend sits. They now sit on the right beside the profile bars,
+  right-aligned to the end of their dashed line, with a dim backing so they
+  read over candles. A label flips below its line at the top edge of the pane
+  and steps aside (or is dropped) when it would land on another; lines and
+  labels outside the pane are skipped.
+- Status/numbers: lint 0 errors, tsc, engine 2094 + API 254 tests, build,
+  bundle budgets, smoke PASS. Pixel check (desktop 1440, phone 390, price
+  axis stretched to push levels to the edge): 0 overlay pixels under the
+  legend, 0 JS errors.
+- Open: none.
+
 ## 2026-12-07 — Price Action chart audit (functionality + phone layout)
 - Asked: "check our price action chart ... multiple issues, multiple bugs
   ... front end and back end ... resolve all ... responsive ... smartly
