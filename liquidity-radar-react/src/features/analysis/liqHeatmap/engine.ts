@@ -101,9 +101,15 @@ export interface Heatmap {
   priceMin: number
   priceMax: number
   binSize: number
-  /** cols × bins, column-major. */
+  /** cols × bins, column-major. Cumulative: bands persist until swept. */
   grid: Float32Array
   max: number
+  /**
+   * cols × bins, column-major. Instant: only the levels the bar itself opened,
+   * before anything carries over from earlier bars.
+   */
+  instant: Float32Array
+  instantMax: number
   times: number[]
   candles: CandleFlat[]
   levels: Array<{ price: number; value: number }>
@@ -129,6 +135,7 @@ export function buildHeatmap(candles: CandleFlat[], opts: HeatmapOptions): Heatm
 
   const binSize = (hi - lo) / bins
   const grid = new Float32Array(n * bins)
+  const instant = new Float32Array(n * bins)
   const cur = new Float32Array(bins)
   const binOf = (p: number) => Math.min(bins - 1, Math.max(0, Math.floor((p - lo) / binSize)))
 
@@ -176,12 +183,17 @@ export function buildHeatmap(candles: CandleFlat[], opts: HeatmapOptions): Heatm
     const span = c.h - c.l
 
     // 1) new positions become liquidation levels
+    const row = i * bins
     for (const [pos, aw] of ANCHORS) {
       const px = span > 0 ? c.l + span * pos : c.c
       for (const t of model.tiers) {
         const w = notional * t.weight * aw
-        cur[binOf(px * (1 - 1 / t.lev))] += w * longShare
-        cur[binOf(px * (1 + 1 / t.lev))] += w * (1 - longShare)
+        const lb = binOf(px * (1 - 1 / t.lev))
+        const sb = binOf(px * (1 + 1 / t.lev))
+        cur[lb] += w * longShare
+        cur[sb] += w * (1 - longShare)
+        instant[row + lb] += w * longShare
+        instant[row + sb] += w * (1 - longShare)
       }
     }
 
@@ -206,6 +218,9 @@ export function buildHeatmap(candles: CandleFlat[], opts: HeatmapOptions): Heatm
     }
   }
 
+  let instantMax = 0
+  for (let k = 0; k < instant.length; k++) if (instant[k] > instantMax) instantMax = instant[k]
+
   const levels = Array.from({ length: bins }, (_, k) => ({
     price: lo + (k + 0.5) * binSize,
     value: cur[k],
@@ -222,6 +237,8 @@ export function buildHeatmap(candles: CandleFlat[], opts: HeatmapOptions): Heatm
     binSize,
     grid,
     max,
+    instant,
+    instantMax,
     times: candles.map((c) => c.t),
     candles,
     levels,
@@ -230,6 +247,17 @@ export function buildHeatmap(candles: CandleFlat[], opts: HeatmapOptions): Heatm
 
 /** Colour ramps as [r,g,b] stops across t ∈ [0,1]. */
 export const COLORMAPS: Record<string, Array<[number, number, number]>> = {
+  // CoinGlass-style: deep purple floor through blue and cyan to yellow.
+  coinglass: [
+    [36, 8, 58],
+    [62, 20, 110],
+    [56, 58, 162],
+    [34, 112, 188],
+    [24, 168, 192],
+    [64, 208, 160],
+    [176, 228, 78],
+    [255, 236, 40],
+  ],
   // Deep indigo through magenta to yellow — the Analysis tab's default.
   plasma: [
     [8, 6, 48],
@@ -280,16 +308,21 @@ export function colorAt(map: Array<[number, number, number]>, t: number): [numbe
 }
 
 /** Threshold 0..1 → clip level: higher hides weak bands and favours the strongest clusters. */
-export function clipLevel(h: Heatmap, threshold: number): number {
+export function clipLevel(
+  h: Heatmap,
+  threshold: number,
+  grid: Float32Array = h.grid,
+  max: number = h.max,
+): number {
   const vals: number[] = []
-  for (let i = 0; i < h.grid.length; i += 7) if (h.grid[i] > 0) vals.push(h.grid[i])
-  if (!vals.length) return h.max || 1
+  for (let i = 0; i < grid.length; i += 7) if (grid[i] > 0) vals.push(grid[i])
+  if (!vals.length) return max || 1
   vals.sort((a, b) => a - b)
   const q =
     vals[
       Math.min(vals.length - 1, Math.floor(vals.length * Math.min(0.999, 0.5 + threshold * 0.499)))
     ]
-  return Math.max(q, h.max * 0.02)
+  return Math.max(q, max * 0.02)
 }
 
 export const RANGES = [
