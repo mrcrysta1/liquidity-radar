@@ -1,0 +1,25 @@
+/* Signals board additions: freshness, risk, score breakdown, daily context and
+   the sort control. Kept beside the component rather than in index.css. */
+.sg-fresh{display:flex;flex-wrap:wrap;align-items:center;gap:6px;font-size:var(--text-xs,11px);color:var(--dim);line-height:1.35;min-width:0}
+.sg-flag{display:inline-block;padding:1px 7px;border-radius:999px;font-weight:600;border:1px solid var(--hair-2);background:var(--sunk-2);color:var(--muted)}
+.sg-flag.warn{color:var(--amber);border-color:color-mix(in srgb,var(--amber) 40%,transparent)}
+.sg-flag.up{color:var(--green);border-color:rgb(var(--gRGB)/.35)}
+.sg-flag.dn{color:var(--red);border-color:rgb(var(--rRGB)/.35)}
+.sg-card.stale{opacity:.62}
+.sg-card.stale .sg-lv,.sg-card.stale .sg-risk{filter:grayscale(1)}
+.sg-risk,.sg-ctx{margin:0;font-size:var(--text-xs,11px);color:var(--muted);line-height:1.45;overflow-wrap:anywhere}
+.sg-risk b,.sg-ctx b{color:var(--txt);font-weight:600}
+.sg-ctx b.up,.sg-factors .up{color:var(--green)}
+.sg-ctx b.dn,.sg-factors .dn{color:var(--red)}
+.sg-risk small{color:var(--dim);white-space:nowrap}
+.sg-factors{display:flex;flex-wrap:wrap;gap:5px}
+.sg-factors span{padding:2px 7px;border-radius:6px;font-size:var(--text-xs,11px);font-family:var(--mono);background:var(--sunk-2);border:1px solid var(--hair-2);white-space:nowrap}
+.sg-sort{display:flex;align-items:center;gap:6px;font-size:var(--text-xs,11px);color:var(--dim)}
+.sg-sort select{height:38px;padding:0 8px;border-radius:10px;border:1px solid var(--edge,var(--border2));background:var(--sunk-2);color:var(--txt);font:inherit;font-size:12px}
+@media (max-width:640px){
+  .sg-sort span{display:none}
+  .sg-sort select{max-width:104px;padding:0 4px}
+  /* search, sort and the filter button share one row on a phone */
+  .sg-bar-row .sg-search{min-width:0;flex:1 1 0}
+  .sg-bar-row .sg-search input{min-width:0;width:100%}
+}

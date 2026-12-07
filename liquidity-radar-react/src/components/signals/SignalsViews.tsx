@@ -14,7 +14,13 @@ import { state } from '../../services/store'
 import { baseOf, coinMeta } from '../../utils/coins'
 import { pfmt } from '../../utils/format'
 import { instrumentOf, isInstrument } from '../../constants/instruments'
-import { signalData, signalHitRate, signalLearning } from '../../features/signals/signals'
+import { signalData, signalExpectancy, signalHitRate, signalLearning } from '../../features/signals/signals'
+import { wilson } from '../../features/signals/outcomes'
+import { SORTS, ago, agreement, compareSignals, isStale, planState, riskFields, topFactors, withTrend } from '../../features/signals/board'
+import type { PlanState, Regime, SortKey } from '../../features/signals/board'
+import { neuralVerdict } from '../../features/signals/neuralSignal'
+import type { NeuralRead } from '../../features/signals/neuralSignal'
+import './SignalsBoard.css'
 import { useTick } from '../useTick'
 import { CoinBadge } from '../common/CoinBadge'
 import { SignalTrust } from './SignalTrust'
@@ -32,6 +38,15 @@ type Sig = {
   reasons: string[]
   plan: { entry: number; stop: number; t1: number; t2: number; rr: number } | null
   conv?: { tier: 'STRONG' | 'MODERATE' | 'WEAK'; agree: number; of: number }
+  /** Each scoring term's weighted share of the score (+ = towards BUY). */
+  terms?: Record<string, number>
+  regime?: Regime | null
+  /** When the sweep behind this signal ran, and since when it has held this side. */
+  at?: number
+  since?: number
+  /** The in-browser direction model's read, and what it added to the score. */
+  neural?: NeuralRead | null
+  neuralAdj?: number
 }
 type Quick = 'all' | 'long' | 'short' | 'scalp' | 'swing' | 'high'
 type Venue = 'all' | 'crypto' | 'macro'
@@ -153,13 +168,17 @@ function Ring({ v }: { v: number | null }) {
 }
 
 export function SignalsHead() {
-  useTick(3000, SIGNALS)
+  const now = useTick(3000, SIGNALS)
   const list = sigs()
-  const active = list.filter((s) => s.master.type !== 'WAIT')
+  const stale = list.length > 0 && list.every((s) => isStale(s.at, now))
+  const active = stale ? [] : list.filter((s) => s.master.type !== 'WAIT')
   const hit = signalHitRate()
   const learn = signalLearning()
-  const rrs = active.map((s) => s.plan?.rr).filter((x): x is number => !!x && isFinite(x))
-  const rr = rrs.length ? rrs.reduce((a, b) => a + b, 0) / rrs.length : null
+  const ci = hit ? wilson(hit.wins, hit.n) : null
+  // Every figure here is computed from the scanner's own graded calls. The
+  // old "Avg. RR" was the plan's fixed 3:1.5 ATR ratio — 1:2.0 on every
+  // signal by construction, so it said nothing about results.
+  const exp = signalExpectancy()
   return (
     <header className="sg-head">
       <div className="sg-title">
@@ -171,17 +190,18 @@ export function SignalsHead() {
       </div>
       <div className="sg-stats">
         <Stat icon={<Ico d={BOLT} size={22} />} label="Active Signals"
-          value={list.length ? `${active.length} Now` : 'Scanning…'}
-          sub={list.length ? `of ${list.length} markets` : undefined} />
+          value={!list.length ? 'Scanning…' : stale ? 'Stale' : `${active.length} Now`}
+          sub={!list.length ? undefined : stale ? `last sweep ${ago(Math.max(...list.map((s) => s.at ?? 0)), now)} · retrying` : `of ${list.length} markets`} />
         <Stat icon={<Ring v={hit?.rate ?? null} />} label="Win Rate"
           value={hit ? Math.round(hit.rate * 100) + '%' : 'Learning'}
           sub={
             hit
-              ? `target before stop · ${hit.n} calls`
+              ? `target before stop · ${hit.n} calls${ci ? ` · 95% ${Math.round(ci.lo * 100)}–${Math.round(ci.hi * 100)}%` : ''}`
               : `${learn.record.n}/10 calls graded · ${learn.open} open`
           } />
-        <Stat icon={<Ico d={TARGET} size={22} />} label="Avg. RR"
-          value={rr ? '1:' + rr.toFixed(1) : '—'} sub="to target 2" />
+        <Stat icon={<Ico d={TARGET} size={22} />} label="Avg. Result"
+          value={exp && exp.n >= 10 ? (exp.meanR >= 0 ? '+' : '') + exp.meanR.toFixed(2) + 'R' : '—'}
+          sub={exp && exp.n >= 10 ? `per graded call · ${exp.n} calls` : `needs 10 graded calls (${exp?.n ?? 0})`} />
       </div>
     </header>
   )
@@ -251,7 +271,7 @@ function MiniCandles({ candles, side, last }: { candles: Candle[]; side: Side; l
   )
 }
 
-function SignalCard({ s }: { s: Sig }) {
+function SignalCard({ s, now }: { s: Sig; now: number }) {
   const side = s.master.type
   const tf = leadTf(s)
   const ts = s.tfScores.find((x) => x?.tf === tf) ?? s.tfScores.find((x) => x?.candles?.length)
@@ -260,8 +280,14 @@ function SignalCard({ s }: { s: Sig }) {
   const cls = side === 'BUY' ? 'long' : side === 'SELL' ? 'short' : 'watch'
   const p = s.plan
   const reasons = (s.reasons.length ? s.reasons : ts?.reasons ?? []).slice(0, 3)
+  const stale = isStale(s.at, now)
+  const rf = p ? riskFields(p) : null
+  const ps: PlanState | null = p && !stale ? planState(p, last) : null
+  const factors = topFactors(s.terms)
+  const agr = side !== 'WAIT' ? agreement(s.terms, side) : null
+  const trend = side !== 'WAIT' ? withTrend(side, s.regime ?? null) : null
   return (
-    <article className={'sg-card ' + cls}>
+    <article className={'sg-card ' + cls + (stale ? ' stale' : '')}>
       <div className="sg-card-top">
         <CoinBadge size={36} sym={s.sym} />
         <span className="sg-id">
@@ -284,6 +310,14 @@ function SignalCard({ s }: { s: Sig }) {
         {pct != null && <i className={pct >= 0 ? 'up' : 'dn'}>{(pct >= 0 ? '+' : '') + pct.toFixed(2)}%</i>}
         <span className="sg-score" title="Blended multi-timeframe score">{(s.score > 0 ? '+' : '') + s.score}</span>
       </div>
+      <div className="sg-fresh">
+        {stale ? (
+          <span className="sg-flag warn">Stale · scanned {s.at ? ago(s.at, now) : 'never'} — levels may no longer apply</span>
+        ) : (
+          <span>Scanned {s.at ? ago(s.at, now) : '—'}{side !== 'WAIT' && s.since ? ` · ${side === 'BUY' ? 'long' : 'short'} since ${ago(s.since, now)}` : ''}</span>
+        )}
+        {ps && ps !== 'live' && <span className={'sg-flag ' + (ps === 'stopped' ? 'dn' : ps === 'late' ? 'warn' : 'up')}>{PLAN_STATE[ps]}</span>}
+      </div>
       {p ? (
         <dl className="sg-lv">
           <div><dt>Entry</dt><dd>{lv(p.entry)}</dd></div>
@@ -293,6 +327,41 @@ function SignalCard({ s }: { s: Sig }) {
         </dl>
       ) : (
         <p className="sg-nolv">No trade plan — the score is inside the ±15 dead zone, so the scanner is only watching.</p>
+      )}
+      {rf && (
+        <p className="sg-risk">
+          Risk <b>{rf.riskPct.toFixed(2)}%</b> · R:R <b>1:{rf.rr1.toFixed(1)}</b> TP1 · <b>1:{rf.rr2.toFixed(1)}</b> TP2
+          <small> · 1.5×ATR stop</small>
+        </p>
+      )}
+      {factors.length > 0 && (
+        <div className="sg-factors" aria-label="Score breakdown">
+          {factors.map((f) => (
+            <span key={f.key} className={f.v > 0 ? 'up' : 'dn'} title={`${f.label}: ${f.v > 0 ? '+' : ''}${f.v} points (weighted across timeframes)`}>
+              {f.label} {f.v > 0 ? '+' : ''}{f.v}
+            </span>
+          ))}
+        </div>
+      )}
+      {side !== 'WAIT' && (agr != null || s.regime) && (
+        <p className="sg-ctx">
+          {agr != null && <>Confluence <b>{Math.round(agr * 100)}%</b> of score weight agrees</>}
+          {agr != null && s.regime && ' · '}
+          {s.regime && (
+            <>
+              Daily {s.regime.trend === 'range' ? 'range' : s.regime.trend + 'trend'}
+              {trend === false && <b className="dn"> (against it)</b>}
+              {trend === true && <b className="up"> (with it)</b>}
+              {' · '}vol {s.regime.volPct.toFixed(1)}%/day
+            </>
+          )}
+        </p>
+      )}
+      {s.neural && (
+        <p className="sg-ctx" title="Walk-forward holdout of the model trained on this market's last 400 closed 1h bars">
+          Neural P(up) <b>{Math.round(s.neural.pUp * 100)}%</b> · holdout {(s.neural.accuracy * 100).toFixed(1)}% on {s.neural.n} bars ·{' '}
+          {s.neuralAdj ? <b className={s.neuralAdj > 0 ? 'up' : 'dn'}>{s.neuralAdj > 0 ? '+' : ''}{s.neuralAdj} to score</b> : <i>{neuralVerdict(s.neural)}</i>}
+        </p>
       )}
       {side !== 'WAIT' && <SignalTrust sym={s.sym} tier={s.conv?.tier} />}
       <div className="sg-foot">
@@ -314,6 +383,13 @@ function SignalCard({ s }: { s: Sig }) {
       </div>
     </article>
   )
+}
+
+const PLAN_STATE: Record<Exclude<PlanState, 'live'>, string> = {
+  late: 'Price ran past entry — chasing',
+  t1: 'TP1 reached since scan',
+  t2: 'TP2 reached since scan',
+  stopped: 'Stop hit since scan',
 }
 
 // ---- side column -----------------------------------------------------------
@@ -376,24 +452,16 @@ function TopSymbols({ list, onAll }: { list: Sig[]; onAll: () => void }) {
 // ---- board -----------------------------------------------------------------
 
 export function SignalsBoard() {
-  useTick(2000, SIGNALS)
+  const now = useTick(2000, SIGNALS)
   const [quick, setQuick] = useState<Quick>('all')
   const [tf, setTf] = useState('all')
   const [venue, setVenue] = useState<Venue>('all')
   const [draft, setDraft] = useState<{ tf: string; venue: Venue }>({ tf: 'all', venue: 'all' })
   const [text, setText] = useState('')
   const [tip, setTip] = useState(0)
+  const [sort, setSort] = useState<SortKey>('rank')
   const list = sigs()
-  const TIER: Record<string, number> = { STRONG: 2, MODERATE: 1, WEAK: 0 }
-  const shown = list
-    .filter((s) => matches(s, quick, tf, venue, text.trim()))
-    .sort((a, b) => {
-      const wa = a.master.type === 'WAIT' ? 1 : 0
-      const wb = b.master.type === 'WAIT' ? 1 : 0
-      if (wa !== wb) return wa - wb
-      const t = (TIER[b.conv?.tier ?? 'WEAK'] ?? 0) - (TIER[a.conv?.tier ?? 'WEAK'] ?? 0)
-      return t || Math.abs(b.score) - Math.abs(a.score)
-    })
+  const shown = list.filter((s) => matches(s, quick, tf, venue, text.trim())).sort(compareSignals(sort))
   const counts: Record<Quick, number> = { all: 0, long: 0, short: 0, scalp: 0, swing: 0, high: 0 }
   QUICK.forEach(([q]) => { counts[q] = list.filter((s) => matches(s, q, 'all', 'all', '')).length })
   const chips = (cls: string) => (
@@ -424,6 +492,12 @@ export function SignalsBoard() {
             <input type="search" value={text} onChange={(e) => setText(e.target.value)} onKeyDown={onSearchKey}
               placeholder="Search coin (e.g. BTC, ETH, SOL…)" aria-label="Search signals" />
           </label>
+          <label className="sg-sort">
+            <span>Sort</span>
+            <select value={sort} onChange={(e) => setSort(e.target.value as SortKey)} aria-label="Sort signals">
+              {SORTS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+            </select>
+          </label>
           <button type="button" className={'sg-funnel' + (tf !== 'all' || venue !== 'all' ? ' on' : '')}
             title="Signal filters" aria-label="Jump to signal filters"
             onClick={() => document.getElementById('sgFilters')?.scrollIntoView({ behavior: 'smooth', block: 'center' })}>
@@ -441,7 +515,7 @@ export function SignalsBoard() {
             </div>
           )}
           {!list.length && Array.from({ length: 6 }, (_, i) => <div key={i} className="sg-card sg-skel" />)}
-          {shown.map((s) => <SignalCard key={s.sym} s={s} />)}
+          {shown.map((s) => <SignalCard key={s.sym} s={s} now={now} />)}
           {list.length > 0 && !shown.length && (
             <div className="sg-empty">
               No signals match these filters.

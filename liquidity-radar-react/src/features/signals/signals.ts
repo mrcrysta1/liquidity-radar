@@ -13,8 +13,9 @@ import { esc, pfmt, cfmt, chgHtml } from '../../utils/format'
 import { safeUrl } from '../../utils/url'
 import { aiComposite, calcATR, forecastFrom } from '../../utils/indicators'
 import { TF_MINUTES, closedOnly, scoreTimeframe as scoreTF } from './scoring'
-import { CALL_TTL, advanceCall, learnedWeights, termStats, winRate } from './outcomes'
-import type { GradedCall, SigCall, WinRate } from './outcomes'
+import { CALL_TTL, advanceCall, canOpenCall, expectancy, learnedWeights, termStats, winRate } from './outcomes'
+import type { Expectancy, GradedCall, SigCall, WinRate } from './outcomes'
+import { regimeOf, trackSince } from './board'
 import { baseOf } from '../../utils/coins'
 import { $ } from '../../utils/dom'
 import { createLatest } from '../../utils/latest'
@@ -115,6 +116,8 @@ function marketLabel(sym: string): string {
 }
 
 export let signalData: Any[] = []
+/** When each market's current side was first seen (board.ts trackSince); memory only. */
+const sideSince = new Map<string, { dir: string; since: number; seen: number }>()
 const whaleFlowCache: Record<string, Any> = {}
 /** Each scoring term's default weight. The live weights (modelWeights) are
  *  learned from graded calls on top of these (see outcomes.ts). */
@@ -322,7 +325,15 @@ export function scanSignals(): void {
       if (s1 && s1.rows) {
         fcObj = { rows: s1.rows, pUp: 1 / (1 + Math.exp(-blend / 45)) }
       }
-      return { sym: sym, score: blend, master: master, tfScores: tfScores, whale: whale, whaleText: whaleText, t: tk, fc: fcObj, neural: neural, neuralAdj: neuralAdj, reasons: allReasons.slice(0, 4), plan: plan, conv: conv }
+      const sig: Any = { sym: sym, score: blend, master: master, tfScores: tfScores, whale: whale, whaleText: whaleText, t: tk, fc: fcObj, neural: neural, neuralAdj: neuralAdj, reasons: allReasons.slice(0, 4), plan: plan, conv: conv }
+      // Why the score is what it is (each term's weighted share), the daily
+      // backdrop it trades into, and when this sweep ran — for the board's
+      // "why" line and its stale check. Explanatory only: none of it feeds
+      // back into the score.
+      sig.terms = callTerms(sig)
+      sig.regime = regimeOf((tfScores[2] as Any)?.candles)
+      sig.at = Date.now()
+      return sig
     }).catch(function (e) {
       // A coin dropping out used to be silent, which made a scanner returning
       // nothing at all indistinguishable from a quiet market.
@@ -332,6 +343,8 @@ export function scanSignals(): void {
   })
   Promise.all(promises).then(function (results) {
     signalData = results.filter(Boolean)
+    const sweptAt = Date.now()
+    for (const s of signalData) s.since = trackSince(sideSince, s.sym, s.master.type, sweptAt)
     signalData.sort(function (a, b) { return Math.abs(b.score) - Math.abs(a.score) })
     renderSignals()
     recordSignalOutcomes()
@@ -346,10 +359,13 @@ export function scanSignals(): void {
       // One market's worth of deep history, fetched only for whichever
       // market is actually being trained this sweep.
       const loadDeep = function (sym: string): Promise<Any[]> {
-        if (isInstrument(sym) || isSynthetic(sym)) return loadCandleWindow(sym, '1h', 400) as Promise<Any[]>
-        return fetchKlineRows(sym, '1h', 400)
+        if (isInstrument(sym) || isSynthetic(sym)) return loadCandleWindow(sym, '1h', 401).then((cs) => closedOnly(cs as Any[], '1h'))
+        // Closed bars only: the model trains on closed bars, so predicting from
+        // the still-forming one (its volume reads as a collapse an hour early)
+        // asked it about a row unlike anything it learned from.
+        return fetchKlineRows(sym, '1h', 401)
           .then(function (data: Any) {
-            return data.map((k: Any) => ({ t: k[0], o: +k[1], h: +k[2], l: +k[3], c: +k[4], v: +k[5] })).filter(mdVal.candle)
+            return closedOnly(data.map((k: Any) => ({ t: k[0], o: +k[1], h: +k[2], l: +k[3], c: +k[4], v: +k[5] })).filter(mdVal.candle), '1h')
           })
       }
       // Deliberately no re-render here. The score on a card already has the
@@ -395,7 +411,9 @@ function recordSignalOutcomes(): void {
   calls.open = still
   for (const x of signalData) {
     const p = x.plan
-    if (!p || calls.open.some((c) => c.sym === x.sym)) continue
+    // One call per market at a time, and a cool-down after one closes, so a
+    // persisting signal is graded once rather than re-opened every sweep.
+    if (!p || !canOpenCall(x.sym, calls.open, calls.done, now)) continue
     calls.open.push({
       id: x.sym + ':' + now,
       sym: x.sym,
@@ -406,7 +424,7 @@ function recordSignalOutcomes(): void {
       openedAt: now,
       expiresAt: now + CALL_TTL,
       checkedUntil: 0,
-      terms: callTerms(x),
+      terms: x.terms ?? callTerms(x),
       tier: x.conv?.tier,
     })
   }
@@ -420,6 +438,11 @@ function recordSignalOutcomes(): void {
 export function signalHitRate(): (WinRate & { open: number }) | null {
   const w = winRate(calls.done)
   return w.n >= 10 ? { ...w, open: calls.open.length } : null
+}
+
+/** Average R per decided call (T1 win = its R multiple, stop = -1R), from the recorded outcomes. */
+export function signalExpectancy(): Expectancy | null {
+  return expectancy(calls.done)
 }
 
 /** The scanner's graded record on one market, and for one conviction tier across markets (the Signals cards' evidence line). */
