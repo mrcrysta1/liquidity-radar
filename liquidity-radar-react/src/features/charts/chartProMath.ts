@@ -289,3 +289,17 @@ export function sideLabelFits(yLine: number | null, yLast: number | null, labelH
   if (yLine == null || yLast == null) return false
   return Math.abs(yLine - yLast) >= labelH * 2.2
 }
+
+/** Pixels a Bid / Ask line must sit from the last-price line to be drawn. */
+export const SIDE_LINE_MIN_PX = 3
+/**
+ * Whether a Bid or Ask line is drawn at all. A tight book (BTC's 0.01) puts
+ * it on the very pixel row of the last-price line, where the two dotted
+ * patterns merged into one solid red-green stroke that hid the last-price
+ * line's colour. Within a few pixels the last-price line stands for both.
+ */
+export function sideLineFits(yLine: number | null, yLast: number | null): boolean {
+  if (yLine == null) return false
+  if (yLast == null) return true
+  return Math.abs(yLine - yLast) >= SIDE_LINE_MIN_PX
+}

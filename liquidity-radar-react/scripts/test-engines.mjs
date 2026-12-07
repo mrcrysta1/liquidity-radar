@@ -5782,6 +5782,7 @@ plot(request.security("ETHUSDT", "60", ta.sma(close, 2)), "eth")`
   eq('pa-pro: weeks roll over on Monday', PM.periodBreaks(fourH, 'week', () => 0), [1, 43])
   eq('pa-pro: a new month in the chart zone', PM.periodKey(Date.UTC(2026, 0, 31, 23), 'month', 60) !== PM.periodKey(Date.UTC(2026, 0, 31, 22), 'month', 60), true)
   eq('pa-pro: side labels only with room', [PM.sideLabelFits(100, 104, 17), PM.sideLabelFits(40, 100, 17), PM.sideLabelFits(null, 100, 17)], [false, true, false])
+  eq('pa-pro: bid/ask line hidden on the last-price row', [PM.sideLineFits(100, 101), PM.sideLineFits(100, 104), PM.sideLineFits(100, null), PM.sideLineFits(null, 100)], [false, true, true, false])
   eq('pa-pro: short durations', [PM.shortDuration(45_000), PM.shortDuration(12 * 60_000), PM.shortDuration(3 * H + 5 * 60_000)], ['45s', '12m', '3h 05m'])
 }
 

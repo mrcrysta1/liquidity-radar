@@ -33,15 +33,17 @@ Entry format:
     Switch: Chart settings → Status line → Market metrics.
   - MT5: Bid / Ask lines from the order book (ask red, bid green, sparse
     dotted, axis labels only when they have room so the countdown keeps its
-    place) and period separators (day on ≤1h, week on 2h–12h, month on 1D,
+    place; a line within 3 px of the last-price line is not drawn — with
+    BTC's 0.01 spread the dotted patterns merged into one solid stroke on
+    the last-price row) and period separators (day on ≤1h, week on 2h–12h, month on 1D,
     year above; chart time zone). Switches in Chart settings (Symbol,
     Canvas).
   - TradingView polish: bar countdown now exactly as wide as the last-price
     label above it (was wider); indicator / compare rows aligned to the
     OHLC column.
-  - Pure logic in features/charts/chartProMath (+20 engine tests).
-- Status/numbers: lint 0 errors (12 warnings, baseline), tsc, engine 2114
-  (+20) + API 254 tests, build, bundle budgets PASS. Checked live at
+  - Pure logic in features/charts/chartProMath (engine tests added).
+- Status/numbers: lint 0 errors (12 warnings, baseline), tsc, engine 2116
+  (+22) + API 254 tests, build, bundle budgets PASS. Checked live at
   1440x900, 390x844, 844x390, 820x1180 (dark + light), 0 app errors.
   Smoke suites left to the lead to run serially.
 - Open: the Liq chip is hidden until the tape has seen a forced order

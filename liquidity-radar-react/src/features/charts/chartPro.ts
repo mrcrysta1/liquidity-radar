@@ -22,7 +22,7 @@ import { isReplayOn } from './replay'
 import { displayCandles, isRangeMode } from './series/rangeView'
 import { getTimeframe } from './timeframes'
 import { chartZone, isDailyTf, tzOffsetMinutes } from './timezone'
-import { bestBidAsk, legendMetrics, periodBreaks, periodKind, sideLabelFits } from './chartProMath'
+import { bestBidAsk, legendMetrics, periodBreaks, periodKind, sideLabelFits, sideLineFits } from './chartProMath'
 import type { LiqRow, LsRow, MetricChip } from './chartProMath'
 
 type Any = any
@@ -231,15 +231,23 @@ function labelHeight(): number {
   return fs * (1 + 5 / 12) + 2
 }
 
-function setLine(cur: SideLine | null, series: Any, price: number, color: string, label: string, showLabel: boolean): SideLine {
-  const key = price + '|' + color + '|' + showLabel
+function setLine(
+  cur: SideLine | null,
+  series: Any,
+  price: number,
+  color: string,
+  label: string,
+  showLine: boolean,
+  showLabel: boolean,
+): SideLine {
+  const key = price + '|' + color + '|' + showLine + '|' + showLabel
   if (cur && cur.key === key) return cur
   const opts = {
     price,
     color,
     lineWidth: 1,
     lineStyle: 4, // SparseDotted: told apart from the last-price line (Dotted)
-    lineVisible: true,
+    lineVisible: showLine,
     axisLabelVisible: showLabel,
     axisLabelColor: color,
     axisLabelTextColor: '#FFFFFF',
@@ -277,8 +285,8 @@ function syncAskBid(getSeries: () => Any): void {
   }
   const lh = labelHeight()
   const pal = chartPalette()
-  askLine = setLine(askLine, series, ba.ask, pal.dn, 'Ask', sideLabelFits(yAsk, yLast, lh))
-  bidLine = setLine(bidLine, series, ba.bid, pal.up, 'Bid', sideLabelFits(yBid, yLast, lh))
+  askLine = setLine(askLine, series, ba.ask, pal.dn, 'Ask', sideLineFits(yAsk, yLast), sideLabelFits(yAsk, yLast, lh))
+  bidLine = setLine(bidLine, series, ba.bid, pal.up, 'Bid', sideLineFits(yBid, yLast), sideLabelFits(yBid, yLast, lh))
 }
 
 // ------------------------------------------------------------------- mount
