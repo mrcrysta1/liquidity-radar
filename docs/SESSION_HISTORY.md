@@ -44,8 +44,8 @@ Entry format:
   (+20) + API 254 tests, build, bundle budgets PASS. Checked live at
   1440x900, 390x844, 844x390, 820x1180 (dark + light), 0 app errors.
   Smoke suites left to the lead to run serially.
-- Open: VAH/POC/VAL labels can still sit under the legend's rows until the
-  fix/vp-labels branch lands. Liquidation totals cover only what the tape
+- Open: the Liq chip is hidden until the tape has seen a forced order
+  (an "L $0 · S $0" chip said nothing). Liquidation totals cover only what the tape
   saw since the chart opened (no 24h history source in the app).
 
 ## 2026-12-08 — Volume-profile labels clear of the legend
