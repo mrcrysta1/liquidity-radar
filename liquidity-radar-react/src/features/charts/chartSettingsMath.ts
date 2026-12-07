@@ -17,11 +17,15 @@ export interface ChartSettings {
   wickUp: string
   wickDown: string
   priceLine: boolean
+  /** MetaTrader's Bid / Ask lines from the order book. */
+  askBid: boolean
   // Status line (the legend at the top left).
   legendOhlc: boolean
   legendChange: boolean
   legendVolume: boolean
   legendIndicators: boolean
+  /** CoinGlass row: open interest, funding, long/short, liquidations, spread. */
+  legendMetrics: boolean
   // Scales.
   priceLabels: PriceLabelMode
   countdown: boolean
@@ -36,6 +40,8 @@ export interface ChartSettings {
   crosshair: CrosshairStyle
   magnet: boolean
   watermark: boolean
+  /** MetaTrader's period separators (day / week / month / year lines). */
+  periodSep: boolean
 }
 
 export const DEFAULT_SETTINGS: ChartSettings = {
@@ -46,10 +52,12 @@ export const DEFAULT_SETTINGS: ChartSettings = {
   wickUp: '',
   wickDown: '',
   priceLine: true,
+  askBid: true,
   legendOhlc: true,
   legendChange: true,
   legendVolume: true,
   legendIndicators: true,
+  legendMetrics: true,
   priceLabels: 'aligned',
   countdown: true,
   symbolLabel: true,
@@ -62,6 +70,7 @@ export const DEFAULT_SETTINGS: ChartSettings = {
   crosshair: 'dashed',
   magnet: false,
   watermark: true,
+  periodSep: true,
 }
 
 const ENUMS: Partial<Record<keyof ChartSettings, readonly string[]>> = {
@@ -189,5 +198,6 @@ export function legendHideClasses(st: ChartSettings): Record<string, boolean> {
     'cs-hide-chg': !st.legendChange,
     'cs-hide-vol': !st.legendVolume,
     'cs-hide-indv': !st.legendIndicators,
+    'cs-hide-mx': !st.legendMetrics,
   }
 }

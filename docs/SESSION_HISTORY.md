@@ -18,6 +18,36 @@ Entry format:
 
 ---
 
+## 2026-12-08 — Price Action chart — MT5 + TradingView + CoinGlass look
+- Asked: "I want to look advance like a combination of MetaTrader 5,
+  TradingView and the CoinGlass legend" (Radar tab main chart).
+- Done (branch feature/pa-chart-pro):
+  - CoinGlass legend row under the OHLC line: labelled chips with coloured
+    values — OI (open interest × price, Binance perp), Funding (+ time to
+    next funding), L/S (global long/short account ratio, 1h), Liq (long /
+    short liquidations for this perp off the live forced-order tape, window
+    = since the chart opened, max 1h), Spread (best bid/ask). All from data
+    the app already polls (state.oi / fr / ls / liqs / ob); a metric with no
+    data is left out (Yahoo instruments show none). Phones and landscape
+    phones: OI · FR · L/S on one row, "+" (32 px hit area) shows the rest.
+    Switch: Chart settings → Status line → Market metrics.
+  - MT5: Bid / Ask lines from the order book (ask red, bid green, sparse
+    dotted, axis labels only when they have room so the countdown keeps its
+    place) and period separators (day on ≤1h, week on 2h–12h, month on 1D,
+    year above; chart time zone). Switches in Chart settings (Symbol,
+    Canvas).
+  - TradingView polish: bar countdown now exactly as wide as the last-price
+    label above it (was wider); indicator / compare rows aligned to the
+    OHLC column.
+  - Pure logic in features/charts/chartProMath (+20 engine tests).
+- Status/numbers: lint 0 errors (12 warnings, baseline), tsc, engine 2114
+  (+20) + API 254 tests, build, bundle budgets PASS. Checked live at
+  1440x900, 390x844, 844x390, 820x1180 (dark + light), 0 app errors.
+  Smoke suites left to the lead to run serially.
+- Open: VAH/POC/VAL labels can still sit under the legend's rows until the
+  fix/vp-labels branch lands. Liquidation totals cover only what the tape
+  saw since the chart opened (no 24h history source in the app).
+
 ## 2026-12-08 — Volume-profile labels clear of the legend
 - Asked: "resolve the issues please smartly" (the one item left open by the
   Price Action audit, PR #217).

@@ -96,6 +96,7 @@ import { subscribeSymbol } from '../actions/userActions'
 import { attachWhaleBubbles, renderWhaleBubbles, watchLiveWhales } from './whaleBubbles'
 import { attachVolumeProfile, renderVolumeProfile } from './volumeProfileOverlay'
 import { attachCompare, compareLegendHtml } from './compare'
+import { attachChartPro, legendMetricsHtml } from './chartPro'
 
 import { attachOrderflow } from './orderflow/orderflow'
 import { onDeltaChange } from '../delta/delta'
@@ -528,6 +529,8 @@ export function initChart(): void {
   attachDeltaPane(chart)
   attachWhaleBubbles(chart, candleSeries, $('chartWrap')!)
   attachVolumeProfile(chart, candleSeries, $('chartWrap')!)
+  // MetaTrader's Bid / Ask lines and period separators (./chartPro).
+  attachChartPro(chart, () => candleSeries, onPriceSeriesChange, () => hoverTime == null && renderLiveLegend())
   // Compare lines (./compare); their rows ride in the OHLC legend.
   attachCompare(chart, () => hoverTime == null && renderLiveLegend(), $('legendOHLC'))
 
@@ -807,6 +810,8 @@ function renderLegend(
     '%)</b>' +
     (v != null ? '<span class="leg-k leg-vol">Vol</span><b class="leg-vol">' + nfmt(v) + '</b>' : '') +
     '</span></div>' +
+    // CoinGlass's derivatives row: live values, whichever bar is hovered.
+    legendMetricsHtml(state.candles[state.candles.length - 1]?.c) +
     indicatorLegendHtml() +
     compareLegendHtml()
   // The crosshair and every trade print land here; most of the time nothing
