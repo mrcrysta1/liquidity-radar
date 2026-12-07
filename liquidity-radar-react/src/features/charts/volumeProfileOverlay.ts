@@ -204,27 +204,44 @@ function paint(candles: CandleFlat[]): void {
   })
 
   // POC / VAH / VAL as thin dashed lines across the visible width, labelled
-  // on the right where the bars already draw the eye.
+  // on the right where the bars already draw the eye. The top-left corner is
+  // the legend's, so labels never go there; each sits just above its line,
+  // drops below it at the top edge of the pane, and steps away from a label
+  // already placed (VAH and POC are often a bin apart).
   const lines: Array<[number, string, string]> = [
     [vp.lo + (vp.pocIdx + 0.5) * vp.binSize, 'POC', 'rgba(255,193,7,.9)'],
     [vp.lo + (vp.vahIdx + 1) * vp.binSize, 'VAH', 'rgba(41,98,255,.85)'],
     [vp.lo + vp.valIdx * vp.binSize, 'VAL', 'rgba(41,98,255,.85)'],
   ]
+  const lineEnd = cw - maxBarPx - 4
+  const labelH = 11
+  const placed: number[] = []
   ctx.font = '10px "JetBrains Mono", monospace'
   ctx.textBaseline = 'middle'
+  ctx.textAlign = 'right'
   lines.forEach(([price, label, color]) => {
     const y = candleSeries.priceToCoordinate(price)
-    if (y == null) return
+    if (y == null || y < 0 || y > ch) return
     ctx.strokeStyle = color
     ctx.setLineDash([4, 3])
     ctx.lineWidth = 1
     ctx.beginPath()
     ctx.moveTo(0, y)
-    ctx.lineTo(cw - maxBarPx - 4, y)
+    ctx.lineTo(lineEnd, y)
     ctx.stroke()
     ctx.setLineDash([])
+    let ly = y - 6
+    if (ly < labelH / 2) ly = y + 7
+    const clashes = (v: number) => placed.some((p) => Math.abs(p - v) < labelH)
+    if (clashes(ly)) ly = y + 7
+    if (clashes(ly) || ly > ch - labelH / 2) return
+    placed.push(ly)
+    // A dim backing keeps the label readable over candles and wicks.
+    const tw = ctx.measureText(label).width
+    ctx.fillStyle = 'rgba(10,14,22,.62)'
+    ctx.fillRect(lineEnd - tw - 5, ly - labelH / 2, tw + 6, labelH)
     ctx.fillStyle = color
-    ctx.fillText(label, 4, y - 6)
+    ctx.fillText(label, lineEnd - 2, ly)
   })
   ctx.restore()
 }
