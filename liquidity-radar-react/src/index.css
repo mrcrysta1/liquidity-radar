@@ -1483,7 +1483,13 @@ html.radar-fs .cs-panel{height:100%;max-height:none}
 }
 .sn-rt:hover{color:var(--txt);border-color:var(--primary);box-shadow:0 0 10px rgb(var(--pRGB)/.3)}
 .sn-zoom button:focus-visible,.sn-rt:focus-visible,.sn-btn:focus-visible,.sn-mi:focus-visible{outline:2px solid var(--primary);outline-offset:1px}
-@media(hover:none){.sn-zoom{opacity:1;pointer-events:auto}}
+/* Touch screens have no hover: the bar shows for a few seconds after the
+   chart is touched (ScaleNav adds .sn-touched) instead of sitting over the
+   candles for good — lifted above the whale legend it covered mid-chart. */
+@media(hover:none){
+  .chart-wrap:hover .sn-zoom{opacity:0;pointer-events:none}
+  .chart-wrap.sn-touched .sn-zoom,.sn-zoom:focus-within{opacity:1;pointer-events:auto}
+}
 
 .sn-menu{
   position:absolute;z-index:90;width:220px;padding:4px;pointer-events:auto;
@@ -1914,6 +1920,12 @@ html.radar-fs #radarChartCard #fsBtn::before{
   html.radar-fs #radarChartCard .chart-stage{grid-template-rows:minmax(0,1fr) auto}
   html.radar-fs #radarChartCard .chart-stage>.tv-drawbar{align-self:stretch;min-height:0;overflow-y:auto;scrollbar-width:none}
   #radarChartCard .tv-drawbar{width:36px;padding-right:3px}
+  /* The open strip (~460px) is taller than a phone's chart (380px): capped
+     to the chart and scrolled, or it stretched the row and left a dead band
+     under the candles. */
+  #radarChartCard .tv-drawbar{max-height:var(--stage-h,var(--ch));overflow-y:auto;scrollbar-width:none}
+  #radarChartCard .tv-drawbar::-webkit-scrollbar{display:none}
+  html.radar-fs #radarChartCard .tv-drawbar{max-height:none}
   #radarChartCard .cs-rail{border-left:0;border-top:1px solid var(--tv-line);padding:4px 0 0}
 }
 @media(max-height:500px) and (orientation:landscape){
@@ -6890,4 +6902,10 @@ html.native-app :is(input,textarea,select,[contenteditable="true"]){-webkit-user
   .tabbar .tab-btn,.tabbar-more{flex-direction:row;gap:6px;min-height:36px;padding:3px 6px}
   .tabbar .tab-btn.active::after,.tabbar-more.active::after{top:auto;bottom:1px}
   .container{padding-bottom:calc(64px + env(safe-area-inset-bottom,0px))}
+}
+
+/* Touch: "+" (compare) and the interval caret measured 19-20px wide — under
+   a fingertip. */
+@media(pointer:coarse){
+  #radarChartCard .tvb .cmp-btn,#radarChartCard .tvb .cmp-picker .cp-trigger,#radarChartCard .tvb .tf-more,#radarChartCard .tvb .tf-btn{min-width:32px;justify-content:center}
 }

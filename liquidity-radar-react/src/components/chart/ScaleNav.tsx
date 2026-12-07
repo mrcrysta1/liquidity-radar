@@ -239,6 +239,26 @@ export function ChartNavOverlay() {
     }
   }, [s.ready, base, s.psW])
 
+  // Touch: show the zoom bar for a while after each touch on the chart (the
+  // CSS keeps it hidden otherwise; hover never ends on a phone).
+  useEffect(() => {
+    const wrap = document.getElementById('chartWrap')
+    if (!wrap || !s.ready) return
+    let timer = 0
+    const onDown = (e: PointerEvent) => {
+      if (e.pointerType === 'mouse') return
+      wrap.classList.add('sn-touched')
+      clearTimeout(timer)
+      timer = window.setTimeout(() => wrap.classList.remove('sn-touched'), 4000)
+    }
+    wrap.addEventListener('pointerdown', onDown, { passive: true })
+    return () => {
+      clearTimeout(timer)
+      wrap.removeEventListener('pointerdown', onDown)
+      wrap.classList.remove('sn-touched')
+    }
+  }, [s.ready])
+
   if (!s.ready) return null
   return (
     <div className="sn-overlay">

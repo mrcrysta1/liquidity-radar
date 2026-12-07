@@ -7,7 +7,12 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 
-/** Phones stack the header on purpose (index.css); folding only applies above. */
+/**
+ * Phones stack the header on purpose (index.css), so a wrap there says
+ * nothing: below this width the group is always folded. Left in the row it
+ * pushed snapshot/download/full screen onto a third toolbar row (~40px of a
+ * 380px chart card).
+ */
 const WIDE = '(min-width:641px)'
 
 /** True when the flex row has wrapped: an item starts below the first one. */
@@ -38,8 +43,7 @@ export function ToolbarOverflow({ children }: { children: ReactNode }) {
     const check = () => {
       const w = bar.clientWidth
       if (!mq.matches) {
-        setFolded(false)
-        setOpen(false)
+        setFolded(true)
         return
       }
       if (!bar.classList.contains('tvb-folded')) {

@@ -18,6 +18,34 @@ Entry format:
 
 ---
 
+## 2026-12-07 — Price Action chart audit (functionality + phone layout)
+- Asked: "check our price action chart ... multiple issues, multiple bugs
+  ... front end and back end ... resolve all ... responsive ... smartly
+  improve".
+- Tested (live data, desktop 1440, phone 390x844, landscape 844x390): every
+  interval incl. rapid switching, rapid coin switching, all 23 chart styles,
+  all 58 indicators, fullscreen, zoom/drag, every toolbar menu. No JS errors;
+  data/stream logic held (stale loads are dropped correctly).
+- Fixed:
+  - Phone toolbar took 3 rows: layout/replay/snapshot/download now fold
+    behind "…" on phones (card 692 → 572 px, same chart height).
+  - Drawing strip on phones stretched the stage and left a ~125 px dead band
+    under the candles: capped to the chart height and scrolls.
+  - Zoom bar (− + reset) sat permanently mid-chart on touch screens: shows
+    for 4 s after touching the chart.
+  - Whale chip on phones: compact ("Whales · 15") and kept low in the corner.
+  - Legend kept the previous coin/interval label and prices for ~1 s while
+    the new one loaded: now names the new market with "Loading…" at once.
+  - Delta / volume / OBV scale printed "-10,000,000.00" (widened the price
+    scale): large counts now compact (-10.00M).
+  - Touch targets: "+" compare, interval buttons and caret ≥ 32 px.
+- Status/numbers: lint 0 errors, tsc, engine 2094 + API 254 tests, build,
+  bundle budgets, smoke, smoke:styles (23 styles x dark/light), smoke:layout
+  PASS, 0 app errors. (A first styles run killed by low memory showed false
+  footprint/sessionvp failures; clean rerun passed.)
+- Open: VAH/POC/VAL labels can touch the legend when a level sits at the top
+  of the chart (cosmetic, not changed).
+
 ## 2026-12-05 — TSC candle lines not showing
 - Asked: "why it is not showing TSC candle lines" (after "where is my
   indicator" — answered: Indicators → search "TSC").
