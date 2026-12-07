@@ -74,6 +74,13 @@ const cfg: TraderConfig = {
     everyTrades: num(env.BOT_LEARN_EVERY_TRADES, DEFAULT_LEARN.everyTrades),
     shadow: env.BOT_SHADOW !== '0',
     shadowMaxOpen: num(env.BOT_SHADOW_MAX_OPEN, DEFAULT_LEARN.shadowMaxOpen),
+    // The recent stretch a challenger is judged on (and the champion with it).
+    holdoutMs: num(env.BOT_HOLDOUT_HOURS, DEFAULT_LEARN.holdoutMs / 3_600_000) * 3_600_000,
+    select: {
+      ...DEFAULT_LEARN.select,
+      ...(env.BOT_PROMOTE_MIN_TRADES ? { minTrades: num(env.BOT_PROMOTE_MIN_TRADES, 30) } : {}),
+      ...(env.BOT_PROMOTE_CONFIDENCE ? { confidence: num(env.BOT_PROMOTE_CONFIDENCE, 0.95) } : {}),
+    },
   },
   mode: env.BOT_MODE === 'explore' ? 'explore' : 'gated',
   risk: {
@@ -122,6 +129,10 @@ for (const s of SYMBOLS) {
 }
 
 let stopping = false
+const STARTED = Date.now()
+// One summary row per run: a GitHub Actions run id when there is one.
+const RUN_ID = env.GITHUB_RUN_ID ? `gh-${env.GITHUB_RUN_ID}-${env.GITHUB_RUN_ATTEMPT || '1'}` : `local-${new Date(STARTED).toISOString()}`
+let lastControl = true
 let lastEquityAt = 0
 /** Last equity actually read; shown in the heartbeat when a read fails. */
 let lastEquity: number | null = null
@@ -147,9 +158,69 @@ async function mirrorAccount(now: number): Promise<void> {
   fills = snap.fills
   await store.setState('account', snap)
 }
+/**
+ * What this run did, as one log line and a bot_run_summaries row: decisions,
+ * real trades (win rate, mean R, PnL), shadow trades, retrains and
+ * promotions, the guard, and whether entries are halted. Hourly and at the end.
+ */
+async function runSummary(final: boolean): Promise<void> {
+  const f = await store.runFigures(STARTED)
+  const s = traders.map((t) => t.stats)
+  const add = (k: 'decisions' | 'entries' | 'entryErrors' | 'lateSkipped' | 'learned') => s.reduce((a, x) => a + x[k], 0)
+  const rejected = { model: 0, risk: 0, setup: 0 }
+  for (const x of s) for (const k of ['model', 'risk', 'setup'] as const) rejected[k] += x.rejected[k]
+  const risk = await store.risk()
+  const guards = await store.guards()
+  const closed = f.closed
+  const n = closed.length
+  const mean = (v: number[]) => (v.length ? v.reduce((a, x) => a + x, 0) / v.length : null)
+  const real = {
+    opened: f.opened,
+    closed: n,
+    winRate: n ? closed.filter((x) => x.r > 0).length / n : null,
+    avgR: mean(closed.map((x) => x.r)),
+    pnlUsd: closed.reduce((a, x) => a + x.pnl, 0),
+  }
+  const shadowR = f.shadowsClosed.map((x) => x.r)
+  const shadow = { opened: f.shadowsOpened, closed: f.shadowsClosed.length, avgR: mean(shadowR), wouldTradeAvgR: mean(f.shadowsClosed.filter((x) => x.kind === 'risk').map((x) => x.r)) }
+  const hours = (Date.now() - STARTED) / 3_600_000
+  const summary = {
+    runId: RUN_ID,
+    final,
+    hours,
+    decisions: add('decisions'),
+    lateSkipped: add('lateSkipped'),
+    learned: add('learned'),
+    entryErrors: add('entryErrors'),
+    rejected,
+    real,
+    shadow,
+    retrains: f.retrains,
+    promotions: f.promotions,
+    guards: guards.filter((g) => g.mode !== 'active'),
+    halted: risk.halted ? risk.haltReason : null,
+    controlEnabled: lastControl,
+    equity: lastEquity,
+  }
+  const r2 = (v: number | null) => (v == null ? '–' : (v >= 0 ? '+' : '') + v.toFixed(2))
+  const notActive = summary.guards.map((g) => `${g.symbol}${g.side > 0 ? '↑' : '↓'}${g.mode}`)
+  console.log(
+    new Date().toISOString(),
+    `run summary${final ? ' (final)' : ''} · ${hours.toFixed(1)} h · ${summary.decisions} decisions · real ${real.opened} opened / ${n} closed` +
+      (n ? ` (win ${((real.winRate ?? 0) * 100).toFixed(0)}%, ${r2(real.avgR)}R avg, ${r2(real.pnlUsd)} USDT)` : '') +
+      ` · shadows ${shadow.opened} opened / ${shadow.closed} closed (${r2(shadow.avgR)}R avg, would-trade ${r2(shadow.wouldTradeAvgR)}R)` +
+      ` · not taken: model ${rejected.model}, limits ${rejected.risk}, setup ${rejected.setup}` +
+      ` · retrains ${f.retrains}, promoted ${f.promotions} · entry errors ${summary.entryErrors}` +
+      ` · guard ${notActive.length ? notActive.join(' ') : 'all active'}` +
+      ` · ${risk.halted ? 'HALTED — ' + risk.haltReason : lastControl ? 'entries allowed' : 'entries switched off'}`,
+  )
+  await store.saveRunSummary(RUN_ID, STARTED, summary, final)
+}
+
 async function tick(): Promise<void> {
   const now = Date.now()
   const control = await store.getState<{ enabled?: boolean }>('control', { enabled: true })
+  lastControl = control.enabled !== false
   // A missing USDT row or a failed read is "unknown", not 0: reading it as 0
   // would trip the drawdown kill switch. The limits are skipped this tick.
   const read = await ex.balanceUsdt().catch((e) => {
@@ -176,6 +247,7 @@ async function tick(): Promise<void> {
   if (ONCE || now - lastMetricsAt >= 3_600_000) {
     lastMetricsAt = now
     await writeMetrics(now).catch((e) => console.error('metrics', (e as Error).message))
+    if (now > STARTED + 60_000) await runSummary(false).catch((e) => console.error('run summary', (e as Error).message))
   }
   const canEnter = control.enabled !== false && lim.canEnter
   for (const t of traders) {
@@ -196,6 +268,7 @@ async function loop(): Promise<void> {
   if (stopping) return
   // Run time used up: hand over. Positions keep their exchange-side stop and
   // target, and every bit of state is in the database for the next run.
+  await runSummary(true).catch((e) => console.error('run summary', (e as Error).message))
   console.log(new Date().toISOString(), 'run time over, handing over to the next run')
   await db.end().catch(() => {})
   process.exit(0)
@@ -204,6 +277,7 @@ async function loop(): Promise<void> {
 async function shutdown(): Promise<void> {
   if (stopping) return
   stopping = true
+  await runSummary(true).catch((e) => console.error('run summary', (e as Error).message))
   // Open positions keep their exchange-side stop and target; nothing to unwind.
   if (!HANDOFF) await store.event('info', null, 'bot stopping (positions keep their exchange-side stop/target)')
   await db.end().catch(() => {})

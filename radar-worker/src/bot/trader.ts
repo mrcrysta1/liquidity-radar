@@ -7,27 +7,61 @@
 // stop placed (or the position is closed at once if it cannot be) → maker
 // take-profit placed. A position the database does not know about is closed.
 //
-// Before any order, the setup rules (setup.ts) must all pass. A setup turned
-// down only by the model's verdict becomes a shadow trade, resolved on market
-// bars. Every closed real or shadow trade updates the online calibration; every
-// hour (or 20 closed trades) a challenger model is trained on bars plus stored
-// trade outcomes and replaces the champion only if it does better on a
-// held-out recent slice. The walk-forward gate is refreshed every retrainMs.
+// Before any order, the setup rules (setup.ts) and the live-performance guard
+// (risk.ts) must pass. A valid setup that is not taken — for any reason —
+// becomes a shadow trade, resolved on market bars, tagged with why it was not
+// taken; so the bot keeps learning while it is halted or paused. Every closed
+// real or shadow trade refits the probability calibration (batch Platt) and
+// re-judges the guard; every hour (or 20 closed trades) a challenger model is
+// trained on bars plus stored trade outcomes and replaces the champion only if
+// it is significantly better on a held-out recent slice after costs (paired
+// block bootstrap). The walk-forward gate is refreshed every retrainMs.
+//
+// The model is pluggable: decisions go through a Predictor (predictor.ts);
+// the default is the MLP pair from walkforward.fitModel.
 import { closedBars, INTERVAL_MS } from './data.ts'
 import { lastPrice } from '../binance.ts'
 import { FEATURES, WARMUP, costR, featureAt, indicators } from './features.ts'
 import { roundStep, roundTick } from './futures.ts'
 import type { Fill, Position, SymbolRules } from './futures.ts'
-import { size } from './risk.ts'
-import type { RiskConfig } from './risk.ts'
+import { DEFAULT_GUARD, assessGuard, size } from './risk.ts'
+import type { GuardConfig, GuardState, RiskConfig } from './risk.ts'
 import type { BotStore, ModelRow, OpenTrade } from './store.ts'
-import { DEFAULT_GATE, DEFAULT_WF, decide, fitModel, gate, walkForward } from './walkforward.ts'
-import type { Metrics, WfConfig } from './walkforward.ts'
-import type { Bar } from './features.ts'
-import { DEFAULT_SETUP, checkSetup, shadowWorthy } from './setup.ts'
-import type { SetupConfig } from './setup.ts'
-import { calibrate, regimeOf, resolveShadow, scoreModel, selectChampion, splitForChallenger, updateCalibration, winLabel } from './learning.ts'
-import type { Calib } from './learning.ts'
+import { DEFAULT_GATE, DEFAULT_WF, fitModel, gate, walkForward } from './walkforward.ts'
+import type { Metrics, Sample, WfConfig } from './walkforward.ts'
+import type { Bar, Ind } from './features.ts'
+import { DEFAULT_SETUP, checkSetup } from './setup.ts'
+import type { SetupCheck, SetupConfig } from './setup.ts'
+import {
+  ALL_REGIMES,
+  DEFAULT_SELECT,
+  calibrate,
+  fitPlatt,
+  pairedTest,
+  pickCalibration,
+  regimeOf,
+  resolveShadow,
+  rowValues,
+  scoreModel,
+  selectChampion,
+  splitForChallenger,
+} from './learning.ts'
+import type { SelectOpts } from './learning.ts'
+import { expectedR, predictorFor } from './predictor.ts'
+import type { Predictor, StoredModel } from './predictor.ts'
+
+/** Trains one model on bars [from, to) plus stored trade outcomes; the default is walkforward.fitModel. */
+export type Trainer = (b: Bar[], ind: Ind, from: number, to: number, cfg: WfConfig, seed: number, extra: Sample[]) => StoredModel | null
+
+/** Why a valid setup was not taken: the setup rules, the model's verdict, or a limit. */
+export function rejectKind(chk: SetupCheck, c: SetupConfig): 'setup' | 'model' | 'risk' {
+  if (!(chk.rr >= c.minRR) || !(chk.costR <= c.maxCostR)) return 'setup'
+  if (chk.model.length) return 'model'
+  return 'risk'
+}
+
+/** Binance error codes meaning this account cannot trade the symbol at all (e.g. -4411: TradFi-Perps agreement not signed). */
+const SYMBOL_BLOCKED_CODES = new Set([-4411])
 
 /** The exchange calls the trader needs — Futures implements it; tests fake it. */
 export interface Exchange {
@@ -62,6 +96,10 @@ export interface TraderConfig {
   bars?: (symbol: string, interval: string, count: number) => Promise<Bar[]>
   /** Injected for tests; defaults to the Binance spot ticker (public, unsigned). Prices non-USDT fees. */
   price?: (symbol: string) => Promise<number>
+  /** Trains challengers; defaults to walkforward.fitModel (the MLP). */
+  train?: Trainer
+  /** Live-performance guard; defaults to DEFAULT_GUARD. */
+  guard?: GuardConfig
 }
 
 export interface LearnConfig {
@@ -77,6 +115,12 @@ export interface LearnConfig {
   shadow: boolean
   /** Shadow trades open at once per symbol (1 = like a real position). */
   shadowMaxOpen: number
+  /** What a challenger must show to be promoted (minHoldout above wins over select.minHoldout). */
+  select?: Partial<SelectOpts>
+  /** Calibration: fit on the champion's own outcomes once it has this many, else on all recent ones. */
+  calMinModel?: number
+  /** A regime gets its own calibration once it has this many outcomes; until then the pooled one applies. */
+  calMinRegime?: number
 }
 
 export const DEFAULT_LEARN: LearnConfig = {
@@ -86,6 +130,24 @@ export const DEFAULT_LEARN: LearnConfig = {
   minHoldout: 20,
   shadow: true,
   shadowMaxOpen: 1,
+  select: DEFAULT_SELECT,
+  calMinModel: 50,
+  calMinRegime: 30,
+}
+
+/** What one trader did during this process's life (for the run summary). */
+export interface TraderStats {
+  decisions: number
+  entries: number
+  entryErrors: number
+  rejected: { model: number; risk: number; setup: number }
+  shadowsOpened: number
+  shadowsClosed: number
+  shadowR: number
+  learned: number
+  retrains: number
+  promotions: number
+  lateSkipped: number
 }
 
 export const DEFAULT_TRADER: TraderConfig = {
@@ -156,6 +218,25 @@ export class SymbolTrader {
   private closedSinceCycle = 0
   /** Last bar the shadow trades were checked on. */
   private shadowBar = 0
+  /** The champion as something that predicts. */
+  predictor: Predictor | null = null
+  /** Live-performance guard per side. */
+  guards = new Map<1 | -1, GuardState>()
+  /** Until when the exchange refuses this symbol for this account (e.g. an unsigned agreement). */
+  private blockedUntil = 0
+  stats: TraderStats = {
+    decisions: 0,
+    entries: 0,
+    entryErrors: 0,
+    rejected: { model: 0, risk: 0, setup: 0 },
+    shadowsOpened: 0,
+    shadowsClosed: 0,
+    shadowR: 0,
+    learned: 0,
+    retrains: 0,
+    promotions: 0,
+    lateSkipped: 0,
+  }
 
   constructor(ex: Exchange, store: BotStore, symbol: string, cfg: TraderConfig) {
     this.ex = ex
@@ -171,7 +252,8 @@ export class SymbolTrader {
   async init(): Promise<void> {
     this.rules = await this.ex.rules(this.symbol)
     await this.ex.setup(this.symbol, this.cfg.risk.leverage)
-    this.model = await this.champion()
+    this.setModel(await this.champion())
+    this.blockedUntil = await this.store.getState<number>('blocked:' + this.symbol, 0)
     this.gate = await this.store.getState<GateState | null>(this.gateKey, null)
     let bars: Bar[] | undefined
     if (!this.gate || Date.now() - this.gate.t > this.cfg.retrainMs) bars = await this.walkForwardGate()
@@ -179,9 +261,28 @@ export class SymbolTrader {
     this.learnAt = Math.max(ls.t || 0, this.model?.createdAt ?? 0)
     this.closedSinceCycle = ls.n || 0
     if (!this.model) await this.learnCycle('initial training', bars)
+    await this.refreshGuards(Date.now(), false)
     // Kept in the database, so a bot that runs as short scheduled jobs (BOT_ONCE)
     // decides each bar once, like the long-running one.
     this.lastBar = await this.store.getState<number>('lastBar:' + this.symbol, 0)
+  }
+
+  private setModel(m: ModelRow | null): void {
+    this.model = m
+    this.predictor = m ? predictorFor(m.model) : null
+  }
+
+  /** Re-judge the live-performance guard for both sides; logs every change of mode. */
+  async refreshGuards(now: number, announce = true): Promise<void> {
+    const bt = this.gate?.metrics?.expectancyR
+    for (const side of [1, -1] as const) {
+      const prev = this.guards.get(side) ?? (await this.store.guard(this.symbol, side))
+      const g = assessGuard(await this.store.guardOutcomes(this.symbol, side), prev, typeof bt === 'number' && isFinite(bt) ? bt : null, now, this.cfg.guard ?? DEFAULT_GUARD)
+      this.guards.set(side, g)
+      await this.store.saveGuard(this.symbol, side, g)
+      if (announce && prev && prev.mode !== g.mode)
+        await this.store.event(g.mode === 'active' ? 'info' : 'warn', this.symbol, `${side > 0 ? 'LONG' : 'SHORT'} setups ${g.mode === 'active' ? 'back to full size' : g.reason}`)
+    }
   }
 
   private get gateKey(): string {
@@ -237,28 +338,33 @@ export class SymbolTrader {
     const exp = await this.store.experience(this.symbol, this.cfg.wf.bracket)
     const holdoutBars = Math.max(48, Math.round(this.cfg.learn.holdoutMs / step))
     const split = splitForChallenger(b, ind, exp, wfCfg, holdoutBars, step)
-    const m = fitModel(b, ind, split.trainFrom, split.trainTo, wfCfg, t0 % 100_000, split.extra)
+    const m = (this.cfg.train ?? fitModel)(b, ind, split.trainFrom, split.trainTo, wfCfg, t0 % 100_000, split.extra)
     if (!m) {
       await this.store.event('error', this.symbol, `retrain failed: not enough history (${b.length} bars)`)
       return
     }
+    this.stats.retrains++
     const champ = this.model
     // Compare on what neither model has seen if there is enough of it; otherwise
     // on the whole slice (which can favour the champion — a conservative bias).
     const fair = champ ? split.holdout.filter((r) => r.knownAt > champ.createdAt) : split.holdout
     const outcomes = (rows: typeof fair) => rows.reduce((a, r) => a + r.outcomes.length, 0)
-    const rows = outcomes(fair) >= this.cfg.learn.minHoldout ? fair : split.holdout
+    // In time order, so the block bootstrap resamples neighbouring rows together.
+    const rows = (outcomes(fair) >= this.cfg.learn.minHoldout ? fair : split.holdout).slice().sort((a, c) => a.knownAt - c.knownAt)
     const minEv = Math.max(this.cfg.setup.minEvR, this.cfg.wf.minEvR)
     const sChall = scoreModel(m, rows, minEv)
     const sChamp = champ ? scoreModel(champ.model, rows, minEv) : null
-    const sel = selectChampion(sChamp, sChall, { minHoldout: this.cfg.learn.minHoldout, minLogLossGain: 0.001 })
+    // Rows overlap for about one bracket horizon, so that is the bootstrap block.
+    const test = champ ? pairedTest(rowValues(champ.model, rows, minEv), rowValues(m, rows, minEv), this.cfg.wf.bracket.horizon, 1000, (t0 % 100_000) + 7) : null
+    const sel = selectChampion(sChamp, sChall, { ...DEFAULT_SELECT, ...this.cfg.learn.select, minHoldout: this.cfg.learn.minHoldout }, test)
     const holdout = {
       trigger,
       rows: rows.length,
-      fair: rows === fair,
+      fair: rows.length === fair.length,
       challenger: sChall,
       champion: sChamp,
       championId: champ?.id ?? null,
+      test,
       promoted: sel.promote,
       reason: sel.reason,
       trainedOn: { bars: split.trainTo - split.trainFrom, trades: split.extra.length },
@@ -272,9 +378,24 @@ export class SymbolTrader {
       this.gate?.reasons ?? ['no walk-forward yet'],
       { role: 'challenger', holdout },
     )
+    await this.store.saveEval({
+      symbol: this.symbol,
+      interval: this.cfg.interval,
+      challengerId: saved.id,
+      championId: champ?.id ?? null,
+      trigger,
+      promoted: sel.promote,
+      reason: sel.reason,
+      rows: rows.length,
+      fair: holdout.fair,
+      challenger: sChall,
+      champion: sChamp,
+      test,
+    })
     if (sel.promote) {
       await this.store.promote(this.symbol, this.cfg.interval, saved.id)
-      this.model = await this.champion()
+      this.setModel(await this.champion())
+      this.stats.promotions++
     }
     await this.store.event(
       'info',
@@ -284,22 +405,39 @@ export class SymbolTrader {
     )
   }
 
-  /** Learn from every newly closed real or shadow trade: one calibration step each. */
-  async learnFromClosed(): Promise<number> {
+  /**
+   * Learn from newly closed real or shadow trades: refit the calibration of each
+   * side they touched on its recent outcomes (batch Platt scaling, pooled over
+   * regimes and per regime once it has enough), then re-judge the guard.
+   */
+  async learnFromClosed(now = Date.now()): Promise<number> {
     const rows = await this.store.unlearned(this.symbol)
     if (!rows.length) return 0
-    const cal = new Map<string, { side: 1 | -1; regime: string; c: Calib }>()
-    for (const u of rows) {
-      const f = typeof u.features === 'string' ? JSON.parse(u.features) : (u.features ?? {})
-      const regime = u.regime || regimeOf(f as Record<string, number>)
-      const key = u.side + '|' + regime
-      const prev = cal.get(key)?.c ?? (await this.store.calibration(this.symbol, u.side, regime))
-      cal.set(key, { side: u.side, regime, c: updateCalibration(prev, u.pRaw, winLabel(u.exit, u.rGross)) })
-    }
-    for (const v of cal.values()) await this.store.saveCalibration(this.symbol, v.side, v.regime, v.c)
+    for (const side of [...new Set(rows.map((r) => r.side))]) await this.recalibrate(side)
     await this.store.markLearned('real', rows.filter((r) => r.kind === 'real').map((r) => r.id))
     await this.store.markLearned('shadow', rows.filter((r) => r.kind === 'shadow').map((r) => r.id))
+    this.stats.learned += rows.length
+    await this.refreshGuards(now)
     return rows.length
+  }
+
+  /** Batch Platt refit for one side, on the champion's own outcomes once there are enough of them. */
+  async recalibrate(side: 1 | -1): Promise<void> {
+    const all = await this.store.calOutcomes(this.symbol, side)
+    const id = this.model?.id ?? null
+    const own = id == null ? [] : all.filter((x) => x.modelId === id)
+    const use = own.length >= (this.cfg.learn.calMinModel ?? 50) ? own : all
+    const modelId = use === own ? id : null
+    await this.store.saveCalibration(this.symbol, side, ALL_REGIMES, fitPlatt(use), { method: 'platt', modelId })
+    const byRegime = new Map<string, typeof use>()
+    for (const x of use) if (x.regime) byRegime.set(x.regime, [...(byRegime.get(x.regime) ?? []), x])
+    for (const [regime, pts] of byRegime)
+      if (pts.length >= (this.cfg.learn.calMinRegime ?? 30)) await this.store.saveCalibration(this.symbol, side, regime, fitPlatt(pts), { method: 'platt', modelId })
+  }
+
+  /** The calibration that applies to a decision: the regime's own once it has enough outcomes, else the pooled one. */
+  private async calibrationFor(side: 1 | -1, regime: string) {
+    return pickCalibration(await this.store.calibrationRow(this.symbol, side, regime), await this.store.calibrationRow(this.symbol, side, ALL_REGIMES), this.cfg.learn.calMinRegime ?? 30)
   }
 
   /** Walk-forward refresh, calibration from closed trades, and the challenger schedule. */
@@ -308,7 +446,7 @@ export class SymbolTrader {
       heavyJobs.at = Date.now()
       await this.walkForwardGate()
     }
-    const learned = await this.learnFromClosed()
+    const learned = await this.learnFromClosed(now)
     if (learned) {
       this.closedSinceCycle += learned
       await this.store.setState('learn:' + this.symbol, { t: this.learnAt, n: this.closedSinceCycle })
@@ -342,6 +480,8 @@ export class SymbolTrader {
         continue
       }
       await this.store.closeShadow(s.id, { status: 'closed', closedAt: res.closedAt, exit: res.exitPrice, reason: res.exit, rGross: res.rGross, rNet: res.rNet })
+      this.stats.shadowsClosed++
+      this.stats.shadowR += res.rNet
       await this.store.event('info', this.symbol, `shadow #${s.id} closed by ${res.exit}: ${res.rNet >= 0 ? '+' : ''}${res.rNet.toFixed(2)}R after costs`)
     }
   }
@@ -481,16 +621,17 @@ export class SymbolTrader {
     // late, or a restart) would enter at a price the model never saw.
     const late = now - (last.t + INTERVAL_MS[this.cfg.interval])
     if (late > this.cfg.maxLateMs) {
+      this.stats.lateSkipped++
       await this.store.event('info', this.symbol, `skipped the ${new Date(last.t + INTERVAL_MS[this.cfg.interval]).toISOString().slice(11, 16)} UTC bar: ${Math.round(late / 60_000)} min since it closed`)
       return
     }
-    if (!this.model) return
+    if (!this.model || !this.predictor) return
     const ind = indicators(b)
     const i = b.length - 1
-    const d = decide(this.model.model, b, ind, i)
-    if (!d) return
     // The exact inputs behind this decision, kept with the trade.
-    const fv = featureAt(b, ind, i) || []
+    const fv = featureAt(b, ind, i)
+    if (!fv) return
+    this.stats.decisions++
     const x = Object.fromEntries(FEATURES.map((name, j) => [name, fv[j]]))
     const regime = regimeOf(x)
     const k = this.cfg.wf.bracket
@@ -498,20 +639,20 @@ export class SymbolTrader {
     const slDist = k.slAtr * atr
     const tpDist = k.tpAtr * atr
     // Calibrated win probabilities, and the expected value after costs they imply.
-    const mm = this.model.model
     const winCost = costR(last.c, slDist, this.cfg.wf.costs, 'tp')
     const lossCost = costR(last.c, slDist, this.cfg.wf.costs, 'sl')
-    const pL = calibrate(d.pLong, await this.store.calibration(this.symbol, 1, regime))
-    const pS = calibrate(d.pShort, await this.store.calibration(this.symbol, -1, regime))
-    const evL = pL * (mm.long.winR - winCost) - (1 - pL) * (mm.long.lossR + lossCost)
-    const evS = pS * (mm.short.winR - winCost) - (1 - pS) * (mm.short.lossR + lossCost)
+    const d = this.predictor.predict({ x: fv, winCost, lossCost })
+    const pL = calibrate(d.long.pWin, await this.calibrationFor(1, regime))
+    const pS = calibrate(d.short.pWin, await this.calibrationFor(-1, regime))
+    const evL = expectedR(pL, d.long.winR, d.long.lossR)
+    const evS = expectedR(pS, d.short.winR, d.short.lossR)
     const side: 1 | -1 = evL >= evS ? 1 : -1
     const buy = side > 0
-    const pRaw = buy ? d.pLong : d.pShort
+    const pRaw = buy ? d.long.pWin : d.short.pWin
     const pCal = buy ? pL : pS
     const ev = buy ? evL : evS
     const counts = await this.store.setupCounts(this.symbol, now - (now % 86_400_000))
-    const chk = checkSetup(
+    const base = checkSetup(
       {
         entry: last.c,
         slDist,
@@ -529,12 +670,24 @@ export class SymbolTrader {
       },
       this.cfg.setup,
     )
+    // On top of the setup rules: a setup the guard has paused, or a symbol the exchange refuses.
+    const guard = this.guards.get(side)
+    const extra: string[] = []
+    if (guard?.mode === 'paused') extra.push(`${buy ? 'long' : 'short'} setups ${guard.reason}`)
+    if (this.blockedUntil > now) extra.push(`the exchange refuses ${this.symbol} for this account (until ${new Date(this.blockedUntil).toISOString().slice(0, 16)}Z)`)
+    const chk: SetupCheck = extra.length ? { ...base, ok: false, hard: [...base.hard, ...extra] } : base
+    const sizeMult = guard?.mode === 'reduced' ? guard.sizeMult : 1
     const summary =
       `P(long) ${pct(pL)} EV ${evL.toFixed(3)}R · P(short) ${pct(pS)} EV ${evS.toFixed(3)}R` +
-      ` (raw ${pct(d.pLong)}/${pct(d.pShort)}, ${regime}) · R:R ${chk.rr.toFixed(2)} · cost ${chk.costR.toFixed(3)}R`
+      ` (raw ${pct(d.long.pWin)}/${pct(d.short.pWin)}, ${regime}) · R:R ${chk.rr.toFixed(2)} · cost ${chk.costR.toFixed(3)}R`
     if (!chk.ok) {
       let note = ''
-      if (this.cfg.learn.shadow && shadowWorthy(chk) && (await this.store.openShadows(this.symbol)).length < this.cfg.learn.shadowMaxOpen) {
+      const kind = rejectKind(chk, this.cfg.setup)
+      this.stats.rejected[kind]++
+      // Every valid setup not taken is shadow-traded — while halted or paused too —
+      // so calibration and the guard keep getting labels. One open per symbol, like a real position.
+      const valid = slDist > 0 && tpDist > 0 && isFinite(slDist) && isFinite(tpDist)
+      if (this.cfg.learn.shadow && valid && (await this.store.openShadows(this.symbol)).length < this.cfg.learn.shadowMaxOpen) {
         const sid = await this.store.insertShadow({
           symbol: this.symbol,
           modelId: this.model.id,
@@ -551,10 +704,12 @@ export class SymbolTrader {
           costR: chk.costR,
           rrNet: chk.rr,
           regime,
-          rejectReason: chk.model.join('; '),
+          rejectReason: [...chk.hard, ...chk.model].join('; '),
+          rejectKind: kind,
           features: x,
         })
-        note = ` · shadow #${sid} ${buy ? 'LONG' : 'SHORT'}`
+        this.stats.shadowsOpened++
+        note = ` · shadow #${sid} ${buy ? 'LONG' : 'SHORT'} (${kind})`
       }
       await this.store.event('info', this.symbol, `${summary} — no trade: ${[...chk.hard, ...chk.model].join('; ')}${note}`)
       return
@@ -564,12 +719,29 @@ export class SymbolTrader {
       await this.store.event('warn', this.symbol, `${summary} — no trade: USDT balance unavailable`)
       return
     }
-    const sz = size(equity, last.c, slDist, this.rules, this.cfg.risk)
+    // The guard can only shrink a trade: risk and the margin floor scale together.
+    const risk = sizeMult < 1 ? { ...this.cfg.risk, riskPerTrade: this.cfg.risk.riskPerTrade * sizeMult, minMarginUsd: (this.cfg.risk.minMarginUsd ?? 0) * sizeMult } : this.cfg.risk
+    const sz = size(equity, last.c, slDist, this.rules, risk)
     if (Number(sz.qty) <= 0) {
       await this.store.event('warn', this.symbol, `${summary} — no trade: ${sz.reason}`)
       return
     }
-    const o = await this.ex.marketOrder(this.symbol, buy ? 'BUY' : 'SELL', sz.qty, false, `rb-in-${now}`)
+    let o: Awaited<ReturnType<Exchange['marketOrder']>>
+    try {
+      o = await this.ex.marketOrder(this.symbol, buy ? 'BUY' : 'SELL', sz.qty, false, `rb-in-${now}`)
+    } catch (e) {
+      this.stats.entryErrors++
+      const code = (e as { code?: number }).code
+      if (code != null && SYMBOL_BLOCKED_CODES.has(code)) {
+        // Retrying every bar only floods the log; shadow-trade it and look again tomorrow.
+        this.blockedUntil = now + 24 * 3_600_000
+        await this.store.setState('blocked:' + this.symbol, this.blockedUntil)
+        await this.store.event('error', this.symbol, `entry refused by the exchange: ${(e as Error).message} — no entries on ${this.symbol} for 24 h (shadow trades go on)`)
+        return
+      }
+      throw e
+    }
+    this.stats.entries++
     const fill = Number(o.avgPrice) || last.c
     const qty = Number(o.executedQty) || Number(sz.qty)
     const sl = Number(roundTick(fill - side * slDist, this.rules.tickSize, this.rules.pricePrecision))
@@ -625,7 +797,11 @@ export class SymbolTrader {
       } else await this.store.event('warn', this.symbol, `trade #${id}: target not placed (${(e as Error).message}); the stop and time exit still apply`)
     }
     await this.store.setLegs(id, tpOrder, slAlgo)
-    await this.store.event('info', this.symbol, `${summary} — opened #${id} ${buy ? 'LONG' : 'SHORT'} ${qty} @ ${fill} · SL ${sl} · TP ${tp} · risk $${(qty * Math.abs(fill - sl)).toFixed(2)}`)
+    await this.store.event(
+      'info',
+      this.symbol,
+      `${summary} — opened #${id} ${buy ? 'LONG' : 'SHORT'} ${qty} @ ${fill} · SL ${sl} · TP ${tp} · risk $${(qty * Math.abs(fill - sl)).toFixed(2)}${sizeMult < 1 ? ` (size ×${sizeMult}: ${guard?.reason})` : ''}`,
+    )
   }
 }
 

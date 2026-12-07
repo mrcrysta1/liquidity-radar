@@ -1,9 +1,10 @@
-// Postgres persistence for the bot (schema in sql/002_bot.sql and sql/005_bot_learning.sql).
+// Postgres persistence for the bot (schema in sql/002_bot.sql, 005_bot_learning.sql and 006_bot_self_improve.sql).
 import type { Db } from '../db.ts'
-import type { Model, Metrics } from './walkforward.ts'
-import type { RiskState } from './risk.ts'
+import type { Metrics } from './walkforward.ts'
+import type { StoredModel } from './predictor.ts'
+import type { GuardOutcome, GuardState, RiskState } from './risk.ts'
 import { CAL_PRIOR, featureVector } from './learning.ts'
-import type { Calib, Experience } from './learning.ts'
+import type { CalPoint, Calib, Experience, PairedTest, Score } from './learning.ts'
 
 export interface ModelRow {
   id: number
@@ -12,7 +13,7 @@ export interface ModelRow {
   gatePass: boolean
   gateReasons: string[]
   metrics: Metrics
-  model: Model
+  model: StoredModel
 }
 
 export interface OpenTrade {
@@ -74,6 +75,8 @@ export interface NewShadow {
   rrNet: number
   regime: string
   rejectReason: string
+  /** model: the EV / gate verdict; risk: a limit or the account (the strategy would have traded); setup: R:R or cost. */
+  rejectKind?: 'model' | 'risk' | 'setup'
   features: Record<string, number>
 }
 
@@ -111,15 +114,15 @@ export class BotStore {
   async saveModel(
     symbol: string,
     interval: string,
-    m: Model,
+    m: StoredModel,
     metrics: Metrics | Record<string, unknown>,
     pass: boolean,
     reasons: string[],
     o: { role?: 'champion' | 'challenger'; holdout?: unknown } = {},
   ): Promise<{ id: number; version: number }> {
     const r = await this.db.query(
-      `insert into bot_models (symbol, interval, trained_from, trained_to, cfg, metrics, gate_pass, gate_reasons, model, role, holdout, version)
-       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11,
+      `insert into bot_models (symbol, interval, trained_from, trained_to, cfg, metrics, gate_pass, gate_reasons, model, role, holdout, predictor, version)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12,
                (select coalesce(max(version), 0) + 1 from bot_models where symbol = $1 and interval = $2))
        returning id, version`,
       [
@@ -134,6 +137,7 @@ export class BotStore {
         JSON.stringify(m),
         o.role ?? 'challenger',
         o.holdout === undefined ? null : JSON.stringify(o.holdout),
+        m.kind ?? 'mlp',
       ],
     )
     return { id: Number(r.rows[0].id), version: Number(r.rows[0].version) }
@@ -289,8 +293,8 @@ export class BotStore {
   async insertShadow(s: NewShadow): Promise<number> {
     const r = await this.db.query(
       `insert into bot_shadow_trades (symbol, model_id, side, status, bar_time, entry, sl, tp, atr, horizon, p_raw, p_cal, ev_r,
-                                      cost_r, rr_net, regime, reject_reason, features)
-       values ($1, $2, $3, 'open', $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17) returning id`,
+                                      cost_r, rr_net, regime, reject_reason, features, reject_kind)
+       values ($1, $2, $3, 'open', $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18) returning id`,
       [
         s.symbol,
         s.modelId,
@@ -309,6 +313,7 @@ export class BotStore {
         s.regime,
         s.rejectReason.slice(0, 500),
         JSON.stringify(s.features),
+        s.rejectKind ?? 'model',
       ],
     )
     return Number(r.rows[0].id)
@@ -352,11 +357,184 @@ export class BotStore {
     return x ? { a: Number(x.a), b: Number(x.b), n: Number(x.n), wins: Number(x.wins) } : { ...CAL_PRIOR }
   }
 
-  async saveCalibration(symbol: string, side: 1 | -1, regime: string, c: Calib): Promise<void> {
+  async saveCalibration(symbol: string, side: 1 | -1, regime: string, c: Calib, o: { method?: 'sgd' | 'platt'; modelId?: number | null } = {}): Promise<void> {
     await this.db.query(
-      `insert into bot_calibration (symbol, side, regime, a, b, n, wins, updated) values ($1, $2, $3, $4, $5, $6, $7, now())
-       on conflict (symbol, side, regime) do update set a = excluded.a, b = excluded.b, n = excluded.n, wins = excluded.wins, updated = now()`,
-      [symbol, side, regime, c.a, c.b, c.n, c.wins],
+      `insert into bot_calibration (symbol, side, regime, a, b, n, wins, method, model_id, updated) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, now())
+       on conflict (symbol, side, regime) do update set a = excluded.a, b = excluded.b, n = excluded.n, wins = excluded.wins,
+         method = excluded.method, model_id = excluded.model_id, updated = now()`,
+      [symbol, side, regime, c.a, c.b, c.n, c.wins, o.method ?? 'sgd', o.modelId ?? null],
+    )
+  }
+
+  /** A stored calibration, or null if there is none (unlike calibration(), no identity fallback). */
+  async calibrationRow(symbol: string, side: 1 | -1, regime: string): Promise<Calib | null> {
+    const r = await this.db.query('select a, b, n, wins from bot_calibration where symbol = $1 and side = $2 and regime = $3', [symbol, side, regime])
+    const x = r.rows[0]
+    return x ? { a: Number(x.a), b: Number(x.b), n: Number(x.n), wins: Number(x.wins) } : null
+  }
+
+  /**
+   * Raw probability vs outcome of the most recent closed real and shadow trades
+   * on a symbol and side, oldest first — what the batch recalibration fits on.
+   */
+  async calOutcomes(symbol: string, side: 1 | -1, limit = 400): Promise<Array<CalPoint & { regime: string | null; modelId: number | null }>> {
+    const r = await this.db.query(
+      `select * from (
+         select coalesce(p_raw, p_win) as p, regime, model_id, closed_at,
+                case when exit_reason = 'tp' then 1 when exit_reason = 'sl' then 0
+                     when r_multiple + coalesce(fees_usd, 0) / nullif(risk_usd, 0) > 0 then 1 else 0 end as y
+         from bot_trades where symbol = $1 and side = $2 and status = 'closed' and exit_reason in ('tp', 'sl', 'time')
+         union all
+         select p_raw, regime, model_id, closed_at,
+                case when exit_reason = 'tp' then 1 when exit_reason = 'sl' then 0 when r_gross > 0 then 1 else 0 end
+         from bot_shadow_trades where symbol = $1 and side = $2 and status = 'closed'
+       ) u order by closed_at desc limit $3`,
+      [symbol, side, limit],
+    )
+    return r.rows
+      .map((x) => ({ p: Number(x.p), y: (Number(x.y) > 0 ? 1 : 0) as 0 | 1, regime: x.regime ?? null, modelId: x.model_id == null ? null : Number(x.model_id) }))
+      .filter((x) => isFinite(x.p))
+      .reverse()
+  }
+
+  // ---- champion / challenger log ----
+
+  async saveEval(e: {
+    symbol: string
+    interval: string
+    challengerId: number
+    championId: number | null
+    trigger: string
+    promoted: boolean
+    reason: string
+    rows: number
+    fair: boolean
+    challenger: Score
+    champion: Score | null
+    test: PairedTest | null
+  }): Promise<void> {
+    await this.db.query(
+      `insert into bot_model_evals (symbol, interval, challenger_id, champion_id, trigger, promoted, reason, n_rows, fair, challenger, champion, test)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+      [
+        e.symbol,
+        e.interval,
+        e.challengerId,
+        e.championId,
+        e.trigger,
+        e.promoted,
+        e.reason.slice(0, 1000),
+        e.rows,
+        e.fair,
+        JSON.stringify(e.challenger),
+        e.champion ? JSON.stringify(e.champion) : null,
+        e.test ? JSON.stringify(e.test) : null,
+      ],
+    )
+  }
+
+  // ---- live-performance guard ----
+
+  /**
+   * Net R of the signals the strategy took or would have taken on a symbol and
+   * side: closed real trades, and shadow trades blocked only by a limit
+   * (reject_kind 'risk'). Oldest first.
+   */
+  async guardOutcomes(symbol: string, side: 1 | -1, limit = 200): Promise<GuardOutcome[]> {
+    const r = await this.db.query(
+      `select * from (
+         select r_multiple as r, extract(epoch from closed_at) * 1000 as t from bot_trades
+         where symbol = $1 and side = $2 and status = 'closed' and r_multiple is not null and exit_reason in ('tp', 'sl', 'time')
+         union all
+         select r_net, extract(epoch from closed_at) * 1000 from bot_shadow_trades
+         where symbol = $1 and side = $2 and status = 'closed' and reject_kind = 'risk' and r_net is not null
+       ) u order by t desc limit $3`,
+      [symbol, side, limit],
+    )
+    return r.rows.map((x) => ({ r: Number(x.r), t: Math.round(Number(x.t)) })).filter((x) => isFinite(x.r) && isFinite(x.t)).reverse()
+  }
+
+  async guard(symbol: string, side: 1 | -1): Promise<GuardState | null> {
+    const r = await this.db.query(
+      `select mode, size_mult, n, live_exp_r, backtest_exp_r, drift_z, reason,
+              extract(epoch from since) * 1000 as since, extract(epoch from eval_from) * 1000 as eval_from
+       from bot_guard where symbol = $1 and side = $2`,
+      [symbol, side],
+    )
+    const x = r.rows[0]
+    if (!x) return null
+    const num = (v: unknown) => (v == null ? null : Number(v))
+    return {
+      mode: x.mode,
+      sizeMult: Number(x.size_mult),
+      n: Number(x.n),
+      liveExpR: num(x.live_exp_r),
+      backtestExpR: num(x.backtest_exp_r),
+      driftZ: num(x.drift_z),
+      reason: x.reason ?? '',
+      since: Math.round(Number(x.since)),
+      evalFrom: Math.round(Number(x.eval_from)),
+    }
+  }
+
+  async saveGuard(symbol: string, side: 1 | -1, g: GuardState): Promise<void> {
+    const fin = (v: number | null) => (v != null && isFinite(v) ? v : null)
+    await this.db.query(
+      `insert into bot_guard (symbol, side, mode, size_mult, n, live_exp_r, backtest_exp_r, drift_z, reason, since, eval_from, updated)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, now())
+       on conflict (symbol, side) do update set mode = excluded.mode, size_mult = excluded.size_mult, n = excluded.n,
+         live_exp_r = excluded.live_exp_r, backtest_exp_r = excluded.backtest_exp_r, drift_z = excluded.drift_z,
+         reason = excluded.reason, since = excluded.since, eval_from = excluded.eval_from, updated = now()`,
+      [symbol, side, g.mode, g.sizeMult, g.n, fin(g.liveExpR), fin(g.backtestExpR), fin(g.driftZ), g.reason.slice(0, 500), ts(g.since), ts(g.evalFrom)],
+    )
+  }
+
+  async guards(): Promise<Array<{ symbol: string; side: 1 | -1; mode: string; sizeMult: number; n: number; liveExpR: number | null; driftZ: number | null }>> {
+    const r = await this.db.query('select symbol, side, mode, size_mult, n, live_exp_r, drift_z from bot_guard order by symbol, side desc')
+    return r.rows.map((x) => ({
+      symbol: x.symbol,
+      side: Number(x.side) > 0 ? 1 : -1,
+      mode: x.mode,
+      sizeMult: Number(x.size_mult),
+      n: Number(x.n),
+      liveExpR: x.live_exp_r == null ? null : Number(x.live_exp_r),
+      driftZ: x.drift_z == null ? null : Number(x.drift_z),
+    }))
+  }
+
+  // ---- run summaries ----
+
+  /** Real and shadow trades opened / closed since `since`, for a run's summary. */
+  async runFigures(since: number): Promise<{
+    opened: number
+    closed: Array<{ r: number; pnl: number }>
+    shadowsOpened: number
+    shadowsClosed: Array<{ r: number; kind: string }>
+    promotions: number
+    retrains: number
+  }> {
+    const s = ts(since)
+    const q = async (text: string) => (await this.db.query(text, [s])).rows
+    const opened = await q('select count(*) as n from bot_trades where opened_at >= $1')
+    const closed = await q(`select r_multiple, pnl_usd from bot_trades where status = 'closed' and closed_at >= $1 order by closed_at`)
+    const so = await q('select count(*) as n from bot_shadow_trades where created_at >= $1')
+    const sc = await q(`select r_net, reject_kind from bot_shadow_trades where status = 'closed' and closed_at >= $1 and created_at >= $1 order by closed_at`)
+    const ev = await q('select count(*) as n, count(*) filter (where promoted) as p from bot_model_evals where t >= $1')
+    return {
+      opened: Number(opened[0].n),
+      closed: closed.map((x) => ({ r: Number(x.r_multiple ?? 0), pnl: Number(x.pnl_usd ?? 0) })),
+      shadowsOpened: Number(so[0].n),
+      shadowsClosed: sc.map((x) => ({ r: Number(x.r_net), kind: String(x.reject_kind ?? 'model') })),
+      retrains: Number(ev[0].n),
+      promotions: Number(ev[0].p),
+    }
+  }
+
+  async saveRunSummary(runId: string, startedAt: number, summary: unknown, ended: boolean): Promise<void> {
+    await this.db.query(
+      `insert into bot_run_summaries (run_id, started_at, updated_at, ended_at, summary) values ($1, $2, now(), $3, $4)
+       on conflict (run_id) do update set updated_at = now(), ended_at = excluded.ended_at, summary = excluded.summary`,
+      [runId, ts(startedAt), ended ? ts(Date.now()) : null, JSON.stringify(summary)],
     )
   }
 
@@ -434,6 +612,7 @@ export class BotStore {
     calib: Array<{ p: number; y: number }>
     equity: number[]
     models: Array<{ symbol: string; interval: string; id: number; version: number; createdAt: number }>
+    guards: Awaited<ReturnType<BotStore['guards']>>
   }> {
     const real = await this.db.query(
       `select symbol, r_multiple from bot_trades where status = 'closed' and r_multiple is not null and closed_at >= $1 order by closed_at`,
@@ -460,6 +639,7 @@ export class BotStore {
       calib: calib.rows.map((x) => ({ p: Number(x.p), y: Number(x.y) })),
       equity: equity.rows.map((x) => Number(x.equity)),
       models: models.rows.map((x) => ({ symbol: x.symbol, interval: x.interval, id: Number(x.id), version: Number(x.version), createdAt: Math.round(Number(x.created)) })),
+      guards: await this.guards(),
     }
   }
 

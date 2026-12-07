@@ -15,7 +15,7 @@ import { DEFAULT_SETUP } from '../src/bot/setup.ts'
 async function freshDb() {
   const pg = new PGlite()
   await pg.exec('create role anon;')
-  for (const f of ['001_whales.sql', '002_bot.sql', '005_bot_learning.sql']) await pg.exec(readFileSync(new URL('../sql/' + f, import.meta.url), 'utf8'))
+  for (const f of ['001_whales.sql', '002_bot.sql', '005_bot_learning.sql', '006_bot_self_improve.sql']) await pg.exec(readFileSync(new URL('../sql/' + f, import.meta.url), 'utf8'))
   const q = (text: string, params?: unknown[]) => pg.query(text, params as never)
   return { db: { query: q, connect: async () => ({ query: q, release() {} }), end: async () => {} } as unknown as Db, pg }
 }
@@ -293,11 +293,18 @@ test('rejected only by the EV rule → a shadow trade, resolved on bars, learned
   assert.ok(['tp', 'sl', 'time'].includes(String(sh[0].exit_reason)))
   assert.ok(isFinite(Number(sh[0].r_net)) && Number(sh[0].r_net) < Number(sh[0].r_gross), 'costs taken off')
   assert.equal(sh[0].learned, true)
-  const cal = (await pg.query<{ n: number; side: number; regime: string }>('select * from bot_calibration')).rows
+  assert.equal(sh[0].reject_kind, 'model')
+  // One outcome: a pooled (all-regime) Platt fit for that side; a regime gets its own only with enough outcomes.
+  const cal = (await pg.query<{ n: number; side: number; regime: string; method: string }>('select * from bot_calibration')).rows
   assert.equal(cal.length, 1)
   assert.equal(cal[0].n, 1)
   assert.equal(cal[0].side, sh[0].side)
-  assert.equal(cal[0].regime, sh[0].regime)
+  assert.equal(cal[0].regime, '*')
+  assert.equal(cal[0].method, 'platt')
+  // Every challenger is logged with both scores and the significance test.
+  const evals = (await pg.query<Record<string, unknown>>('select * from bot_model_evals')).rows
+  assert.equal(evals.length, 1)
+  assert.ok(evals[0].test && (evals[0].test as { n: number }).n > 0, 'paired test recorded')
   // The closed shadow is training data now, and the challenger was stored with its held-out scores.
   assert.equal((await store.experience('BTCUSDT', cfg.wf.bracket)).length, 1)
   const models = (await pg.query<Record<string, unknown>>('select id, version, role, holdout from bot_models order by id')).rows
@@ -330,7 +337,10 @@ test('setup rules block real entries: cooldown after a stop-out, and the open-po
   await t.tick(true, Date.now())
   assert.equal(await store.openTrade('BTCUSDT'), null)
   assert.equal((await pg.query("select msg from bot_events where msg like '%cooldown after a stop-out%'")).rows.length, 1)
-  assert.equal((await pg.query('select id from bot_shadow_trades')).rows.length, 0, 'a hard rejection is not shadowed')
+  // Blocked by a limit, not by the model: shadow-traded as a setup the strategy would have taken.
+  const sh = (await pg.query<{ reject_kind: string }>('select reject_kind from bot_shadow_trades')).rows
+  assert.equal(sh.length, 1, 'a limit-blocked setup is shadowed')
+  assert.equal(sh[0].reject_kind, 'risk')
 
   // Four positions open elsewhere: the fifth is refused.
   for (const s of ['ETHUSDT', 'SOLUSDT', 'BNBUSDT', 'XAUUSDT'])

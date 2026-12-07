@@ -9,12 +9,15 @@
 # manages any open trade, and decides on each newly closed 5-minute candle
 # (BOT_INTERVAL) for five markets. Every idea must pass the setup rules (R:R
 # >= 1.5 and cost <= 0.15R after fees, cooldown after a stop-out, <= 4 open,
-# <= 120 trades/day, calibrated EV > 0); ideas rejected only for EV become
-# shadow trades. On 5m bars fees are ~0.9R of a 1.5-ATR stop, so the bracket
-# is widened to 9 / 18 ATR (about a 1% stop on BTC) with an 8 h time exit,
-# which keeps the cost rule satisfiable. It learns from every closed real and
-# shadow trade and trains a challenger model hourly or every 20 closed trades.
-# Requires radar-worker/sql/005_bot_learning.sql to be applied first.
+# <= 120 trades/day, calibrated EV > 0) and the live-performance guard (a
+# symbol/side losing over its last trades runs at half size, then pauses);
+# every valid idea not taken — even while halted — becomes a shadow trade. On
+# 5m bars fees are ~0.9R of a 1.5-ATR stop, so the bracket is widened to
+# 9 / 18 ATR (about a 1% stop on BTC) with an 8 h time exit, which keeps the
+# cost rule satisfiable. It recalibrates on every closed real and shadow trade
+# and trains a challenger hourly or every 20 closed trades, promoted only if
+# significantly better after costs on the held-out last 3 days.
+# Applies radar-worker/sql/005 and 006 (idempotent) before every run.
 #
 # GitHub's runners are in the US, where Binance's main API is blocked; the
 # futures testnet host and the public market-data mirror are reachable, and the
@@ -82,7 +85,9 @@ jobs:
       # Idempotent (IF NOT EXISTS), so applying it on every run is harmless and
       # keeps the schema in step with the code.
       - name: Apply the learning schema
-        run: node scripts/apply-sql.mjs sql/005_bot_learning.sql
+        run: |
+          node scripts/apply-sql.mjs sql/005_bot_learning.sql
+          node scripts/apply-sql.mjs sql/006_bot_self_improve.sql
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
       - run: echo "BOT_STARTED=$(date +%s)" >> "$GITHUB_ENV"
@@ -107,6 +112,8 @@ jobs:
           BOT_SHADOW_MAX_OPEN: '1'
           BOT_LEARN_EVERY_MIN: '60'
           BOT_LEARN_EVERY_TRADES: '20'
+          # Challengers are judged on the last 3 days (~9 independent 8 h brackets).
+          BOT_HOLDOUT_HOURS: '72'
           FUTURES_BASE: https://testnet.binancefuture.com
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           BINANCE_API_KEY: ${{ secrets.BINANCE_API_KEY }}

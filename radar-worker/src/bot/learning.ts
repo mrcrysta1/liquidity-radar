@@ -17,8 +17,9 @@
 //   perfMetrics / ece / equityDrawdown — the figures the web app shows.
 import { FEATURES, WARMUP, costR, featureAt, outcomeAt } from './features.ts'
 import type { Bar, Costs, Ind } from './features.ts'
-import { applyScaler, predict } from './mlp.ts'
-import type { Model, Sample, WfConfig } from './walkforward.ts'
+import { predictorFor } from './predictor.ts'
+import type { Predictor, StoredModel } from './predictor.ts'
+import type { Sample, WfConfig } from './walkforward.ts'
 
 // ---- regimes ----------------------------------------------------------------
 
@@ -211,22 +212,37 @@ export interface Score {
   winRate: number
 }
 
-export function scoreModel(m: Model, rows: EvalRow[], minEvR = 0): Score {
+/**
+ * Per held-out row: the net R of the trade the model would have taken there
+ * (best side, EV > minEvR), or 0 if it would have stayed out. Two models scored
+ * on the same rows give the paired series the promotion test runs on.
+ */
+export function rowValues(m: StoredModel | Predictor, rows: EvalRow[], minEvR = 0): Array<number | null> {
+  const p = predictorFor(m)
+  return rows.map((row) => {
+    const d = p.predict({ x: row.x, winCost: row.winCost, lossCost: row.lossCost })
+    const side = d.long.expectedR >= d.short.expectedR ? 1 : -1
+    if (!(Math.max(d.long.expectedR, d.short.expectedR) > minEvR)) return 0
+    const o = row.outcomes.find((x) => x.side === side)
+    // The side it would take has no known outcome on this row: not comparable.
+    return o ? o.rNet : null
+  })
+}
+
+export function scoreModel(m: StoredModel | Predictor, rows: EvalRow[], minEvR = 0): Score {
+  const pr = predictorFor(m)
   let n = 0
   let ll = 0
   const taken: number[] = []
   for (const row of rows) {
-    const pL = predict(m.long.w, applyScaler(m.long.scaler, row.x))
-    const pS = predict(m.short.w, applyScaler(m.short.scaler, row.x))
+    const d = pr.predict({ x: row.x, winCost: row.winCost, lossCost: row.lossCost })
     for (const o of row.outcomes) {
-      const p = clampP(o.side > 0 ? pL : pS)
+      const p = clampP(o.side > 0 ? d.long.pWin : d.short.pWin)
       ll -= o.rGross > 0 ? Math.log(p) : Math.log(1 - p)
       n++
     }
-    const evL = pL * (m.long.winR - row.winCost) - (1 - pL) * (m.long.lossR + row.lossCost)
-    const evS = pS * (m.short.winR - row.winCost) - (1 - pS) * (m.short.lossR + row.lossCost)
-    const side = evL >= evS ? 1 : -1
-    if (Math.max(evL, evS) > minEvR) {
+    const side = d.long.expectedR >= d.short.expectedR ? 1 : -1
+    if (Math.max(d.long.expectedR, d.short.expectedR) > minEvR) {
       const o = row.outcomes.find((x) => x.side === side)
       if (o) taken.push(o.rNet)
     }
@@ -241,23 +257,195 @@ export function scoreModel(m: Model, rows: EvalRow[], minEvR = 0): Score {
   }
 }
 
+// ---- is the challenger really better? ---------------------------------------
+
+/** Small seeded PRNG (mulberry32), so a verdict can be reproduced. */
+export function rng(seed: number): () => number {
+  let a = seed >>> 0
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0
+    let t = a
+    t = Math.imul(t ^ (t >>> 15), t | 1)
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+}
+
+export interface PairedTest {
+  /** Rows both models could be scored on. */
+  n: number
+  /** Mean of (challenger − champion) net R per row, and its sum. */
+  meanDiff: number
+  sumDiff: number
+  /** Share of bootstrap resamples in which the challenger's mean was higher. */
+  pBetter: number
+  /** 5th / 95th percentile of the resampled mean difference. */
+  lo: number
+  hi: number
+  /** Diebold–Mariano-style statistic: mean / Newey–West standard error (lag = block − 1). */
+  dm: number
+  block: number
+  resamples: number
+}
+
+/**
+ * Paired moving-block bootstrap on per-row net R. Neighbouring rows share most
+ * of their bracket (outcomes overlap for `horizon` bars), so rows are resampled
+ * in blocks of about that length — resampling single rows would treat one
+ * market move as many independent wins and overstate the confidence.
+ */
+export function pairedTest(champ: Array<number | null>, chall: Array<number | null>, block: number, resamples = 1000, seed = 1): PairedTest {
+  const d: number[] = []
+  for (let i = 0; i < Math.min(champ.length, chall.length); i++) {
+    const a = champ[i]
+    const b = chall[i]
+    if (a != null && b != null) d.push(b - a)
+  }
+  const n = d.length
+  const empty = { n, meanDiff: 0, sumDiff: 0, pBetter: 0, lo: 0, hi: 0, dm: 0, block: 0, resamples: 0 }
+  if (!n) return empty
+  const sum = d.reduce((a, v) => a + v, 0)
+  const mean = sum / n
+  const L = Math.max(1, Math.min(Math.round(block), Math.floor(n / 4) || 1))
+  // Newey–West long-run variance with Bartlett weights.
+  const c = d.map((v) => v - mean)
+  const gamma = (k: number) => {
+    let s = 0
+    for (let i = k; i < n; i++) s += c[i] * c[i - k]
+    return s / n
+  }
+  let lrv = gamma(0)
+  for (let k = 1; k < L; k++) lrv += 2 * (1 - k / L) * gamma(k)
+  const dm = lrv > 0 ? mean / Math.sqrt(lrv / n) : mean > 0 ? Infinity : mean < 0 ? -Infinity : 0
+  const r = rng(seed)
+  const means: number[] = []
+  const starts = n - L + 1
+  for (let b = 0; b < resamples; b++) {
+    let s = 0
+    let k = 0
+    while (k < n) {
+      const st = Math.floor(r() * starts)
+      for (let j = 0; j < L && k < n; j++, k++) s += d[st + j]
+    }
+    means.push(s / n)
+  }
+  means.sort((x, y) => x - y)
+  const q = (p: number) => means[Math.min(means.length - 1, Math.max(0, Math.floor(p * means.length)))]
+  return {
+    n,
+    meanDiff: mean,
+    sumDiff: sum,
+    pBetter: means.filter((v) => v > 0).length / means.length,
+    lo: q(0.05),
+    hi: q(0.95),
+    dm,
+    block: L,
+    resamples,
+  }
+}
+
 export interface SelectOpts {
   /** Fewest held-out outcomes a comparison needs. */
   minHoldout: number
-  /** How much lower the challenger's log loss must be. */
-  minLogLossGain: number
+  /** Fewest held-out trades the challenger must have taken for its expectancy to count. */
+  minTrades: number
+  /** The challenger's log loss may be at most this much worse (it must not lose calibration). */
+  maxLogLossLoss: number
+  /** Bootstrap share of resamples in which the challenger must be better (one-sided confidence). */
+  confidence: number
 }
-export const DEFAULT_SELECT: SelectOpts = { minHoldout: 20, minLogLossGain: 0.001 }
+export const DEFAULT_SELECT: SelectOpts = { minHoldout: 20, minTrades: 30, maxLogLossLoss: 0.005, confidence: 0.95 }
 
-/** Should the challenger replace the champion? Both are scored on the same held-out rows. */
-export function selectChampion(champ: Score | null, chall: Score, o: SelectOpts = DEFAULT_SELECT): { promote: boolean; reason: string } {
+/**
+ * Should the challenger replace the champion? Both are scored on the same
+ * held-out rows, after fees and slippage. It must have taken enough trades,
+ * not be worse calibrated, make at least as much per trade, and be better per
+ * row with `confidence` under the paired block bootstrap. Anything less keeps
+ * the champion: a retrain that only looks better by chance changes nothing.
+ */
+export function selectChampion(champ: Score | null, chall: Score, o: SelectOpts = DEFAULT_SELECT, test?: PairedTest | null): { promote: boolean; reason: string } {
   if (!champ) return { promote: true, reason: 'no champion yet' }
   if (chall.n < o.minHoldout) return { promote: false, reason: `held-out slice too small (${chall.n} < ${o.minHoldout})` }
   const ll = `log loss ${chall.logLoss.toFixed(4)} vs ${champ.logLoss.toFixed(4)}`
-  const ex = `expectancy ${chall.expectancyR.toFixed(3)}R vs ${champ.expectancyR.toFixed(3)}R`
-  if (!(chall.logLoss < champ.logLoss - o.minLogLossGain)) return { promote: false, reason: `${ll} not better; ${ex}` }
+  const ex = `expectancy ${chall.expectancyR.toFixed(3)}R vs ${champ.expectancyR.toFixed(3)}R (${chall.trades} vs ${champ.trades} trades)`
+  if (chall.trades < o.minTrades) return { promote: false, reason: `too few held-out trades (${chall.trades} < ${o.minTrades}); ${ex}` }
+  if (!(chall.logLoss <= champ.logLoss + o.maxLogLossLoss)) return { promote: false, reason: `${ll} worse; ${ex}` }
   if (!(chall.expectancyR >= champ.expectancyR)) return { promote: false, reason: `${ex} worse; ${ll}` }
-  return { promote: true, reason: `${ll}; ${ex}` }
+  if (!test || !test.n) return { promote: false, reason: `no paired test; ${ex}; ${ll}` }
+  const t = `P(better) ${(test.pBetter * 100).toFixed(1)}% · Δ ${test.sumDiff >= 0 ? '+' : ''}${test.sumDiff.toFixed(1)}R over ${test.n} rows · DM ${isFinite(test.dm) ? test.dm.toFixed(2) : test.dm}`
+  if (!(test.meanDiff > 0 && test.pBetter >= o.confidence))
+    return { promote: false, reason: `not significant (${t}, need ${(o.confidence * 100).toFixed(0)}%); ${ex}; ${ll}` }
+  return { promote: true, reason: `${t}; ${ex}; ${ll}` }
+}
+
+// ---- batch recalibration ----------------------------------------------------
+
+export interface CalPoint {
+  /** Raw model probability. */
+  p: number
+  y: 0 | 1
+}
+
+export interface PlattOpts {
+  /** Strength of the Gaussian prior pulling (a, b) toward the identity (0, 1), in pseudo-trades. */
+  prior: number
+  /** Recency half-life, in trades: older outcomes count less as the market changes. */
+  halfLife: number
+  iters: number
+}
+export const DEFAULT_PLATT: PlattOpts = { prior: 20, halfLife: 150, iters: 25 }
+
+/**
+ * Platt scaling refit on recent outcomes (oldest first): the MAP fit of
+ * p' = σ(a + b·logit(p)) under a Gaussian prior around the identity, by
+ * Newton's method. With few outcomes it stays near the identity; with many it
+ * follows the data. The prior keeps it well-posed with one outcome or one class.
+ */
+export function fitPlatt(points: CalPoint[], o: PlattOpts = DEFAULT_PLATT): Calib {
+  const pts = points.filter((x) => isFinite(x.p))
+  const n = pts.length
+  const wins = pts.filter((x) => x.y === 1).length
+  if (!n) return { ...CAL_PRIOR }
+  const z = pts.map((x) => logit(x.p))
+  const w = pts.map((_, i) => Math.pow(0.5, (n - 1 - i) / o.halfLife))
+  // Prior precision per parameter: `prior` pseudo-trades at the typical curvature 0.25.
+  const lam = o.prior * 0.25
+  let a = 0
+  let b = 1
+  for (let it = 0; it < o.iters; it++) {
+    let ga = lam * a
+    let gb = lam * (b - 1)
+    let haa = lam
+    let hab = 0
+    let hbb = lam
+    for (let i = 0; i < n; i++) {
+      const q = sigmoid(a + b * z[i])
+      const g = w[i] * (q - pts[i].y)
+      const h = w[i] * q * (1 - q)
+      ga += g
+      gb += g * z[i]
+      haa += h
+      hab += h * z[i]
+      hbb += h * z[i] * z[i]
+    }
+    const det = haa * hbb - hab * hab
+    if (!(det > 1e-12)) break
+    const da = (hbb * ga - hab * gb) / det
+    const db = (haa * gb - hab * ga) / det
+    a -= da
+    b -= db
+    if (Math.abs(da) + Math.abs(db) < 1e-9) break
+  }
+  return { a: Math.max(-4, Math.min(4, a)), b: Math.max(0.05, Math.min(4, b)), n, wins }
+}
+
+/** Calibration key for all regimes of a symbol and side together. */
+export const ALL_REGIMES = '*'
+
+/** The regime's own calibration once it has seen enough trades, else the pooled one. */
+export function pickCalibration(regime: Calib | null, pooled: Calib | null, minRegime = 30): Calib | null {
+  if (regime && regime.n >= minRegime) return regime
+  return pooled
 }
 
 // ---- metrics for the web app -----------------------------------------------
@@ -319,11 +507,14 @@ export function buildMetrics(
     calib: Array<{ p: number; y: number }>
     equity: number[]
     models: Array<{ symbol: string; interval: string; id: number; version: number; createdAt: number }>
+    /** Live-performance guard per symbol and side (risk.ts). */
+    guards?: Array<{ symbol: string; side: 1 | -1; mode: string; sizeMult: number; n: number; liveExpR: number | null; driftZ: number | null }>
   },
   t: number,
   days: number,
 ) {
   const symbols = [...new Set(inp.real.map((x) => x.symbol))].sort()
+  const shadowSymbols = [...new Set(inp.shadow.map((x) => x.symbol))].sort()
   return {
     t,
     windowDays: days,
@@ -333,7 +524,9 @@ export function buildMetrics(
     calibrationSamples: inp.calib.length,
     shadow: perfMetrics(inp.shadow.map((x) => x.r), days),
     bySymbol: Object.fromEntries(symbols.map((s) => [s, perfMetrics(inp.real.filter((x) => x.symbol === s).map((x) => x.r), days)])),
+    shadowBySymbol: Object.fromEntries(shadowSymbols.map((s) => [s, perfMetrics(inp.shadow.filter((x) => x.symbol === s).map((x) => x.r), days)])),
     models: inp.models,
+    guards: inp.guards ?? [],
   }
 }
 
