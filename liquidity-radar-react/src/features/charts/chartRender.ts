@@ -447,6 +447,10 @@ export function syncPricePrecision(series: Any, price: number | undefined): void
 function chartPrice(p: number): string {
   const last = state.candles[state.candles.length - 1]
   if (!last || !isFinite(p)) return pfmt(p)
+  // This formatter is chart-wide, so it also labels the delta strip and the
+  // volume / OBV panes: "-10,000,000.00" there widened the price scale and
+  // squeezed the candles. Values far past any price are counts — compact them.
+  if (Math.abs(p) >= 1e5 && Math.abs(p) > 20 * Math.abs(last.c)) return nfmt(p)
   return fmt(p, Math.min(priceDecimals(p), priceDecimals(last.c)))
 }
 /**
@@ -723,6 +727,28 @@ function renderLiveLegend(): void {
   const lc = candles[candles.length - 1]
   const prev = candles[candles.length - 2]
   if (lc) renderLegend(lc.o, lc.h, lc.l, lc.c, lc.v, false, prev?.c)
+  else renderLoadingLegend()
+}
+/**
+ * No bars yet (a new coin or interval is loading): name what is coming. The
+ * previous market's label and O/H/L/C stayed up for the whole load before,
+ * over an empty chart. A load-error message written in its place is kept.
+ */
+function renderLoadingLegend(): void {
+  const el = $('legendOHLC')
+  if (!el || (el.firstChild && el.firstChild !== legendNode)) return
+  const html =
+    '<div class="leg-main"><span class="leg-sym">' +
+    legendSymbol(state.symbol) +
+    '<i>·</i>' +
+    tfLabel(getTimeframe()) +
+    '<i>·</i>' +
+    legendExchange(state.symbol) +
+    '</span><span class="leg-k leg-load">Loading…</span></div>'
+  if (legendHtml === html && el.firstChild === legendNode) return
+  el.innerHTML = html
+  legendHtml = html
+  legendNode = el.firstChild
 }
 /**
  * The change in the price's own precision, as TradingView prints it: pfmt
@@ -1004,6 +1030,7 @@ export function updateChartData(fit = false): void {
     candleSeries.setData([])
     chartState.firstBarTime = undefined
     syncWatermark()
+    renderLoadingLegend()
     return
   }
   hideChartStatus()

@@ -76,6 +76,10 @@ export function WhaleLegend() {
     return () => ro.disconnect()
   }, [])
   const compact = whaleLegendCompact(chartW)
+  // Touch screens keep the zoom bar hidden until the chart is touched, and it
+  // then lifts itself over this chip (ScaleNav), so the chip stays low in the
+  // corner instead of floating over the middle of the candles.
+  const touch = typeof matchMedia === 'function' && matchMedia('(hover:none)').matches
 
   const v = getWhaleView()
   if (!getShowWhaleBubbles() || !v.auto) return null
@@ -98,7 +102,7 @@ export function WhaleLegend() {
         className="whale-legend"
         role="group"
         aria-label="Whale orders legend"
-        style={{ ...place(compact), padding: '2px 4px', maxWidth: 'calc(100% - 90px)' }}
+        style={{ ...place(compact && !touch), padding: '2px 4px', maxWidth: 'calc(100% - 90px)' }}
       >
         <button
           type="button"
@@ -108,8 +112,8 @@ export function WhaleLegend() {
           onClick={() => setOpen(true)}
         >
           {v.loading ? <i className="wl-spin" aria-hidden="true" /> : null}
-          <span>Whales ≥ {cfmt(v.min)}</span>
-          <span style={{ color: 'var(--dim)' }}>· {shown} orders</span>
+          <span>Whales{compact ? '' : ' ≥ ' + cfmt(v.min)}</span>
+          <span style={{ color: 'var(--dim)' }}>· {shown}{compact ? '' : ' orders'}</span>
           {/* The collector being down is a small dot here, not a banner. */}
           {stale ? (
             <i
