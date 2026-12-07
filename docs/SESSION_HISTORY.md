@@ -18,6 +18,42 @@ Entry format:
 
 ---
 
+## 2026-12-08 — Responsive sweep (all tabs)
+- Asked: "complete our project responsiveness issues … most advanced
+  responsive UI".
+- Tested: every real tab (home, radar, multichart, signals, screener,
+  analysis, neuralnet, selflearn, market, bubbles, news, pro, settings incl.
+  the learning library) at phone 390x844, phone landscape 844x390, tablet
+  820x1180, laptop 1280x800, desktop 1440x900 — page overflow, off-screen
+  elements, clipped text, touch targets <32 px, overlapping controls, font
+  sizes, plus the phone "More" sheet, search popover and AI assistant.
+  (explore / learn / trade / system are sidebar groups, not tabs.)
+- Found + fixed (src/index.css only, one "Responsive sweep" block):
+  - Analysis (phone): coin picker cut "BTC/USDT Bitcoin" down to "B" —
+    picker drops its duplicate price there.
+  - Analysis (laptop/desktop): quick tools "Fibonacci" / "Heatmap Settings"
+    clipped — icon stacks over the label in a narrow column.
+  - News (phone): breaking headlines squeezed into a thin column by the
+    source name — source now sits under the headline.
+  - Screener (touch): filters, search, reset and sort headers 28-31 px →
+    36 px; star hit area 26 → 34 px wide.
+  - Signals / Bubbles: the search text box filled 15 px of its 38 px pill.
+  - Fear & Greed legend and neural sentiment captions 9.2-9.6 px → 11 px.
+  - Touch: neural fullscreen/link, signals tip/all, TSC alert, analysis idea,
+    learning search, calendar search, More-sheet close, coin-search star,
+    multichart cell indicator button, breaking links → ≥32 px.
+  - Market / signals / neural chip strips scroll sideways with a hidden
+    scrollbar: right edge now fades to show there is more.
+- Status/numbers: page horizontal scroll 0 on every tab x viewport (before
+  and after). Touch targets <32 px (excl. Price Action chart): screener
+  50 → 0 (phone/tablet), 43 → 0 (landscape); news 7 → 1 (calendar checkbox
+  inside its label); signals tablet 5 → 0; neuralnet 3-4 → 0. Clipped text
+  3 → 0. lint 0 errors / 12 warnings, tsc, engine 2094 + API 254 tests,
+  build, bundle budgets PASS. Smoke not run here (owner runs it).
+- Open: Price Action chart card (other agent) — drawing "✕" 31 px and the
+  "All timeframes" caret / undo-redo buttons touching neighbours on
+  landscape/tablet were left alone.
+
 ## 2026-12-08 — Volume-profile labels clear of the legend
 - Asked: "resolve the issues please smartly" (the one item left open by the
   Price Action audit, PR #217).

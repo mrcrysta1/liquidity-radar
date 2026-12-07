@@ -6909,3 +6909,51 @@ html.native-app :is(input,textarea,select,[contenteditable="true"]){-webkit-user
 @media(pointer:coarse){
   #radarChartCard .tvb .cmp-btn,#radarChartCard .tvb .cmp-picker .cp-trigger,#radarChartCard .tvb .tf-more,#radarChartCard .tvb .tf-btn{min-width:32px;justify-content:center}
 }
+
+/* ---------- Responsive sweep (2026-12-08) ----------
+   Found by an every-tab x phone/landscape/tablet/laptop/desktop audit. */
+/* Search fields: the text box filled only 15px of its 38px pill, so most of
+   the pill did not focus it on a tap. */
+.sg-search input,.bub-search input{align-self:stretch}
+/* Legend / sentiment captions inherited <small>'s 83% and fell to ~9.5px. */
+.rd-fg-legend small,.nn-sent-bars small{font-size:inherit}
+/* Analysis quick tools: in a narrow column "Fibonacci" / "Heatmap Settings"
+   were clipped beside the icon — stack the icon over the label there. */
+.an-qtg{container-type:inline-size}
+@container (max-width:300px){
+  .an-qtg button{flex-direction:column;align-items:flex-start;gap:6px}
+}
+@media(max-width:640px){
+  /* Analysis: the coin picker shared its row with the price card and cut
+     "BTC/USDT Bitcoin" down to "B"; the price is already in the card. */
+  .an-sym-picker .cp-quote{display:none}
+  /* News: breaking headlines were squeezed into a narrow middle column by
+     the source name — the source now sits under the headline. */
+  .bb-item{display:grid;grid-template-columns:auto minmax(0,1fr);column-gap:10px;row-gap:2px}
+  .bb-item .ni-time{grid-column:2}
+  .bb-item .bb-live{grid-row:span 2;align-self:start;margin-top:3px}
+  .bb-item a+.ni-time{margin-top:-4px}
+}
+@media(pointer:coarse) and (max-width:900px){
+  /* Screener filters and sortable headers measured 28-31px tall. */
+  .sc-filters select,.sc-filters input,.sc-search,.sc-reset{height:36px}
+  .sc-filters .sc-search input{height:34px}
+  .sc-table th button{padding-top:11px;padding-bottom:11px}
+  .sc-star::after{inset:-9px -8px}
+  /* Other sub-32px controls on touch screens. */
+  .ec-search{min-height:34px}
+  .dt-search input{min-height:36px}
+  .bb-item a{padding:7px 0}
+  .nn-fs,.sg-tip-next{width:34px;height:34px}
+  .nn-link,.an-idea,.sg-all,.tsc-alert-btn{min-height:34px}
+  .navsheet-x{width:36px;height:36px}
+  .cp-star{width:32px;height:32px;right:5px}
+  .rc-ind-btn:not(#radarChartCard .rc-ind-btn){min-width:32px}
+}
+@media(pointer:coarse) and (max-width:640px){.bb-item .bb-live{margin-top:9px}}
+/* Sideways-scrolling chip strips (hidden scrollbar) were cut flat at the
+   screen edge with no hint there was more: fade the right edge, and pad the
+   end so the last chip scrolls fully clear of the fade. */
+@media(max-width:760px){.mk-jump{-webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 26px),transparent);mask-image:linear-gradient(90deg,#000 calc(100% - 26px),transparent);padding-right:26px}}
+@media(max-width:700px){.sg-chips{-webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 26px),transparent);mask-image:linear-gradient(90deg,#000 calc(100% - 26px),transparent);padding-right:26px}}
+@media(max-width:640px){.nn-tabs{-webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 26px),transparent);mask-image:linear-gradient(90deg,#000 calc(100% - 26px),transparent);padding-right:26px}}
