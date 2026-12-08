@@ -4948,7 +4948,7 @@ if barstate.islast
   eq('expiry: a rule past it switches off unfired', [exp.fire, exp.next.enabled], [false, false])
   eq('every time: cooldown 0 refires on each new edge', R.stepRule({ ...base, cooldownMin: 0, lastTriggered: 999, lastState: false }, true, 1000).fire, true)
   // Technical % moves and watchlist technicals.
-  const ramp = Array.from({ length: 70 }, (_, i) => ({ c: 100 }))
+  const ramp = Array.from({ length: 70 }, () => ({ c: 100 }))
   ramp.push({ c: 110 })
   eq('tech: moving up % in N bars', R.evalTechnical({ condition: 'move_up_pct', value: 10, value2: 1 }, ramp), true)
   eq('tech: moving down % not on a rise', R.evalTechnical({ condition: 'move_down_pct', value: 1, value2: 1 }, ramp), false)

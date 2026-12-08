@@ -2,7 +2,7 @@
 // engine's ENHANCED AI CHAT PATTERNS block — pattern alerts feed the AI chat
 // reply builder; summarizeSignalSummary is reused by analysis commentary.
 // engine exclusively (chat reply generator, analysis section).
-import { calcRSI, calcMACD, calcBB, emaArr } from '../../utils/indicators'
+import { calcRSI, calcMACD, calcBB } from '../../utils/indicators'
 import { pfmt } from '../../utils/format'
 
 export interface ChatPattern {
@@ -16,7 +16,6 @@ export function detectPatterns(closes: number[], vols: number[]): ChatPattern[] 
   const rsi = calcRSI(closes)
   const macd = calcMACD(closes)
   const bb = calcBB(closes)
-  const e20 = emaArr(closes, 20)
   const last = closes[closes.length - 1]
   if (rsi < 30) patterns.push({ type: 'bullish', text: 'RSI oversold at ' + rsi.toFixed(1) + ', potential bounce zone', strength: 70 })
   else if (rsi > 70) patterns.push({ type: 'bearish', text: 'RSI overbought at ' + rsi.toFixed(1) + ', pullback risk', strength: 70 })

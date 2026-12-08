@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "node scripts/build-knowledge.mjs && tsc -b && vite build",
     "knowledge": "node scripts/build-knowledge.mjs",
-    "lint": "eslint .",
+    "lint": "eslint . --max-warnings 0",
     "lint:prettier": "prettier --check .",
     "format": "prettier --write .",
     "smoke": "node scripts/smoke.mjs",

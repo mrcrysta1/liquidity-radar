@@ -191,19 +191,6 @@ function getWhaleFlow(sym: string): Promise<Any> {
   })
 }
 
-function forecastScore(fc: Any): number {
-  if (!fc || !fc.rows) return 0
-  const pred24 = fc.rows[3]
-  const pred1h = fc.rows[0]
-  let bias = 0
-  if (pred24.dp > 1) bias += 5
-  else if (pred24.dp < -1) bias -= 5
-  if (pred1h.dp > 0.5) bias += 3
-  else if (pred1h.dp < -0.5) bias -= 3
-  if (pred24.conf > 55) bias *= 1.2
-  return Math.round(Math.max(-modelWeights.forecast, Math.min(modelWeights.forecast, bias)))
-}
-
 function masterSignal(tfScores: Any[]): { score: number; type: string; breakdown: Any[] } {
   let totalWeight = 0
   let weighted = 0
@@ -540,7 +527,6 @@ export function analyzeSigCoin(input: string): void {
     const newsResult = results[3]
     const whale = results[4]
     const t = state.tickers[sym]
-    const lastClose = tfData[0].closes.length ? tfData[0].closes[tfData[0].closes.length - 1] : (t ? t.last : 0)
     let masterScore = 0
     let tfHtml = ''
     const reasons: string[] = []
@@ -600,7 +586,7 @@ export function analyzeSigCoin(input: string): void {
       + '</div>'
     el.innerHTML = html
     setTimeout(() => {
-      if (sigAnaRun.isCurrent(run)) renderSigAnaChart(tfData[0].candles, sym)
+      if (sigAnaRun.isCurrent(run)) renderSigAnaChart(tfData[0].candles)
     }, 100)
   }).catch(function (e) {
     if (!sigAnaRun.isCurrent(run)) return
@@ -609,7 +595,7 @@ export function analyzeSigCoin(input: string): void {
   })
 }
 
-function renderSigAnaChart(candles: Any[], sym: string): void {
+function renderSigAnaChart(candles: Any[]): void {
   const el = $('sigAnaChartWrap')
   if (!el || !(window as Any).LightweightCharts || !candles.length) return
   disposeSigAnaChart()
