@@ -20,7 +20,7 @@ Entry format:
 
 ## 2026-12-08 — Optimise the project — bundle and CSS
 - Asked: optimise the project — bundle and CSS; learning bot untouched.
-- Done (branch perf/bundle-and-css; features/selflearn, radar-worker,
+- Done (PR #225, branch perf/bundle-and-css; features/selflearn, radar-worker,
   native.ts and the Self Learning tab components not touched):
   - Entry bundle: the click-opened chart tools (drawing / indicator / style
     pickers, replay bar, side panel, drawing properties), the alerts dialog,
@@ -48,8 +48,9 @@ Entry format:
 - Status/numbers: entry 423.6 KB raw / 123.7 KB gz → 239.7 / 72.5; first-load
   JS 439 → 395 KB gz; index.css 7,052 → 6,599 lines, 377 → 354 KB raw,
   66.4 → 64.0 KB gz. Lint 0 errors (12 warnings, baseline), tsc clean, engine
-  2168 + API 254 tests pass, build + check:bundle PASS. Smoke suites left to
-  the lead to run serially.
+  2168 + API 254 tests pass, build + check:bundle PASS. Merged on top of
+  #223 + #224 (index.css 6,230 lines after dropping the rules of the removed
+  components); gates re-run green. Smoke suites still to run serially.
 - Open: components/neural/StrategiesCard.css defines `.sc-card`, which is
   also the Screener's card class — once the Neural chunk has loaded, the
   Screener card takes the strategies-card look (pre-existing; needs a rename
