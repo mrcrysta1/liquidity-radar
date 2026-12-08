@@ -136,8 +136,10 @@ const EXTERNAL_NOISE = [
 // GitHub's US runners cannot open Binance WebSockets (geo-block); CI sets
 // SMOKE_NO_BINANCE_WS=1 so those handshake failures are not counted as app errors.
 const NO_BINANCE_WS = !!process.env.SMOKE_NO_BINANCE_WS
-const isBinanceWs = (m) => /WebSocket connection to 'wss:\/\/(stream|fstream|dstream)\.binance/.test(m)
-const isNoise = (m) => EXTERNAL_NOISE.some((p) => m.includes(p)) || (NO_BINANCE_WS && isBinanceWs(m))
+const isBinanceWs = (m) =>
+  /WebSocket connection to 'wss:\/\/(stream|fstream|dstream)\.binance/.test(m)
+const isNoise = (m) =>
+  EXTERNAL_NOISE.some((p) => m.includes(p)) || (NO_BINANCE_WS && isBinanceWs(m))
 const WS_LIFECYCLE = [
   'Ping received after close',
   'WebSocket is closed before the connection is established',
