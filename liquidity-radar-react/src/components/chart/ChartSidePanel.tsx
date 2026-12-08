@@ -8,13 +8,13 @@ import { cfmt, pfmt } from '../../utils/format'
 import { calcATR, calcRSI } from '../../utils/indicators'
 import {
   bookMetrics,
-  classifyPriceOI,
   fmtUsd,
   liquidityScore,
   structureEvents,
   swings,
 } from '../../features/charts/sidePanels/metrics'
 import type { Level } from '../../features/charts/sidePanels/metrics'
+import { regimeFromState } from '../../features/analysis/oiDivergence'
 import { storageGetRaw, storageSetRaw } from '../../services/storage'
 import { syncStageHeight } from '../../features/charts/companionCharts'
 import { CHART_TABS, useTick } from '../useTick'
@@ -481,17 +481,9 @@ function FuturesPanel({ now }: { now: number }) {
     : null
   const lsLast = ls && ls.length ? ls[ls.length - 1] : null
 
-  const regime = useMemo(() => {
-    if (!oiH || oiH.length < 5 || !candles || candles.length < 5) return null
-    const a = oiH[oiH.length - 5].openInterest
-    const b = oiH[oiH.length - 1].openInterest
-    if (!a) return null
-    const oiChg = ((b - a) / a) * 100
-    const from = oiH[oiH.length - 5].ts
-    const k0 = candles.find((c) => c.t >= from) ?? candles[Math.max(0, candles.length - 17)]
-    const priceChg = k0.c ? ((candles[candles.length - 1].c - k0.c) / k0.c) * 100 : 0
-    return classifyPriceOI(priceChg, oiChg)
-  }, [oiH, candles])
+  // The same read the OI-divergence watcher makes (features/analysis/oiDivergence).
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- recompute when the OI history or candles the function reads change
+  const regime = useMemo(() => regimeFromState(), [oiH, candles])
 
   const annual = rate != null ? rate * 3 * 365 * 100 : null
   const fundTone = rate == null ? '' : rate > 0.0005 ? 'dn' : rate < -0.0002 ? 'up' : ''

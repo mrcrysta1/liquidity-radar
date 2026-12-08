@@ -20,6 +20,7 @@ import { baseOf } from '../../utils/coins'
 import { $ } from '../../utils/dom'
 import { createLatest } from '../../utils/latest'
 import { jget } from '../../api/client'
+import { tradeTape } from '../../services/tradeTape'
 import { fetchKlineRows } from '../../services/failover'
 import { resolveMarketText } from '../markets/catalog'
 import { poll } from '../../services/pollScheduler'
@@ -163,7 +164,9 @@ function getWhaleFlow(sym: string): Promise<Any> {
   if (isInstrument(sym) || isSynthetic(sym)) return Promise.resolve(null)
   const cached = whaleFlowCache[sym]
   if (cached && Date.now() - cached.ts < 30000) return cached
-  return jget('https://api.binance.com/api/v3/trades?symbol=' + sym + '&limit=500').then(function (trades: Any) {
+  // The shared tape (services/tradeTape): the current symbol's download is the
+  // one the whale tape and Order Flow card already made.
+  return tradeTape(sym, 500).then(function (trades: Any) {
     let buys = 0
     let sells = 0
     let buyUsd = 0

@@ -14,6 +14,7 @@
 // supplies its own button (the header search).
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties, ReactNode } from 'react'
+import { useDismiss } from '../common/useDismiss'
 import { createPortal } from 'react-dom'
 import { state } from '../../services/store'
 import { loadExchangeInfo } from '../../services/symbolIndex'
@@ -367,26 +368,8 @@ export function CoinPicker({
   // the same approach the chart side panel takes.
   useTick(open ? 1000 : 1500, tabs)
 
-  useEffect(() => {
-    if (!open) return
-    const onDown = (e: MouseEvent) => {
-      const t = e.target as Node
-      if (!wrapRef.current?.contains(t) && !menuRef.current?.contains(t)) setOpen(false)
-    }
-    const onEsc = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return
-      // Capture phase, so the engine's global Escape (which exits full screen)
-      // does not also fire.
-      e.stopPropagation()
-      setOpen(false)
-    }
-    document.addEventListener('keydown', onEsc, true)
-    document.addEventListener('pointerdown', onDown, true)
-    return () => {
-      document.removeEventListener('pointerdown', onDown, true)
-      document.removeEventListener('keydown', onEsc, true)
-    }
-  }, [open])
+  // The floating menu is portalled away from the button: both count as inside.
+  useDismiss(open, () => setOpen(false), { inside: [wrapRef, menuRef] })
 
   // A floating menu sits (position: fixed) under its button, kept on screen,
   // and opens upwards when there is no room below.
@@ -408,10 +391,11 @@ export function CoinPicker({
     }
     place()
     window.addEventListener('resize', place)
-    window.addEventListener('scroll', place, true)
+    // Passive: it only re-measures, so scrolling never waits on it.
+    window.addEventListener('scroll', place, { capture: true, passive: true })
     return () => {
       window.removeEventListener('resize', place)
-      window.removeEventListener('scroll', place, true)
+      window.removeEventListener('scroll', place, { capture: true })
     }
   }, [open, float])
 

@@ -2,7 +2,8 @@
 // virtual portfolio — results long and short, the cost of a trade taken apart
 // (fees, slippage, funding) and the whole record re-scored under moderate,
 // conservative and stress costs. Calculations in features/selflearn/ledger.ts.
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
+import { usePolled } from '../common/usePolled'
 import { SERVER_BOT, STRATEGY_SINCE, loadLedger } from '../../features/selflearn/serverBot'
 import { LEDGER_EQUITY, LEDGER_RISK, PROFILES } from '../../features/selflearn/ledger'
 import type { Perf, StrategyLedger as Ledger } from '../../features/selflearn/ledger'
@@ -26,20 +27,17 @@ function Side({ p }: { p: Perf }) {
   )
 }
 
+const LAB = ['selflearn']
+
 export function StrategyLedgerCard() {
   const [rows, setRows] = useState<Ledger[] | null>(null)
   const [err, setErr] = useState('')
-  useEffect(() => {
-    if (!SERVER_BOT) return
-    let alive = true
-    const load = () => loadLedger().then((x) => { if (alive && x) { setRows(x); setErr('') } }).catch((e) => alive && setErr(String(e)))
-    load()
-    const id = setInterval(load, 10 * 60_000)
-    return () => {
-      alive = false
-      clearInterval(id)
-    }
-  }, [])
+  usePolled(
+    (alive) => loadLedger().then((x) => { if (alive() && x) { setRows(x); setErr('') } }).catch((e) => alive() && setErr(String(e))),
+    10 * 60_000,
+    LAB,
+    { enabled: SERVER_BOT },
+  )
   if (!SERVER_BOT) return null
   const since = new Date(STRATEGY_SINCE).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
   const total = rows?.reduce((a, r) => a + r.real + r.shadow, 0) ?? 0

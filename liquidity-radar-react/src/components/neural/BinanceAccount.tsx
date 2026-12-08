@@ -3,18 +3,17 @@
 // fills that the Binance panel shows. The bot (radar-worker) reads them with
 // the exchange keys every 15 seconds and saves a snapshot; this only reads it,
 // through the server endpoint /api/bot-account (the snapshot is not public).
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import type { ReactNode } from 'react'
 import { SERVER_BOT, loadAccount } from '../../features/selflearn/serverBot'
 import type { AccountView } from '../../features/selflearn/serverBot'
-import { pfmt } from '../../utils/format'
+import { pfmt, timeAgo } from '../../utils/format'
+import { usePolled } from '../common/usePolled'
 
 const usd = (v: number) => (v < 0 ? '-' : '') + '$' + Math.abs(v).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 const signed = (v: number) => (v > 0 ? '+' : '') + usd(v)
-const ago = (t: number, now: number) => {
-  const s = Math.max(0, Math.round((now - t) / 1000))
-  return s < 60 ? s + 's ago' : s < 3600 ? Math.round(s / 60) + 'm ago' : Math.round(s / 3600) + 'h ago'
-}
+const ago = (t: number, now: number) => timeAgo(t, now, 'short')
+const LAB = ['selflearn']
 const panelUrl = (venue: string, sym = 'BTCUSDT') =>
   venue.includes('demo') || venue.includes('testnet') ? 'https://demo.binance.com/en/futures/' + sym : 'https://www.binance.com/en/futures/' + sym
 
@@ -23,26 +22,20 @@ export function BinanceAccount({ children }: { children?: ReactNode }) {
   const [d, setD] = useState<AccountView | null>(null)
   const [err, setErr] = useState('')
   const [now, setNow] = useState(() => Date.now())
-  useEffect(() => {
-    if (!SERVER_BOT) return
-    let alive = true
-    const load = () =>
+  usePolled(
+    (alive) =>
       loadAccount()
         .then((x) => {
-          if (!alive) return
+          if (!alive()) return
           setD(x)
           setErr('')
         })
-        .catch((e) => alive && setErr(String(e)))
-    void load()
-    const id = setInterval(load, 15_000)
-    const clock = setInterval(() => setNow(Date.now()), 5_000)
-    return () => {
-      alive = false
-      clearInterval(id)
-      clearInterval(clock)
-    }
-  }, [])
+        .catch((e) => alive() && setErr(String(e))),
+    15_000,
+    LAB,
+    { enabled: SERVER_BOT },
+  )
+  usePolled(() => setNow(Date.now()), 5_000, LAB, { enabled: SERVER_BOT })
 
   if (!SERVER_BOT) return null
   const a = d?.account

@@ -5,6 +5,7 @@
 // this app's own state shapes. Every number here comes from public data; the
 // interpretations are heuristics, and the UI says so.
 import type { CandleFlat } from '../../../services/market'
+import { fmtUsd } from '../../../utils/format.ts'
 
 export interface Level {
   price: number
@@ -179,14 +180,9 @@ export function liquidityScore(m: BookMetrics, quoteVol24h?: number): LiquidityS
   return { value, components }
 }
 
-export const fmtUsd = (v: number): string =>
-  v >= 1e9
-    ? (v / 1e9).toFixed(2) + 'B'
-    : v >= 1e6
-      ? (v / 1e6).toFixed(2) + 'M'
-      : v >= 1e3
-        ? (v / 1e3).toFixed(1) + 'K'
-        : v.toFixed(0)
+// Kept on this module's surface for its readers (the Home dashboard, tests);
+// the one implementation is utils/format.
+export { fmtUsd }
 
 export interface Regime {
   regime: 'LONGS_BUILDING' | 'SHORTS_BUILDING' | 'LONGS_CLOSING' | 'SHORTS_CLOSING' | 'FLAT'

@@ -5,7 +5,8 @@
 // shadow, and win or loss; summary figures follow the filters. A row expands to
 // the decision summary, the reason and the exact inputs the model saw.
 // Logic in features/selflearn/journal.ts; data from the bot database.
-import { Fragment, useEffect, useMemo, useState } from 'react'
+import { Fragment, useMemo, useState } from 'react'
+import { usePolled } from '../common/usePolled'
 import { pfmt } from '../../utils/format'
 import { SERVER_BOT, loadJournal } from '../../features/selflearn/serverBot'
 import { ALL, filterJournal, journalStats } from '../../features/selflearn/journal'
@@ -76,23 +77,20 @@ function Detail({ r }: { r: JournalRow }) {
   )
 }
 
+const LAB = ['selflearn']
+
 export function TradeJournal() {
   const [rows, setRows] = useState<JournalRow[] | null>(null)
   const [err, setErr] = useState('')
   const [f, setF] = useState<JournalFilter>(ALL)
   const [open, setOpen] = useState<string | null>(null)
   const [shown, setShown] = useState(PER)
-  useEffect(() => {
-    if (!SERVER_BOT) return
-    let alive = true
-    const load = () => loadJournal().then((x) => { if (alive) { setRows(x); setErr('') } }).catch((e) => alive && setErr(String(e)))
-    load()
-    const id = setInterval(load, 2 * 60_000)
-    return () => {
-      alive = false
-      clearInterval(id)
-    }
-  }, [])
+  usePolled(
+    (alive) => loadJournal().then((x) => { if (alive()) { setRows(x); setErr('') } }).catch((e) => alive() && setErr(String(e))),
+    2 * 60_000,
+    LAB,
+    { enabled: SERVER_BOT },
+  )
   const view = useMemo(() => (rows ? filterJournal(rows, f) : []), [rows, f])
   const st = useMemo(() => journalStats(view), [view])
   if (!SERVER_BOT) return null

@@ -7,6 +7,8 @@
 // Nothing here changes a signal's score or side. It only explains it, and
 // marks it stale or overtaken when the reader would otherwise act on a level
 // that no longer applies.
+import { calcATR, emaArr } from '../../utils/indicators.ts'
+import { timeAgo } from '../../utils/format.ts'
 
 /** The scanner sweeps every two minutes. */
 export const SCAN_MS = 120_000
@@ -21,14 +23,9 @@ export function isStale(at: number | undefined, now: number): boolean {
   return !(at && at > 0) || now - at > STALE_MS
 }
 
-/** "just now", "4m ago", "2h ago". */
+/** "just now", "4m ago", "2h ago" (utils/format timeAgo, 'rounded'). */
 export function ago(at: number, now: number): string {
-  const s = Math.max(0, Math.round((now - at) / 1000))
-  if (s < 60) return 'just now'
-  const m = Math.round(s / 60)
-  if (m < 60) return m + 'm ago'
-  const h = Math.round(m / 60)
-  return h < 48 ? h + 'h ago' : Math.round(h / 24) + 'd ago'
+  return timeAgo(at, now, 'rounded')
 }
 
 /** Plain names for the scoring terms (scoring.ts SCORE_TERMS plus the blend's extras). */
@@ -83,12 +80,8 @@ export interface Regime {
   volPct: number
 }
 
-function ema(v: number[], p: number): number {
-  const k = 2 / (p + 1)
-  let e = v[0]
-  for (let i = 1; i < v.length; i++) e = v[i] * k + e * (1 - k)
-  return e
-}
+/** The series' last EMA (utils/indicators emaArr, same recursion). */
+const ema = (v: number[], p: number): number => emaArr(v, p)[v.length - 1]
 
 /**
  * The daily backdrop: an uptrend when the close is above EMA20 and EMA20 above
@@ -103,13 +96,8 @@ export function regimeOf(daily: Array<{ h: number; l: number; c: number }> | und
   const e20 = ema(closes, 20)
   const e50 = ema(closes, 50)
   const trend: Trend = last > e20 && e20 > e50 ? 'up' : last < e20 && e20 < e50 ? 'down' : 'range'
-  let tr = 0
-  const n = 14
-  for (let i = daily.length - n; i < daily.length; i++) {
-    const prev = daily[i - 1].c
-    tr += Math.max(daily[i].h - daily[i].l, Math.abs(daily[i].h - prev), Math.abs(daily[i].l - prev))
-  }
-  return { trend, volPct: (tr / n / last) * 100 }
+  // Mean true range of the last 14 days (utils/indicators calcATR, same sum).
+  return { trend, volPct: (calcATR(daily, 14) / last) * 100 }
 }
 
 /** Does the signal trade with the daily trend (true), against it (false), or is the backdrop a range (null)? */

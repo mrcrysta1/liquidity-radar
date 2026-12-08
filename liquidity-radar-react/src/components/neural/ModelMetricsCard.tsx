@@ -3,7 +3,8 @@
 // bot's own EV bar, ranking, calibration with a reliability chart) and the
 // model registry. Tab Strategies: the rule strategies' R statistics.
 // Logic in features/selflearn/modelMetrics.ts; rows from serverBot.ts loadModelMetrics.
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
+import { usePolled } from '../common/usePolled'
 import { SERVER_BOT, loadModelMetrics } from '../../features/selflearn/serverBot'
 import { DECISION_EV, RECENT_N, mlMetrics, modelRegistry, splitRows, strategyMetrics } from '../../features/selflearn/modelMetrics'
 import type { CalibBin, Classification, MarketRegistry, MlReport, RuleReport, StrategyMetrics, Windowed } from '../../features/selflearn/modelMetrics'
@@ -302,30 +303,27 @@ function RulesPanel({ d, win }: { d: Data; win: Win }) {
   )
 }
 
+const LAB = ['selflearn']
+
 export function ModelMetricsCard() {
   const [raw, setRaw] = useState<Awaited<ReturnType<typeof loadModelMetrics>>>(null)
   const [err, setErr] = useState('')
   const [tab, setTab] = useState<Tab>('ml')
   const [win, setWin] = useState<Win>('all')
-  useEffect(() => {
-    if (!SERVER_BOT) return
-    let alive = true
-    const load = () =>
+  usePolled(
+    (alive) =>
       loadModelMetrics()
         .then((x) => {
-          if (alive) {
+          if (alive()) {
             setRaw(x)
             setErr('')
           }
         })
-        .catch((e) => alive && setErr(String(e)))
-    load()
-    const id = setInterval(load, 10 * 60_000)
-    return () => {
-      alive = false
-      clearInterval(id)
-    }
-  }, [])
+        .catch((e) => alive() && setErr(String(e))),
+    10 * 60_000,
+    LAB,
+    { enabled: SERVER_BOT },
+  )
   const d = useMemo<Data | null>(() => {
     if (!raw) return null
     const { ml, rule } = splitRows(raw.real, raw.shadow)

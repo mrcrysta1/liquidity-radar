@@ -43,6 +43,7 @@ import { PINE_TYPE, pineStatus, subscribePine } from '../../features/charts/pine
 import type { PineInput } from '../../features/charts/pine/runtime'
 import { editPineInstance } from '../../features/charts/pine/draft'
 import { useFitMenu } from './useFitMenu'
+import { useDismiss } from '../common/useDismiss'
 // The Pine editor and its example scripts load on first open of the Pine tab,
 // not with the first screen.
 const PinePanel = lazy(() => import('./PinePanel').then((m) => ({ default: m.PinePanel })))
@@ -514,10 +515,11 @@ export function IndicatorPicker({
     }
     place()
     window.addEventListener('resize', place)
-    window.addEventListener('scroll', place, true)
+    // Passive: it only re-measures, so scrolling never waits on it.
+    window.addEventListener('scroll', place, { capture: true, passive: true })
     return () => {
       window.removeEventListener('resize', place)
-      window.removeEventListener('scroll', place, true)
+      window.removeEventListener('scroll', place, { capture: true })
     }
   }, [open, panel])
 
@@ -525,26 +527,8 @@ export function IndicatorPicker({
   // the right edge at 1366px. A panel's menu places itself (above).
   useFitMenu(menuRef, open && !panel, [tab])
 
-  useEffect(() => {
-    if (!open) return
-    const onDown = (e: MouseEvent) => {
-      const t = e.target as Node
-      if (!wrapRef.current?.contains(t) && !menuRef.current?.contains(t)) setOpen(false)
-    }
-    const onEsc = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return
-      // Capture phase, so the engine's global Escape (which exits full screen)
-      // does not also fire: closing the menu is the whole gesture here.
-      e.stopPropagation()
-      setOpen(false)
-    }
-    document.addEventListener('keydown', onEsc, true)
-    document.addEventListener('pointerdown', onDown, true)
-    return () => {
-      document.removeEventListener('pointerdown', onDown, true)
-      document.removeEventListener('keydown', onEsc, true)
-    }
-  }, [open])
+  // A panel's menu is portalled away from the button: both count as inside.
+  useDismiss(open, () => setOpen(false), { inside: [wrapRef, menuRef] })
 
   const items = getIndicators()
   const full = indicatorCount() >= maxIndicators()

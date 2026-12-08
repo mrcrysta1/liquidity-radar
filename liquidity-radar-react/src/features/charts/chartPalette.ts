@@ -12,6 +12,7 @@
 // read the same colours without an import cycle through chartRender.
 import { createTextWatermark } from 'lightweight-charts'
 import { chartTzOptions } from './timezone'
+import { withAlpha } from './series/lineFamily'
 import { chartSettings } from './chartSettings'
 import { settingsChartOptions } from './chartSettingsMath'
 
@@ -109,14 +110,6 @@ function readPalette(light: boolean): ChartPalette {
 }
 
 /** `#RRGGBB` (or `#RGB`) at alpha `a`; anything else is returned unchanged. */
-export function withAlpha(color: string, a: number): string {
-  let h = color.trim()
-  if (/^#[0-9a-f]{3}$/i.test(h)) h = '#' + h[1] + h[1] + h[2] + h[2] + h[3] + h[3]
-  if (!/^#[0-9a-f]{6}$/i.test(h)) return color
-  const n = parseInt(h.slice(1), 16)
-  return 'rgba(' + (n >> 16) + ',' + ((n >> 8) & 255) + ',' + (n & 255) + ',' + a + ')'
-}
-
 /** Volume bar colour: the candle's direction at TradingView's ~50% alpha. */
 export function volumeColor(up: boolean): string {
   const p = chartPalette()

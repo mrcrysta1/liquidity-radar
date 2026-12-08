@@ -3,7 +3,8 @@
 // many more trades (and days, at the pace so far) each answer needs. Counts are
 // of independent outcomes: trades decided on the same candle move together.
 // Statistics in features/selflearn/onTrack.ts; data from the bot database.
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
+import { usePolled } from '../common/usePolled'
 import { SERVER_BOT, STRATEGY_SINCE, loadOutcomes } from '../../features/selflearn/serverBot'
 import { onTrack } from '../../features/selflearn/onTrack'
 import type { OnTrack as Report } from '../../features/selflearn/onTrack'
@@ -34,20 +35,17 @@ function Progress({ label, have, need, days, note }: { label: string; have: numb
   )
 }
 
+const LAB = ['selflearn']
+
 export function OnTrackPanel() {
   const [rep, setRep] = useState<Report | null>(null)
   const [err, setErr] = useState('')
-  useEffect(() => {
-    if (!SERVER_BOT) return
-    let alive = true
-    const load = () => loadOutcomes().then((x) => { if (alive && x) { setRep(onTrack(x.real, x.shadow, STRATEGY_SINCE, Date.now())); setErr('') } }).catch((e) => alive && setErr(String(e)))
-    load()
-    const id = setInterval(load, 5 * 60_000)
-    return () => {
-      alive = false
-      clearInterval(id)
-    }
-  }, [])
+  usePolled(
+    (alive) => loadOutcomes().then((x) => { if (alive() && x) { setRep(onTrack(x.real, x.shadow, STRATEGY_SINCE, Date.now())); setErr('') } }).catch((e) => alive() && setErr(String(e))),
+    5 * 60_000,
+    LAB,
+    { enabled: SERVER_BOT },
+  )
   if (!SERVER_BOT) return null
   const since = new Date(STRATEGY_SINCE).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
   return (

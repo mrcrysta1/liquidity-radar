@@ -1,7 +1,8 @@
 // "Go-live readiness": the checklist the testnet bot must pass before real
 // money is even considered (features/selflearn/readiness.ts). READY only when
 // every row passes; win rate is shown but is not a criterion.
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
+import { usePolled } from '../common/usePolled'
 import { SERVER_BOT, loadReadiness } from '../../features/selflearn/serverBot'
 import { BENIGN_ERRORS, computeReadiness } from '../../features/selflearn/readiness'
 import type { CheckStatus, Readiness } from '../../features/selflearn/readiness'
@@ -16,28 +17,25 @@ const MARK: Record<CheckStatus, [string, string]> = {
 }
 const daysTxt = (d: number | null | undefined) => (d == null ? 'unknown' : d <= 0 ? 'done' : d < 1 ? 'under a day' : `~${Math.ceil(d)} days`)
 
+const LAB = ['selflearn']
+
 export function ReadinessCard() {
   const [r, setR] = useState<Readiness | null>(null)
   const [err, setErr] = useState('')
-  useEffect(() => {
-    if (!SERVER_BOT) return
-    let alive = true
-    const load = () =>
+  usePolled(
+    (alive) =>
       loadReadiness()
         .then((x) => {
-          if (alive && x) {
+          if (alive() && x) {
             setR(computeReadiness(x))
             setErr('')
           }
         })
-        .catch((e) => alive && setErr(String(e)))
-    load()
-    const id = setInterval(load, 5 * 60_000)
-    return () => {
-      alive = false
-      clearInterval(id)
-    }
-  }, [])
+        .catch((e) => alive() && setErr(String(e))),
+    5 * 60_000,
+    LAB,
+    { enabled: SERVER_BOT },
+  )
   if (!SERVER_BOT) return null
   return (
     <NnCard

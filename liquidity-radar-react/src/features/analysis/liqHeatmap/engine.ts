@@ -334,11 +334,3 @@ export const RANGES = [
   { id: '4mo', label: '4 month', tf: '1d', bars: 120 },
 ]
 
-export const fmtUsd = (v: number): string =>
-  v >= 1e9
-    ? (v / 1e9).toFixed(2) + 'B'
-    : v >= 1e6
-      ? (v / 1e6).toFixed(2) + 'M'
-      : v >= 1e3
-        ? (v / 1e3).toFixed(1) + 'K'
-        : v.toFixed(0)

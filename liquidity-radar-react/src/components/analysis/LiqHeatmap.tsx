@@ -10,8 +10,8 @@ import {
   RANGES,
   buildHeatmap,
   clipLevel,
-  fmtUsd,
 } from '../../features/analysis/liqHeatmap/engine'
+import { fmtUsd } from '../../utils/format'
 import type { ColormapId, Heatmap, OiPoint } from '../../features/analysis/liqHeatmap/engine'
 import { HeatRaster, buildLut, niceTicks, rampCss, timeTicks, tickUsd } from '../../features/analysis/liqHeatmap/render'
 import { loadCandleWindow } from '../../services/marketData'
@@ -128,13 +128,15 @@ export function LiqHeatmap() {
   const key = symbol + '|' + r.tf + '|' + r.bars
 
   // The engine owns the selected symbol; poll it rather than reach into it.
-  useEffect(() => {
-    const id = setInterval(() => {
-      const s = String(state.symbol || 'BTCUSDT')
-      setSymbol((prev) => (prev === s ? prev : s))
-    }, 1500)
-    return () => clearInterval(id)
-  }, [])
+  // (pollScheduler: stands down while the page is hidden, checks once on return.)
+  useEffect(
+    () =>
+      poll(() => {
+        const s = String(state.symbol || 'BTCUSDT')
+        setSymbol((prev) => (prev === s ? prev : s))
+      }, 1500),
+    [],
+  )
 
   useEffect(() => {
     let alive = true

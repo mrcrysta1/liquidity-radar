@@ -15,6 +15,7 @@ import { liveFootprint } from './footprintSource'
 import { recordTick } from './tickSource'
 import { createDepthHistory, mergeBook, pushDepthSnap } from './depthHistory'
 import { createDepthHeatmap } from './depthHeatmap'
+import { poll } from '../../../services/pollScheduler'
 
 type Any = any
 
@@ -121,5 +122,7 @@ export function attachOrderflow(chart: Any, series: () => Any): void {
     ensureOnSeries()
     heat?.repaint()
   })
-  setInterval(sampleBook, SAMPLE_MS)
+  // Paused while the page is hidden (nothing is drawn then) and sampled once
+  // on return; the history tolerates the gap (maxGapMs).
+  poll(sampleBook, SAMPLE_MS)
 }
