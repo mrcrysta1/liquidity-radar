@@ -6,7 +6,8 @@ import globals from 'globals'
 import tseslint from 'typescript-eslint'
 
 export default tseslint.config(
-  { ignores: ['dist', 'node_modules', 'src/engine/*.ts'] },
+  // coverage/ is vitest's generated report (npm run test:ui:coverage).
+  { ignores: ['dist', 'coverage', 'node_modules', 'src/engine/*.ts'] },
   {
     files: ['**/*.{ts,tsx}'],
     extends: [js.configs.recommended, ...tseslint.configs.recommended, prettier],
