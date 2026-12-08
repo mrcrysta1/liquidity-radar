@@ -4750,7 +4750,7 @@ span.nn-live.on::before{content:'';display:inline-block;width:6px;height:6px;bor
 .nn-pred{grid-area:pred}
 .nn-sent{grid-area:sent}
 .nn-ins{grid-area:ins}
-.nn-row-b{grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1.3fr)}
+.nn-row-b{grid-template-columns:minmax(0,1fr) minmax(0,1.3fr)}
 .nn-row-c{grid-template-columns:minmax(0,1.2fr) minmax(0,1.5fr) minmax(0,1fr) minmax(0,1.05fr)}
 
 /* chart card */
@@ -5001,7 +5001,7 @@ span.nn-live.on::before{content:'';display:inline-block;width:6px;height:6px;bor
   .nn-row-c{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
 @media(max-width:1500px){
-  .nn-row-b{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .nn-row-b{grid-template-columns:repeat(2,minmax(0,1fr))}
   .nn-rt{grid-column:span 2}
 }
 @media(max-width:1400px){
