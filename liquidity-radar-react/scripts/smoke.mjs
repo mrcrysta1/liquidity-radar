@@ -83,7 +83,12 @@ const EXTERNAL_NOISE = [
   'ERR_ABORTED',
   'rss2json',
 ]
-const isNoise = (m) => EXTERNAL_NOISE.some((p) => m.includes(p))
+// GitHub's US runners cannot open Binance WebSockets (geo-block), so CI sets
+// SMOKE_NO_BINANCE_WS=1: the streams gate is reported as SKIP and the socket
+// failures are not counted as app errors. Everything else is still gated.
+const NO_BINANCE_WS = !!process.env.SMOKE_NO_BINANCE_WS
+const isBinanceWs = (m) => /WebSocket connection to 'wss:\/\/(stream|fstream|dstream)\.binance/.test(m)
+const isNoise = (m) => EXTERNAL_NOISE.some((p) => m.includes(p)) || (NO_BINANCE_WS && isBinanceWs(m))
 
 server.listen(PORT, async () => {
   const browser = await puppeteer.launch({
@@ -193,7 +198,7 @@ server.listen(PORT, async () => {
     ['tab sections rendered', results.sections >= 9],
     [
       'streams live (status pill reads Live)',
-      !missing(results['t+15s']) && /^Live$/i.test(results['t+15s'].status),
+      NO_BINANCE_WS ? 'skip' : !missing(results['t+15s']) && /^Live$/i.test(results['t+15s'].status),
     ],
     ['live hero price present', !missing(results['t+15s']) && !missing(results['t+15s'].heroPrice)],
     ['ticker populated', !missing(results['t+15s']) && results['t+15s'].tickerCount >= 1],
@@ -207,6 +212,10 @@ server.listen(PORT, async () => {
   console.log('--- verdict ---')
   const failed = []
   for (const [name, ok] of gates) {
+    if (ok === 'skip') {
+      console.log('SKIP  ' + name + ' (SMOKE_NO_BINANCE_WS: runner cannot reach Binance sockets)')
+      continue
+    }
     console.log((ok ? 'PASS' : 'FAIL').padEnd(6) + name)
     if (!ok) failed.push(name)
   }

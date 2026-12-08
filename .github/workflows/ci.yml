@@ -106,6 +106,11 @@ jobs:
         run: npm run smoke
         env:
           CHROME_PATH: ${{ steps.chrome.outputs.chrome-path }}
+          # GitHub's US runners are geo-blocked from Binance WebSockets; the
+          # streams gate is reported as SKIP there and socket failures are not
+          # counted as app errors. REST data still loads, so every other gate
+          # (hero price, ticker, charts, tabs, no js errors) stays enforced.
+          SMOKE_NO_BINANCE_WS: '1'
       - name: Smoke layout (port 8718)
         run: npm run smoke:layout
         env:
