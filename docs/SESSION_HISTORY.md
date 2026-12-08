@@ -18,6 +18,45 @@ Entry format:
 
 ---
 
+## 2026-12-08 — Optimise the project — bundle and CSS
+- Asked: optimise the project — bundle and CSS; learning bot untouched.
+- Done (branch perf/bundle-and-css; features/selflearn, radar-worker,
+  native.ts and the Self Learning tab components not touched):
+  - Entry bundle: the click-opened chart tools (drawing / indicator / style
+    pickers, replay bar, side panel, drawing properties), the alerts dialog,
+    the account menu and the Signals + Analysis tab views are lazy chunks
+    (React.lazy + Suspense wrappers in Shell.tsx; markup unchanged). Signals
+    and Analysis views sit behind WhenTab like the other lazy tabs — the
+    scanner runs from the engine and writes into the always-present ids.
+  - TensorFlow: features/ml/tf.ts imports tfjs-core + tfjs-layers +
+    tfjs-backend-cpu (pinned 4.22.0) instead of the umbrella, which also
+    shipped the WebGL backend, the converter and tfjs-data; cpu backend and
+    ops unchanged.
+  - WhenTab skips the idle prefetch on Data Saver / 2g-3g links; Bubbles
+    (matter-js) is prefetched on hover/focus of its nav item, not for all.
+  - index.css dedup with a computed-style gate: a headless-Chrome script
+    recorded ~130 computed properties of every element on all 12 tabs, dark +
+    light, 1440x900 + 390x844, before and after each step; every step is
+    cascade-neutral (the only diffs are live-data boxes). Steps: duplicate
+    selector rules folded (79), identical declaration blocks shared via
+    selector lists (72), same-query @media blocks merged (191 rules, 170 → 136
+    blocks), calendar / heat-map / learning-library rules moved into their
+    lazy chunks' CSS (144 rules).
+  - scripts/check-bundle.mjs budgets set to measured + 10 % (entry 80 KB,
+    vendor 76, tfjs 67, CSS 71, 16 KB default); a tfjs-backend-webgl chunk
+    now fails the check.
+- Status/numbers: entry 423.6 KB raw / 123.7 KB gz → 239.7 / 72.5; first-load
+  JS 439 → 395 KB gz; index.css 7,052 → 6,599 lines, 377 → 354 KB raw,
+  66.4 → 64.0 KB gz. Lint 0 errors (12 warnings, baseline), tsc clean, engine
+  2168 + API 254 tests pass, build + check:bundle PASS. Smoke suites left to
+  the lead to run serially.
+- Open: components/neural/StrategiesCard.css defines `.sc-card`, which is
+  also the Screener's card class — once the Neural chunk has loaded, the
+  Screener card takes the strategies-card look (pre-existing; needs a rename
+  in a Self Learning component, so left alone). nn-/lab-/sc-/ai- rules stay
+  in index.css (their hosts are protected components or the chat launcher
+  that is visible at first paint).
+
 ## 2026-12-08 — Price Action chart — MT5 + TradingView + CoinGlass look
 - Asked: "I want to look advance like a combination of MetaTrader 5,
   TradingView and the CoinGlass legend" (Radar tab main chart).

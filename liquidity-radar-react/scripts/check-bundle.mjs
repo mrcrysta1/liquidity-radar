@@ -54,8 +54,9 @@ const BUDGETS = [
   { match: /.*/, kb: 16 },
 ]
 
-// css is never lazy in this app: one budget for the whole stylesheet.
-const CSS_KB = 80
+// The main stylesheet (index.css, 64 KB gz after the 2026-12-08 dedup) and the
+// small per-chunk stylesheets (calendar, heat map, settings, signals, neural).
+const CSS_KB = 71
 
 const gzKb = (buf) => Math.ceil(gzipSync(buf).length / 1024)
 let failed = false
