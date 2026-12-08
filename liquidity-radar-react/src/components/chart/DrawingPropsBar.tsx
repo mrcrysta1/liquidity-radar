@@ -4,6 +4,7 @@
 // delete. Drawings had a fixed colour per tool and nothing could be changed
 // after placing them.
 import { useEffect, useRef, useState } from 'react'
+import { useDismiss } from '../common/useDismiss'
 import {
   deleteSelectedDrawing,
   drawToolDef,
@@ -189,14 +190,7 @@ export function DrawingPropsBar() {
   const rootRef = useRef<HTMLDivElement>(null)
   useEffect(() => subscribeDrawTools(() => force((n) => n + 1)), [])
   const sel = selectedDrawing()
-  useEffect(() => {
-    if (!pop) return
-    const onDown = (e: MouseEvent) => {
-      if (!rootRef.current?.contains(e.target as Node)) setPop(null)
-    }
-    document.addEventListener('pointerdown', onDown, true)
-    return () => document.removeEventListener('pointerdown', onDown, true)
-  }, [pop])
+  useDismiss(!!pop, () => setPop(null), { inside: [rootRef], escape: false })
   if (!sel) return null
   const def = drawToolDef(sel.type)
   const isText = !!def?.text

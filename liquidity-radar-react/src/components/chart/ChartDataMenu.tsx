@@ -1,8 +1,9 @@
 // The toolbar's "more" menu beside the camera: export the chart's data as CSV
 // (visible bars or everything loaded: time in the chart's zone, OHLCV and every
 // shown indicator output) and open the chart in a window of its own.
-import { useEffect, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
 import { useFitMenu } from './useFitMenu'
+import { useDismiss } from '../common/useDismiss'
 import { chartVisibleRange } from '../../features/charts/chartRender'
 import { displayCandles } from '../../features/charts/series/rangeView'
 import { indicatorColumns } from '../../features/charts/indicators/render'
@@ -45,23 +46,7 @@ export function ChartDataMenu() {
   const menuRef = useRef<HTMLDivElement>(null)
   useFitMenu(menuRef, open)
 
-  useEffect(() => {
-    if (!open) return
-    const onDown = (e: MouseEvent) => {
-      if (!wrapRef.current?.contains(e.target as Node)) setOpen(false)
-    }
-    const onEsc = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return
-      e.stopPropagation()
-      setOpen(false)
-    }
-    document.addEventListener('pointerdown', onDown, true)
-    document.addEventListener('keydown', onEsc, true)
-    return () => {
-      document.removeEventListener('pointerdown', onDown, true)
-      document.removeEventListener('keydown', onEsc, true)
-    }
-  }, [open])
+  useDismiss(open, () => setOpen(false), { inside: [wrapRef] })
 
   const run = (fn: () => void) => () => {
     setOpen(false)

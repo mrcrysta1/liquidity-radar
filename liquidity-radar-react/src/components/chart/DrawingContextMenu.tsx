@@ -3,6 +3,7 @@
 // remove), elsewhere on the plot the chart's (reset view, undo, remove all
 // drawings). chartRender decides where it opens; this only renders it.
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useDismiss } from '../common/useDismiss'
 import { createPortal } from 'react-dom'
 import {
   clearAllDrawings,
@@ -40,25 +41,13 @@ export function DrawingContextMenu() {
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null)
 
   // Any press outside, Esc, a scroll or a resize closes it.
+  useDismiss(!!menu, closeDrawingMenu, { inside: [ref], keyTarget: 'window' })
   useEffect(() => {
     if (!menu) return
-    const onDown = (e: PointerEvent) => {
-      if (!ref.current?.contains(e.target as Node)) closeDrawingMenu()
-    }
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.stopPropagation()
-        closeDrawingMenu()
-      }
-    }
     const close = () => closeDrawingMenu()
-    document.addEventListener('pointerdown', onDown, true)
-    window.addEventListener('keydown', onKey, true)
     window.addEventListener('resize', close)
     window.addEventListener('wheel', close, { passive: true })
     return () => {
-      document.removeEventListener('pointerdown', onDown, true)
-      window.removeEventListener('keydown', onKey, true)
       window.removeEventListener('resize', close)
       window.removeEventListener('wheel', close)
     }
