@@ -53,6 +53,7 @@ Entry format:
   errors. Smoke not run (not requested).
 - Open: no in-panel symbol picker (the page's coin picker drives it);
   Instant style is thin lines by nature of the model.
+
 ## 2026-12-08 — Volume-profile labels clear of the legend
 - Asked: "resolve the issues please smartly" (the one item left open by the
   Price Action audit, PR #217).
