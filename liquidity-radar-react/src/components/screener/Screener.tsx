@@ -5,6 +5,7 @@
 import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
 import { CoinBadge } from '../common/CoinBadge'
+import { Empty, ErrorState } from '../common/State'
 import { Sk } from '../home/Skeleton'
 import { useTick } from '../useTick'
 import { getActiveTab, setSymbol, switchTab } from '../../features/actions/userActions'
@@ -395,14 +396,12 @@ export function Screener() {
           </tbody>
         </table>
         {!loading && !all.length && (
-          <div className="sc-empty">
-            <b>Market data is unavailable</b>
+          <ErrorState className="sc-empty" title="Market data is unavailable">
             <span>Every price feed failed to answer. The table fills in as soon as one is back.</span>
-          </div>
+          </ErrorState>
         )}
         {!loading && all.length > 0 && !shown.length && (
-          <div className="sc-empty">
-            <b>No coins match these filters</b>
+          <Empty className="sc-empty" title="No coins match these filters">
             <span>
               {techFilter && loadedTech < Math.min(all.length, TECH_TOP_N)
                 ? 'Indicators are still loading — more coins may appear in a moment.'
@@ -411,7 +410,7 @@ export function Screener() {
             <button type="button" className="sc-reset" onClick={reset}>
               Clear filters
             </button>
-          </div>
+          </Empty>
         )}
       </div>
       <div className="disclaimer">

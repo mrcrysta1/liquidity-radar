@@ -15,6 +15,7 @@ import { COINS } from '../../constants/market'
 import { cfmt, pfmt } from '../../utils/format'
 import { useTick } from '../useTick'
 import { CoinBadge } from '../common/CoinBadge'
+import { Empty } from '../common/State'
 import { CoinPicker } from '../chart/CoinPicker'
 import {
   getPinned,
@@ -113,10 +114,10 @@ export function CoinWishlist() {
       </div>
 
       {favs.length === 0 ? (
-        <div className="disclaimer">
+        <Empty className="disclaimer">
           Your wishlist is empty. Add coins here, or star them (★) in any coin search. Order them by
           priority and pin one (📌) to make it the coin the Radar always opens on.
-        </div>
+        </Empty>
       ) : (
         <div className="table-scroll">
           <table className="coins-table cmc-table">

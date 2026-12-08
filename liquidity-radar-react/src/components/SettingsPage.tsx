@@ -10,6 +10,7 @@ import type { DataSource, Transport } from '../services/dataSources'
 import { cooldownLeft, isRateLimited } from '../api/rateLimit'
 import { PALETTES, applyPalette, activePalette } from '../features/theme/theme'
 import { useTick } from './useTick'
+import { Empty } from './common/State'
 import { storageGet, storageSet } from '../services/storage'
 
 // The Learning library is a large read; it loads only when its tab is opened.
@@ -168,7 +169,7 @@ function SystemSettings() {
           </span>
         </div>
 
-        {groups.length === 0 && <div className="sig-empty">No source matches “{q}”.</div>}
+        {groups.length === 0 && <Empty className="sig-empty">No source matches “{q}”.</Empty>}
 
         {groups.map((g) => (
           <div className="ds-group" key={g.id}>

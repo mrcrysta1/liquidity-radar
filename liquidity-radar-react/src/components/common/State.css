@@ -1,0 +1,13 @@
+/* Loading / Empty / ErrorState (components/common/State.tsx).
+   :where() gives these zero specificity: a card's own class on the same
+   element (an-empty, dt-empty, sc-empty, …) overrides any of it. */
+:where(.state){color:var(--muted);font-size:12.5px;line-height:1.5;text-align:center}
+:where(.state-loading){color:var(--dim)}
+:where(.state-error){color:var(--muted)}
+:where(.state-title){display:block;color:var(--txt);font-weight:700;margin-bottom:4px}
+.state-retry{
+  display:inline-flex;align-items:center;margin:8px 0 0 6px;padding:5px 12px;border-radius:9px;
+  border:1px solid var(--primary);background:none;color:var(--primary);
+  font:inherit;font-size:12px;font-weight:700;cursor:pointer;vertical-align:middle;
+}
+.state-retry:hover{background:rgb(var(--pRGB)/.1)}

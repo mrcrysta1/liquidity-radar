@@ -23,6 +23,7 @@ import type { NeuralRead } from '../../features/signals/neuralSignal'
 import './SignalsBoard.css'
 import { useTick } from '../useTick'
 import { CoinBadge } from '../common/CoinBadge'
+import { Empty } from '../common/State'
 import { SignalTrust } from './SignalTrust'
 import { TileSkeleton } from '../home/Skeleton'
 
@@ -517,11 +518,11 @@ export function SignalsBoard() {
           {!list.length && Array.from({ length: 6 }, (_, i) => <div key={i} className="sg-card sg-skel" />)}
           {shown.map((s) => <SignalCard key={s.sym} s={s} now={now} />)}
           {list.length > 0 && !shown.length && (
-            <div className="sg-empty">
+            <Empty className="sg-empty">
               No signals match these filters.
               {text.trim() && <> Press <b>Enter</b> to run a full analysis of “{text.trim()}”.</>}
               <button type="button" onClick={reset}>Clear filters</button>
-            </div>
+            </Empty>
           )}
         </div>
         <div className="card sg-tip">
