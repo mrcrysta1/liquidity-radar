@@ -18,6 +18,52 @@ Entry format:
 
 ---
 
+## 2026-12-08 — Streams, feeds, indicators: one layer each; lint at zero warnings
+- Asked: code-quality follow-ups from the 2026-12-08 audit — one kline
+  WebSocket layer, one RSS/news pipeline, all EMA/SMA/RSI/ATR/VWAP maths via
+  utils/indicators, lint from 12 warnings to 0 with `--max-warnings 0`, and
+  the Screener/neural `.sc-card` CSS collision; learning bot untouched.
+- Done (branch refactor/streams-feeds-indicators, PR opened by the lead):
+  - Streams: services/klineHub.ts deleted; `KlineHub` now lives in
+    services/streamMux.ts as a thin ref-counting layer over `StreamMux`,
+    which gained the options that reproduce the hub's wire behaviour
+    exactly (bare connect URL + SUBSCRIBE on open, 100-stream frames, 250 ms
+    coalescing, 15 s idle close, 0.5 s × 2ⁿ backoff). Same API, callers
+    import from ./streamMux. Main-chart mux defaults unchanged.
+  - News: features/news/feeds.ts (18 publishers listed once; NEWS_TAB_FEEDS
+    = the News tab's 12, PRO_NEWS_FEEDS = the pro module's 11, each in its
+    old order; one RSS/Atom parser) and features/news/feedFetch.ts (one
+    `loadFeedItems(feed, via)` with the tab's rss2json-hedged route and the
+    pro module's proxy-only route, one per-feed cache with 60 s reuse and
+    shared in-flight requests). pro/rss.ts keeps its exports and shapes the
+    shared raw items (`newsItemsFrom`); useNews.refreshNews reads from the
+    shared path (it has no live caller — EconomicCalendar only uses the
+    calendar half of useProNews).
+  - Indicators: utils/indicators gains emaSeries, rsiSeries, trueRange, rma,
+    atrSeries, anchoredVwap, vwapBands/vwapPeriod; charts/indicators/math.ts
+    re-exports them under its names, series/rangeBars.ts atr, drawings/ops.ts
+    anchoredVwap and the signals sparkline EMA all call utils. Pine runtime's
+    streaming ta.* left as is (per-bar state machines, not array copies).
+  - Lint: 12 unused-binding warnings removed in code (no disables, no rule
+    changes); `"lint": "eslint . --max-warnings 0"`.
+  - CSS: Screener card is `.scr-card` (Screener.tsx + 2 index.css rules);
+    neural/StrategiesCard files untouched.
+- Status/numbers: lint 0 errors / 0 warnings; tsc clean; npm test 2258
+  engine + 220 api assertions pass (+42 new: hub wire behaviour, feed
+  registry/adapter, indicator equivalence against the old inline bodies —
+  EMA/RSI/ATR/RMA/VWAP bit-identical, chart SMA equal to 1e-9); build OK;
+  all bundle budgets respected (entry 118 KB gz). Not run: smoke suites
+  (lead's call). Fence diff over features/selflearn, radar-worker, native.ts
+  and components/neural is empty.
+- Open: lead to smoke by hand — companion/multi charts stream on one socket
+  and recover after a drop; News tab loads and the source strip lists 12
+  sources; Screener card padding unchanged. Behaviour notes: the News tab's
+  proxy route now rejects an HTML (non-feed) reply instead of parsing it as
+  an empty feed, reads Atom entries and published/updated/dc:date where an
+  RSS item lacks pubDate; calendar proxy fetches are now counted in the
+  data-source register under /api/fetch; chart SMA uses the per-window sum
+  (differences ≤ 1e-9).
+
 ## 2026-12-08 — Code dedupe: shared fetches, helpers, hooks (learning bot untouched)
 - Asked: remove code duplication / duplicate data fetching; learning bot untouched.
 - Done (PR #224, branch refactor/code-dedupe):
