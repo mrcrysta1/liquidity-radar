@@ -69,6 +69,87 @@ Entry format:
   Timed-out entries that filled are closed, not adopted (clientOrderId
   lookup would be a follow-up).
 
+## 2026-12-08 — Responsive sweep (all tabs)
+- Asked: "complete our project responsiveness issues … most advanced
+  responsive UI".
+- Tested: every real tab (home, radar, multichart, signals, screener,
+  analysis, neuralnet, selflearn, market, bubbles, news, pro, settings incl.
+  the learning library) at phone 390x844, phone landscape 844x390, tablet
+  820x1180, laptop 1280x800, desktop 1440x900 — page overflow, off-screen
+  elements, clipped text, touch targets <32 px, overlapping controls, font
+  sizes, plus the phone "More" sheet, search popover and AI assistant.
+  (explore / learn / trade / system are sidebar groups, not tabs.)
+- Found + fixed (src/index.css only, one "Responsive sweep" block):
+  - Analysis (phone): coin picker cut "BTC/USDT Bitcoin" down to "B" —
+    picker drops its duplicate price there.
+  - Analysis (laptop/desktop): quick tools "Fibonacci" / "Heatmap Settings"
+    clipped — icon stacks over the label in a narrow column.
+  - News (phone): breaking headlines squeezed into a thin column by the
+    source name — source now sits under the headline.
+  - Screener (touch): filters, search, reset and sort headers 28-31 px →
+    36 px; star hit area 26 → 34 px wide.
+  - Signals / Bubbles: the search text box filled 15 px of its 38 px pill.
+  - Fear & Greed legend and neural sentiment captions 9.2-9.6 px → 11 px.
+  - Touch: neural fullscreen/link, signals tip/all, TSC alert, analysis idea,
+    learning search, calendar search, More-sheet close, coin-search star,
+    multichart cell indicator button, breaking links → ≥32 px.
+  - Market / signals / neural chip strips scroll sideways with a hidden
+    scrollbar: right edge now fades to show there is more.
+  - Radar (all sizes, seen at tablet): a few seconds after load the cards
+    under Market Overview piled on top of each other (Trade Summary over
+    Fear & Greed, Multi-Timeframe over the direction model, its checklist
+    squeezed to ~60 px). Cause: the lazy-loaded Go-live readiness card CSS
+    (components/neural/ReadinessCard.css) also defined global `.rd-row` /
+    `.rd-sub`, so once it loaded Radar's layout rows became its
+    72px | 1fr | 220px grid. Its rules are now scoped to its own list
+    (`.rd-list>.rd-row`, `.rd-sub:has(+.rd-list)`). Checked 768x1024,
+    820x1180, 1024x768, 1280x800, 1440x900 after that CSS loads.
+- Status/numbers: page horizontal scroll 0 on every tab x viewport (before
+  and after). Touch targets <32 px (excl. Price Action chart): screener
+  50 → 0 (phone/tablet), 43 → 0 (landscape); news 7 → 1 (calendar checkbox
+  inside its label); signals tablet 5 → 0; neuralnet 3-4 → 0. Clipped text
+  3 → 0. lint 0 errors / 12 warnings, tsc, engine 2094 + API 254 tests,
+  build, bundle budgets PASS. Smoke not run here (owner runs it).
+- Open: Price Action chart card (other agent) — drawing "✕" 31 px and the
+  "All timeframes" caret / undo-redo buttons touching neighbours on
+  landscape/tablet were left alone.
+
+## 2026-12-08 — Liquidation heatmap — CoinGlass style
+- Asked: "improve the liquidity heat maps according to the CoinGlass new
+  design or style".
+- Before: plasma (magenta/orange) ramp with most of the map saturated
+  yellow, red/green candles, colour bar on the left with only "max" and
+  "0", eight arbitrary price labels, repeated time labels ("Dec 5" twice),
+  blocky 170-bin cells, no touch tooltip, new ImageData + canvas every draw.
+- Done (Analysis tab `#anHeatmap`, also the Neural Net "Heatmap" view):
+  - CoinGlass look: deep-purple floor → blue → cyan → green → yellow ramp
+    (new `coinglass` colour map, default; old maps still in settings),
+    white/grey candles, dark canvas, faint price grid, round-number price
+    ticks, time ticks on day/hour boundaries.
+  - USD colour-bar legend with real ticks ($20M, $40M…) to the right of the
+    canvas; on phones (≤600 px) it lies horizontally under the canvas.
+  - In-panel controls: range pills 12h/24h/3d/1W/1M/4M (same shared range
+    as the header buttons) and Cumulative / Instant style. Instant = only
+    the levels each bar opened (new `instant` grid in the engine).
+  - Crosshair on its own overlay canvas (hover never repaints the map),
+    price + time tags on the axes, tooltip: time, price, long/short liq.
+    estimate in USD with a colour swatch. Works on tap (touch) too.
+  - Renderer (`liqHeatmap/render.ts`): 256-entry colour LUT, buffers reused
+    (allocated only on resize), one pixel per bar stretched without
+    smoothing + vertical bin interpolation, dpr-exact canvas, ResizeObserver
+    → rAF. Loading (spinner + sweep), empty and error states; switching
+    range keeps the old map dimmed with "Loading…".
+  - Liquidity view: overlapping $ labels are skipped.
+- Data: unchanged model — estimated from public candles (+ OI change and
+  funding), not exchange position data. It is already a time series built
+  from candle history, so no rolling buffer was needed.
+- Status/numbers: lint 0 errors / 12 warnings (baseline), tsc, engine 2103
+  (+10 heatmap tests) + API 254 tests, build, bundle budgets PASS.
+  Screenshots 390x844, 844x390, 820x1180, 1440x900 + hover/tap: 0 app
+  errors. Smoke not run (not requested).
+- Open: no in-panel symbol picker (the page's coin picker drives it);
+  Instant style is thin lines by nature of the model.
+
 ## 2026-12-08 — Volume-profile labels clear of the legend
 - Asked: "resolve the issues please smartly" (the one item left open by the
   Price Action audit, PR #217).

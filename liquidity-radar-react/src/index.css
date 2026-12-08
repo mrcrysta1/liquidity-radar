@@ -2143,23 +2143,54 @@ html.radar-fs #radarChartCard #fsBtn::before{
 .liqhm-thr input{width:96px;accent-color:var(--primary)}
 .liqhm-chk{display:flex;align-items:center;gap:5px;font-size:var(--text-xs);color:var(--dim);font-family:var(--mono)}
 .liqhm-chk input{accent-color:var(--primary)}
-.liqhm-wrap{
-  position:relative;width:100%;height:clamp(300px,42vh,460px);margin-top:10px;
-  border:1px solid var(--border);border-radius:10px;overflow:hidden;background:#0B1020;
-}
-.liqhm-wrap canvas{display:block;width:100%;height:100%}
-.liqhm-msg{
-  position:absolute;top:10px;left:56px;font-family:var(--mono);font-size:11px;color:var(--muted);
-  background:var(--sunk-3);border-radius:6px;padding:4px 9px;
-}
-.liqhm-msg.err{color:var(--red)}
+/* Stage: canvas + colour-bar legend (right on wide screens, below on phones) */
+.liqhm-stage{display:flex;align-items:stretch;gap:0;margin-top:10px;height:clamp(300px,42vh,460px);
+  border:1px solid var(--border);border-radius:10px;overflow:hidden;background:#0C0A1A}
+.liqhm-wrap{position:relative;flex:1;min-width:0;height:100%;touch-action:pan-y;cursor:crosshair;
+  -webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
+.liqhm-wrap canvas{position:absolute;inset:0;display:block;width:100%;height:100%}
+.liqhm-wrap canvas.liqhm-over{pointer-events:none}
+.liqhm-legend{position:relative;flex:0 0 60px;display:flex;flex-direction:column;align-items:flex-start;
+  padding:10px 0 24px 6px;background:#0C0A1A;border-left:1px solid rgba(255,255,255,.06)}
+.liqhm-legend-u{position:absolute;top:0;left:6px;right:0;font:600 9px var(--mono);letter-spacing:.06em;color:#6F7790}
+.liqhm-ramp{position:relative;flex:1;width:10px;margin-top:4px;border-radius:3px;background:var(--liq-ramp-v);
+  box-shadow:inset 0 0 0 1px rgba(255,255,255,.08)}
+.liqhm-tick{position:absolute;left:14px;bottom:calc(var(--p) * 100%);transform:translateY(50%);
+  font:500 10px/1 var(--mono);color:#9AA3B8;white-space:nowrap}
+.liqhm-tick::before{content:'';position:absolute;left:-6px;top:50%;width:4px;height:1px;background:rgba(255,255,255,.35)}
 .liqhm-tip{
-  position:absolute;z-index:6;pointer-events:none;display:flex;flex-direction:column;gap:2px;
-  background:var(--sunk-4);border:1px solid var(--border2);border-radius:8px;
-  padding:6px 9px;font-family:var(--mono);font-size:var(--text-xs);color:var(--muted);
-  box-shadow:var(--shade-1);min-width:150px;
+  position:absolute;left:0;top:0;z-index:6;pointer-events:none;visibility:hidden;
+  display:flex;flex-direction:column;gap:4px;min-width:168px;padding:8px 10px;
+  background:rgba(14,12,30,.94);border:1px solid rgba(255,255,255,.12);border-radius:8px;
+  font-family:var(--mono);font-size:11px;color:#9AA3B8;box-shadow:0 8px 24px rgba(0,0,0,.45);
+  -webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px);
 }
-.liqhm-tip b{color:var(--txt);font-size:12px}
+.liqhm-tip-t{color:#C8CEDD;font-weight:600;padding-bottom:4px;border-bottom:1px solid rgba(255,255,255,.08)}
+.liqhm-tip-r{display:flex;align-items:center;justify-content:space-between;gap:14px}
+.liqhm-tip-r i{display:flex;align-items:center;gap:6px;font-style:normal}
+.liqhm-tip-r b{color:#fff;font-size:12px}
+.liqhm-sw{width:9px;height:9px;border-radius:2px;flex-shrink:0;box-shadow:0 0 0 1px rgba(255,255,255,.25)}
+/* Time range + cumulative/instant pills */
+.liqhm-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:10px}
+.liqhm-pills{display:flex;gap:2px;padding:2px;border-radius:9px;background:var(--sunk-2);border:1px solid var(--hair-2)}
+.liqhm-pills button{min-width:38px;padding:5px 10px;border:none;border-radius:7px;background:none;color:var(--muted);
+  font:700 11.5px var(--mono);cursor:pointer;transition:.14s;transition-property:var(--tr-visual)}
+.liqhm-pills button:hover{color:var(--txt)}
+.liqhm-pills button.on{color:#fff;background:rgba(124,92,255,.28);box-shadow:inset 0 0 0 1px rgba(150,120,255,.6)}
+/* Loading / empty / error */
+.liqhm-state{position:absolute;inset:0;z-index:5;display:grid;place-items:center;padding:16px;overflow:hidden;
+  background:#0C0A1A}
+.liqhm-state::after{content:'';position:absolute;inset:0;transform:translateX(-100%);
+  background:linear-gradient(100deg,transparent 20%,rgba(124,92,255,.10) 50%,transparent 80%);animation:skSweep 1.6s linear infinite}
+.liqhm-state.over{background:rgba(12,10,26,.55);place-items:start;justify-items:start}
+.liqhm-state.over::after{display:none}
+.liqhm-state p{position:relative;z-index:1;display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:center;margin:0;
+  padding:7px 12px;border-radius:8px;background:rgba(20,18,40,.9);border:1px solid rgba(255,255,255,.1);
+  font:500 11.5px var(--mono);color:#C8CEDD;text-align:center;max-width:420px}
+.liqhm-state p.err{color:var(--red);flex-direction:column;gap:3px}
+.liqhm-state p small{color:#9AA3B8;font-size:10.5px}
+.liqhm-spin{width:12px;height:12px;border-radius:50%;flex-shrink:0;border:2px solid rgba(150,120,255,.3);
+  border-top-color:#a58bff;animation:wlSpin .8s linear infinite}
 
 /* Full screen: the card takes the viewport, the canvas takes the card */
 .liqhm-full{
@@ -2169,13 +2200,28 @@ html.radar-fs #radarChartCard #fsBtn::before{
   padding-top:calc(10px + env(safe-area-inset-top,0px));
 }
 .liqhm-full:hover{transform:none;box-shadow:none}
-.liqhm-full .liqhm-wrap{flex:1;min-height:0;height:auto}
+.liqhm-full .liqhm-stage{flex:1;min-height:0;height:auto}
 [data-theme="light"] .liqhm-seg{background:var(--card2)}
 [data-theme="light"] .liqhm-tools select{background:var(--card);border-color:var(--border)}
-[data-theme="light"] .liqhm-tip{background:rgba(255,255,255,.95);color:var(--muted)}
+[data-theme="light"] .liqhm-pills button.on{color:var(--purple);background:rgb(var(--uRGB)/.1);box-shadow:inset 0 0 0 1px var(--purple)}
 @media (max-width:760px){
   .liqhm-thr{display:none}
-  .liqhm-wrap{height:clamp(240px,46vh,380px)}
+  .liqhm-stage{height:clamp(300px,52vh,420px)}
+}
+/* Phones: the colour bar lies under the canvas */
+@media (max-width:600px){
+  .liqhm-stage{flex-direction:column}
+  .liqhm-wrap{flex:1;height:auto;min-height:0}
+  .liqhm-legend{flex:0 0 34px;flex-direction:row;align-items:flex-start;padding:6px 64px 0 34px;border-left:none;border-top:1px solid rgba(255,255,255,.06)}
+  .liqhm-legend-u{top:5px;left:6px;right:auto}
+  .liqhm-ramp{flex:1;width:auto;height:8px;margin:0;background:var(--liq-ramp-h)}
+  .liqhm-tick{left:calc(var(--p) * 100%);bottom:auto;top:12px;transform:translateX(-50%)}
+  .liqhm-tick::before{left:50%;top:-4px;width:1px;height:4px}
+  .liqhm-bar{gap:6px}
+  .liqhm-pills button{flex:1;min-width:0;padding:6px 6px}
+  .liqhm-tip{min-width:150px;font-size:10.5px}
+  .liqhm-quote{display:none}
+  .liqhm-bar .liqhm-pills{flex:1 1 100%}
 }
 
 /* The two clusters sit side by side, equal halves, stacking when narrow. */
@@ -4781,11 +4827,11 @@ footer{text-align:center}
 .liqhm-lev button i{font-style:normal;font-family:var(--mono);font-size:var(--text-xs);color:var(--muted);margin-left:4px}
 .liqhm-lev button.on{border-color:#c9b6ff;color:#c9b6ff;background:rgba(150,110,255,.12)}
 #tab-analysis .liqhm-tools{margin-top:10px}
-#tab-analysis .liqhm-wrap{height:clamp(320px,44vh,470px);border-radius:12px;border-color:var(--hair-2)}
+#tab-analysis .liqhm-stage{height:clamp(340px,46vh,500px);border-radius:12px;border-color:var(--hair-2)}
 .liqhm-note{margin:8px 0 0;font-size:var(--text-xs);color:var(--dim)}
 #tab-analysis .liqhm.liqhm-full{position:fixed;inset:0;z-index:150;margin:0;border-radius:0;overflow:auto;transform:none;
   padding:calc(10px + env(safe-area-inset-top,0px)) 12px calc(10px + env(safe-area-inset-bottom,0px))}
-#tab-analysis .liqhm-full .liqhm-wrap{flex:1;min-height:0;height:auto}
+#tab-analysis .liqhm-full .liqhm-stage{flex:1;min-height:0;height:auto}
 
 /* zones */
 .an-zlist{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:10px;flex:1}
@@ -4934,7 +4980,7 @@ footer{text-align:center}
   .liqhm-head h3{min-width:0;flex:1;font-size:12.5px}
   .liqhm-views{order:3;flex-basis:100%;overflow-x:auto}
   .liqhm-views button{flex:1;padding:6px 8px}
-  #tab-analysis .liqhm-wrap{height:clamp(260px,48vh,380px)}
+  #tab-analysis .liqhm-stage{height:clamp(320px,54vh,440px)}
   .an-ofb{flex-direction:column}
   .an-ofs{width:100%}
 }
@@ -6909,3 +6955,51 @@ html.native-app :is(input,textarea,select,[contenteditable="true"]){-webkit-user
 @media(pointer:coarse){
   #radarChartCard .tvb .cmp-btn,#radarChartCard .tvb .cmp-picker .cp-trigger,#radarChartCard .tvb .tf-more,#radarChartCard .tvb .tf-btn{min-width:32px;justify-content:center}
 }
+
+/* ---------- Responsive sweep (2026-12-08) ----------
+   Found by an every-tab x phone/landscape/tablet/laptop/desktop audit. */
+/* Search fields: the text box filled only 15px of its 38px pill, so most of
+   the pill did not focus it on a tap. */
+.sg-search input,.bub-search input{align-self:stretch}
+/* Legend / sentiment captions inherited <small>'s 83% and fell to ~9.5px. */
+.rd-fg-legend small,.nn-sent-bars small{font-size:inherit}
+/* Analysis quick tools: in a narrow column "Fibonacci" / "Heatmap Settings"
+   were clipped beside the icon — stack the icon over the label there. */
+.an-qtg{container-type:inline-size}
+@container (max-width:300px){
+  .an-qtg button{flex-direction:column;align-items:flex-start;gap:6px}
+}
+@media(max-width:640px){
+  /* Analysis: the coin picker shared its row with the price card and cut
+     "BTC/USDT Bitcoin" down to "B"; the price is already in the card. */
+  .an-sym-picker .cp-quote{display:none}
+  /* News: breaking headlines were squeezed into a narrow middle column by
+     the source name — the source now sits under the headline. */
+  .bb-item{display:grid;grid-template-columns:auto minmax(0,1fr);column-gap:10px;row-gap:2px}
+  .bb-item .ni-time{grid-column:2}
+  .bb-item .bb-live{grid-row:span 2;align-self:start;margin-top:3px}
+  .bb-item a+.ni-time{margin-top:-4px}
+}
+@media(pointer:coarse) and (max-width:900px){
+  /* Screener filters and sortable headers measured 28-31px tall. */
+  .sc-filters select,.sc-filters input,.sc-search,.sc-reset{height:36px}
+  .sc-filters .sc-search input{height:34px}
+  .sc-table th button{padding-top:11px;padding-bottom:11px}
+  .sc-star::after{inset:-9px -8px}
+  /* Other sub-32px controls on touch screens. */
+  .ec-search{min-height:34px}
+  .dt-search input{min-height:36px}
+  .bb-item a{padding:7px 0}
+  .nn-fs,.sg-tip-next{width:34px;height:34px}
+  .nn-link,.an-idea,.sg-all,.tsc-alert-btn{min-height:34px}
+  .navsheet-x{width:36px;height:36px}
+  .cp-star{width:32px;height:32px;right:5px}
+  .rc-ind-btn:not(#radarChartCard .rc-ind-btn){min-width:32px}
+}
+@media(pointer:coarse) and (max-width:640px){.bb-item .bb-live{margin-top:9px}}
+/* Sideways-scrolling chip strips (hidden scrollbar) were cut flat at the
+   screen edge with no hint there was more: fade the right edge, and pad the
+   end so the last chip scrolls fully clear of the fade. */
+@media(max-width:760px){.mk-jump{-webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 26px),transparent);mask-image:linear-gradient(90deg,#000 calc(100% - 26px),transparent);padding-right:26px}}
+@media(max-width:700px){.sg-chips{-webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 26px),transparent);mask-image:linear-gradient(90deg,#000 calc(100% - 26px),transparent);padding-right:26px}}
+@media(max-width:640px){.nn-tabs{-webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 26px),transparent);mask-image:linear-gradient(90deg,#000 calc(100% - 26px),transparent);padding-right:26px}}

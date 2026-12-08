@@ -5828,6 +5828,33 @@ plot(request.security("ETHUSDT", "60", ta.sma(close, 2)), "eth")`
   PI.forgetPine('r4pi-bg')
 }
 
+// ---- liquidation heatmap: instant grid, colour LUT, axis ticks ----
+{
+  const { buildHeatmap, MODELS, COLORMAPS } = await import(src('features/analysis/liqHeatmap/engine.ts'))
+  const { buildLut, niceTicks, tickUsd, timeTicks } = await import(src('features/analysis/liqHeatmap/render.ts'))
+  const cs = Array.from({ length: 40 }, (_, i) => {
+    const o = 100 + Math.sin(i / 3) * 4
+    const c = o + Math.cos(i) * 1.5
+    return { t: i * 3_600_000, o, h: Math.max(o, c) + 1, l: Math.min(o, c) - 1, c, v: 1000 }
+  })
+  const h = buildHeatmap(cs, { bins: 60, model: MODELS[0] })
+  eq('lhm: instant grid has the cumulative shape', h.instant.length, h.grid.length)
+  ok('lhm: instant holds only non-negative new levels', h.instant.every((v) => v >= 0) && h.instantMax > 0, h.instantMax)
+  let colSum = 0
+  for (let k = 0; k < h.bins; k++) colSum += h.instant[k]
+  // Bar 0 opens 3 anchors x tiers; nothing carries in, so the column sums to the bar's notional.
+  near('lhm: first instant column = bar notional', colSum, cs[0].v * cs[0].c, 1e-3 * cs[0].v * cs[0].c)
+  const lut = buildLut(COLORMAPS.coinglass, 0.72)
+  eq('lhm: LUT is 256 RGB entries', lut.length, 768)
+  eq('lhm: LUT starts at the floor colour', [lut[0], lut[1], lut[2]], COLORMAPS.coinglass[0])
+  eq('lhm: LUT ends at the top colour', [lut[765], lut[766], lut[767]], COLORMAPS.coinglass[COLORMAPS.coinglass.length - 1])
+  eq('lhm: nice USD ticks', niceTicks(0, 87e6, 4), [0, 20e6, 40e6, 60e6, 80e6])
+  eq('lhm: compact USD', [tickUsd(2.5e6), tickUsd(60e6), tickUsd(750e3), tickUsd(1.2e9)], ['2.5M', '60M', '750K', '1.2B'])
+  const hrs = Array.from({ length: 168 }, (_, i) => Date.UTC(2026, 10, 30, 19) + i * 3_600_000)
+  const tt = timeTicks(hrs, 272, 58, 0)
+  ok('lhm: week on a phone gets 2-day ticks on midnights', tt.length >= 3 && tt.every(([i, d]) => d && new Date(hrs[i]).getUTCHours() === 0), tt)
+}
+
 console.log('\n' + pass + ' passed, ' + fails.length + ' failed')
 if (fails.length) {
   fails.forEach((f) => console.log('  FAIL  ' + f))
