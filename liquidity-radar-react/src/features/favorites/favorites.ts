@@ -68,8 +68,6 @@ function commit(next: WatchlistsState): void {
   save()
 }
 
-export const getFavorites = () => favs
-export const isFavorite = (base: string) => favs.includes(base)
 function save(): void {
   storageSet(KEY, favs)
   storageSet(LISTS_KEY, lists)
@@ -120,7 +118,6 @@ export function useFavorites(): string[] {
 
 // ------------------------------------------------------------ named watchlists
 
-export const getWatchlists = () => lists
 /** Every watchlist and the active one; re-renders on any change. */
 export function useWatchlists(): WatchlistsState {
   useSyncExternalStore(subscribe, getVersion)

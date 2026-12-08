@@ -135,11 +135,6 @@ export function atr(c: CandleFlat[], p = 14): Series {
   return out
 }
 
-/** Session VWAP — resets each UTC day. */
-export function vwap(c: CandleFlat[]): Series {
-  return vwapBands(c).v
-}
-
 /** Where an anchored VWAP restarts: 1 each UTC day, 2 each week (Monday), 3 each month. */
 function vwapPeriod(t: number, anchor: number): number {
   if (anchor === 3) {
