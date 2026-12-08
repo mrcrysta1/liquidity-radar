@@ -63,6 +63,42 @@ Entry format:
   "All timeframes" caret / undo-redo buttons touching neighbours on
   landscape/tablet were left alone.
 
+## 2026-12-08 — Liquidation heatmap — CoinGlass style
+- Asked: "improve the liquidity heat maps according to the CoinGlass new
+  design or style".
+- Before: plasma (magenta/orange) ramp with most of the map saturated
+  yellow, red/green candles, colour bar on the left with only "max" and
+  "0", eight arbitrary price labels, repeated time labels ("Dec 5" twice),
+  blocky 170-bin cells, no touch tooltip, new ImageData + canvas every draw.
+- Done (Analysis tab `#anHeatmap`, also the Neural Net "Heatmap" view):
+  - CoinGlass look: deep-purple floor → blue → cyan → green → yellow ramp
+    (new `coinglass` colour map, default; old maps still in settings),
+    white/grey candles, dark canvas, faint price grid, round-number price
+    ticks, time ticks on day/hour boundaries.
+  - USD colour-bar legend with real ticks ($20M, $40M…) to the right of the
+    canvas; on phones (≤600 px) it lies horizontally under the canvas.
+  - In-panel controls: range pills 12h/24h/3d/1W/1M/4M (same shared range
+    as the header buttons) and Cumulative / Instant style. Instant = only
+    the levels each bar opened (new `instant` grid in the engine).
+  - Crosshair on its own overlay canvas (hover never repaints the map),
+    price + time tags on the axes, tooltip: time, price, long/short liq.
+    estimate in USD with a colour swatch. Works on tap (touch) too.
+  - Renderer (`liqHeatmap/render.ts`): 256-entry colour LUT, buffers reused
+    (allocated only on resize), one pixel per bar stretched without
+    smoothing + vertical bin interpolation, dpr-exact canvas, ResizeObserver
+    → rAF. Loading (spinner + sweep), empty and error states; switching
+    range keeps the old map dimmed with "Loading…".
+  - Liquidity view: overlapping $ labels are skipped.
+- Data: unchanged model — estimated from public candles (+ OI change and
+  funding), not exchange position data. It is already a time series built
+  from candle history, so no rolling buffer was needed.
+- Status/numbers: lint 0 errors / 12 warnings (baseline), tsc, engine 2103
+  (+10 heatmap tests) + API 254 tests, build, bundle budgets PASS.
+  Screenshots 390x844, 844x390, 820x1180, 1440x900 + hover/tap: 0 app
+  errors. Smoke not run (not requested).
+- Open: no in-panel symbol picker (the page's coin picker drives it);
+  Instant style is thin lines by nature of the model.
+
 ## 2026-12-08 — Volume-profile labels clear of the legend
 - Asked: "resolve the issues please smartly" (the one item left open by the
   Price Action audit, PR #217).
