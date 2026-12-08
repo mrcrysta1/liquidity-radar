@@ -32,6 +32,7 @@ const {
 } = await import(src('services/timeframe.ts'))
 const { buildRangeBars, atr, niceRange, autoRangeSize, minSafeRange, MAX_RANGE_BARS } =
   await import(src('features/charts/series/rangeBars.ts'))
+const rangeAtr = atr
 const { heikinAshi, heikinAshiNext, heikinAshiOf, heikinAshiBar } = await import(
   src('features/charts/series/heikinAshi.ts')
 )
@@ -6194,6 +6195,188 @@ plot(request.security("ETHUSDT", "60", ta.sma(close, 2)), "eth")`
 
   // (oiDivergence.regimeFromState reads the live store, whose import chain is
   // browser-only; the side panel's block was a verbatim copy of it.)
+}
+
+// ------------------------- utils/indicators: the chart's EMA/RSI/ATR/RMA/VWAP, one home
+// indicators/math.ts, series/rangeBars.ts, drawings/ops.ts and the signals
+// sparkline used to carry their own copies; each is now utils/indicators.
+// The reference bodies below are the old copies, verbatim.
+{
+  const I = await import(src('utils/indicators.ts'))
+  const M = await import(src('features/charts/indicators/math.ts'))
+  const O = await import(src('features/charts/drawings/ops.ts'))
+  let seed = 7
+  const rnd = () => (seed = (seed * 48271) % 2147483647) / 2147483647
+  const n = 120
+  const closes = []
+  const bars = []
+  let px = 100
+  for (let i = 0; i < n; i++) {
+    px = px * (1 + (rnd() - 0.5) * 0.04)
+    const h = px * (1 + rnd() * 0.01)
+    const l = px * (1 - rnd() * 0.01)
+    closes.push(px)
+    bars.push({ t: 1_700_000_000_000 + i * 3_600_000, o: px, h, l, c: px, v: Math.round(rnd() * 1000) })
+  }
+  const NaNs = (k) => Array(k).fill(null)
+  const oldEma = (v, p) => {
+    const out = NaNs(v.length)
+    const k = 2 / (p + 1)
+    let prev = null
+    let sd = 0
+    for (let i = 0; i < v.length; i++) {
+      if (i < p - 1) {
+        sd += v[i]
+        continue
+      }
+      if (i === p - 1) {
+        sd += v[i]
+        prev = sd / p
+        out[i] = prev
+        continue
+      }
+      prev = v[i] * k + prev * (1 - k)
+      out[i] = prev
+    }
+    return out
+  }
+  const oldRsi = (close, p = 14) => {
+    const out = NaNs(close.length)
+    let g = 0
+    let l = 0
+    for (let i = 1; i < close.length; i++) {
+      const d = close[i] - close[i - 1]
+      const up = Math.max(d, 0)
+      const dn = Math.max(-d, 0)
+      if (i <= p) {
+        g += up
+        l += dn
+        if (i === p) {
+          g /= p
+          l /= p
+          out[i] = l === 0 ? 100 : 100 - 100 / (1 + g / l)
+        }
+        continue
+      }
+      g = (g * (p - 1) + up) / p
+      l = (l * (p - 1) + dn) / p
+      out[i] = l === 0 ? 100 : 100 - 100 / (1 + g / l)
+    }
+    return out
+  }
+  const oldRsiArr = (closes, p = 14) => {
+    const out = new Array(closes.length).fill(null)
+    if (closes.length <= p) return out
+    let gain = 0
+    let loss = 0
+    for (let i = 1; i <= p; i++) {
+      const d = closes[i] - closes[i - 1]
+      if (d > 0) gain += d
+      else loss -= d
+    }
+    gain /= p
+    loss /= p
+    for (let i = p + 1; i < closes.length; i++) {
+      const d = closes[i] - closes[i - 1]
+      gain = (gain * (p - 1) + Math.max(0, d)) / p
+      loss = (loss * (p - 1) + Math.max(0, -d)) / p
+      out[i] = loss === 0 ? 100 : 100 - 100 / (1 + gain / loss)
+    }
+    return out
+  }
+  const oldTr = (c) =>
+    c.map((k, i) => (i === 0 ? k.h - k.l : Math.max(k.h - k.l, Math.abs(k.h - c[i - 1].c), Math.abs(k.l - c[i - 1].c))))
+  const oldAtr = (c, p = 14) => {
+    const tr = oldTr(c)
+    const out = NaNs(c.length)
+    let prev = 0
+    for (let i = 0; i < tr.length; i++) {
+      if (i < p) {
+        prev += tr[i]
+        if (i === p - 1) {
+          prev /= p
+          out[i] = prev
+        }
+        continue
+      }
+      prev = (prev * (p - 1) + tr[i]) / p
+      out[i] = prev
+    }
+    return out
+  }
+  const oldRangeAtr = (src, len = 14) => {
+    if (src.length <= len) return null
+    let sum = 0
+    let val = 0
+    for (let i = 1; i < src.length; i++) {
+      const k = src[i]
+      const pc = src[i - 1].c
+      const tr = Math.max(k.h - k.l, Math.abs(k.h - pc), Math.abs(k.l - pc))
+      if (i <= len) {
+        sum += tr
+        if (i === len) val = sum / len
+      } else val = (val * (len - 1) + tr) / len
+    }
+    return val > 0 ? val : null
+  }
+  const oldSma = (v, p) => {
+    const out = NaNs(v.length)
+    let s = 0
+    for (let i = 0; i < v.length; i++) {
+      s += v[i]
+      if (i >= p) s -= v[i - p]
+      if (i >= p - 1) out[i] = s / p
+    }
+    return out
+  }
+  const oldSparkEma = (bars) => {
+    const k = 2 / 11
+    const out = []
+    for (let i = 0, e = bars[0].c; i < bars.length; i++) {
+      e = i ? bars[i].c * k + e * (1 - k) : bars[i].c
+      out.push(e)
+    }
+    return out
+  }
+  const oldAvwap = (bars) => {
+    let pv = 0
+    let vol = 0
+    return bars.map((b) => {
+      const tp = (b.h + b.l + b.c) / 3
+      const v = Number(b.v) || 0
+      if (v > 0) {
+        pv += tp * v
+        vol += v
+      }
+      return vol > 0 ? pv / vol : tp
+    })
+  }
+  for (const p of [5, 14, 21]) {
+    eq('ind: chart EMA(' + p + ') bit-identical to the old math.ts copy', M.ema(closes, p), oldEma(closes, p))
+    eq('ind: chart RSI(' + p + ') bit-identical to the old math.ts copy', M.rsi(closes, p), oldRsi(closes, p))
+    eq('ind: rsiArr(' + p + ') unchanged (null at the seed index)', I.rsiArr(closes, p), oldRsiArr(closes, p))
+    eq('ind: chart ATR(' + p + ') bit-identical to the old math.ts copy', M.atr(bars, p), oldAtr(bars, p))
+    eq('ind: range-bar ATR(' + p + ') bit-identical to its old loop', rangeAtr(bars, p), oldRangeAtr(bars, p))
+    const sma = M.sma(closes, p)
+    const ref = oldSma(closes, p)
+    ok(
+      'ind: chart SMA(' + p + ') equals the old running sum to 1e-9',
+      sma.every((x, i) => (x == null) === (ref[i] == null) && (x == null || Math.abs(x - ref[i]) < 1e-9)),
+    )
+    eq('ind: chart SMA(' + p + ') warms up at the same bar', sma.findIndex((x) => x != null), p - 1)
+  }
+  eq('ind: rma(14) is the chart ATR seed/recursion', I.rma(oldTr(bars), 14), oldAtr(bars, 14))
+  eq('ind: true range per candle', M.trueRange(bars), oldTr(bars))
+  eq('ind: range-bar ATR still null on too few candles', rangeAtr(bars.slice(0, 14), 14), null)
+  eq('ind: signals sparkline EMA(10) is emaArr', I.emaArr(bars.map((b) => b.c), 10), oldSparkEma(bars))
+  eq('ind: anchored VWAP (drawing) bit-identical', O.anchoredVwap(bars), oldAvwap(bars))
+  eq(
+    'ind: anchored VWAP carries through zero-volume bars',
+    I.anchoredVwap([{ h: 3, l: 1, c: 2, v: 0 }, { h: 4, l: 2, c: 3, v: 2 }, { h: 9, l: 7, c: 8, v: 0 }]),
+    [2, 3, 3],
+  )
+  ok('ind: math.ts and utils export the same vwapBands', M.vwapBands === I.vwapBands)
+  eq('ind: emaArr and emaSeries agree at length 1 (no warm-up)', I.emaArr(closes, 1), I.emaSeries(closes, 1))
 }
 
 console.log('\n' + pass + ' passed, ' + fails.length + ' failed')

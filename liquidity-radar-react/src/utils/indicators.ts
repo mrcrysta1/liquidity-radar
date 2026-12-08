@@ -22,24 +22,170 @@ export function emaArr(v: number[], p: number): number[] {
  * as calcRSI; a window with no losses reads 100, as a chart's RSI pane does.
  */
 export function rsiArr(closes: number[], p = 14): Array<number | null> {
-  const out: Array<number | null> = new Array(closes.length).fill(null)
-  if (closes.length <= p) return out
-  let gain = 0
-  let loss = 0
-  for (let i = 1; i <= p; i++) {
-    const d = closes[i] - closes[i - 1]
-    if (d > 0) gain += d
-    else loss -= d
-  }
-  gain /= p
-  loss /= p
-  for (let i = p + 1; i < closes.length; i++) {
-    const d = closes[i] - closes[i - 1]
-    gain = (gain * (p - 1) + Math.max(0, d)) / p
-    loss = (loss * (p - 1) + Math.max(0, -d)) / p
-    out[i] = loss === 0 ? 100 : 100 - 100 / (1 + gain / loss)
+  const out = rsiSeries(closes, p)
+  // rsiSeries reports the seed window's own value at index p; rsiArr never did.
+  if (out.length > p) out[p] = null
+  return out
+}
+
+/**
+ * Wilder RSI as the chart panes draw it: the seed window's value at index
+ * `p`, the smoothed value after that, null before. Same recursion as rsiArr.
+ */
+export function rsiSeries(close: number[], p = 14): Array<number | null> {
+  const out: Array<number | null> = new Array(close.length).fill(null)
+  let g = 0
+  let l = 0
+  for (let i = 1; i < close.length; i++) {
+    const d = close[i] - close[i - 1]
+    const up = Math.max(d, 0)
+    const dn = Math.max(-d, 0)
+    if (i <= p) {
+      g += up
+      l += dn
+      if (i === p) {
+        g /= p
+        l /= p
+        out[i] = l === 0 ? 100 : 100 - 100 / (1 + g / l)
+      }
+      continue
+    }
+    g = (g * (p - 1) + up) / p
+    l = (l * (p - 1) + dn) / p
+    out[i] = l === 0 ? 100 : 100 - 100 / (1 + g / l)
   }
   return out
+}
+
+/**
+ * EMA as the chart indicators draw it: null until `p` values exist, their
+ * SMA at index p-1 as the seed, the recursion after that. emaArr (above)
+ * seeds from the first value and has no warm-up instead.
+ */
+export function emaSeries(v: number[], p: number): Array<number | null> {
+  const out: Array<number | null> = new Array(v.length).fill(null)
+  const k = 2 / (p + 1)
+  let prev: number | null = null
+  let seed = 0
+  for (let i = 0; i < v.length; i++) {
+    if (i < p - 1) {
+      seed += v[i]
+      continue
+    }
+    if (i === p - 1) {
+      seed += v[i]
+      prev = seed / p
+      out[i] = prev
+      continue
+    }
+    prev = v[i] * k + (prev as number) * (1 - k)
+    out[i] = prev
+  }
+  return out
+}
+
+/** True range per candle; the first candle's is its own high-low. */
+export function trueRange(c: Array<Pick<CandleLike, 'h' | 'l' | 'c'>>): number[] {
+  return c.map((k, i) =>
+    i === 0
+      ? k.h - k.l
+      : Math.max(k.h - k.l, Math.abs(k.h - c[i - 1].c), Math.abs(k.l - c[i - 1].c)),
+  )
+}
+
+/** Wilder's moving average (RMA / SMMA): SMA seed, then (prev*(p-1)+x)/p. */
+export function rma(v: number[], p: number): Array<number | null> {
+  const out: Array<number | null> = new Array(v.length).fill(null)
+  let prev = 0
+  for (let i = 0; i < v.length; i++) {
+    if (i < p) {
+      prev += v[i]
+      if (i === p - 1) {
+        prev /= p
+        out[i] = prev
+      }
+      continue
+    }
+    prev = (prev * (p - 1) + v[i]) / p
+    out[i] = prev
+  }
+  return out
+}
+
+/** Wilder ATR for every candle (RMA of the true range); calcATR is the plain mean of the last `p`. */
+export function atrSeries(c: Array<Pick<CandleLike, 'h' | 'l' | 'c'>>, p = 14): Array<number | null> {
+  return rma(trueRange(c), p)
+}
+
+/**
+ * Anchored VWAP: cumulative (typical price × volume) ÷ cumulative volume from
+ * the first bar on. Bars with no volume carry the previous value (or their
+ * typical price before any volume has traded) so the line has no holes.
+ */
+export function anchoredVwap(bars: Array<{ h: number; l: number; c: number; v: number }>): number[] {
+  let pv = 0
+  let vol = 0
+  return bars.map((b) => {
+    const tp = (b.h + b.l + b.c) / 3
+    const v = Number(b.v) || 0
+    if (v > 0) {
+      pv += tp * v
+      vol += v
+    }
+    return vol > 0 ? pv / vol : tp
+  })
+}
+
+/** Where an anchored VWAP restarts: 1 each UTC day, 2 each week (Monday), 3 each month. */
+export function vwapPeriod(t: number, anchor: number): number {
+  if (anchor === 3) {
+    const d = new Date(t)
+    return d.getUTCFullYear() * 12 + d.getUTCMonth()
+  }
+  const day = Math.floor(t / 86400000)
+  // 1970-01-01 was a Thursday: shift so weeks start on Monday.
+  return anchor === 2 ? Math.floor((day + 3) / 7) : day
+}
+
+/**
+ * Anchored VWAP with optional bands, as TradingView's VWAP: the session, week
+ * or month restarts it, and the bands sit `mult` volume-weighted standard
+ * deviations either side (mult 0: no bands).
+ */
+export function vwapBands(
+  c: Array<{ t: number; h: number; l: number; c: number; v: number }>,
+  anchor = 1,
+  mult = 0,
+): { v: Array<number | null>; u: Array<number | null>; l: Array<number | null> } {
+  const v: Array<number | null> = new Array(c.length).fill(null)
+  const u: Array<number | null> = new Array(c.length).fill(null)
+  const l: Array<number | null> = new Array(c.length).fill(null)
+  let pv = 0
+  let pv2 = 0
+  let vol = 0
+  let period = NaN
+  for (let i = 0; i < c.length; i++) {
+    const k = vwapPeriod(c[i].t, anchor)
+    if (k !== period) {
+      period = k
+      pv = 0
+      pv2 = 0
+      vol = 0
+    }
+    const tp = (c[i].h + c[i].l + c[i].c) / 3
+    pv += tp * c[i].v
+    pv2 += tp * tp * c[i].v
+    vol += c[i].v
+    if (!vol) continue
+    const mean = pv / vol
+    v[i] = mean
+    if (mult > 0) {
+      const sd = Math.sqrt(Math.max(0, pv2 / vol - mean * mean))
+      u[i] = mean + mult * sd
+      l[i] = mean - mult * sd
+    }
+  }
+  return { v, u, l }
 }
 
 export function calcRSI(closes: number[], p?: number): number {
