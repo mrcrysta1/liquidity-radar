@@ -10,7 +10,7 @@
 //
 // Every tfjs user calls this before building a model, so all models live on
 // one backend and no tensor ever has to be moved between two.
-import * as tf from '@tensorflow/tfjs'
+import * as tf from './tf'
 
 let pending: Promise<boolean> | null = null
 
