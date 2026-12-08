@@ -39,7 +39,7 @@ function PanelIcon({ sym }: { sym: string }) {
       className="tk-ico"
       style={{ borderColor: meta.color + '66', background: meta.color + '1f', color: meta.color }}
     >
-      {img && /^https:\/\//.test(img) ? <img src={img} alt="" loading="lazy" /> : meta.icon}
+      {img && /^https:\/\//.test(img) ? <img src={img} alt="" width={20} height={20} loading="lazy" /> : meta.icon}
     </i>
   )
 }

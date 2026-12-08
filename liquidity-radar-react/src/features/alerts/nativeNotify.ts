@@ -8,8 +8,8 @@
 //
 // Alerts are judged inside the app, so they fire while it is open or recently
 // in the background; Android stops a closed app, and then nothing is checked.
-import { LocalNotifications } from '@capacitor/local-notifications'
-import { isNativeApp } from '../../native'
+import type { LocalNotificationsPlugin } from '@capacitor/local-notifications'
+import { isNativeApp } from '../../nativeDetect'
 import { storageGet, storageSet } from '../../services/storage'
 
 const CHANNEL = 'lr-alerts'
@@ -19,6 +19,12 @@ let channelMade = false
 let tapHooked = false
 let nextId = Math.floor(Date.now() / 1000) % 1_000_000
 
+// The plugin is only ever called inside the app (every caller checks
+// isNativeApp first), so the website never downloads it: loaded on first use.
+let pluginP: Promise<LocalNotificationsPlugin> | null = null
+const plugin = (): Promise<LocalNotificationsPlugin> =>
+  (pluginP ??= import('@capacitor/local-notifications').then((m) => m.LocalNotifications))
+
 export const alertSoundOn = (): boolean => storageGet<boolean>(SOUND_KEY, true) !== false
 export function setAlertSound(on: boolean): void {
   storageSet(SOUND_KEY, on)
@@ -27,7 +33,7 @@ export function setAlertSound(on: boolean): void {
 async function ensureChannel(): Promise<void> {
   if (channelMade) return
   // Importance 5 (max): heads-up with sound; vibration and the lock screen.
-  await LocalNotifications.createChannel({
+  await (await plugin()).createChannel({
     id: CHANNEL,
     name: 'Price & signal alerts',
     description: 'Your alerts from Liquidity Radar',
@@ -43,18 +49,20 @@ function hookTap(): void {
   if (tapHooked) return
   tapHooked = true
   const w = window as unknown as { setSymbol?: (s: string) => void; switchTab?: (t: string) => void }
-  void LocalNotifications.addListener('localNotificationActionPerformed', (a) => {
-    const sym = (a.notification.extra as { sym?: string } | undefined)?.sym
-    if (sym) w.setSymbol?.(sym)
-    w.switchTab?.('radar')
-  })
+  void plugin().then((ln) =>
+    ln.addListener('localNotificationActionPerformed', (a) => {
+      const sym = (a.notification.extra as { sym?: string } | undefined)?.sym
+      if (sym) w.setSymbol?.(sym)
+      w.switchTab?.('radar')
+    }),
+  )
 }
 
 /** Whether the app may post notifications (always false on the website). */
 export async function nativeNotifyAllowed(): Promise<boolean> {
   if (!isNativeApp) return false
   try {
-    return (await LocalNotifications.checkPermissions()).display === 'granted'
+    return (await (await plugin()).checkPermissions()).display === 'granted'
   } catch {
     return false
   }
@@ -64,7 +72,7 @@ export async function nativeNotifyAllowed(): Promise<boolean> {
 export async function requestNativeNotify(): Promise<boolean> {
   if (!isNativeApp) return false
   try {
-    const ok = (await LocalNotifications.requestPermissions()).display === 'granted'
+    const ok = (await (await plugin()).requestPermissions()).display === 'granted'
     if (ok) {
       await ensureChannel()
       hookTap()
@@ -83,7 +91,7 @@ export async function nativeNotify(title: string, body: string, sym?: string): P
     await ensureChannel()
     hookTap()
     nextId = (nextId + 1) % 2_000_000_000
-    await LocalNotifications.schedule({
+    await (await plugin()).schedule({
       notifications: [
         {
           id: nextId,

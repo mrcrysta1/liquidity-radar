@@ -1,5 +1,5 @@
 import react from '@vitejs/plugin-react'
-import { defineConfig } from 'vite'
+import { defineConfig, loadEnv } from 'vite'
 import type { Plugin } from 'vite'
 
 /**
@@ -60,6 +60,34 @@ function preloadFonts(): Plugin {
 }
 
 /**
+ * A DNS hint for the Supabase project when sign-in is configured. The host
+ * only exists in the environment (features/auth/config.ts reads the same
+ * variables), so index.html cannot name it; this adds the link at build time
+ * and leaves the page untouched when the variables are absent.
+ */
+function dnsPrefetchAuth(mode: string): Plugin {
+  const env = loadEnv(mode, process.cwd(), '')
+  const url = (env.VITE_SUPABASE_URL || env.VITE_WHALE_DB_URL || '').trim()
+  let origin = ''
+  try {
+    if (url) origin = new URL(url).origin
+  } catch {
+    origin = ''
+  }
+  return {
+    name: 'dns-prefetch-auth',
+    apply: 'build',
+    transformIndexHtml: {
+      order: 'post',
+      handler(html) {
+        if (!origin || html.includes(origin)) return html
+        return html.replace('</head>', `    <link rel="dns-prefetch" href="${origin}">\n  </head>`)
+      },
+    },
+  }
+}
+
+/**
  * Vendor code in its own long-lived chunks. Library bytes rarely change, so a
  * deploy that only touches app code no longer invalidates React or the chart
  * library in the browser cache. TensorFlow.js (loaded on demand by the ML
@@ -80,8 +108,8 @@ const vendorGroups = [
 ]
 
 // https://vite.dev/config/
-export default defineConfig({
-  plugins: [react(), preloadEngine(), preloadFonts()],
+export default defineConfig(({ mode }) => ({
+  plugins: [react(), preloadEngine(), preloadFonts(), dnsPrefetchAuth(mode)],
   build: {
     rolldownOptions: {
       output: {
@@ -89,4 +117,4 @@ export default defineConfig({
       },
     },
   },
-})
+}))
