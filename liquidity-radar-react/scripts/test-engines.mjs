@@ -63,8 +63,7 @@ const { buildVolumeProfile, computeVolumeProfile, clampRows, clampValueArea } = 
 const { ProviderChain, klineFreshness, createPacer, toKlineRows } = await import(
   src('services/providerChain.ts')
 )
-const { KlineHub, MAX_HUB_STREAMS } = await import(src('services/klineHub.ts'))
-const { StreamMux } = await import(src('services/streamMux.ts'))
+const { KlineHub, MAX_HUB_STREAMS, StreamMux } = await import(src('services/streamMux.ts'))
 
 let pass = 0
 const fails = []
@@ -1368,6 +1367,7 @@ const bar = (i, h, l, c) => ({ t: i * 60000, o: c, h, l, c, v: 1 })
     const offC = hub.subscribe('ETHUSDT', '15m', () => {})
     const offD = hub.subscribe('SOLUSDT', '1h', () => {})
     eq('hub: four charts, one socket', sockets.length, 1)
+    eq('hub: connects to the bare endpoint and subscribes on open', sockets[0].url, 'wss://test/stream')
     eq('hub: ref-counts — two charts on one stream is one stream', hub.streamCount, 3)
     const ws = sockets[0]
     ws.accept()
@@ -1458,6 +1458,9 @@ const bar = (i, h, l, c) => ({ t: i * 60000, o: c, h, l, c, v: 1 })
     }
     ok('hub: enforces the stream cap', capped)
     ok('hub: an existing stream can always gain a subscriber', !!capHub.subscribe('S0USDT', '1m', () => {}))
+    const capWs = sockets[sockets.length - 1]
+    capWs.accept()
+    eq('hub: 200 streams go up as two 100-stream frames', capWs.sent.map((m) => m.params.length), [100, 100])
   } finally {
     globalThis.WebSocket = prevWS
   }
