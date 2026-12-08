@@ -687,6 +687,37 @@ const bar = (i, h, l, c) => ({ t: i * 60000, o: c, h, l, c, v: 1 })
   eq('fmtUsd: thousands', fmtUsd(1500), '1.5K')
 }
 
+// ------------------------------------------- news feeds: one registry, two consumers
+{
+  const F = await import(src('features/news/feeds.ts'))
+  const P = await import(src('features/news/pro/rss.ts'))
+  eq('feeds: every publisher is listed once', new Set(F.NEWS_FEEDS.map((f) => f.url)).size, F.NEWS_FEEDS.length)
+  eq('feeds: the News tab keeps its twelve sources in order', F.NEWS_TAB_FEEDS.map((f) => f.name), [
+    'CoinDesk', 'Cointelegraph', 'CryptoSlate', 'Decrypt', 'The Block', 'CoinGape',
+    'BeInCrypto', 'Bitcoin Magazine', 'U.Today', 'AMBCrypto', 'The Crypto Times', 'Bitcoinist',
+  ])
+  eq('feeds: the pro module keeps its eleven sources in order', P.NEWS_SOURCES.map((s) => s.id), [
+    'coindesk', 'cointelegraph', 'theblock', 'decrypt', 'blockworks', 'bitcoinmag', 'cnbc', 'fed', 'sec', 'cftc', 'gnews-btc',
+  ])
+  eq('feeds: pro sources carry their categories', P.NEWS_SOURCES.filter((s) => s.category !== 'crypto').map((s) => s.category), ['markets', 'macro', 'regulatory', 'regulatory'])
+  const cd = P.NEWS_SOURCES[0]
+  const raw = Array.from({ length: 45 }, (_, i) => ({
+    title: ' <b>Story ' + i + '</b> &amp; more ',
+    link: 'https://x/' + i,
+    pubDate: 'Fri, 24 Oct 2026 10:00:00 +0000',
+    summary: '<p>' + 'a'.repeat(300) + '</p>',
+  }))
+  raw[1].title = '  '
+  const items = P.newsItemsFrom(raw, cd)
+  eq('pro items: first 40 entries, untitled dropped', items.length, 39)
+  eq('pro items: HTML stripped, entities decoded', items[0].title, 'Story 0 & more')
+  eq('pro items: id, source and category from the feed', [items[0].id, items[0].source, items[0].category], ['coindesk:https://x/0', 'CoinDesk', 'crypto'])
+  eq('pro items: RFC 822 date parsed', items[0].ts, Date.UTC(2026, 9, 24, 10))
+  eq('pro items: summary capped at 240', items[0].summary.length, 240)
+  eq('pro items: an rss2json description serves as the summary', P.newsItemsFrom([{ title: 'T', description: '<i>d</i>', pubDate: '2026-01-01T00:00:00Z' }], cd)[0].summary, 'd')
+  eq('pro items: untitled-only feed yields nothing', P.newsItemsFrom([{ title: 7 }], cd), [])
+}
+
 // --------------------------------------------------------- news links (XSS)
 // Feed links land in href/src via innerHTML and in the lr_news_cache copy, so
 // only absolute http(s) may survive; everything else collapses to '#'.

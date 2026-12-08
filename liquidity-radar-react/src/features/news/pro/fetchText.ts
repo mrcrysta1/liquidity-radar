@@ -4,6 +4,7 @@
 // (unreachable, or a dev/preview server answering with its SPA index.html),
 // the call rejects and the caller moves on to its next source.
 import { proxied } from '../../../api/client'
+import { noteCall } from '../../../services/dataSources'
 
 /** Feed payloads are XML/JSON — reject HTML (e.g. an SPA fallback page or error page) so callers route to the next source. */
 function looksLikeFeed(text: string): boolean {
@@ -15,7 +16,11 @@ async function read(url: string, timeoutMs: number): Promise<string> {
   const ctrl = new AbortController()
   const id = setTimeout(() => ctrl.abort(), timeoutMs)
   try {
+    const t0 = Date.now()
     const r = await fetch(url, { signal: ctrl.signal })
+    // Recorded against the same-origin proxy, which is its own source in the
+    // data-source register.
+    noteCall('/api/fetch', r.ok, r.status, Date.now() - t0)
     if (!r.ok) throw new Error(`HTTP ${r.status}`)
     const text = await r.text()
     if (!looksLikeFeed(text)) throw new Error('not a feed response')
