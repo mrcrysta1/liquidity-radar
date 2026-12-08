@@ -1,12 +1,15 @@
 # App checks for the React app (liquidity-radar-react): lint, type check, engine
-# tests, production build and bundle budgets. Runs on pull requests to master
-# and on pushes to master, only when
-# the web app (or this workflow) changes. The job "checks" is the one to mark as
-# a required status check.
+# + API + component tests, production build and bundle budgets, then the three
+# headless-Chrome smoke suites against that build. Runs on pull requests to
+# master and on pushes to master, only when the web app (or this workflow)
+# changes. The job "checks" is the one to mark as a required status check.
 #
-# The browser smoke tests (npm run smoke / smoke:layout / smoke:styles) are NOT
-# run here: they need headless Chrome plus live Binance market data, and GitHub's
-# US runners are often refused by api.binance.com (HTTP 451). Run them locally.
+# The smoke suites (npm run smoke / smoke:layout / smoke:styles) drive the
+# built app in the runner's Chrome and read live Binance market data. They run
+# serially in one job — each serves dist/ on its own fixed port (8717 / 8718 /
+# 8719) and would collide if run side by side. Note: GitHub's US runners are
+# sometimes refused by api.binance.com (HTTP 451); a run whose "network" line
+# says so should be re-run or confirmed locally before blaming the code.
 name: CI
 
 on:
@@ -51,9 +54,71 @@ jobs:
         run: npm run lint
       - name: Type check
         run: npx tsc -p tsconfig.app.json --noEmit
-      - name: Test
-        run: npm test
+      # `npm test` = engines + API + components. Here the component half runs
+      # through the coverage script instead, so the summary is printed once
+      # without running the jsdom suite twice. No thresholds yet.
+      - name: Test (engines, API)
+        run: node scripts/test-engines.mjs && node scripts/test-api.mjs
+      - name: Test (components, with coverage summary)
+        run: npm run test:ui:coverage
       - name: Build
         run: npm run build
       - name: Bundle budgets
         run: npm run check:bundle
+      # The smoke job builds for itself (dist/ is not shared between jobs), so
+      # nothing is uploaded here.
+
+  smoke:
+    # Browser suites against the production build. One job, three serial
+    # steps: the suites own fixed ports and share the one Chrome install.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: liquidity-radar-react
+    env:
+      # Where the suites drop screenshots (final state / failed scenarios /
+      # chart styles); uploaded only when a step fails.
+      SMOKE_SHOTS: ${{ github.workspace }}/smoke-shots
+      STYLE_SHOTS: ${{ github.workspace }}/smoke-shots/styles
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: liquidity-radar-react/package-lock.json
+      - name: Install dependencies
+        run: npm ci
+      # The suites use puppeteer-core, which ships no browser. The runner's
+      # Chrome is pinned through browser-actions/setup-chrome and handed to the
+      # scripts via CHROME_PATH (their first lookup; PUPPETEER_EXECUTABLE_PATH
+      # is honoured too). Should the action be unavailable, the scripts fall
+      # back to /usr/bin/google-chrome, which ubuntu-latest also ships.
+      - name: Set up Chrome
+        id: chrome
+        uses: browser-actions/setup-chrome@v2
+        with:
+          chrome-version: stable
+      - name: Build
+        run: npm run build
+      - name: Smoke (port 8717)
+        run: npm run smoke
+        env:
+          CHROME_PATH: ${{ steps.chrome.outputs.chrome-path }}
+      - name: Smoke layout (port 8718)
+        run: npm run smoke:layout
+        env:
+          CHROME_PATH: ${{ steps.chrome.outputs.chrome-path }}
+      - name: Smoke styles (port 8719)
+        run: npm run smoke:styles
+        env:
+          CHROME_PATH: ${{ steps.chrome.outputs.chrome-path }}
+      - name: Upload screenshots
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: smoke-screenshots-${{ github.run_id }}
+          path: smoke-shots/
+          if-no-files-found: ignore
+          retention-days: 7

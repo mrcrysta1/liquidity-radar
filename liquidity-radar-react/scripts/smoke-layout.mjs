@@ -10,8 +10,8 @@
 //
 // Server and Chrome discovery mirror scripts/smoke.mjs.
 import http from 'node:http'
-import { createReadStream, existsSync } from 'node:fs'
-import { dirname, resolve, extname } from 'node:path'
+import { createReadStream, existsSync, mkdirSync } from 'node:fs'
+import { dirname, resolve, extname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import puppeteer from 'puppeteer-core'
 
@@ -19,6 +19,9 @@ const __dirname = dirname(fileURLToPath(import.meta.url))
 const DIST = resolve(__dirname, '..', 'dist')
 const PORT = Number(process.env.SMOKE_PORT) || 8718
 const ORIGIN = `http://127.0.0.1:${PORT}`
+/** SMOKE_SHOTS=<dir> saves a screenshot of each failed scenario (CI keeps them as artifacts). */
+const SHOTS = process.env.SMOKE_SHOTS || ''
+if (SHOTS) mkdirSync(SHOTS, { recursive: true })
 const MIME = {
   '.html': 'text/html',
   '.js': 'text/javascript',
@@ -29,6 +32,7 @@ const MIME = {
 }
 function findChrome() {
   if (process.env.CHROME_PATH) return process.env.CHROME_PATH
+  if (process.env.PUPPETEER_EXECUTABLE_PATH) return process.env.PUPPETEER_EXECUTABLE_PATH
   const candidates =
     process.platform === 'win32'
       ? [
@@ -146,6 +150,8 @@ async function scenario(id, name, fn) {
   check('no console/page errors', errs.length === 0, errs.slice(0, 5))
   const ok = !fatal && checks.every((c) => c.ok)
   results.push({ id, name, ok, checks, fatal, errors: errs })
+  if (!ok && SHOTS && page)
+    await page.screenshot({ path: join(SHOTS, `layout-${id}.png`), fullPage: true }).catch(() => {})
   console.log(`\n[${ok ? 'PASS' : 'FAIL'}] ${id}. ${name}`)
   if (fatal) console.log('    FATAL: ' + fatal)
   for (const c of checks)

@@ -1,12 +1,14 @@
 import http from 'node:http'
-import { createReadStream, existsSync } from 'node:fs'
-import { dirname, resolve, extname } from 'node:path'
+import { createReadStream, existsSync, mkdirSync } from 'node:fs'
+import { dirname, resolve, extname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import puppeteer from 'puppeteer-core'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const DIST = resolve(__dirname, '..', 'dist')
 const PORT = 8717
+/** SMOKE_SHOTS=<dir> saves a full-page screenshot of the final state (CI keeps it on failure). */
+const SHOTS = process.env.SMOKE_SHOTS || ''
 const MIME = {
   '.html': 'text/html',
   '.js': 'text/javascript',
@@ -14,7 +16,10 @@ const MIME = {
   '.svg': 'image/svg+xml',
 }
 function findChrome() {
+  // CHROME_PATH is ours; PUPPETEER_EXECUTABLE_PATH is what browser-actions/setup-chrome and
+  // puppeteer's own docs use, so a CI runner can set either.
   if (process.env.CHROME_PATH) return process.env.CHROME_PATH
+  if (process.env.PUPPETEER_EXECUTABLE_PATH) return process.env.PUPPETEER_EXECUTABLE_PATH
   const candidates =
     process.platform === 'win32'
       ? [
@@ -39,6 +44,7 @@ function findChrome() {
   return found
 }
 const CHROME = findChrome()
+if (SHOTS) mkdirSync(SHOTS, { recursive: true })
 
 if (!existsSync(DIST)) throw new Error('dist/ not found — run `npm run build` first')
 
@@ -86,8 +92,9 @@ server.listen(PORT, async () => {
     defaultViewport: { width: 1400, height: 1000 },
     args: ['--no-sandbox', '--disable-gpu', '--autoplay-policy=no-user-gesture-required'],
   })
+  let page = null
   try {
-    const page = await browser.newPage()
+    page = await browser.newPage()
     page.on('pageerror', (e) => jsErrors.push('pageerror: ' + e.message))
     page.on('console', (m) => {
       if (m.type() === 'error' && !isNoise(m.text()))
@@ -165,6 +172,8 @@ server.listen(PORT, async () => {
   } catch (e) {
     results.fatal = String(e && e.message)
   } finally {
+    if (SHOTS && page)
+      await page.screenshot({ path: join(SHOTS, 'smoke-final.png'), fullPage: true }).catch(() => {})
     await browser.close()
   }
 

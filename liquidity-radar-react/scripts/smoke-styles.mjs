@@ -39,6 +39,7 @@ const MIME = {
 }
 function findChrome() {
   if (process.env.CHROME_PATH) return process.env.CHROME_PATH
+  if (process.env.PUPPETEER_EXECUTABLE_PATH) return process.env.PUPPETEER_EXECUTABLE_PATH
   const candidates =
     process.platform === 'win32'
       ? [
