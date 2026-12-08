@@ -17,6 +17,7 @@ import { HeatRaster, buildLut, niceTicks, rampCss, timeTicks, tickUsd } from '..
 import { loadCandleWindow } from '../../services/marketData'
 import type { CandleFlat } from '../../services/market'
 import { state } from '../../services/store'
+import './LiqHeatmap.css'
 import { instrumentOf } from '../../constants/instruments'
 import { baseOf } from '../../utils/coins'
 import { poll } from '../../services/pollScheduler'
