@@ -25,17 +25,33 @@ for (const dir of ASSET_DIRS) {
 }
 
 // name-fragment -> max gzip size in KB. The first matching fragment wins.
+// Each budget is the measured size (2026-12-08, perf/bundle-and-css) + 10 %,
+// so a gain cannot quietly regress; raise one only with a comment saying why.
 const BUDGETS = [
-  // First load: entry + shell + engine + vendor-react + charts. Tight.
-  { match: /vendor-react|vendor-charts/, kb: 160 },
+  // The entry chunk: 73 KB after the click-opened chart tools, the alerts
+  // dialog, the account menu and the Signals / Analysis views went lazy.
+  { match: /^index-/, kb: 80 },
+  // First load: vendor-react + charts (the Pro Terminal's React chunk is the
+  // larger of the two apps at 69 KB).
+  { match: /vendor-react|vendor-charts/, kb: 76 },
   // Supabase is a dynamic import (only when auth is used) but keep it bounded.
   { match: /vendor-supabase/, kb: 60 },
-  // Lazy ML chunks: loaded on demand, given room but still bounded.
-  { match: /tfjs-backend-webgl/, kb: 900 },
-  { match: /tfjs-core|tfjs-layers|tfjs/, kb: 500 },
-  { match: /engine|pro-terminal|feature|components/, kb: 200 },
-  // Everything else, including the entry chunk (CSS has its own budget below).
-  { match: /.*/, kb: 150 },
+  // The WebGL backend is not shipped: tfBackend.ts pins every model to the
+  // CPU backend, and features/ml/tf.ts imports only core + layers + cpu. A
+  // chunk with this name means the `@tensorflow/tfjs` umbrella crept back in.
+  { match: /tfjs-backend-webgl/, kb: 0 },
+  // Lazy ML chunks: loaded on demand (core 61, layers 51, cpu backend 33).
+  { match: /tfjs-core|tfjs-layers|tfjs/, kb: 67 },
+  // Lazy feature chunks, each opened on demand.
+  { match: /companionCharts/, kb: 74 },
+  { match: /^content-/, kb: 53 },
+  { match: /^store-/, kb: 49 },
+  { match: /AiAssistant/, kb: 41 },
+  { match: /BubblesCanvas/, kb: 33 },
+  // The Pine Script worker (its own thread, fetched when a script runs).
+  { match: /pine\.worker/, kb: 28 },
+  // Everything else (largest: NeuralDashboard 13, chart render 13, engine app 12).
+  { match: /.*/, kb: 16 },
 ]
 
 // css is never lazy in this app: one budget for the whole stylesheet.
