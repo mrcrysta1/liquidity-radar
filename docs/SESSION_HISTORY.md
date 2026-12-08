@@ -50,6 +50,138 @@ Entry format:
   (an "L $0 · S $0" chip said nothing). Liquidation totals cover only what the tape
   saw since the chart opened (no 24h history source in the app).
 
+## 2026-12-08 — Signals board, ML pipeline and bot execution round
+- Asked: "improve our board which is the auto signal generator, and our
+  machine learning model, in a smart way, and auto trades effectively".
+- Done (branch feature/signals-ml-bot-round):
+  - Signals board: every card now says why — the 4 terms that moved the
+    score most (signed points), confluence (% of score weight that agrees),
+    the daily regime (up/down/range, with/against it, vol %/day) and the
+    neural read with its holdout. Freshness: "scanned Xm ago · long since …";
+    a sweep older than 3 missed scans is marked Stale (levels greyed, not
+    counted as active). Plan state vs live price: "TP1 reached / Stop hit
+    since scan", "ran past entry — chasing". Risk line from the levels
+    (risk %, R:R to TP1 and TP2). Sort: conviction / score / newest / tightest
+    stop. Header: Win Rate with its 95% interval; "Avg. RR" (always 1:2.0 by
+    construction) replaced by "Avg. Result" in R from graded calls.
+    De-dup: a 4h cool-down after a call closes before the same market opens
+    another (it re-opened on the very next sweep). Storage key unchanged
+    (lr-sigCalls-v1). New pure module features/signals/board.ts.
+  - Direction model (Radar card + scanner): holdout Brier vs the base-rate
+    control computed and shown ("vs X% always-guessing … Brier skill"); the
+    old line showed accuracy without the baseline. Train and predict on
+    closed bars only (the live row was the half-built bar). Leakage test:
+    feature rows identical whether or not later candles exist.
+  - Bot (testnet only): exit fills read in 7-day windows (a trade held over
+    7 days was closed as 'error' with no P&L, hiding F1's long winners from
+    health/journal); a re-placed stop beside a stale closePosition stop is
+    sized reduce-only (was refused -4130 every tick, position left on the
+    looser stop); a failed entry order is journaled (plan skipped with the
+    reason, warn event, shadow trade) instead of a bare "tick failed".
+- Status/numbers:
+  - Neural read walk-forward (10 crypto majors, 1h, 400-bar windows every 48
+    bars, 750 out-of-sample predictions): live model accuracy 51.6% (always-up
+    56.5%), Brier 0.2588 vs base-rate control 0.2503 (worse, paired diff
+    +0.0085, 95% CI +0.0014..+0.0156). Candidates: inputs clipped at ±3σ
+    0.2552 (CI −0.0014..+0.0113), logistic 0.2567 — neither beats the control,
+    so no model change shipped. The scanner's edge gate let the read move the
+    score in 12 of 750 windows; those were 50% right (−13.8 bp per call).
+  - Scanner replay (same data, last ~100 days, default weights, no
+    whale/neural): old rule 718 decided calls, 52.2% T1-before-stop
+    [48.6–55.9], +0.045R; 323 of 776 calls opened ≤2h after the previous one
+    closed. With the cool-down: 584 calls, 51.0% [47.0–55.1], +0.021R — no
+    proven edge either way. With the daily trend 54.6% (n 249) vs against it
+    45.8% (n 214), p≈0.06: shown as a flag, not used to filter. Medium
+    conviction did not beat Low (49.5% vs 51.8%).
+  - Gates: lint 0 errors (12 warnings, baseline), tsc, engine 2137 (+43) +
+    API 254 tests, build, bundle budgets PASS; board checked at 1440 and 390
+    px (no page overflow, 0 JS errors). Worker: 282 tests pass (+3).
+- Open: the neural term and the conviction tiers show no measured skill —
+  candidates to drop or rework in a later round (needs owner decision).
+  Timed-out entries that filled are closed, not adopted (clientOrderId
+  lookup would be a follow-up).
+
+## 2026-12-08 — Responsive sweep (all tabs)
+- Asked: "complete our project responsiveness issues … most advanced
+  responsive UI".
+- Tested: every real tab (home, radar, multichart, signals, screener,
+  analysis, neuralnet, selflearn, market, bubbles, news, pro, settings incl.
+  the learning library) at phone 390x844, phone landscape 844x390, tablet
+  820x1180, laptop 1280x800, desktop 1440x900 — page overflow, off-screen
+  elements, clipped text, touch targets <32 px, overlapping controls, font
+  sizes, plus the phone "More" sheet, search popover and AI assistant.
+  (explore / learn / trade / system are sidebar groups, not tabs.)
+- Found + fixed (src/index.css only, one "Responsive sweep" block):
+  - Analysis (phone): coin picker cut "BTC/USDT Bitcoin" down to "B" —
+    picker drops its duplicate price there.
+  - Analysis (laptop/desktop): quick tools "Fibonacci" / "Heatmap Settings"
+    clipped — icon stacks over the label in a narrow column.
+  - News (phone): breaking headlines squeezed into a thin column by the
+    source name — source now sits under the headline.
+  - Screener (touch): filters, search, reset and sort headers 28-31 px →
+    36 px; star hit area 26 → 34 px wide.
+  - Signals / Bubbles: the search text box filled 15 px of its 38 px pill.
+  - Fear & Greed legend and neural sentiment captions 9.2-9.6 px → 11 px.
+  - Touch: neural fullscreen/link, signals tip/all, TSC alert, analysis idea,
+    learning search, calendar search, More-sheet close, coin-search star,
+    multichart cell indicator button, breaking links → ≥32 px.
+  - Market / signals / neural chip strips scroll sideways with a hidden
+    scrollbar: right edge now fades to show there is more.
+  - Radar (all sizes, seen at tablet): a few seconds after load the cards
+    under Market Overview piled on top of each other (Trade Summary over
+    Fear & Greed, Multi-Timeframe over the direction model, its checklist
+    squeezed to ~60 px). Cause: the lazy-loaded Go-live readiness card CSS
+    (components/neural/ReadinessCard.css) also defined global `.rd-row` /
+    `.rd-sub`, so once it loaded Radar's layout rows became its
+    72px | 1fr | 220px grid. Its rules are now scoped to its own list
+    (`.rd-list>.rd-row`, `.rd-sub:has(+.rd-list)`). Checked 768x1024,
+    820x1180, 1024x768, 1280x800, 1440x900 after that CSS loads.
+- Status/numbers: page horizontal scroll 0 on every tab x viewport (before
+  and after). Touch targets <32 px (excl. Price Action chart): screener
+  50 → 0 (phone/tablet), 43 → 0 (landscape); news 7 → 1 (calendar checkbox
+  inside its label); signals tablet 5 → 0; neuralnet 3-4 → 0. Clipped text
+  3 → 0. lint 0 errors / 12 warnings, tsc, engine 2094 + API 254 tests,
+  build, bundle budgets PASS. Smoke not run here (owner runs it).
+- Open: Price Action chart card (other agent) — drawing "✕" 31 px and the
+  "All timeframes" caret / undo-redo buttons touching neighbours on
+  landscape/tablet were left alone.
+
+## 2026-12-08 — Liquidation heatmap — CoinGlass style
+- Asked: "improve the liquidity heat maps according to the CoinGlass new
+  design or style".
+- Before: plasma (magenta/orange) ramp with most of the map saturated
+  yellow, red/green candles, colour bar on the left with only "max" and
+  "0", eight arbitrary price labels, repeated time labels ("Dec 5" twice),
+  blocky 170-bin cells, no touch tooltip, new ImageData + canvas every draw.
+- Done (Analysis tab `#anHeatmap`, also the Neural Net "Heatmap" view):
+  - CoinGlass look: deep-purple floor → blue → cyan → green → yellow ramp
+    (new `coinglass` colour map, default; old maps still in settings),
+    white/grey candles, dark canvas, faint price grid, round-number price
+    ticks, time ticks on day/hour boundaries.
+  - USD colour-bar legend with real ticks ($20M, $40M…) to the right of the
+    canvas; on phones (≤600 px) it lies horizontally under the canvas.
+  - In-panel controls: range pills 12h/24h/3d/1W/1M/4M (same shared range
+    as the header buttons) and Cumulative / Instant style. Instant = only
+    the levels each bar opened (new `instant` grid in the engine).
+  - Crosshair on its own overlay canvas (hover never repaints the map),
+    price + time tags on the axes, tooltip: time, price, long/short liq.
+    estimate in USD with a colour swatch. Works on tap (touch) too.
+  - Renderer (`liqHeatmap/render.ts`): 256-entry colour LUT, buffers reused
+    (allocated only on resize), one pixel per bar stretched without
+    smoothing + vertical bin interpolation, dpr-exact canvas, ResizeObserver
+    → rAF. Loading (spinner + sweep), empty and error states; switching
+    range keeps the old map dimmed with "Loading…".
+  - Liquidity view: overlapping $ labels are skipped.
+- Data: unchanged model — estimated from public candles (+ OI change and
+  funding), not exchange position data. It is already a time series built
+  from candle history, so no rolling buffer was needed.
+- Status/numbers: lint 0 errors / 12 warnings (baseline), tsc, engine 2103
+  (+10 heatmap tests) + API 254 tests, build, bundle budgets PASS.
+  Screenshots 390x844, 844x390, 820x1180, 1440x900 + hover/tap: 0 app
+  errors. Smoke not run (not requested).
+- Open: no in-panel symbol picker (the page's coin picker drives it);
+  Instant style is thin lines by nature of the model.
+
 ## 2026-12-08 — Volume-profile labels clear of the legend
 - Asked: "resolve the issues please smartly" (the one item left open by the
   Price Action audit, PR #217).

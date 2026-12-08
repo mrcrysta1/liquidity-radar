@@ -50,6 +50,12 @@ class FakeExchange implements Exchange {
   /** Asset fees are paid in (BNB with the fee discount), and its USDT price. */
   feeAsset = 'USDT'
   feeAssetUsdt = 1
+  /** When fills happen (exchange time). */
+  clock: () => number = Date.now
+  /** userTrades as Binance answers it: at most 7 days per request, from startTime when no endTime is sent. */
+  sevenDayFills = false
+  /** Entry (non-reduce-only) market orders that fail (a timeout); filled = it went through anyway. */
+  failEntry: null | { filled: boolean } = null
   private id = 1
 
   async rules(): Promise<SymbolRules> {
@@ -80,7 +86,7 @@ class FakeExchange implements Exchange {
     const next = +(this.pos.amt + signed).toFixed(8)
     this.pos = { amt: next, entry: next === 0 ? 0 : this.pos.amt === 0 ? price : this.pos.entry }
     if (this.balance != null) this.balance += pnl - fee
-    this.log.push({ id: this.id++, orderId, time: Date.now(), side, price, qty, realizedPnl: pnl, commission: fee / this.feeAssetUsdt, commissionAsset: this.feeAsset })
+    this.log.push({ id: this.id++, orderId, time: this.clock(), side, price, qty, realizedPnl: pnl, commission: fee / this.feeAssetUsdt, commissionAsset: this.feeAsset })
   }
   async marketOrder(_s: string, side: 'BUY' | 'SELL', quantity: string, reduceOnly = false) {
     if (reduceOnly && this.failFlatten > 0) {
@@ -89,7 +95,12 @@ class FakeExchange implements Exchange {
     }
     const orderId = this.id++
     const q = reduceOnly ? Math.min(Number(quantity), Math.abs(this.pos.amt)) : Number(quantity)
-    if (q > 0) this.exec(side, q, this.price, false, orderId)
+    const fail = !reduceOnly ? this.failEntry : null
+    if (q > 0 && (!fail || fail.filled)) this.exec(side, q, this.price, false, orderId)
+    if (fail) {
+      this.failEntry = null
+      throw new Error('POST /fapi/v1/order: The operation was aborted due to timeout')
+    }
     return { orderId, avgPrice: this.zeroAvgPrice ? '0.00' : String(this.price), executedQty: String(q) }
   }
   /** Errors the next stop placements throw, one each (a timeout, a 5xx), before failStop applies. */
@@ -145,8 +156,15 @@ class FakeExchange implements Exchange {
   async openOrders() {
     return this.limits.map((l) => ({ orderId: l.orderId, side: l.side, type: 'LIMIT', price: String(l.price), origQty: String(l.qty), reduceOnly: true }))
   }
-  async fills(_s: string, start: number) {
-    return this.log.filter((f) => f.time >= start)
+  /** userTrades requests made: [startTime, endTime]. */
+  fillReads: Array<[number, number | undefined]> = []
+  async fills(_s: string, start: number, end?: number) {
+    this.fillReads.push([start, end])
+    if (!this.sevenDayFills) return this.log.filter((f) => f.time >= start && (end == null || f.time <= end))
+    const week = 7 * 86_400_000
+    if (end != null && end - start > week) throw new Error('Binance 400 -1127: More than 7 days between startTime and endTime.')
+    const to = end ?? start + week
+    return this.log.filter((f) => f.time >= start && f.time <= to)
   }
   async funding() {
     return this.fundingUsd
@@ -1805,4 +1823,79 @@ test('setup failing: a trailed rule trade is re-protected with no bars at all', 
   assert.equal(ex.algo.length, 1)
   assert.equal(ex.algo[0].trigger, open.sl)
   assert.equal((await store.openTrade('BTCUSDT'))!.slAlgoId, ex.algo[0].algoId)
+})
+
+// ---- execution review 2026-12-08 ----
+
+test('finalize: a trade held longer than 7 days finds its exit fill (userTrades is read in 7-day windows)', async () => {
+  const { store, ex, t, row } = await f1Only()
+  ex.sevenDayFills = true
+  const opened = Date.now() - 20 * 86_400_000
+  ex.clock = () => opened
+  await t.tick(true, opened)
+  const open = (await store.openTrade('BTCUSDT'))!
+  assert.ok(open, 'F1 trade opened')
+  // Three weeks later the stop is hit.
+  ex.clock = Date.now
+  ex.move(open.sl - 0.01)
+  assert.equal(ex.pos.amt, 0)
+  await t.tick(true, Date.now())
+  const r = await row()
+  assert.equal(r.status, 'closed', 'closed with its real exit, not as an error')
+  assert.equal(r.exit_reason, 'sl')
+  assert.ok(Number(r.r_multiple) < -1 && Number(r.r_multiple) > -1.2, 'about -1R: ' + r.r_multiple)
+  assert.ok(Number(r.fees_usd) > 0, 'entry and exit fees counted')
+  for (const [s, e] of ex.fillReads) if (e != null) assert.ok(e - s <= 7 * 86_400_000, 'every read within 7 days')
+})
+
+test('stop: a tighter re-place beside a stale closePosition stop is sized (no -4130 loop), then the stale one goes', async () => {
+  const { store, ex, t, state, h, nextBar, pg } = await f1Only()
+  await t.tick(true, Date.now())
+  const first = (await store.openTrade('BTCUSDT'))!
+  while (state.idx < h.range) await nextBar()
+  const trailed = (await store.openTrade('BTCUSDT'))!
+  assert.ok(trailed.sl > first.sl, 'the stop was trailed')
+  // The exchange holds only an old, looser closePosition stop (the trailed one was lost).
+  ex.algo = [{ algoId: 8001, side: 'SELL', trigger: first.sl, qty: null }]
+  ex.ops = []
+  await t.tick(true, Date.now())
+  assert.equal(ex.algo.length, 1, 'exactly one stop')
+  assert.equal(ex.algo[0].trigger, trailed.sl, 'at the trailed stop')
+  assert.equal(ex.algo[0].qty, Math.abs(ex.pos.amt), 'sized to the whole position')
+  assert.deepEqual(ex.ops, ['place:' + ex.algo[0].algoId, 'cancel:8001'], 'placed first, then the stale one cancelled')
+  assert.equal((await store.openTrade('BTCUSDT'))!.slAlgoId, ex.algo[0].algoId)
+  ex.ops = []
+  for (let k = 0; k < 3; k++) await t.tick(true, Date.now())
+  assert.deepEqual(ex.ops, [], 'settled')
+  const warns = (await pg.query<{ msg: string }>("select msg from bot_events where msg like '%re-place at%failed%'")).rows
+  assert.equal(warns.length, 0, 'no refused re-place')
+  assert.notEqual(ex.pos.amt, 0)
+})
+
+test('entry: an order that fails is journaled (plan, event, shadow); one that filled anyway is closed next tick', async () => {
+  {
+    const { store, ex, t, pg } = await f1Only()
+    ex.failEntry = { filled: false }
+    await t.tick(true, Date.now())
+    assert.equal(await store.openTrade('BTCUSDT'), null)
+    assert.equal(ex.pos.amt, 0)
+    const plan = await store.getState<TradePlan | null>('plan:BTCUSDT', null)
+    assert.equal(plan?.status, 'skipped')
+    assert.match(plan!.reasons[0], /^entry order failed \(.*timeout\)/)
+    const sh = (await pg.query<{ strategy: string; reject_reason: string }>('select strategy, reject_reason from bot_shadow_trades')).rows
+    assert.equal(sh.length, 1, 'the signal is still measured as a shadow trade')
+    assert.equal(sh[0].strategy, 'f1')
+    assert.match(sh[0].reject_reason, /entry order failed/)
+    assert.ok((await pg.query("select 1 from bot_events where level = 'warn' and msg like '%no trade: entry order failed%'")).rows.length)
+  }
+  {
+    const { store, ex, t, pg } = await f1Only()
+    ex.failEntry = { filled: true }
+    await t.tick(true, Date.now())
+    assert.ok(ex.pos.amt > 0, 'it filled though the answer was lost')
+    assert.equal(await store.openTrade('BTCUSDT'), null)
+    await t.tick(true, Date.now())
+    assert.equal(ex.pos.amt, 0, 'the unrecorded position is closed')
+    assert.equal((await pg.query("select 1 from bot_events where msg like 'unrecorded position%'")).rows.length, 1)
+  }
 })

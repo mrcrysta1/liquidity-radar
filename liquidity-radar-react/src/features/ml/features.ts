@@ -4,7 +4,8 @@
 // the model has to work across BTC-at-$60k and PEPE-at-$0.000001 with the
 // same weights, so nothing scale-dependent can leak in.
 import type { CandleFlat } from '../../services/market'
-import { calcRSI, calcMACD, calcBB, calcATR, emaArr } from '../../utils/indicators'
+import { calcRSI, calcMACD, calcBB, calcATR, emaArr } from '../../utils/indicators.ts'
+import { parseTimeframe } from '../../services/timeframe.ts'
 
 export const FEATURE_NAMES = [
   'ret1',
@@ -110,4 +111,17 @@ export function allSteps(candles: CandleFlat[]): StepData[] {
     out.push({ i, x, fwdReturn: next / now - 1 })
   }
   return out
+}
+
+/**
+ * Drop the still-forming last candle. The model trains on closed bars only (a
+ * label needs the bar's close), so predicting from a half-built bar — volume a
+ * fraction of normal, range unfinished — asked it about a row unlike any it
+ * learned from. Candles carry their open time `t`; `tf` is the bar interval.
+ */
+export function closedBars<T extends { t: number }>(candles: T[], tf: string, now = Date.now()): T[] {
+  const sec = parseTimeframe(tf)
+  if (!sec || !candles.length) return candles
+  const last = candles[candles.length - 1]
+  return last.t + sec * 1000 > now ? candles.slice(0, -1) : candles
 }

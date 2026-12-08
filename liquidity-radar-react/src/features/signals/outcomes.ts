@@ -133,3 +133,64 @@ export function learnedWeights(base: Record<string, number>, done: GradedCall[])
   }
   return out
 }
+
+/**
+ * How long after a call on a market closes before the next one may open.
+ *
+ * Without it a signal that persists re-opened a call on the very sweep the
+ * previous one resolved, at the price it had just stopped out at. Those
+ * back-to-back calls are one idea graded several times, so the win rate's
+ * "n" overstated how much independent evidence stood behind it. One 4H bar
+ * (the timeframe the plan is framed on) between calls on the same market.
+ */
+export const CALL_COOLDOWN = 4 * HOUR
+
+/** May a new call open on `sym` now? Not while one is open, nor within the cool-down after the last one closed. */
+export function canOpenCall(
+  sym: string,
+  open: Pick<SigCall, 'sym'>[],
+  done: Pick<GradedCall, 'sym' | 'closedAt'>[],
+  now: number,
+): boolean {
+  if (open.some((c) => c.sym === sym)) return false
+  let last = 0
+  for (const c of done) if (c.sym === sym && c.closedAt > last) last = c.closedAt
+  return !last || now - last >= CALL_COOLDOWN
+}
+
+/** R multiple a decided call earned: a win banks T1's distance in units of the stop distance, a loss -1R. */
+export function callR(c: Pick<GradedCall, 'entry' | 'stop' | 't1' | 'result'>): number | null {
+  if (c.result === 'expired') return null
+  if (c.result === 'loss') return -1
+  const risk = Math.abs(c.entry - c.stop)
+  return risk > 0 ? Math.abs(c.t1 - c.entry) / risk : null
+}
+
+export interface Expectancy {
+  /** Mean R per decided call (wins and losses; expired calls excluded). */
+  meanR: number
+  n: number
+}
+
+/** Average R per decided call, from the recorded outcomes. Null with no decided calls. */
+export function expectancy(done: GradedCall[]): Expectancy | null {
+  let s = 0
+  let n = 0
+  for (const c of done) {
+    const r = callR(c)
+    if (r == null) continue
+    s += r
+    n++
+  }
+  return n ? { meanR: s / n, n } : null
+}
+
+/** 95% Wilson interval for a win rate — how wide the uncertainty on "k of n" really is. */
+export function wilson(wins: number, n: number, z = 1.96): { lo: number; hi: number } {
+  if (!(n > 0)) return { lo: 0, hi: 1 }
+  const p = wins / n
+  const d = 1 + (z * z) / n
+  const mid = (p + (z * z) / (2 * n)) / d
+  const half = (z * Math.sqrt((p * (1 - p)) / n + (z * z) / (4 * n * n))) / d
+  return { lo: Math.max(0, mid - half), hi: Math.min(1, mid + half) }
+}

@@ -3645,6 +3645,37 @@ if barstate.islast
   ok('edge: a real 10-point lead over the baseline is accepted', provenEdge(0.75, 0.6, 120) > 0)
 }
 
+// ---- direction model: Brier vs the base-rate control, no look-ahead, closed bars ------
+{
+  const E = await import(src('features/ml/edge.ts'))
+  const F = await import(src('features/ml/features.ts'))
+  eq('brier: perfect and coin-flip', [E.brierScore([1, 0], [1, 0]), E.brierScore([0.5, 0.5], [1, 0])], [0, 0.25])
+  eq('brier: mismatched input', E.brierScore([0.5], []), null)
+  ok('brier skill: better than control > 0, worse < 0', E.brierSkill(0.2, 0.25) > 0 && E.brierSkill(0.26, 0.25) < 0)
+  eq('brier skill: missing control', E.brierSkill(0.2, null), null)
+  const line = E.holdoutSummary({ accuracy: 0.56, baseline: 0.6, n: 95, brier: 0.252, baseRateBrier: 0.24 })
+  ok('holdout summary: names the baseline and says when there is no edge', line.includes('vs 60.0% always-guessing') && line.includes('no edge') && line.includes('do not beat'), line)
+  // Leakage check: a feature row must not change when future candles are added.
+  let seed = 11
+  const rnd = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296
+  const cs = []
+  for (let i = 0, p = 100; i < 160; i++) {
+    const o = p, c = o * (1 + (rnd() - 0.5) * 0.02)
+    cs.push({ t: i * 3_600_000, o, h: Math.max(o, c) * 1.002, l: Math.min(o, c) * 0.998, c, v: 50 + rnd() * 50 })
+    p = c
+  }
+  const full = F.buildDataset(cs, 3)
+  const part = F.buildDataset(cs.slice(0, 100), 3)
+  const same = part.every((s, i) => JSON.stringify(s.x) === JSON.stringify(full[i].x))
+  ok('features: no look-ahead — rows are identical whether or not later candles exist', same && part.length > 50, part.length)
+  ok('features: the label is the only thing that looks forward', part.every((s, i) => s.y === full[i].y))
+  eq('features: every row has one value per feature name', full.every((s) => s.x.length === F.FEATURE_NAMES.length && s.x.every(Number.isFinite)), true)
+  const last = cs[cs.length - 1].t
+  eq('closed bars: the forming 1h bar is dropped', F.closedBars(cs, '1h', last + 30 * 60_000).length, cs.length - 1)
+  eq('closed bars: a closed bar is kept', F.closedBars(cs, '1h', last + 3_600_000).length, cs.length)
+  eq('closed bars: 4h interval', F.closedBars(cs, '4h', last + 3_600_000).length, cs.length - 1)
+}
+
 // ---- signal scanner: grading calls on stop/target, learning per indicator ----------
 {
   const { advanceCall, winRate, learnedWeights, termStats, HOUR, CALL_TTL } = await import(src('features/signals/outcomes.ts'))
@@ -3687,6 +3718,66 @@ if barstate.islast
   eq('learning: an indicator that disagreed with the calls is not credited', lw.bb, base.bb)
   eq('learning: term stats count only agreeing calls', termStats(hist).bb, undefined)
   eq('learning: recomputed, not ratcheted (same input, same weights)', JSON.stringify(learnedWeights(base, hist)), JSON.stringify(lw))
+}
+
+// ---- signal scanner: cool-down, expectancy, Wilson interval ----------------------
+{
+  const O = await import(src('features/signals/outcomes.ts'))
+  const now = 10 * O.HOUR
+  eq('cooldown: a market with an open call gets no second one', O.canOpenCall('BTCUSDT', [{ sym: 'BTCUSDT' }], [], now), false)
+  eq('cooldown: no new call on the sweep right after one closed', O.canOpenCall('BTCUSDT', [], [{ sym: 'BTCUSDT', closedAt: now - 120_000 }], now), false)
+  eq('cooldown: allowed again one 4H bar later', O.canOpenCall('BTCUSDT', [], [{ sym: 'BTCUSDT', closedAt: now - O.CALL_COOLDOWN }], now), true)
+  eq('cooldown: other markets unaffected', O.canOpenCall('ETHUSDT', [{ sym: 'BTCUSDT' }], [{ sym: 'BTCUSDT', closedAt: now }], now), true)
+  eq('cooldown: the newest close on the market counts', O.canOpenCall('BTCUSDT', [], [{ sym: 'BTCUSDT', closedAt: now - 9 * O.HOUR }, { sym: 'BTCUSDT', closedAt: now - O.HOUR }], now), false)
+  const g = (result, t1 = 103) => ({ entry: 100, stop: 97, t1, result })
+  eq('expectancy: win = T1 distance in R, loss = -1R, expired left out', [O.callR(g('win')), O.callR(g('win', 106)), O.callR(g('loss')), O.callR(g('expired'))], [1, 2, -1, null])
+  eq('expectancy: mean R over decided calls', O.expectancy([g('win'), g('win'), g('loss'), g('expired')]), { meanR: 1 / 3, n: 3 })
+  eq('expectancy: none decided -> null', O.expectancy([g('expired')]), null)
+  const wi = O.wilson(55, 100)
+  ok('wilson: 55 of 100 is roughly 45-64%', Math.abs(wi.lo - 0.452) < 0.005 && Math.abs(wi.hi - 0.644) < 0.005, wi)
+  ok('wilson: 3 of 5 is wide', O.wilson(3, 5).hi - O.wilson(3, 5).lo > 0.5)
+  eq('wilson: n = 0 says nothing', O.wilson(0, 0), { lo: 0, hi: 1 })
+}
+
+// ---- signals board: why, regime, freshness, plan state, ordering ---------------------
+{
+  const B = await import(src('features/signals/board.ts'))
+  const now = 1_000_000_000
+  eq('board: a fresh sweep is not stale', B.isStale(now - 60_000, now), false)
+  eq('board: three missed sweeps is stale', B.isStale(now - B.STALE_MS - 1, now), true)
+  eq('board: no scan time is stale', B.isStale(undefined, now), true)
+  eq('board: ages', [B.ago(now - 5_000, now), B.ago(now - 240_000, now), B.ago(now - 3 * 3_600_000, now)], ['just now', '4m ago', '3h ago'])
+  eq('board: top factors loudest first, tiny ones dropped',
+    B.topFactors({ rsi: 4, macdCross: -12.34, ema: 0.2, whale: 7 }, 3), [
+      { key: 'macdCross', label: 'MACD cross', v: -12.3 }, { key: 'whale', label: 'Whale flow', v: 7 }, { key: 'rsi', label: 'RSI', v: 4 }])
+  eq('board: agreement is the share of weight pointing the call\'s way', B.agreement({ a: 30, b: -10 }, 'BUY'), 0.75)
+  eq('board: agreement for a sell', B.agreement({ a: 30, b: -10 }, 'SELL'), 0.25)
+  eq('board: no terms, no agreement', B.agreement(undefined, 'BUY'), null)
+  const days = (f) => Array.from({ length: 60 }, (_, i) => { const c = f(i); return { h: c * 1.01, l: c * 0.99, c } })
+  const up = B.regimeOf(days((i) => 100 + i)), dn = B.regimeOf(days((i) => 200 - i))
+  eq('board: rising closes = daily uptrend, falling = downtrend', [up.trend, dn.trend], ['up', 'down'])
+  ok('board: daily vol is ATR as % of price', up.volPct > 1.5 && up.volPct < 3, up.volPct)
+  eq('board: under 50 daily bars, no regime', B.regimeOf(days((i) => 100 + i).slice(0, 40)), null)
+  eq('board: buy in an uptrend is with it, sell against it, range says nothing',
+    [B.withTrend('BUY', up), B.withTrend('SELL', up), B.withTrend('BUY', { trend: 'range', volPct: 1 })], [true, false, null])
+  const L = { entry: 100, stop: 97, t1: 103, t2: 106 }, S = { entry: 100, stop: 103, t1: 97, t2: 94 }
+  eq('board: plan state long', [99, 101.6, 103.2, 106.5, 96.9].map((px) => B.planState(L, px)), ['live', 'late', 't1', 't2', 'stopped'])
+  eq('board: plan state short', [101, 98.4, 96.8, 93, 103.1].map((px) => B.planState(S, px)), ['live', 'late', 't1', 't2', 'stopped'])
+  eq('board: no live price -> live', B.planState(L, undefined), 'live')
+  eq('board: risk fields from the levels', B.riskFields(L), { riskPct: 3, rr1: 1, rr2: 2 })
+  const sig = (sym, type, score, tier, since, risk) => ({ sym, score, master: { type }, conv: { tier }, since, plan: risk ? { entry: 100, stop: 100 - risk, t1: 100 + risk, t2: 100 + 2 * risk } : null })
+  const list = [sig('w', 'WAIT', 5, 'WEAK', 9), sig('a', 'BUY', 30, 'MODERATE', 1, 3), sig('b', 'SELL', -50, 'STRONG', 2, 5), sig('c', 'BUY', 60, 'WEAK', 3, 1)]
+  const order = (k) => list.slice().sort(B.compareSignals(k)).map((x) => x.sym).join('')
+  eq('board: conviction first, watch-only last', order('rank'), 'bacw')
+  eq('board: by score', order('score'), 'cbaw')
+  eq('board: newest side first', order('fresh'), 'cbaw')
+  eq('board: tightest stop first', order('risk'), 'cabw')
+  const m = new Map()
+  const s1 = B.trackSince(m, 'BTC', 'BUY', 1000)
+  const s2 = B.trackSince(m, 'BTC', 'BUY', 121_000)
+  const s3 = B.trackSince(m, 'BTC', 'SELL', 241_000)
+  const s4 = B.trackSince(m, 'BTC', 'SELL', 241_000 + B.STALE_MS + 1)
+  eq('board: side start kept while it holds, reset on a flip or a long gap', [s1, s2, s3, s4], [1000, 1000, 241_000, 241_000 + B.STALE_MS + 1])
 }
 
 // ---- self-learning: does it actually learn? (controlled experiment) ----------------
@@ -5784,6 +5875,33 @@ plot(request.security("ETHUSDT", "60", ta.sma(close, 2)), "eth")`
   eq('pa-pro: side labels only with room', [PM.sideLabelFits(100, 104, 17), PM.sideLabelFits(40, 100, 17), PM.sideLabelFits(null, 100, 17)], [false, true, false])
   eq('pa-pro: bid/ask line hidden on the last-price row', [PM.sideLineFits(100, 101), PM.sideLineFits(100, 104), PM.sideLineFits(100, null), PM.sideLineFits(null, 100)], [false, true, true, false])
   eq('pa-pro: short durations', [PM.shortDuration(45_000), PM.shortDuration(12 * 60_000), PM.shortDuration(3 * H + 5 * 60_000)], ['45s', '12m', '3h 05m'])
+}
+
+// ---- liquidation heatmap: instant grid, colour LUT, axis ticks ----
+{
+  const { buildHeatmap, MODELS, COLORMAPS } = await import(src('features/analysis/liqHeatmap/engine.ts'))
+  const { buildLut, niceTicks, tickUsd, timeTicks } = await import(src('features/analysis/liqHeatmap/render.ts'))
+  const cs = Array.from({ length: 40 }, (_, i) => {
+    const o = 100 + Math.sin(i / 3) * 4
+    const c = o + Math.cos(i) * 1.5
+    return { t: i * 3_600_000, o, h: Math.max(o, c) + 1, l: Math.min(o, c) - 1, c, v: 1000 }
+  })
+  const h = buildHeatmap(cs, { bins: 60, model: MODELS[0] })
+  eq('lhm: instant grid has the cumulative shape', h.instant.length, h.grid.length)
+  ok('lhm: instant holds only non-negative new levels', h.instant.every((v) => v >= 0) && h.instantMax > 0, h.instantMax)
+  let colSum = 0
+  for (let k = 0; k < h.bins; k++) colSum += h.instant[k]
+  // Bar 0 opens 3 anchors x tiers; nothing carries in, so the column sums to the bar's notional.
+  near('lhm: first instant column = bar notional', colSum, cs[0].v * cs[0].c, 1e-3 * cs[0].v * cs[0].c)
+  const lut = buildLut(COLORMAPS.coinglass, 0.72)
+  eq('lhm: LUT is 256 RGB entries', lut.length, 768)
+  eq('lhm: LUT starts at the floor colour', [lut[0], lut[1], lut[2]], COLORMAPS.coinglass[0])
+  eq('lhm: LUT ends at the top colour', [lut[765], lut[766], lut[767]], COLORMAPS.coinglass[COLORMAPS.coinglass.length - 1])
+  eq('lhm: nice USD ticks', niceTicks(0, 87e6, 4), [0, 20e6, 40e6, 60e6, 80e6])
+  eq('lhm: compact USD', [tickUsd(2.5e6), tickUsd(60e6), tickUsd(750e3), tickUsd(1.2e9)], ['2.5M', '60M', '750K', '1.2B'])
+  const hrs = Array.from({ length: 168 }, (_, i) => Date.UTC(2026, 10, 30, 19) + i * 3_600_000)
+  const tt = timeTicks(hrs, 272, 58, 0)
+  ok('lhm: week on a phone gets 2-day ticks on midnights', tt.length >= 3 && tt.every(([i, d]) => d && new Date(hrs[i]).getUTCHours() === 0), tt)
 }
 
 console.log('\n' + pass + ' passed, ' + fails.length + ' failed')
