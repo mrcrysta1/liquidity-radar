@@ -5356,7 +5356,7 @@ alertcondition(close > 12, "Up", "close above 12")`, k)
   eq('r4ux settings: hollow keeps per-bar bodies', CS.settingsSeriesOptions(custom, 'hollow'), { priceLineVisible: true, lastValueVisible: false, wickDownColor: '#aa0000' })
   eq('r4ux settings: line styles take no candle colours', CS.settingsSeriesOptions(custom, 'line'), { priceLineVisible: true, lastValueVisible: false })
   eq('r4ux settings: a border colour turns borders on', CS.settingsSeriesOptions({ ...CS.DEFAULT_SETTINGS, borderUp: '#123456' }, 'candle').borderVisible, true)
-  eq('r4ux settings: legend classes', CS.legendHideClasses({ ...CS.DEFAULT_SETTINGS, legendVolume: false }), { 'cs-hide-ohlc': false, 'cs-hide-chg': false, 'cs-hide-vol': true, 'cs-hide-indv': false })
+  eq('r4ux settings: legend classes', CS.legendHideClasses({ ...CS.DEFAULT_SETTINGS, legendVolume: false }), { 'cs-hide-ohlc': false, 'cs-hide-chg': false, 'cs-hide-vol': true, 'cs-hide-indv': false, 'cs-hide-mx': false })
 
   const WM = await import(src('features/whales/whaleMath.ts'))
   const now = 1_800_000_000_000
@@ -5826,6 +5826,55 @@ plot(request.security("ETHUSDT", "60", ta.sma(close, 2)), "eth")`
   eq('pine2: draw-only script has an invisible carrier output', def.outputs.map((o) => o.key + ':' + o.kind), ['draw:signal'])
   eq('pine2: its run is kept for the drawing layer', PI.pineDrawState('r4pi-bg').result.bgcolors.length, c.length)
   PI.forgetPine('r4pi-bg')
+}
+
+{
+  // Price Action chart — MT5 + CoinGlass extras (features/charts/chartProMath).
+  const PM = await import(src('features/charts/chartProMath.ts'))
+  const now = Date.UTC(2026, 11, 8, 10, 0, 0)
+  const base = { price: 50000, fr: null, oi: null, ls: null, liqs: null, liqSym: null, liqSince: now - 3_600_000, liqCap: 200, bid: null, ask: null, now }
+  eq('pa-pro: no data, no chips', PM.legendMetrics(base), [])
+  const full = PM.legendMetrics({
+    ...base,
+    oi: { openInterest: '100000' },
+    fr: { lastFundingRate: '0.0001', nextFundingTime: now + 3 * 3_600_000 + 12 * 60_000 },
+    ls: [{ ts: 1, longAccount: 0.6, shortAccount: 0.4, ratio: 1.5 }],
+    liqs: [
+      { symbol: 'BTCUSDT', side: 'SELL', price: 50000, qty: 2, ts: now - 60_000 },
+      { symbol: 'BTCUSDT', side: 'BUY', price: 50000, qty: 1, ts: now - 120_000 },
+      { symbol: 'ETHUSDT', side: 'SELL', price: 3000, qty: 10, ts: now - 60_000 },
+      { symbol: 'BTCUSDT', side: 'SELL', price: 50000, qty: 9, ts: now - 2 * 3_600_000 },
+    ],
+    liqSym: 'BTCUSDT',
+    bid: 49999.99,
+    ask: 50000,
+  })
+  eq('pa-pro: chip order', full.map((c) => c.key), ['oi', 'fr', 'ls', 'liq', 'spr'])
+  eq('pa-pro: OI in dollars', full[0].parts[0].text, '$5.00B')
+  eq('pa-pro: funding % and sign colour', [full[1].parts[0].text, full[1].parts[0].tone, full[1].sub], ['+0.0100%', 'up', '3h 12m'])
+  eq('pa-pro: long/short ratio', [full[2].parts[0].text, full[2].parts[0].tone], ['1.50', 'up'])
+  eq('pa-pro: liquidations for this perp in the window only', full[3].parts.map((p) => p.text), ['L $100.0K', 'S $50.0K'])
+  eq('pa-pro: spread in price decimals', full[4].parts[0].text, '0.01')
+  eq('pa-pro: an empty tape shows no Liq chip', PM.legendMetrics({ ...base, liqs: [], liqSym: 'BTCUSDT' }).map((c) => c.key), [])
+  eq('pa-pro: negative funding is red', PM.legendMetrics({ ...base, fr: { lastFundingRate: -0.00005 } })[0].parts[0], { text: '−0.0050%', tone: 'dn' })
+  eq('pa-pro: liq window starts when the tape did', PM.liqWindowStart({ liqs: [], liqSince: now - 5 * 60_000, liqCap: 200, now }), now - 5 * 60_000)
+  const fullTape = Array.from({ length: 200 }, (_, i) => ({ symbol: 'X', side: 'BUY', price: 1, qty: 1, ts: now - i * 1000 }))
+  eq('pa-pro: a rolled-over tape covers only back to its oldest row', PM.liqWindowStart({ liqs: fullTape, liqSince: now - 3_600_000, liqCap: 200, now }), now - 199_000)
+  eq('pa-pro: book far from the price is ignored', PM.bestBidAsk({ bids: [[100, 1]], asks: [[101, 1]] }, 50000), null)
+  eq('pa-pro: best bid/ask', PM.bestBidAsk({ bids: [['49999.5', 1]], asks: [['50000.5', 1]] }, 50000), { bid: 49999.5, ask: 50000.5 })
+  eq('pa-pro: crossed book ignored', PM.bestBidAsk({ bids: [[50001, 1]], asks: [[50000, 1]] }, 50000), null)
+  eq('pa-pro: MT5 period by interval', [60_000, 3_600_000, 14_400_000, 86_400_000, 7 * 86_400_000].map((m) => PM.periodKind(m)), ['day', 'day', 'week', 'month', 'year'])
+  const H = 3_600_000
+  const t0 = Date.UTC(2026, 11, 6, 20, 0, 0) // Sun 20:00 UTC
+  const hours = Array.from({ length: 30 }, (_, i) => t0 + i * H)
+  eq('pa-pro: day breaks at UTC midnight', PM.periodBreaks(hours, 'day', () => 0), [4, 28])
+  eq('pa-pro: day breaks follow the chart zone (UTC+5)', PM.periodBreaks(hours, 'day', () => 300), [23])
+  const fourH = Array.from({ length: 60 }, (_, i) => t0 + i * 4 * H)
+  eq('pa-pro: weeks roll over on Monday', PM.periodBreaks(fourH, 'week', () => 0), [1, 43])
+  eq('pa-pro: a new month in the chart zone', PM.periodKey(Date.UTC(2026, 0, 31, 23), 'month', 60) !== PM.periodKey(Date.UTC(2026, 0, 31, 22), 'month', 60), true)
+  eq('pa-pro: side labels only with room', [PM.sideLabelFits(100, 104, 17), PM.sideLabelFits(40, 100, 17), PM.sideLabelFits(null, 100, 17)], [false, true, false])
+  eq('pa-pro: bid/ask line hidden on the last-price row', [PM.sideLineFits(100, 101), PM.sideLineFits(100, 104), PM.sideLineFits(100, null), PM.sideLineFits(null, 100)], [false, true, true, false])
+  eq('pa-pro: short durations', [PM.shortDuration(45_000), PM.shortDuration(12 * 60_000), PM.shortDuration(3 * H + 5 * 60_000)], ['45s', '12m', '3h 05m'])
 }
 
 // ---- liquidation heatmap: instant grid, colour LUT, axis ticks ----

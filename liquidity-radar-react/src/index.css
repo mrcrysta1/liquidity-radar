@@ -6679,6 +6679,53 @@ html.cs-hide-chg .legend .leg-chg,html.cs-hide-chg .rc-legend .leg-chg,
 html.cs-hide-vol .legend .leg-vol,
 html.cs-hide-indv .legend .leg-ind b{display:none}
 
+/* CoinGlass-style metrics row under the OHLC line (features/charts/chartPro
+   legendMetricsHtml): labelled chips — OI, funding (+ time to the next),
+   long/short ratio, liquidations, spread — values in the market's colours. */
+.legend .leg-mx{display:flex;flex-wrap:wrap;align-items:center;gap:3px 4px;margin:2px 0 1px}
+.legend .leg-mx-c{
+  display:inline-flex;align-items:baseline;gap:5px;white-space:nowrap;
+  padding:1px 6px;border-radius:3px;font-size:12px;line-height:16px;
+  /* The chart's own background under a faint tint: the chips stay legible
+     where the candles run up behind them. */
+  background:linear-gradient(rgb(128 138 160/.12),rgb(128 138 160/.12)),
+    color-mix(in srgb,var(--chart-bg,#131722) 82%,transparent);
+  box-shadow:inset 0 0 0 1px rgb(128 138 160/.14);
+}
+.legend .leg-mx-c i{font-style:normal;color:var(--muted)}
+.legend .leg-mx-c b{color:var(--txt);font-weight:500}
+.legend .leg-mx-c small{color:var(--muted);font-size:11px}
+.legend .leg-mx .mx-s{display:none}
+@media (hover:hover){.legend .leg-mx-c{pointer-events:auto;cursor:default}}
+html.cs-hide-mx .legend .leg-mx{display:none}
+/* Multi-chart cells and the companion legend keep their one-line legend. */
+.chart-layout.multi .cw-narrow .legend .leg-mx{display:none}
+.legend .leg-mx-more{display:none}
+/* Indicator and compare rows carry 2px of hover padding: pull their text back
+   onto the symbol / OHLC column, as TradingView lines them up. */
+.legend .leg-ind,.legend .leg-cmp{margin-left:-2px}
+/* Phones: short labels and one row — OI, funding, long/short. "+" opens the
+   rest (liquidations, spread, time to funding); its hit area is 32px tall
+   while the chip stays the row's height. Landscape phones (short chart)
+   collapse the same way. */
+@media(max-width:640px),(max-height:500px) and (pointer:coarse){
+  #radarChartCard .legend .leg-mx{gap:2px 3px;margin-top:1px}
+  #radarChartCard .legend .leg-mx-c{font-size:10.5px;line-height:15px;padding:0 4px;gap:3px}
+  #radarChartCard .legend .leg-mx .mx-l{display:none}
+  #radarChartCard .legend .leg-mx .mx-s{display:inline}
+  #radarChartCard .legend .leg-mx-c small{font-size:10px}
+  #radarChartCard .legend:not(.mx-open) .leg-mx-liq,
+  #radarChartCard .legend:not(.mx-open) .leg-mx-spr,
+  #radarChartCard .legend:not(.mx-open) .leg-mx-fr small{display:none}
+  #radarChartCard .legend .leg-mx-more{
+    display:inline-grid;place-items:center;position:relative;pointer-events:auto;
+    min-width:22px;height:15px;padding:0 4px;border:0;border-radius:3px;cursor:pointer;
+    font:600 12px/1 var(--tv-font);color:var(--txt);
+    background:rgb(128 138 160/.18);
+  }
+  #radarChartCard .legend .leg-mx-more::after{content:'';position:absolute;inset:-9px -6px}
+}
+
 /* U11 — Chart intelligence opens as a drawer over the chart's right side,
    leaving the chart its full width (ChartSidePanel DRAWER_TABS). Stacked on a
    portrait screen it stays in the flow under the chart. */

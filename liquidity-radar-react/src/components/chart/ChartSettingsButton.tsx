@@ -116,6 +116,7 @@ function SectionBody({ section }: { section: Section }): ReactNode {
         <ColorPair label="Borders" up="borderUp" down="borderDown" />
         <ColorPair label="Wick" up="wickUp" down="wickDown" />
         <Toggle k="priceLine" label="Last price line" hint="Dotted line at the live price" />
+        <Toggle k="askBid" label="Bid / Ask lines" hint="Best bid and ask from the order book, as on MetaTrader" />
         <li className="cset-note">Hollow candles keep their own body colours; line styles use the theme.</li>
       </ul>
     )
@@ -126,6 +127,11 @@ function SectionBody({ section }: { section: Section }): ReactNode {
         <Toggle k="legendChange" label="Bar change" hint="Change from the previous close, and %" />
         <Toggle k="legendVolume" label="Volume" />
         <Toggle k="legendIndicators" label="Indicator values" hint="Names stay; the numbers hide" />
+        <Toggle
+          k="legendMetrics"
+          label="Market metrics"
+          hint="Open interest, funding, long/short, liquidations and spread"
+        />
       </ul>
     )
   if (section === 'Scales')
@@ -187,6 +193,7 @@ function SectionBody({ section }: { section: Section }): ReactNode {
       />
       <Toggle k="magnet" label="Magnet crosshair" hint="The crosshair snaps to the bar’s close" />
       <Toggle k="watermark" label="Symbol watermark" hint="Symbol and interval faintly behind the chart" />
+      <Toggle k="periodSep" label="Period separators" hint="Lines at each day, week, month or year, by interval" />
     </ul>
   )
 }

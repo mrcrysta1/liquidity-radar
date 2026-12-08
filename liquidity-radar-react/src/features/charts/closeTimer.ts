@@ -93,12 +93,35 @@ export function updateCloseTimer(): void {
   // Same colour as the last-price label it hangs under (see tvLastPrice).
   const pal = chartPalette()
   el.style.setProperty('--ct-bg', last.c >= last.o ? pal.up : pal.dn)
-  el.style.width = width + 'px'
+  // As wide as the last-price label above it, as on TradingView. That label
+  // is sized to its text (lightweight-charts: border 1 + tick 5 + padding
+  // 5/12 font each side), so on a wide scale it stopped short of the
+  // countdown's right edge.
+  const lw = Math.min(width, Math.max(labelWidth(deps.chart, last.c), 40))
+  el.style.width = lw + 'px'
+  el.style.right = Math.max(0, width - lw) + 'px'
   // Sit just under the price label, which is centred on the price itself.
   el.style.top = Math.max(0, Math.min(maxY, y + 10)) + 'px'
   el.classList.toggle('soon', left > 0 && left < 10000)
   el.classList.toggle('stale', left < -2000)
   el.textContent = left < -2000 ? 'SYNC' : format(left)
+}
+
+let measureCtx: CanvasRenderingContext2D | null = null
+/** Width of the series' last-price axis label for `price`, in CSS pixels. */
+function labelWidth(chart: Any, price: number): number {
+  try {
+    const o = chart.options()
+    const fs: number = o.layout.fontSize || 12
+    const fmt = o.localization?.priceFormatter
+    const text: string = fmt ? fmt(price) : String(price)
+    if (!measureCtx) measureCtx = document.createElement('canvas').getContext('2d')
+    if (!measureCtx) return Infinity
+    measureCtx.font = fs + 'px ' + o.layout.fontFamily
+    return Math.ceil(1 + 5 + (fs / 12) * 10 + Math.ceil(measureCtx.measureText(text).width))
+  } catch {
+    return Infinity
+  }
 }
 
 export function unmountCloseTimer(): void {
