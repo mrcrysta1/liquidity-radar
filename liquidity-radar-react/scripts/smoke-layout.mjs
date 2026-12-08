@@ -89,7 +89,11 @@ const EXTERNAL_NOISE = [
   'ERR_INTERNET_DISCONNECTED',
   'rss2json',
 ]
-const isNoise = (m) => EXTERNAL_NOISE.some((p) => m.includes(p))
+// GitHub's US runners cannot open Binance WebSockets (geo-block); CI sets
+// SMOKE_NO_BINANCE_WS=1 so those handshake failures are not counted as app errors.
+const NO_BINANCE_WS = !!process.env.SMOKE_NO_BINANCE_WS
+const isBinanceWs = (m) => /WebSocket connection to 'wss:\/\/(stream|fstream|dstream)\.binance/.test(m)
+const isNoise = (m) => EXTERNAL_NOISE.some((p) => m.includes(p)) || (NO_BINANCE_WS && isBinanceWs(m))
 // Chrome logs a console error when a socket the app is tearing down (coin or
 // interval switch) gets a server ping after close, or is closed while still
 // connecting. Browser-level socket lifecycle: counted and reported, not failed.
@@ -356,9 +360,60 @@ server.listen(PORT, async () => {
       args: ['--no-sandbox', '--disable-gpu'],
     })
     page = await browser.newPage()
+    // A navigation mid-scenario destroys the execution context and fails the
+    // scenario with a puppeteer error; log every main-frame navigation with
+    // its type and the app's chunk-reload flag so the cause is visible.
+    page.on('framenavigated', async (f) => {
+      if (f !== page.mainFrame()) return
+      let info = ''
+      try {
+        info = await page.evaluate(() => {
+          const diag = sessionStorage.getItem('lr-preload-diag')
+          sessionStorage.removeItem('lr-preload-diag')
+          return (
+            ((performance.getEntriesByType('navigation')[0] || {}).type || '?') +
+            ' chunk-reload=' +
+            sessionStorage.getItem('lr-chunk-reload') +
+            (diag ? ' ' + diag : '')
+          )
+        })
+      } catch {
+        info = '(context gone)'
+      }
+      console.log('    [nav] ' + f.url() + ' ' + info)
+    })
+    page.on('response', (r) => {
+      if (r.status() >= 400 && /\/assets\//.test(r.url()))
+        console.log('    [http ' + r.status() + '] ' + r.url().slice(-70))
+    })
+    // The app reloads once when a lazy chunk fails to import (main.tsx,
+    // vite:preloadError). Print the rejected import so a reload has a cause.
+    await page.evaluateOnNewDocument(() => {
+      window.addEventListener(
+        'vite:preloadError',
+        (e) => {
+          const p = e.payload || {}
+          const msg =
+            '[preload-error] ' +
+            (p.message || String(p)) +
+            ' | ' +
+            String(p.stack || '').split('\n').slice(0, 12).join(' <- ')
+          console.log(msg)
+          // The app reloads right away, which can drop the console line:
+          // keep it across the reload too.
+          try {
+            sessionStorage.setItem('lr-preload-diag', msg)
+          } catch {
+            /* no storage */
+          }
+        },
+        true,
+      )
+    })
     page.on('pageerror', (e) => recordError('pageerror: ' + e.message))
     page.on('console', (m) => {
       if (m.type() === 'error') recordError('console: ' + m.text().slice(0, 300))
+      else if (m.text().startsWith('[preload-error]')) console.log('    ' + m.text().slice(0, 400))
     })
 
     await page.goto(ORIGIN + '/', { waitUntil: 'domcontentloaded' })

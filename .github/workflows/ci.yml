@@ -115,10 +115,12 @@ jobs:
         run: npm run smoke:layout
         env:
           CHROME_PATH: ${{ steps.chrome.outputs.chrome-path }}
+          SMOKE_NO_BINANCE_WS: '1'
       - name: Smoke styles (port 8719)
         run: npm run smoke:styles
         env:
           CHROME_PATH: ${{ steps.chrome.outputs.chrome-path }}
+          SMOKE_NO_BINANCE_WS: '1'
       - name: Upload screenshots
         if: failure()
         uses: actions/upload-artifact@v4
