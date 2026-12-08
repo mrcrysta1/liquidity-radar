@@ -2,14 +2,12 @@
 // after the owner's reference design. Lazy-loaded with its tab.
 import { Guard } from '../ErrorBoundary'
 import { NeuralChartCard } from './NeuralChart'
-import { OrderFlow } from '../analysis/AnalysisViews'
 import {
   AiInsights,
   AiSentiment,
   BrainCard,
   Journal,
   LearningLog,
-  MiniHeatmap,
   NextGoals,
   NnFooter,
   NnHeader,
@@ -17,7 +15,6 @@ import {
   NnVolumeProfile,
   PredictionCard,
   RecentTrades,
-  TopMovers,
 } from './NeuralViews'
 
 export function NeuralDashboard() {
@@ -29,12 +26,9 @@ export function NeuralDashboard() {
         <Guard name="AI prediction"><PredictionCard /></Guard>
         <Guard name="AI sentiment"><AiSentiment /></Guard>
         <Guard name="AI insights"><AiInsights /></Guard>
-        <Guard name="Top movers"><TopMovers /></Guard>
       </div>
       <div className="nn-row nn-row-b">
-        <Guard name="Mini heatmap"><MiniHeatmap /></Guard>
         <Guard name="Volume profile"><NnVolumeProfile /></Guard>
-        <Guard name="Order flow"><OrderFlow tab="neuralnet" id="nnFlow" /></Guard>
         <Guard name="Multi-timeframe"><NnMultiTf /></Guard>
         <Guard name="Recent trades"><RecentTrades /></Guard>
       </div>

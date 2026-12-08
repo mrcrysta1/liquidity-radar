@@ -522,7 +522,6 @@ function MarketOverviewTile({ now }: { now: number }) {
   const pts = getSeries('BTCUSDT', range)
   const values = pts.map((p) => p[1])
   const g = getGlobal()
-  const fg = state.fg as { value?: string | number; value_classification?: string } | null
   const span = pts.length ? pts[pts.length - 1][0] - pts[0][0] : 0
   const xTicks = pts.length
     ? Array.from({ length: 5 }, (_, i) => {
@@ -558,11 +557,6 @@ function MarketOverviewTile({ now }: { now: number }) {
         <div>
           <small title="Bitcoin dominance">BTC Dom.</small>
           <b>{g ? g.btcDominance.toFixed(1) + '%' : <Sk w={44} h={14} />}</b>
-        </div>
-        <div>
-          <small>Fear &amp; Greed</small>
-          <b>{fg?.value ?? <Sk w={28} h={14} />}</b>
-          <i className={Number(fg?.value) >= 50 ? 'up' : 'dn'}>{fg?.value_classification ?? ''}</i>
         </div>
         <div>
           <small title="Active coins tracked by CoinGecko">Coins</small>

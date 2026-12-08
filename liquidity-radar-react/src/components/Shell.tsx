@@ -59,7 +59,7 @@ import { CoinWishlist } from './market/CoinWishlist'
 import { Guard } from './ErrorBoundary'
 import { HomeDashboard, HomeHero } from './HomeDashboard'
 import { RadarHero, RadarLower, RadarMetrics, RadarSide } from './radar/RadarViews'
-import { QuickTools, WorkspaceHead } from './charts/ChartsViews'
+import { WorkspaceHead } from './charts/ChartsViews'
 import { MultiChartGrid } from './chart/MultiChartGrid'
 import { SignalsBoard, SignalsHead } from './signals/SignalsViews'
 import { TscScanner } from './signals/TscScanner'
@@ -69,7 +69,6 @@ import {
   AiAnalysis,
   AnalysisHead,
   AnalysisStats,
-  AnQuickTools,
   LiqLevels,
   LiqZones,
   MultiTf,
@@ -142,44 +141,6 @@ export function Shell() {
       <section className="tab-section" id="tab-radar">
         <DashHead zone="overview" name="Overview" sub="Live price, derivatives and momentum at a glance" />
         <Guard name="Radar hero"><RadarHero /></Guard>
-        {/* The engine writes into these ids without null checks; the new views above read the same state. */}
-        <div className="rd-legacy" hidden>
-        <div className="card hero-card">
-          <div className="hero-main">
-            <div className="hero-id">
-              <div className="hero-icon" id="heroIcon">₿</div>
-              <div>
-                <div className="hero-name" id="heroName">Bitcoin</div>
-                <div className="hero-pair" id="heroPair">BTCUSDT · BINANCE SPOT</div>
-              </div>
-            </div>
-            <div className="hero-price-block">
-              <div className="hero-price" id="heroPrice">—</div>
-              <div className="hero-sub"><span id="heroChg">—</span><span id="heroUpdated"></span></div>
-            </div>
-          </div>
-          <div className="hero-stats">
-            <div className="hstat"><div className="hl">24h High</div><div className="hv" id="hsHigh">—</div></div>
-            <div className="hstat"><div className="hl">24h Low</div><div className="hv" id="hsLow">—</div></div>
-            <div className="hstat"><div className="hl">24h Volume (USDT)</div><div className="hv" id="hsVol">—</div></div>
-            <div className="hstat"><div className="hl">24h Trades</div><div className="hv" id="hsTrades">—</div></div>
-            <div className="hstat"><div className="hl">Mark Price</div><div className="hv" id="hsMark">—</div></div>
-          </div>
-        </div>
-      
-        <div className="metric-grid">
-          <div className="metric"><div className="ml"><span>Funding Rate</span><span className="badge b-purple">PERP</span></div><div className="mv" id="mFR">—</div><div className="ms" id="mFRNext">—</div></div>
-          <div className="metric"><div className="ml"><span>Open Interest</span><span className="badge b-cyan">LIVE</span></div><div className="mv" id="mOI">—</div><div className="ms" id="mOISub">—</div></div>
-          <div className="metric"><div className="ml"><span>RSI (14)</span><span className="badge b-gray" id="mRSIZone">—</span></div><div className="mv" id="mRSI">—</div><div className="ms">15m closes · Wilder</div></div>
-          <div className="metric"><div className="ml"><span>MACD Signal</span><span className="badge b-gray" id="mMACDZone">—</span></div><div className="mv" id="mMACD">—</div><div className="ms" id="mMACDSub">12/26/9 histogram</div></div>
-          <div className="metric"><div className="ml"><span>AI Composite</span><span className="badge b-gray" id="mAIZone">—</span></div><div className="mv" id="mAIScore">—</div><div className="score-track"><div className="score-marker" id="mAIMarker" style={{ 'left': 'calc(50% - 2px)' }}></div></div></div>
-          <div className="metric"><div className="ml"><span>Volatility (24H est)</span><span className="badge b-amber">RISK</span></div><div className="mv" id="mVol">—</div><div className="ms">realized · 96×15m</div></div>
-          <div className="metric"><div className="ml"><span>EMA (20)</span><span className="badge b-gray" id="mEMAZone">—</span></div><div className="mv" id="mEMA">—</div><div className="ms" id="mEMASub">—</div></div>
-          <div className="metric"><div className="ml"><span>Bollinger %B</span><span className="badge b-gray" id="mBBZone">—</span></div><div className="mv" id="mBB">—</div><div className="ms" id="mBBSub">20, 2σ band position</div></div>
-          <div className="metric"><div className="ml"><span>Volume Trend</span><span className="badge b-gray" id="mVTZone">—</span></div><div className="mv" id="mVT">—</div><div className="ms">last 10 vs prior 10 bars</div></div>
-        </div>
-      
-        </div>
         <DivergenceBanner />
         <div className="rd-chart-row">
         <div className="chart-host" id="chartHostRadar">
@@ -278,41 +239,6 @@ export function Shell() {
         </WhenTab>
         <OBImbalanceGauge />
 
-        <DashHead zone="analytics" name="Intelligence" sub="Sentiment, forecast and large-order flow" />
-        <div className="desktop-grid">
-          <div className="card">
-            <div className="sec-head"><div className="sec-title">Fear &amp; Greed Index</div><span className="badge b-pink">SENTIMENT</span></div>
-            <div className="fng-wrap">
-              <canvas id="gauge" width="130" height="130" style={{ 'width': '130px', 'height': '130px' }}></canvas>
-              <div className="fng-meta">
-                <div className="fng-big" id="fngVal">—</div>
-                <div className="fng-class" id="fngClass">loading…</div>
-                <div className="fng-note" id="fngNote">Aggregated crypto market sentiment from alternative.me</div>
-              </div>
-            </div>
-          </div>
-      
-          <div className="card full">
-            <div className="sec-head"><div className="sec-title">ML Price Forecast</div><span className="badge b-cyan">LINREG · 20P WINDOW</span></div>
-            <div className="fc-bias">
-              <div><div className="fb-l">Direction Bias</div><div className="fb-v" id="fcBias">—</div></div>
-              <div style={{ 'textAlign': 'right' }}><div className="fb-l">Model Confidence (24H)</div><div className="fb-v" id="fcConf">—</div></div>
-            </div>
-            <div className="table-scroll">
-            <table className="fc-table">
-              <thead><tr><th>Horizon</th><th>Target</th><th>Δ%</th><th>Range (σ band)</th><th>Confidence</th></tr></thead>
-              <tbody id="fcRows"></tbody>
-            </table>
-            </div>
-            <div className="fc-note">Ordinary least squares regression on the last 20 × 15m closes, projected forward with damping. σ bands = realized per-bar volatility scaled by √horizon. Statistical estimate — not financial advice.</div>
-          </div>
-      
-          <div className="card full">
-            <div className="sec-head"><div className="sec-title">Whale Order Tracker</div><span className="badge b-amber" id="whaleCount">≥ $50,000</span></div>
-            <div className="whale-list" id="whaleList"><div className="fc-note">Scanning tape for block trades…</div></div>
-          </div>
-        </div>
-
         <DashHead zone="flow" name="Market Flow" sub="Where price differs across venues, and who is being liquidated" />
         <div className="desktop-grid grid-2">
           <div className="card">
@@ -345,7 +271,6 @@ export function Shell() {
           {/* The four workspace charts are built on first visit, not at boot. */}
           <Guard name="Chart workspace"><WhenTab tab="multichart"><MultiChartGrid /></WhenTab></Guard>
         </div>
-        <Guard name="Quick tools"><QuickTools /></Guard>
       </section>
       
       <section className="tab-section" id="tab-signals">
@@ -359,14 +284,8 @@ export function Shell() {
           <Guard name="Signal scanner"><SignalsBoard /></Guard>
           <Guard name="TSC scanner"><WhenTab tab="signals"><TscScanner /></WhenTab></Guard>
           <div className="disclaimer sg-disc">Signals are generated from multi-indicator confluence (RSI, MACD, EMA, BB, volume, divergence). This is algorithmic analysis — not financial advice. Always do your own research.</div>
-          {/* The engine still renders its own card list into these; kept for its writes, not shown. */}
-          <div className="sg-legacy" hidden>
-            <span id="sigCount">SCANNING</span>
-            <div id="sigFilters"></div>
-            <div id="signalGrid"></div>
-          </div>
         </div>
-      
+
         <div id="sigSearchView" style={{ 'display': 'none' }}>
           <div className="sig-search-wrap">
             <CoinPicker
@@ -449,39 +368,6 @@ export function Shell() {
         <div className="an-row an-row-low">
           <Guard name="Multi-timeframe"><MultiTf /></Guard>
           <Guard name="AI analysis"><AiAnalysis /></Guard>
-          <Guard name="Analysis tools"><AnQuickTools /></Guard>
-        </div>
-        {/* The engine still writes these; kept for its writes, not shown. */}
-        <div className="an-legacy" hidden>
-        <div className="card">
-          <div className="sec-head"><div className="sec-title">Liquidation Heat Zones</div><span className="badge b-amber" id="liqSym">BTCUSDT</span></div>
-          <div className="metric-grid" style={{ 'marginBottom': '13px' }}>
-            <div className="metric"><div className="ml"><span>Open Interest (notional)</span></div><div className="mv" id="liqOI">—</div><div className="ms">USD · perpetual futures</div></div>
-            <div className="metric"><div className="ml"><span>Mark Price</span></div><div className="mv" id="liqMark">—</div><div className="ms" id="liqMarkSrc">fapi premium index</div></div>
-            <div className="metric"><div className="ml"><span>ATR (14×15m)</span></div><div className="mv" id="liqATR">—</div><div className="ms">average true range</div></div>
-            <div className="metric"><div className="ml"><span>Support Distance</span></div><div className="mv" style={{ 'fontSize': '15px' }} id="liqLev">—</div><div className="ms">distance to major support</div></div>
-          </div>
-          <div className="liq-zones">
-            <div className="liq-zone">
-              <div className="liq-zh"><span className="badge b-red">SHORT LIQUIDATION CLUSTER</span><span className="fc-note" style={{ 'margin': '0' }}>above swing high</span></div>
-              <div className="liq-range" id="liqShortRange">—</div>
-              <div className="liq-bar"><i id="liqShortBar" style={{ 'width': '100%', 'background': 'linear-gradient(90deg,rgba(255,23,68,.15),var(--red))' }}></i></div>
-              <div className="liq-est" id="liqShortEst">estimated magnet: —</div>
-            </div>
-            <div className="liq-zone">
-              <div className="liq-zh"><span className="badge b-green">LONG LIQUIDATION CLUSTER</span><span className="fc-note" style={{ 'margin': '0' }}>below swing low</span></div>
-              <div className="liq-range" id="liqLongRange">—</div>
-              <div className="liq-bar"><i id="liqLongBar" style={{ 'width': '100%', 'background': 'linear-gradient(90deg,var(--green),rgba(0,230,118,.15))' }}></i></div>
-              <div className="liq-est" id="liqLongEst">estimated magnet: —</div>
-            </div>
-          </div>
-          <div className="disclaimer">Zones are heuristic estimates derived from swing structure + ATR offsets applied to open interest — Binance does not expose public liquidation heatmaps on REST. Treat magnitudes as directional intuition only.</div>
-        </div>
-        <div className="card">
-          <div className="sec-head"><div className="sec-title">Volume Profile</div><span className="badge b-cyan" id="vpSym">BTCUSDT · 96 BARS</span></div>
-          <div id="vpList"></div>
-          <div className="fc-note">Distribution of traded volume across price bins over the last 96 × 15m candles. ★ POC = Point of Control (highest-volume node) — historically acts as a magnet price.</div>
-        </div>
         </div>
       </section>
 

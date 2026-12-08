@@ -4164,7 +4164,7 @@ td .sk,b .sk{display:inline-block;vertical-align:middle}
 .mo-ranges{display:flex;gap:4px;align-self:flex-end;margin-top:-4px;margin-bottom:8px;padding:3px;border-radius:10px;background:var(--sunk-2);border:1px solid var(--hair-2)}
 .mo-ranges button{padding:3px 10px;border-radius:7px;border:none;background:none;color:var(--muted);font-family:var(--mono);font-size:11px;font-weight:700;cursor:pointer}
 .mo-ranges button.on{background:rgb(var(--cRGB)/.15);color:var(--cyan);box-shadow:inset 0 0 0 1px rgb(var(--cRGB)/.45)}
-.mo-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.mo-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
 .mo-stats div{display:flex;flex-direction:column;gap:2px;padding:8px 10px;border-radius:10px;background:var(--sunk-2);border:1px solid var(--hair-2);min-width:0}
 .mo-stats small{font-size:var(--text-xs);color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .mo-stats b{font-family:var(--mono);font-size:15px;color:var(--txt)}
@@ -5075,13 +5075,12 @@ span.nn-live.on::before{content:'';display:inline-block;width:6px;height:6px;bor
 
 /* rows */
 .nn-row{display:grid;gap:14px;align-items:stretch}
-.nn-row-a{grid-template-columns:minmax(0,2fr) minmax(0,.95fr) minmax(0,.8fr);grid-template-areas:"chart pred sent" "chart ins mov"}
+.nn-row-a{grid-template-columns:minmax(0,2fr) minmax(0,.95fr) minmax(0,.8fr);grid-template-areas:"chart pred sent" "chart ins ins"}
 .nn-chartcard{grid-area:chart}
 .nn-pred{grid-area:pred}
 .nn-sent{grid-area:sent}
 .nn-ins{grid-area:ins}
-.nn-mov{grid-area:mov}
-.nn-row-b{grid-template-columns:minmax(0,1.15fr) minmax(0,1fr) minmax(0,1fr) minmax(0,1fr) minmax(0,1.3fr)}
+.nn-row-b{grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1.3fr)}
 .nn-row-c{grid-template-columns:minmax(0,1.2fr) minmax(0,1.5fr) minmax(0,1fr) minmax(0,1.05fr)}
 
 /* chart card */
@@ -5343,7 +5342,7 @@ span.nn-live.on::before{content:'';display:inline-block;width:6px;height:6px;bor
 @media(max-width:1640px){
   .nn-top{grid-template-columns:1fr auto}
   .nn-trend{grid-column:1/-1}
-  .nn-row-a{grid-template-columns:minmax(0,1.75fr) minmax(0,1fr);grid-template-areas:"chart pred" "chart sent" "ins mov"}
+  .nn-row-a{grid-template-columns:minmax(0,1.75fr) minmax(0,1fr);grid-template-areas:"chart pred" "chart sent" "ins ins"}
   .nn-row-c{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
 @media(max-width:1500px){
@@ -5353,7 +5352,7 @@ span.nn-live.on::before{content:'';display:inline-block;width:6px;height:6px;bor
 @media(max-width:1400px){
   .nn-top{grid-template-columns:1fr auto}
   .nn-trend{grid-column:1/-1}
-  .nn-row-a{grid-template-columns:repeat(2,minmax(0,1fr));grid-template-areas:"chart chart" "pred sent" "ins mov"}
+  .nn-row-a{grid-template-columns:repeat(2,minmax(0,1fr));grid-template-areas:"chart chart" "pred sent" "ins ins"}
   .nn-row-c{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
 @media(max-width:1000px){
@@ -5364,7 +5363,7 @@ span.nn-live.on::before{content:'';display:inline-block;width:6px;height:6px;bor
   .lab-row{grid-template-columns:1fr}
 }
 @media(max-width:760px){
-  .nn-row-a{grid-template-columns:1fr;grid-template-areas:"chart" "pred" "sent" "ins" "mov"}
+  .nn-row-a{grid-template-columns:1fr;grid-template-areas:"chart" "pred" "sent" "ins"}
   .nn-row-b,.nn-row-c{grid-template-columns:1fr}
   .nn-rt{grid-column:auto}
   .nn-pair{gap:10px;padding:12px}

@@ -3,12 +3,11 @@
 // the engine's trades on this market (entries as markers, open trades as
 // stop / entry / target lines), and Fibonacci levels on the Fibonacci view.
 // The other views reuse the app's own panels: the liquidation heatmap, order
-// flow, and a sentiment panel; Backtest runs the engine's own backtester.
+// flow, and a sentiment panel. (Backtests live in the Self Learning tab.)
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { createChart, createSeriesMarkers, CrosshairMode, LineStyle, CandlestickSeries, HistogramSeries, LineSeries } from 'lightweight-charts'
 import type { IChartApi, IPriceLine, ISeriesApi, ISeriesMarkersPluginApi, Time, UTCTimestamp } from 'lightweight-charts'
-import { state } from '../../services/store'
 import { baseOf } from '../../utils/coins'
 import { instrumentOf } from '../../constants/instruments'
 import { pfmt } from '../../utils/format'
@@ -18,25 +17,21 @@ import { series } from '../../features/selflearn/features'
 import { fibSwing } from '../../features/selflearn/patterns'
 import { getFeed, labelBars, retainFeed, tfMs, useFeed } from '../../features/selflearn/pageFeed'
 import { STRATS } from '../../features/selflearn/strategy'
-import type { StratId } from '../../features/selflearn/strategy'
-import { runBt } from '../../features/selflearn/engine'
 import { useSL } from '../../features/selflearn/useSL'
 import { botLevels, botOverlayKey, botTradeMarkers } from '../../features/selflearn/botChart'
 import { BOT_POLL_MS, loadBotChart, planFor, SERVER_BOT } from '../../features/selflearn/botChartData'
 import type { BotChartData } from '../../features/selflearn/botChartData'
 import { storageGet, storageSet } from '../../services/storage'
 import { OrderFlow } from '../analysis/AnalysisViews'
-import { EquityCurve, Ico, SentimentPanel } from './parts'
+import { Ico, SentimentPanel } from './parts'
 import { NI } from './icons'
 
 const LiqHeatmap = lazy(() => import('../analysis/LiqHeatmap').then((m) => ({ default: m.LiqHeatmap })))
-const w = window as unknown as { switchTab?: (t: string) => void }
 
-type View = 'live' | 'ai' | 'bt' | 'heat' | 'flow' | 'sent' | 'fib'
+type View = 'live' | 'ai' | 'heat' | 'flow' | 'sent' | 'fib'
 const VIEWS: Array<[View, string, string]> = [
   ['live', 'Live Chart', NI.chart],
   ['ai', 'AI Prediction', NI.brain],
-  ['bt', 'Backtest', NI.flask],
   ['heat', 'Heatmap', NI.fire],
   ['flow', 'Order Flow', NI.flow],
   ['sent', 'Sentiment', NI.gauge],
@@ -379,56 +374,6 @@ function FibTable() {
   )
 }
 
-function BacktestPane() {
-  const sl = useSL()
-  const feed = useFeed()
-  const [strat, setStrat] = useState<StratId>('swing')
-  const r = sl.bt.result
-  const s = r?.stats
-  const run = () =>
-    void runBt({ sym: feed.sym || state.symbol, strat, bars: 3000, minEV: STRATS[strat].minEV, online: true, trainFrac: 0.5, riskPct: 1 })
-  return (
-    <div className="nn-btp">
-      <div className="nn-btp-bar">
-        <div className="nn-seg">
-          {(Object.keys(STRATS) as StratId[]).map((k) => (
-            <button key={k} type="button" className={strat === k ? 'on' : ''} onClick={() => setStrat(k)}>{STRATS[k].label}</button>
-          ))}
-        </div>
-        <small>{STRATS[strat].blurb}</small>
-        <button type="button" className="nn-btn" onClick={run} disabled={sl.bt.running}>
-          <Ico d={NI.play} size={14} /> {sl.bt.running ? 'Running…' : 'Run backtest'}
-        </button>
-      </div>
-      {sl.bt.error && <p className="nn-err">{sl.bt.error}</p>}
-      {r && s ? (
-        <>
-          <p className="nn-btp-t">
-            {pair(r.opts.sym)} · {r.st.label} · trained on {r.trainBars.toLocaleString()} bars, traded {r.testBars.toLocaleString()} unseen bars
-            {r.opts.online ? ', learning from each trade' : ''}
-          </p>
-          <div className="nn-kpis">
-            <span><small>Trades</small><b>{s.n}</b></span>
-            <span><small>Win rate</small><b>{(s.winRate * 100).toFixed(1)}%</b></span>
-            <span><small>Avg R</small><b className={s.avgR >= 0 ? 'up' : 'dn'}>{s.avgR >= 0 ? '+' : ''}{s.avgR.toFixed(2)}R</b></span>
-            <span><small>Profit factor</small><b>{isFinite(s.profitFactor) ? s.profitFactor.toFixed(2) : '∞'}</b></span>
-            <span><small>Max drawdown</small><b className="dn">{(s.maxDD * 100).toFixed(1)}%</b></span>
-            <span><small>Return (1% risk)</small><b className={s.growth >= 0 ? 'up' : 'dn'}>{(s.growth * 100).toFixed(1)}%</b></span>
-            <span><small>Buy &amp; hold</small><b className={r.hold >= 0 ? 'up' : 'dn'}>{(r.hold * 100).toFixed(1)}%</b></span>
-            <span><small>Long / short</small><b>{s.long.n} / {s.short.n}</b></span>
-          </div>
-          <EquityCurve equity={s.equity} height={150} />
-        </>
-      ) : (
-        !sl.bt.running && <p className="nn-empty">Replays the live engine’s exact rules over history: it trains on the first half, then trades the second half bar by bar.</p>
-      )}
-      <button type="button" className="nn-link" onClick={() => w.switchTab?.('selflearn')}>
-        Open the Backtest Lab and full records <Ico d={NI.arrow} size={13} />
-      </button>
-    </div>
-  )
-}
-
 export function NeuralChartCard() {
   const [view, setView] = useState<View>('live')
   // Full screen renders the chart at the page root, where no card's
@@ -452,7 +397,6 @@ export function NeuralChartCard() {
           ? createPortal(<div className="nn-fullwrap"><ChartPane view={chartView ? view : 'live'} full setFull={setFull} /></div>, document.body)
           : <ChartPane view={chartView ? view : 'live'} full={false} setFull={setFull} />}
       </div>
-      {view === 'bt' && <BacktestPane />}
       {view === 'heat' && (
         <div className="nn-embed">
           <Suspense fallback={<p className="nn-empty">Loading heatmap…</p>}>

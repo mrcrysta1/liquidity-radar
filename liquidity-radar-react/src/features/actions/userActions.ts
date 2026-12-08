@@ -29,7 +29,6 @@ export interface UserActionCallbacks {
   connectStreams(cb: StreamsCallbacks): void
   disconnectStreams(cb?: StreamsCallbacks): void
   streamCb: StreamsCallbacks
-  renderHero(): void
   renderTicker(): void
 }
 
@@ -124,15 +123,6 @@ export async function setSymbol(sym: string, opts: { keepTab?: boolean } = {}): 
   checkDivergence()
   resetML()
   resetRL()
-  $('heroPrice')!.textContent = '—'
-  $('heroPrice')!.dataset.p = '0'
-  // The funding/OI cards are written straight into the DOM by the analytics
-  // pass, which only runs once this coin's candles land. Dash them now so the
-  // previous coin's numbers never sit under the new coin's name meanwhile.
-  for (const id of ['mFR', 'mFRNext', 'mOI', 'mOISub', 'hsMark', 'liqMark']) {
-    const el = $(id)
-    if (el) el.textContent = '—'
-  }
   $('wsKlineState')!.textContent = 'SYNCING'
   $('wsKlineState')!.className = 'badge b-amber'
   const sel = $('symSelect')! as HTMLSelectElement
@@ -170,5 +160,4 @@ export async function setSymbol(sym: string, opts: { keepTab?: boolean } = {}): 
     ks.textContent = 'POLLED'
     ks.className = 'badge b-cyan'
   }
-  cbs!.renderHero()
 }

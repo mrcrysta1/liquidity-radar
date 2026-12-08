@@ -29,7 +29,6 @@ type Any = any
 
 export interface StreamsCallbacks {
   onStatus(): void
-  onHero(): void
   onTickerLive(t: Any): void
   onKlineLive(): void
   onChartLast(c: Any): void
@@ -244,7 +243,6 @@ export function connectStreams(cb: StreamsCallbacks): void {
       qvol: t.qvol,
       trades: t.trades,
     })
-    cb.onHero()
     cb.onTickerLive(t)
   }
   make('tk', WS + s + '@ticker', function (d: Any) {
