@@ -20,7 +20,7 @@ Entry format:
 
 ## 2026-12-08 — Code dedupe: shared fetches, helpers, hooks (learning bot untouched)
 - Asked: remove code duplication / duplicate data fetching; learning bot untouched.
-- Done (branch refactor/code-dedupe, no PR yet):
+- Done (PR #224, branch refactor/code-dedupe):
   - Data: one Binance trade-tape download per symbol (services/tradeTape —
     whale tape, Analysis/Neural Order Flow card and the signal scanner all
     read it; 10 s reuse, in-flight requests shared); one Fear & Greed call
