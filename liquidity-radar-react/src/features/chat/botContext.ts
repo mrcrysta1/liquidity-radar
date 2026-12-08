@@ -11,6 +11,7 @@ import type { BotStrategy } from '../selflearn/botStrategies'
 import type { JournalRow } from '../selflearn/journal'
 import type { Readiness, ReadinessInput } from '../selflearn/readiness'
 import { READINESS, computeReadiness } from '../selflearn/readiness.ts'
+import { timeAgo } from '../../utils/format.ts'
 
 export interface BotSnapshot {
   now: number
@@ -36,10 +37,8 @@ const fPx = (v: number | null | undefined): string => {
   const a = Math.abs(v)
   return v.toFixed(a >= 1000 ? 1 : a >= 1 ? 3 : 6).replace(/\.?0+$/, '')
 }
-const ago = (ms: number): string => {
-  const m = Math.max(0, Math.round(ms / 60_000))
-  return m < 60 ? m + ' min' : m < 48 * 60 ? (m / 60).toFixed(1) + ' h' : Math.round(m / 1440) + ' d'
-}
+/** "4 min" / "2.5 h" / "3 d" since `t`, as of `now` (utils/format timeAgo, 'units'). */
+const ago = (t: number, now: number): string => timeAgo(t, now, 'units')
 const sideOf = (s: 1 | -1 | number): string => (s === -1 ? 'SHORT' : 'LONG')
 const startOfUtcDay = (t: number): number => t - (t % DAY)
 
@@ -52,12 +51,12 @@ function accountLines(x: BotSnapshot): string[] {
   const hb = a.heartbeat
   if (hb && Number.isFinite(hb.t)) {
     const age = x.now - hb.t
-    out.push(`HEARTBEAT: ${ago(age)} ago (${age <= READINESS.staleMs ? 'running' : 'STALE: the bot looks down'}), mode ${hb.mode || '?'}, venue ${hb.venue || '?'}.`)
+    out.push(`HEARTBEAT: ${ago(hb.t, x.now)} ago (${age <= READINESS.staleMs ? 'running' : 'STALE: the bot looks down'}), mode ${hb.mode || '?'}, venue ${hb.venue || '?'}.`)
   } else out.push('HEARTBEAT: none recorded.')
   const acc = a.account
   if (acc) {
     out.push(
-      `ACCOUNT (testnet USDT, read ${ago(x.now - acc.t)} ago): equity ${fUsd(acc.marginBalance)} | wallet ${fUsd(acc.walletBalance)} | unrealized ${fUsd(acc.unrealizedPnl)} | available ${fUsd(acc.availableBalance)} | ${acc.positions?.length ?? 0} positions, ${acc.orders?.length ?? 0} open orders.`,
+      `ACCOUNT (testnet USDT, read ${ago(acc.t, x.now)} ago): equity ${fUsd(acc.marginBalance)} | wallet ${fUsd(acc.walletBalance)} | unrealized ${fUsd(acc.unrealizedPnl)} | available ${fUsd(acc.availableBalance)} | ${acc.positions?.length ?? 0} positions, ${acc.orders?.length ?? 0} open orders.`,
     )
   } else out.push(a.unavailable ? 'ACCOUNT: account view unavailable on this deployment.' : 'ACCOUNT: no snapshot recorded.')
   return out
@@ -83,7 +82,7 @@ function riskLines(x: BotSnapshot, open: JournalRow[]): string[] {
   }
   const ev = (x.events || []).filter((e) => x.now - Date.parse(e.t) < DAY)
   const halt = ev.find((e) => /halt|kill switch|drawdown/i.test(e.msg))
-  if (halt) out.push(`RISK EVENT (${ago(x.now - Date.parse(halt.t))} ago): ${halt.msg.slice(0, 160)}`)
+  if (halt) out.push(`RISK EVENT (${ago(Date.parse(halt.t), x.now)} ago): ${halt.msg.slice(0, 160)}`)
   return out
 }
 
@@ -135,10 +134,10 @@ function tradeLines(x: BotSnapshot): { open: JournalRow[]; lines: string[] } {
       : 'OPEN REAL TRADES: none.',
     ...open.map(
       (t) =>
-        `- ${t.symbol} ${sideOf(t.side)} [${t.strategy || t.mode || '?'}] entry ${fPx(t.entry)} | stop in force ${fPx(t.sl)}${Number.isFinite(t.tp) ? ` | target ${fPx(t.tp)}` : ' | no target (trailing stop)'} | opened ${ago(x.now - t.openedAt)} ago`,
+        `- ${t.symbol} ${sideOf(t.side)} [${t.strategy || t.mode || '?'}] entry ${fPx(t.entry)} | stop in force ${fPx(t.sl)}${Number.isFinite(t.tp) ? ` | target ${fPx(t.tp)}` : ' | no target (trailing stop)'} | opened ${ago(t.openedAt, x.now)} ago`,
     ),
     closed.length ? 'LAST CLOSED REAL TRADES (newest first):' : 'CLOSED REAL TRADES: none yet.',
-    ...closed.map((t) => `- ${t.symbol} [${t.strategy || t.mode || '?'}] ${sideOf(t.side)} ${fR(t.r)} exit ${t.exitReason || '?'}${t.closedAt ? `, ${ago(x.now - t.closedAt)} ago` : ''}`),
+    ...closed.map((t) => `- ${t.symbol} [${t.strategy || t.mode || '?'}] ${sideOf(t.side)} ${fR(t.r)} exit ${t.exitReason || '?'}${t.closedAt ? `, ${ago(t.closedAt, x.now)} ago` : ''}`),
   ]
   return { open, lines }
 }

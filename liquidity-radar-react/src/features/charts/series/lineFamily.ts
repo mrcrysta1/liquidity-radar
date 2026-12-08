@@ -30,8 +30,14 @@ export function isLineFamily(id: string): boolean {
   return LINE_FAMILY.indexOf(id) !== -1
 }
 
-/** `color` at opacity `a`, as rgba() — the chart library parses that reliably. */
-export function withAlpha(color: string, a: number): string {
+/**
+ * `color` at opacity `a`, as rgba() — the chart library parses that reliably.
+ * Takes #rgb / #rgba / #rrggbb / #rrggbbaa (the old alpha is dropped) and
+ * rgb() / rgba(); anything else passes through. `a` may be a preformatted
+ * string ("0.50") where the caller fixes the decimals. The one alpha helper
+ * for the chart code: the palette, Pine runtime and multi-chart use this.
+ */
+export function withAlpha(color: string, a: number | string): string {
   const c = color.trim()
   let m = /^#([0-9a-f]{3,8})$/i.exec(c)
   if (m) {

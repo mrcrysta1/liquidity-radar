@@ -15,11 +15,13 @@ import { createZonedChart } from './zonedTimeScale'
 import { keepMainPane } from './chartPalette'
 import { poll } from '../../services/pollScheduler'
 import { pfmt } from '../../utils/format'
+import { rsiArr } from '../../utils/indicators'
 import { state } from '../../services/store'
 import { storageGetRaw, storageSetRaw } from '../../services/storage'
 import { chartTheme, mapCandle } from './chartRender'
 import { chartTzOptions, isDailyTf } from './timezone'
-import { chartPalette, withAlpha } from './chartPalette'
+import { chartPalette } from './chartPalette'
+import { withAlpha } from './series/lineFamily'
 import { mdCacheGet, mdCachePut, mdDebug, mdHearbeat, mdSym, mdTf, mdVal } from '../../services/market'
 import { klineHub } from '../../services/failover'
 import { loadCandleWindow } from '../../services/marketData'
@@ -247,25 +249,13 @@ function blankPanel(sym: string, interval: string): McPanel {
   return { id: mcIdCounter++, sym, interval, chart: null, candleSeries: null, volSeries: null, ws: null, candles: [] }
 }
 
-/** Wilder RSI(14) for every candle that has enough history. */
+/** Wilder RSI(14) for every candle that has enough history (utils/indicators rsiArr). */
 function rsiPoints(candles: Any[], period = 14): Array<{ time: number; value: number }> {
   const out: Array<{ time: number; value: number }> = []
-  if (candles.length <= period) return out
-  let gain = 0
-  let loss = 0
-  for (let i = 1; i <= period; i++) {
-    const d = candles[i].c - candles[i - 1].c
-    if (d > 0) gain += d
-    else loss -= d
-  }
-  gain /= period
-  loss /= period
-  for (let i = period + 1; i < candles.length; i++) {
-    const d = candles[i].c - candles[i - 1].c
-    gain = (gain * (period - 1) + Math.max(0, d)) / period
-    loss = (loss * (period - 1) + Math.max(0, -d)) / period
-    const rsi = loss === 0 ? 100 : 100 - 100 / (1 + gain / loss)
-    out.push({ time: Math.floor(candles[i].t / 1000), value: rsi })
+  const rsi = rsiArr(candles.map((c) => c.c as number), period)
+  for (let i = 0; i < candles.length; i++) {
+    const v = rsi[i]
+    if (v != null) out.push({ time: Math.floor(candles[i].t / 1000), value: v })
   }
   return out
 }

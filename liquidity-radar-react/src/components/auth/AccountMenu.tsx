@@ -5,6 +5,7 @@
 // after the app settles — once per browser session.
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
+import { timeAgo } from '../../utils/format'
 import { createPortal } from 'react-dom'
 import {
   resetPassword,
@@ -55,11 +56,7 @@ function Avatar({ src, name, size = 30 }: { src: string | null; name: string; si
   return <span className="acct-av acct-av-t" style={{ width: size, height: size, fontSize: size * 0.42 }}>{(name || '?').slice(0, 1).toUpperCase()}</span>
 }
 
-const ago = (t: number | null, now: number) => {
-  if (!t) return 'not yet'
-  const s = Math.max(0, Math.round((now - t) / 1000))
-  return s < 10 ? 'just now' : s < 60 ? s + 's ago' : s < 3600 ? Math.round(s / 60) + 'm ago' : Math.round(s / 3600) + 'h ago'
-}
+const ago = (t: number | null, now: number) => (t ? timeAgo(t, now, 'recent') : 'not yet')
 
 const GENDERS = ['', 'Male', 'Female', 'Non-binary', 'Prefer not to say']
 
