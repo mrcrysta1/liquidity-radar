@@ -1,8 +1,7 @@
 // The Radar tab, laid out after the owner's reference design: a hero with
 // the focused coin, a strip of derivatives metrics, the chart flanked by key
-// levels and quick stats, then market overview, fear & greed, paper-trade
-// summary, the direction model, multi-timeframe analysis, strategy links, a
-// direction strip and a market watch table.
+// levels and quick stats, then the paper-trade summary, the direction model,
+// multi-timeframe analysis and a market watch table.
 //
 // Every figure is read from live state the engine already keeps (tickers,
 // candles, funding, open interest, long/short, fear & greed, the ML model,
@@ -112,7 +111,7 @@ export function RadarHero() {
         </div>
       </div>
       <div className="rd-hero-price">
-        <b>{last ? '$' + pfmt(last) : '—'}</b>
+        <b id="heroPrice">{last ? '$' + pfmt(last) : '—'}</b>
         <span className={up ? 'up' : 'dn'}>
           {pct(t?.pct)}{' '}
           {abs != null && (
@@ -147,15 +146,6 @@ export function RadarHero() {
             <b>{trend === 'bull' ? 'Bullish' : trend === 'bear' ? 'Bearish' : 'Neutral'}</b>
           </span>
         </span>
-        <button
-          type="button"
-          className="rd-trade"
-          onClick={() => go('pro')}
-          title="Open the Pro Terminal for this market"
-        >
-          Pro Terminal
-          <HomeIcon id="overview" size={16} />
-        </button>
       </div>
     </section>
   )
@@ -401,79 +391,6 @@ function Spark({ sym }: { sym: string }) {
   return <AreaChart values={v} height={28} className="rd-spark" />
 }
 
-function MarketOverview({ now }: { now: number }) {
-  useFavorites()
-  const WATCH = watchList()
-  const key = WATCH.join()
-  useEffect(() => {
-    key.split(',').forEach((k) => COINS[k] && void refreshSeries(COINS[k].sym, '1D'))
-  }, [now, key])
-  return (
-    <Card
-      title="Market Overview"
-      icon="bubbles"
-      right={
-        <button type="button" className="rd-link" onClick={() => go('market')}>
-          Top Gainers / Losers
-        </button>
-      }
-    >
-      <ul className="rd-mo">
-        {WATCH.filter((k) => COINS[k]).map((k) => {
-          const sym = COINS[k].sym
-          const t = state.tickers[sym] as { last?: number; pct?: number } | undefined
-          return (
-            <li key={k}>
-              <button type="button" onClick={() => open(sym)}>
-                <CoinBadge sym={sym} size={24} />
-                <b>{k}</b>
-                <span className="mono">{t?.last ? '$' + pfmt(t.last) : '—'}</span>
-                <span className={'mono ' + ((t?.pct ?? 0) >= 0 ? 'up' : 'dn')}>{pct(t?.pct)}</span>
-                <Spark sym={sym} />
-              </button>
-            </li>
-          )
-        })}
-      </ul>
-    </Card>
-  )
-}
-
-const FG_BANDS: Array<[string, string, string]> = [
-  ['Extreme Greed', '75-100', 'var(--green)'],
-  ['Greed', '60-74', '#7EE08A'],
-  ['Neutral', '40-59', 'var(--amber)'],
-  ['Fear', '25-39', 'var(--primary)'],
-  ['Extreme Fear', '0-24', 'var(--red)'],
-]
-
-function FearGreed() {
-  const fg = state.fg as { value?: string | number; value_classification?: string } | null
-  const v = fg?.value != null ? Number(fg.value) : null
-  return (
-    <Card title="Fear & Greed Index" icon="sentiment">
-      <div className="rd-fg">
-        <div className="rd-fg-dial">
-          {v != null ? (
-            <Gauge value={v} label={fg?.value_classification} size={150} />
-          ) : (
-            <p className="rd-empty">Loading…</p>
-          )}
-        </div>
-        <ul className="rd-fg-legend">
-          {FG_BANDS.map(([name, range, c]) => (
-            <li key={name}>
-              <i style={{ background: c }} />
-              <span>{name}</span>
-              <small>{range}</small>
-            </li>
-          ))}
-        </ul>
-      </div>
-    </Card>
-  )
-}
-
 function TradeSummary() {
   useBump(onPaperTradingChange)
   const s = getOverallStats()
@@ -503,9 +420,6 @@ function TradeSummary() {
           </dd>
         </div>
       </dl>
-      <button type="button" className="rd-cta" onClick={() => go('neuralnet')}>
-        View Trade History →
-      </button>
     </Card>
   )
 }
@@ -637,96 +551,13 @@ function MultiTimeframe() {
   )
 }
 
-const STRATEGY: Array<{ title: string; sub: string; icon: HomeIconId; tab: string }> = [
-  { title: 'Order Flow', sub: 'Delta & book imbalance', icon: 'flow', tab: 'radar' },
-  { title: 'Whale Tracker', sub: 'Track large orders', icon: 'whale', tab: 'radar' },
-  { title: 'Liquidation Zones', sub: 'Find liquidation levels', icon: 'liqs', tab: 'analysis' },
-  { title: 'Bubbles', sub: 'Market at a glance', icon: 'bubbles', tab: 'bubbles' },
-  { title: 'Economic Calendar', sub: 'Major events', icon: 'calendar', tab: 'news' },
-]
-
-function StrategyLinks() {
-  return (
-    <Card title="Strategy & Indicators" icon="overview" className="rd-strat">
-      <div className="rd-strat-grid">
-        {STRATEGY.map((s) => (
-          <button
-            key={s.title}
-            type="button"
-            onClick={() => {
-              if (s.tab === 'radar')
-                document
-                  .getElementById('radarChartCard')
-                  ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-              else go(s.tab)
-            }}
-          >
-            <span className="rd-strat-ico">
-              <HomeIcon id={s.icon} size={22} />
-            </span>
-            <span>
-              <b>{s.title}</b>
-              <small>{s.sub}</small>
-            </span>
-          </button>
-        ))}
-      </div>
-    </Card>
-  )
-}
-
-function DirectionStrip() {
-  useBump(onMLChange)
-  const ml = getMLState()
-  const pred = ml.prediction
-  const pUp = pred ? (pred.direction === 'up' ? pred.confidence : 1 - pred.confidence) : null
-  const bars = candles().slice(-48)
-  const max = Math.max(1e-12, ...bars.map((c) => Math.abs(c.c - c.o)))
-  return (
-    <section className="card rd-strip" aria-label="Direction model">
-      <div className="rd-strip-l">
-        <span className="rd-strip-h">
-          <HomeIcon id="radar" size={18} />
-          <b>Direction Model</b>
-          {pred && (
-            <span className={'rd-tag ' + (pred.direction === 'up' ? 'up' : 'dn')}>
-              {pred.direction === 'up' ? 'Bullish' : 'Bearish'}
-            </span>
-          )}
-          {pred && <small>Confidence: {Math.round(pred.confidence * 100)}%</small>}
-        </span>
-        <div className="rd-strip-bars" aria-hidden="true">
-          {bars.map((c, i) => (
-            <i
-              key={i}
-              className={c.c >= c.o ? 'up' : 'dn'}
-              style={{ height: 18 + (Math.abs(c.c - c.o) / max) * 82 + '%' }}
-            />
-          ))}
-        </div>
-      </div>
-      <div className="rd-strip-r">
-        <small>Next Move Probability</small>
-        {pUp != null ? (
-          <div className="rd-prob">
-            <span className="up">
-              <b>{Math.round(pUp * 100)}%</b> Up
-            </span>
-            <span className="dn">
-              <b>{Math.round((1 - pUp) * 100)}%</b> Down
-            </span>
-          </div>
-        ) : (
-          <p className="rd-empty">Train the direction model to see its probabilities.</p>
-        )}
-      </div>
-    </section>
-  )
-}
-
-function MarketWatch() {
+function MarketWatch({ now }: { now: number }) {
   useFavorites()
   const WATCH = watchList()
+  const key = WATCH.join()
+  useEffect(() => {
+    key.split(',').forEach((k) => COINS[k] && void refreshSeries(COINS[k].sym, '1D'))
+  }, [now, key])
   return (
     <Card
       title="Market Watch"
@@ -790,18 +621,12 @@ export function RadarLower() {
   const now = useTick(3000, RADAR)
   return (
     <div className="rd-lower">
-      <div className="rd-row rd-row-3">
-        <MarketOverview now={now} />
-        <FearGreed />
-        <TradeSummary />
-      </div>
       <div className="rd-row rd-row-2">
+        <TradeSummary />
         <DirectionModel />
-        <MultiTimeframe />
       </div>
-      <StrategyLinks />
-      <DirectionStrip />
-      <MarketWatch />
+      <MultiTimeframe />
+      <MarketWatch now={now} />
     </div>
   )
 }

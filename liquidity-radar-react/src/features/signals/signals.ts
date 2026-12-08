@@ -5,7 +5,7 @@
 // signalData is exported as a live binding so the engine's AI chat can keep
 // reading the latest scan results without a copy.
 import * as LightweightCharts from 'lightweight-charts'
-import { getNeuralRead, neuralAdjustment, neuralVerdict, setNeuralAllowed, trainOneNeural } from './neuralSignal'
+import { getNeuralRead, neuralAdjustment, setNeuralAllowed, trainOneNeural } from './neuralSignal'
 import { instrumentOf, isInstrument } from '../../constants/instruments'
 import { isSynthetic } from '../../services/syntheticSymbol'
 import { loadCandleWindow } from '../../services/marketData'
@@ -249,9 +249,6 @@ function scanKlineFetch(sym: string, tfKey: string): Promise<Any[]> {
 }
 
 export function scanSignals(): void {
-  const badge = $('sigCount')
-  if (badge) badge.textContent = 'SCANNING...'
-  if (badge) badge.style.background = 'rgba(41,98,255,.15)'
   const promises = SIGNAL_COINS.map(function (sym) {
     const tfPromises = TF_LIST.map(function (tf) {
       return scanKlineFetch(sym, tf.key).then(function (candles) {
@@ -349,7 +346,6 @@ export function scanSignals(): void {
     const sweptAt = Date.now()
     for (const s of signalData) s.since = trackSince(sideSince, s.sym, s.master.type, sweptAt)
     signalData.sort(function (a, b) { return Math.abs(b.score) - Math.abs(a.score) })
-    renderSignals()
     recordSignalOutcomes()
     // Train at most one market's direction model per sweep, and only while
     // the scanner is actually on screen. Nineteen models per sweep is the
@@ -380,9 +376,6 @@ export function scanSignals(): void {
     }
   }).catch(function (e) {
     console.warn('Signal scan failed:', e)
-    if (badge) badge.textContent = 'SCAN FAILED'
-    if (badge) badge.style.background = 'rgba(255,23,68,.15)'
-    $('signalGrid')!.innerHTML = '<div style="text-align:center;padding:40px;color:var(--dim)"><b style="color:var(--red);font-size:14px">Scanner Error</b><br><span style="font-size:12px;margin-top:6px;display:block">Could not reach the market data APIs. Retrying in 2 minutes.</span></div>'
   })
 }
 
@@ -462,121 +455,6 @@ export function signalLearning() {
     defaults: { ...DEFAULT_WEIGHTS },
     terms: termStats(calls.done),
   }
-}
-
-type SigFilter = 'all' | 'BUY' | 'SELL' | 'WAIT'
-let sigFilter: SigFilter = 'all'
-
-/** Filter chips live above the grid; the scan itself is unchanged by them. */
-export function setSigFilter(f: string): void {
-  sigFilter = (['all', 'BUY', 'SELL', 'WAIT'].indexOf(f) !== -1 ? f : 'all') as SigFilter
-  renderSignals()
-}
-
-function renderSignals(): void {
-  $('sigCount')!.textContent = signalData.length + ' MARKETS · ' + TF_LIST.length + ' TIMEFRAMES'
-  const counts = { all: signalData.length, BUY: 0, SELL: 0, WAIT: 0 } as Record<string, number>
-  signalData.forEach((s: Any) => { counts[s.master.type] = (counts[s.master.type] || 0) + 1 })
-  const bar = $('sigFilters')
-  if (bar) {
-    bar.innerHTML = ([
-      ['all', 'All'], ['BUY', 'Buy'], ['SELL', 'Sell'], ['WAIT', 'Watch'],
-    ] as Array<[string, string]>).map(function (f) {
-      return '<button class="sig-chip ' + f[0].toLowerCase() + (sigFilter === f[0] ? ' on' : '') +
-        '" data-sigfilter="' + f[0] + '">' + f[1] +
-        '<i>' + (counts[f[0]] || 0) + '</i></button>'
-    }).join('')
-  }
-  // Rank by conviction first, then by strength — a strong reading that only one
-  // timeframe shares should not outrank a moderate one they all agree on.
-  const TIER: Record<string, number> = { STRONG: 2, MODERATE: 1, WEAK: 0 }
-  const shown = signalData
-    .filter((s: Any) => sigFilter === 'all' || s.master.type === sigFilter)
-    .slice()
-    .sort((a: Any, b: Any) => {
-      const t = (TIER[b.conv?.tier] || 0) - (TIER[a.conv?.tier] || 0)
-      return t !== 0 ? t : Math.abs(b.score) - Math.abs(a.score)
-    })
-  const hr = signalHitRate()
-  const hitRate = hr ? Math.round(hr.rate * 100) : null
-  const totalPreds = hr ? hr.n : 0
-  if (!shown.length) {
-    $('signalGrid')!.innerHTML = '<div class="sig-empty">No ' + (sigFilter === 'all' ? '' : sigFilter.toLowerCase() + ' ') + 'signals in this scan. The scanner refreshes every two minutes.</div>'
-    return
-  }
-  $('signalGrid')!.innerHTML = shown.map(function (s) {
-    const ms = s.master
-    const type = ms.type
-    const typeCls = type === 'BUY' ? 'sig-buy' : type === 'SELL' ? 'sig-sell' : 'sig-wait'
-    const badgeCls = type === 'BUY' ? 'buy' : type === 'SELL' ? 'sell' : 'wait'
-    const conf = Math.abs(s.score)
-    const confColor = type === 'BUY' ? 'var(--green)' : type === 'SELL' ? 'var(--red)' : 'var(--amber)'
-    const t = s.t
-    const price = t ? '$' + pfmt(t.last) : '--'
-    const chg = t ? chgHtml(t.pct) : ''
-    const tfBadges = ms.breakdown.map((b: Any) => {
-      const cls = b.type === 'BUY' ? 'tf-buy' : b.type === 'SELL' ? 'tf-sell' : 'tf-wait'
-      return '<span class="sc-tf-badge ' + cls + '">' + b.tf + ': ' + b.type + (b.score > 0 ? '+' : '') + b.score + '</span>'
-    }).join('')
-    const whaleClass = s.whaleText.indexOf('accumulation') !== -1 ? 'whale-buy' : s.whaleText.indexOf('distribution') !== -1 ? 'whale-sell' : ''
-    let forecastHtml = ''
-    if (s.fc && s.fc.rows) {
-      const r1h = s.fc.rows[0]
-      const r24 = s.fc.rows[3]
-      const cGreen = 'var(--green)'
-      const cRed = 'var(--red)'
-      const pct = function (d: Any) { return (d > 0 ? '+' : '') + (d ? d.toFixed(2) : '0.00') + '%' }
-      forecastHtml = '<div class="sc-forecast">'
-        + '<div>1H <b style="color:' + (r1h.dp >= 0 ? cGreen : cRed) + '">$' + pfmt(r1h.pred) + '</b> (' + pct(r1h.dp) + ')</div>'
-        + '<div>24H <b style="color:' + (r24.dp >= 0 ? cGreen : cRed) + '">$' + pfmt(r24.pred) + '</b> (' + pct(r24.dp) + ')' + (s.fc.pUp != null ? (' | P(up) ' + Math.round(s.fc.pUp * 100) + '%') : '') + '</div>'
-        + '</div>'
-    }
-    const learnHtml = hitRate ? '<div class="sc-learning">Calls that hit target before stop: ' + hitRate + '% of ' + totalPreds + '</div>' : ''
-    // The neural read, stated with the accuracy that earned it its weight —
-    // and stated plainly when that weight was zero, so a confident-looking
-    // probability is never mistaken for one the score actually used.
-    const nr = s.neural
-    const neuralHtml = nr
-      ? '<div class="sc-neural">'
-        + '<span class="sc-neural-k">Neural</span> P(up) <b>' + Math.round(nr.pUp * 100) + '%</b>'
-        + ' · holdout accuracy ' + (nr.accuracy * 100).toFixed(1) + '% over ' + nr.n + ' bars'
-        + (s.neuralAdj
-            ? ' · <b class="' + (s.neuralAdj > 0 ? 'up' : 'dn') + '">' + (s.neuralAdj > 0 ? '+' : '') + s.neuralAdj + '</b> to score'
-            : ' · <i>' + neuralVerdict(nr) + '</i>')
-        + '</div>'
-      : ''
-    const cv = s.conv
-    const convHtml = cv
-      ? '<span class="sc-conv ' + cv.tier.toLowerCase() + '" title="' + cv.agree + ' of ' + cv.of +
-        ' timeframes agree">' + cv.tier + ' <i>' + cv.agree + '/' + cv.of + ' TF</i></span>'
-      : ''
-    const p = s.plan
-    const planHtml = p
-      ? '<div class="sc-plan">'
-        + '<div class="sc-plan-head"><span>Plan</span><span class="sc-rr">R:R ' + p.rr.toFixed(1) + ':1</span></div>'
-        + '<div class="sc-plan-grid">'
-        + '<div><small>Entry</small><b>' + pfmt(p.entry) + '</b></div>'
-        + '<div><small>Stop</small><b class="dn">' + pfmt(p.stop) + '</b><i>' + p.riskPct.toFixed(2) + '%</i></div>'
-        + '<div><small>Target 1</small><b class="up">' + pfmt(p.t1) + '</b></div>'
-        + '<div><small>Target 2</small><b class="up">' + pfmt(p.t2) + '</b></div>'
-        + '</div>'
-        + '<small class="sc-plan-note">1.5×ATR stop, 1.5× and 3×ATR targets · ATR(14) 4H = ' + pfmt(p.atr) + '</small>'
-        + '</div>'
-      : ''
-    return '<div class="signal-card ' + typeCls + '">'
-      + '<div class="sc-head"><span class="sc-coin">' + marketLabel(s.sym) + ' ' + price + ' ' + chg + '</span><span class="sc-type ' + badgeCls + '">' + type + '</span></div>'
-      + '<div class="sc-tf-row">' + tfBadges + convHtml + '</div>'
-      + '<div class="sc-conf"><div class="sc-conf-bar"><div class="sc-conf-fill" style="width:' + Math.min(100, conf) + '%;background:' + confColor + '"></div></div></div>'
-      + '<div class="sc-reasons">' + s.reasons.map((r: string) => '&bull; ' + esc(r)).join('<br>') + '</div>'
-      + planHtml
-      + neuralHtml
-      + (s.whaleText ? '<div class="sc-whale ' + whaleClass + '">' + esc(s.whaleText) + '</div>' : '')
-      + forecastHtml
-      + learnHtml
-      + '<div class="sc-master"><span class="sc-master-label">Master</span><span class="sc-master-signal" style="color:' + (type === 'BUY' ? 'var(--green)' : type === 'SELL' ? 'var(--red)' : 'var(--amber)') + '">' + type + ' (' + (s.score > 0 ? '+' : '') + s.score + ')</span></div>'
-      + '<div class="sc-actions"><button class="sc-action-btn" data-chart-sym="' + s.sym + '">View Chart</button></div>'
-      + '</div>'
-  }).join('')
 }
 
 // ===== SIGNAL COIN ANALYSIS =====

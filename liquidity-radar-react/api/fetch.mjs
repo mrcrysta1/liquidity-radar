@@ -1,7 +1,6 @@
 // Vercel serverless proxy for RSS / Forex Factory feeds (no CORS on those hosts).
-// Mirrors pro-terminal/server/allowlist.mjs + the dev feedProxy middleware so the
-// same route GET /api/fetch?url=<encoded> works in dev (Vite middleware on :5174)
-// and in production (this function). Keep the allow-list in sync with that file.
+// The same route GET /api/fetch?url=<encoded> is served in dev by the Vite
+// middleware (see vite.config.ts) and in production by this function.
 //
 // Only the app itself may use it (same origin gate as api/chat.mjs), with a
 // per-IP rate limit, so it is not an open relay for the allow-listed hosts.

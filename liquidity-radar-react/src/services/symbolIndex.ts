@@ -180,8 +180,3 @@ export function marketBySymbol(sym: string): Market | null {
   const hit = binanceSymbols.find((s) => s.base === up || s.sym === up)
   return hit ? { sym: hit.sym, base: hit.base, name: hit.base, kind: 'crypto' } : null
 }
-
-/** How many markets the assistant can currently talk about. */
-export function universeSize(): number {
-  return binanceSymbols.length + Object.keys(INSTRUMENTS).length
-}

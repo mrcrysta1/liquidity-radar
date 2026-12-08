@@ -7,8 +7,8 @@ import { onPineResult, setPineChart } from './pine/indicator'
 import { onPineBarColors, withPineBarColors } from './pine/barColors'
 import { venueOf } from '../../utils/coins'
 import { COINS, TICKER_COINS } from '../../constants/market'
-import { fmt, pfmt, nfmt, cfmt, chgHtml, priceDecimals, priceFormatFor } from '../../utils/format'
-import { baseOf, coinMeta } from '../../utils/coins'
+import { fmt, pfmt, nfmt, chgHtml, priceDecimals, priceFormatFor } from '../../utils/format'
+import { baseOf } from '../../utils/coins'
 import { $, showToast } from '../../utils/dom'
 import { state } from '../../services/store'
 import { storageGet, storageSet } from '../../services/storage'
@@ -48,7 +48,6 @@ import { subscribeReversalSettings } from './series/reversalSettings'
 import { tfDef } from '../../services/timeframe'
 import { mountCloseTimer, updateCloseTimer } from './closeTimer'
 import { getTimeframe, tfLabel } from './timeframes'
-import { synthTicker } from '../../services/synthQuote'
 import { fmtChartDate, isDailyTf } from './timezone'
 import {
   chartPalette,
@@ -2657,60 +2656,6 @@ function redrawDrawings(includePreview?: Any): void {
     }
   }
   ctx.restore()
-}
-
-// ---- Hero / overview renders ----
-export function renderHero(): void {
-  // A ratio / spread has no ticker: its quote comes from its own candles.
-  const t = (state.tickers[state.symbol] ?? synthTicker()) as Any
-  const meta = coinMeta(state.symbol)
-  $('heroIcon')!.textContent = meta.icon
-  $('heroIcon')!.style.borderColor = meta.color + '55'
-  $('heroName')!.textContent = meta.name
-  $('heroPair')!.textContent = meta.sym + ' · ' + venueOf(state.symbol)
-  if (!t) {
-    // The name and venue above have already switched to the new market. If we
-    // simply returned here, the price block kept the *previous* symbol's
-    // numbers — so selecting spot gold showed Bitcoin's price under a XAUUSD
-    // heading until the first quote landed. Blank it instead; an instrument
-    // is polled rather than streamed, so that gap is a second or two.
-    const el = $('heroPrice')!
-    el.textContent = '—'
-    el.dataset.p = '0'
-    $('heroChg')!.innerHTML = ''
-    $('heroUpdated')!.textContent = ''
-    $('hsHigh')!.textContent = '—'
-    $('hsLow')!.textContent = '—'
-    $('hsVol')!.textContent = '—'
-    $('hsTrades')!.textContent = '—'
-    return
-  }
-  const el = $('heroPrice')!
-  const prev = parseFloat(el.dataset.p || '0')
-  const cur = t.last
-  el.textContent = '$' + pfmt(cur)
-  if (prev && cur !== prev) {
-    el.classList.remove('flash-up', 'flash-down')
-    void el.offsetWidth
-    el.classList.add(cur > prev ? 'flash-up' : 'flash-down')
-    setTimeout(() => el.classList.remove('flash-up', 'flash-down'), 450)
-  }
-  el.dataset.p = cur
-  $('heroChg')!.innerHTML =
-    t.pct == null ? '' : chgHtml(t.pct) + ' <span style="color:var(--dim)">24h</span>'
-  $('heroUpdated')!.textContent = '· ' + new Date().toLocaleTimeString()
-  // An instrument priced by Yahoo reports no trade count, and FX and indices
-  // report no volume at all. Printing a formatted undefined — or a confident
-  // "0 trades" for Apple — would be worse than saying nothing.
-  const dash = (v: unknown, fmt: (x: Any) => string): string =>
-    v == null || (typeof v === 'number' && !isFinite(v)) ? '—' : fmt(v)
-  $('hsHigh')!.textContent = dash(t.high, (v) => '$' + pfmt(v))
-  $('hsLow')!.textContent = dash(t.low, (v) => '$' + pfmt(v))
-  $('hsVol')!.textContent = t.qvol ? cfmt(t.qvol) : '—'
-  $('hsTrades')!.textContent = dash(t.trades, (v) => nfmt(v))
-  $('hsMark')!.textContent = state.fr
-    ? '$' + pfmt(parseFloat((state.fr as Any).markPrice))
-    : '—'
 }
 
 /** A round coin badge: the CoinGecko logo once it is known, else the glyph. */

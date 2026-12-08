@@ -32,7 +32,7 @@ import {
   swings,
 } from '../charts/sidePanels/metrics'
 import { detectPatterns, generateSignalSummary } from '../aiScanner'
-import { fetchFromXoomar } from '../analysis/calendar'
+import { fetchFromXoomar } from '../news/pro/xoomar'
 import { fngColor } from '../snapshots'
 import { getMLState } from '../ml/store'
 import type { AIScore, CandleLike, Forecast } from '../../types/market'

@@ -22,7 +22,7 @@ sends `noindex` on purpose).
 
 | Folder                   | What it is                                                                   | Docs                                   |
 | ------------------------ | ---------------------------------------------------------------------------- | -------------------------------------- |
-| `liquidity-radar-react/` | The web app and its Vercel functions (`api/`); Pro Terminal in `pro-terminal/` | [README](liquidity-radar-react/README.md) |
+| `liquidity-radar-react/` | The web app and its Vercel functions (`api/`)                                | [README](liquidity-radar-react/README.md) |
 | `radar-worker/`          | Always-on Node services: whale collector, testnet trading bot, research scripts; SQL migrations in `sql/` | [README](radar-worker/README.md)       |
 | `.github/workflows/`     | CI for both packages, the hourly bot run, the bot watchdog and self-test     |                                        |
 | `docs/`                  | Session history and research write-ups                                       |                                        |

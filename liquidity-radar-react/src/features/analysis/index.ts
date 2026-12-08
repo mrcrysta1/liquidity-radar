@@ -1,2 +1,2 @@
-export { computeAnalytics, renderAnalysis } from './analytics'
+export { computeAnalytics } from './analytics'
 export type { AnalyticsSnapshot } from './analytics'
