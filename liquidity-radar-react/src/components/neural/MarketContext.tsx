@@ -3,7 +3,8 @@
 // with BTC (and where it just changed), and gold with the dollar index and
 // Treasury yields. Description, not advice. Data: bot_state 'context:latest'
 // (radar-worker/src/context/), refreshed every 15 minutes by the bot.
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
+import { usePolled } from '../common/usePolled'
 import { SERVER_BOT, loadContext } from '../../features/selflearn/serverBot'
 import { TFS, corrGroups } from '../../features/selflearn/marketContext'
 import type { ContextView, DailyView, Dir, TfView } from '../../features/selflearn/marketContext'
@@ -55,20 +56,17 @@ function Daily({ label, d, unit = '' }: { label: string; d: DailyView | null; un
   )
 }
 
+const LAB = ['selflearn']
+
 export function MarketContextCard() {
   const [c, setC] = useState<ContextView | null | undefined>(undefined)
   const [err, setErr] = useState('')
-  useEffect(() => {
-    if (!SERVER_BOT) return
-    let alive = true
-    const load = () => loadContext().then((x) => { if (alive) { setC(x); setErr('') } }).catch((e) => alive && setErr(String(e)))
-    load()
-    const id = setInterval(load, 5 * 60_000)
-    return () => {
-      alive = false
-      clearInterval(id)
-    }
-  }, [])
+  usePolled(
+    (alive) => loadContext().then((x) => { if (alive()) { setC(x); setErr('') } }).catch((e) => alive() && setErr(String(e))),
+    5 * 60_000,
+    LAB,
+    { enabled: SERVER_BOT },
+  )
   if (!SERVER_BOT || c === null) return null
   const when = c ? new Date(c.t).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }) : ''
   const [rl, rc] = c ? (REGIME[c.regime] ?? [c.regime, 'mc-flat']) : ['', '']

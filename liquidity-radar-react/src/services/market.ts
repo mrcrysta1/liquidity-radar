@@ -1,14 +1,10 @@
 import { isInstrument } from '../constants/instruments'
 import { state } from './store'
 import { $ } from '../utils/dom'
-import { DEFAULT_TF, TF_IDS, isTf, normalizeTf } from './timeframe'
+import { DEFAULT_TF, isTf, normalizeTf } from './timeframe'
 import { lruSet, lruTouch } from '../utils/lru'
 
 // --- Symbol / timeframe normalization -----------------------
-
-// Every interval the chart can display, native or resampled. The catalogue
-// and the resampling rules live in ./timeframe.
-export const mdTfs = TF_IDS
 
 export function mdSym(s: unknown): string | null {
   if (!s) return null

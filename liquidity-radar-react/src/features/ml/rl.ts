@@ -18,6 +18,8 @@ import * as tf from './tf'
 import type { CandleFlat } from '../../services/market'
 import { FEATURE_NAMES, allSteps } from './features'
 import type { StepData } from './features'
+import { computeStandardizer, standardizeOne } from './standardize'
+import type { Standardizer } from './standardize'
 import { ensureCpuBackend } from './tfBackend'
 
 /** Round-trip cost estimate (fee + slippage) charged whenever the agent
@@ -26,10 +28,7 @@ const COST_PER_FLIP = 0.0008
 const GAMMA = 0.9
 const STATE_DIM = FEATURE_NAMES.length + 1 // + incoming-position flag
 
-export interface Standardizer {
-  mean: number[]
-  std: number[]
-}
+export type { Standardizer }
 
 export interface RLPolicy {
   qNet: tf.LayersModel
@@ -50,20 +49,6 @@ export interface Action {
   action: 'flat' | 'long'
   qFlat: number
   qLong: number
-}
-
-function computeStandardizer(rows: number[][]): Standardizer {
-  const n = rows.length
-  const dims = rows[0].length
-  const mean = new Array(dims).fill(0)
-  for (const r of rows) for (let d = 0; d < dims; d++) mean[d] += r[d] / n
-  const std = new Array(dims).fill(0)
-  for (const r of rows) for (let d = 0; d < dims; d++) std[d] += (r[d] - mean[d]) ** 2 / n
-  for (let d = 0; d < dims; d++) std[d] = Math.sqrt(std[d]) || 1
-  return { mean, std }
-}
-function standardizeOne(x: number[], s: Standardizer): number[] {
-  return x.map((v, d) => (v - s.mean[d]) / s.std[d])
 }
 
 function buildQNet(): tf.LayersModel {

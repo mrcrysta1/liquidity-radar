@@ -27,7 +27,6 @@ type TabId =
   | 'news'
   | 'neuralnet'
   | 'selflearn'
-  | 'pro'
   | 'settings'
 
 const S = {
@@ -159,7 +158,6 @@ const NAV: Array<{ id: TabId; label: string; key: string; group: string }> = [
   { id: 'market', label: 'Market', key: 'M', group: 'explore' },
   { id: 'bubbles', label: 'Bubbles', key: 'B', group: 'explore' },
   { id: 'news', label: 'News', key: 'N', group: 'explore' },
-  { id: 'pro', label: 'Pro Terminal', key: '', group: 'explore' },
   { id: 'settings', label: 'Settings', key: '', group: 'system' },
 ]
 

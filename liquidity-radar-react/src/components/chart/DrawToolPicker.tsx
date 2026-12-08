@@ -3,6 +3,7 @@
 // magnet, "stay in drawing mode", undo and clear-all.
 import { useEffect, useRef, useState } from 'react'
 import { useFitMenu } from './useFitMenu'
+import { useDismiss } from '../common/useDismiss'
 import {
   DRAW_GROUPS,
   DRAW_TOOLS,
@@ -586,24 +587,7 @@ export function DrawToolPicker() {
 
   useEffect(() => subscribeDrawTools(() => force((n) => n + 1)), [])
 
-  useEffect(() => {
-    if (!open) return
-    const onDown = (e: MouseEvent) => {
-      if (!wrapRef.current?.contains(e.target as Node)) setOpen(false)
-    }
-    const onEsc = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return
-      // Capture phase, so the engine's global Escape does not also fire.
-      e.stopPropagation()
-      setOpen(false)
-    }
-    document.addEventListener('keydown', onEsc, true)
-    document.addEventListener('pointerdown', onDown, true)
-    return () => {
-      document.removeEventListener('pointerdown', onDown, true)
-      document.removeEventListener('keydown', onEsc, true)
-    }
-  }, [open])
+  useDismiss(open, () => setOpen(false), { inside: [wrapRef] })
 
   const active = getDrawTool()
   const def = drawToolDef(active)

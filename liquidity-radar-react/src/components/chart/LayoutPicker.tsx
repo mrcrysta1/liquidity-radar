@@ -4,6 +4,7 @@
 // what you get.
 import { useEffect, useRef, useState } from 'react'
 import { useFitMenu } from './useFitMenu'
+import { useDismiss } from '../common/useDismiss'
 import { LAYOUTS, cells, rowCount } from '../../features/charts/layouts'
 import type { LayoutSpec } from '../../features/charts/layouts'
 import { getLayout, setLayout, subscribeLayout } from '../../features/charts/companionCharts'
@@ -48,27 +49,15 @@ export function LayoutPicker() {
 
   useEffect(() => subscribeLayout(() => force((n) => n + 1)), [])
 
-  useEffect(() => {
-    if (!open) return
-    const onDown = (e: MouseEvent) => {
-      if (!wrapRef.current?.contains(e.target as Node)) setOpen(false)
-    }
-    const onEsc = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return
-      // Capture phase, so the engine's global Escape (which exits full screen)
-      // does not also fire: closing the menu is the whole gesture here.
+  useDismiss(open, () => setOpen(false), {
+    inside: [wrapRef],
+    escape: (e) => {
       e.stopPropagation()
       // Escape while naming a layout cancels the name, not the menu.
       if (cancelEditRef.current?.()) return
       setOpen(false)
-    }
-    document.addEventListener('keydown', onEsc, true)
-    document.addEventListener('pointerdown', onDown, true)
-    return () => {
-      document.removeEventListener('pointerdown', onDown, true)
-      document.removeEventListener('keydown', onEsc, true)
-    }
-  }, [open])
+    },
+  })
 
   const current = getLayout()
   const currentSpec = LAYOUTS.find((l) => l.n === current) ?? LAYOUTS[0]

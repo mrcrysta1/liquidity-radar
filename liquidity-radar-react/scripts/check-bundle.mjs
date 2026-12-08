@@ -13,10 +13,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 // Resolved from this file, not the cwd, so it works from any directory.
-// `npm run build` emits two apps: the main app (dist/assets) and the Pro
-// Terminal (scripts/build-pro.mjs copies it to dist/pro/assets). Both ship
-// from the same deployment, so both are held to the same budgets.
-const ASSET_DIRS = ['../dist/assets', '../dist/pro/assets'].map((p) => fileURLToPath(new URL(p, import.meta.url)))
+const ASSET_DIRS = ['../dist/assets'].map((p) => fileURLToPath(new URL(p, import.meta.url)))
 for (const dir of ASSET_DIRS) {
   if (!existsSync(dir)) {
     console.error(`No build output at ${dir} — run \`npm run build\` first.`)

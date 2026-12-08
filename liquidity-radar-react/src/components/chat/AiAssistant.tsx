@@ -7,6 +7,7 @@
 // call sendChat directly, so React owns the events and nothing breaks silently
 // if this subtree re-renders.
 import { useEffect, useRef, useState } from 'react'
+import { useDismiss } from '../common/useDismiss'
 import {
   clearChat,
   isDockOpen,
@@ -122,26 +123,21 @@ export function AiAssistant() {
     const log = logRef.current
     if (log) log.scrollTop = log.scrollHeight
     inputRef.current?.focus()
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') dismiss()
-    }
-    // Anywhere outside the dock dismisses it — including the launcher's own
-    // rail, which is inside the root and handles its own toggle. Capture phase,
-    // so a handler that stops propagation cannot trap the panel open.
-    const onDown = (e: Event) => {
+  }, [open])
+  // Anywhere outside the dock dismisses it — including the launcher's own
+  // rail, which is inside the root and handles its own toggle. Escape is left
+  // to propagate (the engine's handler may act on it too).
+  useDismiss(open, dismiss, {
+    inside: [rootRef],
+    escape: () => dismiss(),
+    onOutside: () => {
       const root = rootRef.current
-      if (!root || root.contains(e.target as Node)) return
+      if (!root) return
       // The click itself decides where focus lands, so only let go of it here.
       if (root.contains(document.activeElement)) (document.activeElement as HTMLElement).blur()
       setDockOpen(false)
-    }
-    document.addEventListener('keydown', onKey, true)
-    document.addEventListener('pointerdown', onDown, true)
-    return () => {
-      document.removeEventListener('keydown', onKey, true)
-      document.removeEventListener('pointerdown', onDown, true)
-    }
-  }, [open])
+    },
+  })
 
   return (
     <div

@@ -18,7 +18,7 @@ import { $, showToast } from '../../utils/dom'
 import { storageGet, storageSet } from '../../services/storage'
 import { state } from '../../services/store'
 import { loadCandleWindow } from '../../services/marketData'
-import { BASE_MS, tfDef } from '../../services/timeframe'
+import { tfDef, tfMs } from '../../services/timeframe'
 import { mdTf } from '../../services/market'
 import type { CandleFlat } from '../../services/market'
 import { jget } from '../../api/client'
@@ -157,12 +157,8 @@ function candlesOf(sym: string, tf: string): CandleFlat[] | null {
 function candlesFor(r: AlertRule): CandleFlat[] | null {
   return r.sym ? candlesOf(r.sym, r.tf || '15m') : null
 }
-function tfMs(tf: string): number {
-  const d = tfDef(tf)
-  return (BASE_MS[d.base] || 86400000) * d.factor
-}
 function candleTtl(tf: string): number {
-  return Math.min(10 * 60000, Math.max(60000, tfMs(tf) / 3))
+  return Math.min(10 * 60000, Math.max(60000, tfMs(tfDef(tf)) / 3))
 }
 /** Favourites a watchlist technical rule judges — capped, since each needs its own candles. */
 const WATCH_TECH_MAX = 40
@@ -409,7 +405,7 @@ function evaluate(fetchMore: boolean): void {
         matched = res.matched
         detail = res.detail
         // Favourites' bars share the interval grid: bucket the clock.
-        const ms = tfMs(tf)
+        const ms = tfMs(tfDef(tf))
         barT = Math.floor(now / ms) * ms - (r.onClose ? ms : 0)
       }
     } else if (r.kind === 'watchlist') {

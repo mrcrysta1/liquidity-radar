@@ -20,6 +20,7 @@ import { loadCandleWindow } from '../../services/marketData'
 import { state } from '../../services/store'
 import { storageGet, storageSet } from '../../services/storage'
 import { DEFAULT_TF } from '../../services/timeframe'
+import { esc } from '../../utils/format'
 import { displayCandles } from './series/rangeView'
 import { asOfJoin, compareDepth, fmtPct, mergeTail, pctFrom, type ComparePoint } from './compareMath'
 
@@ -294,9 +295,6 @@ function firstVisibleMs(): number {
   }
   return 0
 }
-
-const esc = (s: string): string =>
-  s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!)
 
 function buildLegend(): string {
   if (!entries.length) return ''

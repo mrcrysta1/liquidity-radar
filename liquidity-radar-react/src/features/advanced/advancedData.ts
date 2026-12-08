@@ -6,6 +6,7 @@ import { jget } from '../../api/client'
 import { isInstrument } from '../../constants/instruments'
 import { isSynthetic, RATIO_NA } from '../../services/syntheticSymbol'
 import { state } from '../../services/store'
+import { cachedFunding } from '../../services/marketData'
 import { futuresSymbolOf, symbolScoped } from '../../services/symbolScope'
 import { VENUES, isUsdQuoted } from './venues'
 
@@ -135,6 +136,20 @@ async function safe<T>(p: Promise<T>): Promise<{ ok: true; v: T } | { ok: false 
   }
 }
 
+const PREMIUM_URL = /^https:\/\/fapi\.binance\.com\/fapi\/v1\/premiumIndex\?symbol=([A-Z0-9]+)$/
+
+/**
+ * A venue URL the app already polls for this symbol: Binance's premiumIndex
+ * is fetched every 30 s by marketData.fetchFR, so a fresh row for the same
+ * contract is handed back instead of being downloaded again every 15 s.
+ */
+function fromState(url: string): Promise<{ ok: true; v: unknown }> | undefined {
+  const m = PREMIUM_URL.exec(url)
+  if (!m) return undefined
+  const row = cachedFunding(m[1])
+  return row === undefined ? undefined : Promise.resolve({ ok: true as const, v: row })
+}
+
 // A venue the network cannot reach (blocked region, firewall, outage) used
 // to be asked again every poll, forever: dozens of failed requests a minute.
 // Now each failure doubles the wait before the next try, up to ten minutes,
@@ -184,7 +199,7 @@ export async function fetchCrossExchange(): Promise<void> {
         )
         return prev ? { ...prev } : { ...row, err: 'unreachable · retry in ' + Math.ceil(wait / 1000) + 's' }
       }
-      const res = await Promise.all(v.urls(sym).map((u) => safe(jget(u))))
+      const res = await Promise.all(v.urls(sym).map((u) => fromState(u) ?? safe(jget(u))))
       let q
       try {
         q = v.parse(res.map((r) => (r.ok ? r.v : undefined)))

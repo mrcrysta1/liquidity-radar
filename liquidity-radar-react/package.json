@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "node scripts/build-knowledge.mjs && tsc -b && vite build && node scripts/build-pro.mjs",
+    "build": "node scripts/build-knowledge.mjs && tsc -b && vite build",
     "knowledge": "node scripts/build-knowledge.mjs",
     "lint": "eslint .",
     "lint:prettier": "prettier --check .",

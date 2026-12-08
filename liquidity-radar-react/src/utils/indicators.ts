@@ -16,6 +16,32 @@ export function emaArr(v: number[], p: number): number[] {
   return o
 }
 
+/**
+ * Wilder RSI for every close, aligned to `closes`: null until there is a
+ * seed window (`p` + 1 closes), the smoothed value after that. Same recursion
+ * as calcRSI; a window with no losses reads 100, as a chart's RSI pane does.
+ */
+export function rsiArr(closes: number[], p = 14): Array<number | null> {
+  const out: Array<number | null> = new Array(closes.length).fill(null)
+  if (closes.length <= p) return out
+  let gain = 0
+  let loss = 0
+  for (let i = 1; i <= p; i++) {
+    const d = closes[i] - closes[i - 1]
+    if (d > 0) gain += d
+    else loss -= d
+  }
+  gain /= p
+  loss /= p
+  for (let i = p + 1; i < closes.length; i++) {
+    const d = closes[i] - closes[i - 1]
+    gain = (gain * (p - 1) + Math.max(0, d)) / p
+    loss = (loss * (p - 1) + Math.max(0, -d)) / p
+    out[i] = loss === 0 ? 100 : 100 - 100 / (1 + gain / loss)
+  }
+  return out
+}
+
 export function calcRSI(closes: number[], p?: number): number {
   p = p || 14
   if (closes.length < p + 1) return 50
@@ -60,7 +86,7 @@ export function calcBB(closes: number[], p?: number, m?: number): BB {
   return { mid: mid, up: up, lo: lo, pctB: up === lo ? 50 : ((last - lo) / (up - lo)) * 100 }
 }
 
-export function calcATR(candles: CandleLike[], p?: number): number {
+export function calcATR(candles: Array<Pick<CandleLike, 'h' | 'l' | 'c'>>, p?: number): number {
   p = p || 14
   const w = candles.slice(-(p + 1))
   if (w.length < 2) return 0

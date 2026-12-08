@@ -21,6 +21,7 @@ import type { Broker, StrategyConfig, StrategyReport } from './strategy.ts'
 import { createDrawings, DrawRef, NOT_DRAWING } from './drawings.ts'
 import type { DrawKind, PineDrawingsOut } from './drawings.ts'
 import { alignSecurity, normSymbol, normTf, securityKey, tfMs } from './security.ts'
+import { withAlpha as withAlphaCss } from '../series/lineFamily.ts'
 
 /** One bar — the same shape as the app's CandleFlat (time in ms). */
 export interface PineBar {
@@ -448,17 +449,9 @@ class CS {
   }
 }
 
+/** Pine colours carry a clamped, two-decimal alpha (series/lineFamily does the parsing). */
 function withAlpha(c: string, alpha: number): string {
-  const a = Math.max(0, Math.min(1, alpha)).toFixed(2)
-  if (/^#[0-9a-f]{6}$/i.test(c)) {
-    const r = parseInt(c.slice(1, 3), 16)
-    const g = parseInt(c.slice(3, 5), 16)
-    const b = parseInt(c.slice(5, 7), 16)
-    return `rgba(${r},${g},${b},${a})`
-  }
-  const m = /^rgba?\((\d+),\s*(\d+),\s*(\d+)/.exec(c)
-  if (m) return `rgba(${m[1]},${m[2]},${m[3]},${a})`
-  return c
+  return withAlphaCss(c, Math.max(0, Math.min(1, alpha)).toFixed(2))
 }
 /** #RRGGBBAA → rgba(); anything else passes through. */
 function normColor(c: string): string {

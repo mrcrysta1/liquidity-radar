@@ -529,8 +529,8 @@ export function SignalsBoard() {
           <b>Pro Tip:</b>
           <p>{TIPS[tip % TIPS.length]}</p>
           <button type="button" className="sg-tip-next" onClick={() => setTip((n) => n + 1)} aria-label="Next tip">›</button>
-          <button type="button" className="sg-trade" onClick={() => w.switchTab?.('pro')}>
-            Trade Smart <Ico d={ARROW} size={14} />
+          <button type="button" className="sg-trade" onClick={() => w.switchTab?.('multichart')}>
+            Open Charts <Ico d={ARROW} size={14} />
           </button>
         </div>
       </div>

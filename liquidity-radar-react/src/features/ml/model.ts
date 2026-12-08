@@ -10,12 +10,11 @@ import type { CandleFlat } from '../../services/market'
 import { FEATURE_NAMES, buildDataset, closedBars, latestFeatures } from './features'
 import type { Sample } from './features'
 import { brierScore, majorityBaseline } from './edge'
+import { computeStandardizer, standardizeRows as standardize } from './standardize'
+import type { Standardizer } from './standardize'
 import { ensureCpuBackend } from './tfBackend'
 
-export interface Standardizer {
-  mean: number[]
-  std: number[]
-}
+export type { Standardizer }
 
 export interface TrainedModel {
   model: tf.LayersModel
@@ -36,21 +35,6 @@ export interface TrainedModel {
   symbol: string
   tf: string
   horizon: number
-}
-
-function computeStandardizer(rows: number[][]): Standardizer {
-  const n = rows.length
-  const dims = rows[0].length
-  const mean = new Array(dims).fill(0)
-  for (const r of rows) for (let d = 0; d < dims; d++) mean[d] += r[d] / n
-  const std = new Array(dims).fill(0)
-  for (const r of rows) for (let d = 0; d < dims; d++) std[d] += (r[d] - mean[d]) ** 2 / n
-  for (let d = 0; d < dims; d++) std[d] = Math.sqrt(std[d]) || 1
-  return { mean, std }
-}
-
-function standardize(rows: number[][], s: Standardizer): number[][] {
-  return rows.map((r) => r.map((v, d) => (v - s.mean[d]) / s.std[d]))
 }
 
 function buildModel(inputDim: number): tf.LayersModel {

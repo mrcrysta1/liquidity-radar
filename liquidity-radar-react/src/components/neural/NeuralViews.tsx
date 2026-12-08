@@ -1,18 +1,19 @@
 // The cards around the Neural Net page's chart. Every figure comes from the
 // page feed (this market at the page timeframe, and its forecast), the
 // self-learning engine (models, trades, learning log) or live engine state.
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { state } from '../../services/store'
 import { baseOf } from '../../utils/coins'
 import { instrumentOf } from '../../constants/instruments'
-import { pfmt } from '../../utils/format'
+import { pfmt, timeAgo } from '../../utils/format'
+import { usePolled } from '../common/usePolled'
 import { loadCandleWindow } from '../../services/marketData'
 import { getActiveTab } from '../../features/actions/userActions'
 import { signalData } from '../../features/signals/signals'
 import { avgScore100, sentimentWord } from '../../features/signals/sentiment'
 import { series } from '../../features/selflearn/features'
 import { insights } from '../../features/selflearn/patterns'
-import { getFeed, labelBars, NN_TFS, setFeedTf, useFeed } from '../../features/selflearn/pageFeed'
+import { labelBars, NN_TFS, setFeedTf, useFeed } from '../../features/selflearn/pageFeed'
 import { STRATS } from '../../features/selflearn/strategy'
 import { marketLabel, perpPrice } from '../../features/selflearn/perp'
 import { proven, setConfig } from '../../features/selflearn/engine'
@@ -20,7 +21,6 @@ import type { SLTrade } from '../../features/selflearn/engine'
 import { useSL } from '../../features/selflearn/useSL'
 import { SERVER_BOT, loadBot } from '../../features/selflearn/serverBot'
 import type { BotTrade } from '../../features/selflearn/serverBot'
-import { buildHeatmap, COLORMAPS, colorAt, MODELS } from '../../features/analysis/liqHeatmap/engine'
 import { useTick } from '../useTick'
 import { Bar, CoinBadge, Ico, NnCard } from './parts'
 import { NI } from './icons'
@@ -30,10 +30,7 @@ const NN = ['neuralnet']
 const w = window as unknown as { switchTab?: (t: string) => void }
 const pair = (s: string) => (instrumentOf(s) ? s : baseOf(s) + '/USDT')
 const pct = (v: number | null | undefined, d = 2) => (v == null || !isFinite(v) ? '—' : (v >= 0 ? '+' : '') + v.toFixed(d) + '%')
-const ago = (t: number, now: number) => {
-  const m = Math.max(0, Math.round((now - t) / 60_000))
-  return m < 1 ? 'just now' : m < 60 ? m + 'm ago' : m < 1440 ? Math.round(m / 60) + 'h ago' : Math.round(m / 1440) + 'd ago'
-}
+const ago = (t: number, now: number) => timeAgo(t, now, 'minutes')
 const short = marketLabel
 
 /** ATR% of the last bar against the last 200: where today's volatility sits. */
@@ -187,8 +184,6 @@ export function AiSentiment() {
   const bear = sig.filter((s) => s.master.type === 'SELL').length
   const neu = n - bull - bear
   const score = avgScore100(sig.map((s) => s.score))
-  const fg = state.fg as { value?: string | number; value_classification?: string } | null
-  const fgv = fg?.value != null ? Number(fg.value) : null
   const r = 38
   const c = 2 * Math.PI * r
   // The ring is the average scanner score, not a share of markets — that is
@@ -213,23 +208,6 @@ export function AiSentiment() {
             <div key={l}><span><small>{l}</small><b>{n ? Math.round((v / n) * 100) + '%' : '—'}</b></span><Bar v={n ? v / n : 0} cls={cl} /></div>
           ))}
         </div>
-      </div>
-      <div className="nn-fg">
-        <svg width="84" height="50" viewBox="0 0 84 50" aria-hidden="true">
-          <defs>
-            <linearGradient id="nnFgG" x1="0" x2="1">
-              <stop offset="0" stopColor="#ff4d5e" /><stop offset=".5" stopColor="#ffb020" /><stop offset="1" stopColor="#22e08a" />
-            </linearGradient>
-          </defs>
-          <path d="M12 44a30 30 0 0 1 60 0" fill="none" stroke="url(#nnFgG)" strokeWidth="8" strokeLinecap="round" />
-          {fgv != null && (
-            <line x1="42" y1="44" x2={42 - 26 * Math.cos((fgv / 100) * Math.PI)} y2={44 - 26 * Math.sin((fgv / 100) * Math.PI)}
-              stroke="var(--txt)" strokeWidth="2.5" strokeLinecap="round" />
-          )}
-          <circle cx="42" cy="44" r="3.5" fill="var(--txt)" />
-        </svg>
-        <span><small>Fear &amp; Greed index</small><b className={fgv == null ? '' : fgv >= 55 ? 'up' : fgv <= 45 ? 'dn' : 'a'}>{fg?.value_classification ?? '—'}</b></span>
-        <em>{fgv ?? '—'}</em>
       </div>
       <p className="nn-note">Ring: average signal-scanner score (0–100) across {n || '—'} markets. Bars: share of markets the scanner calls Buy, Watch or Sell.</p>
     </NnCard>
@@ -259,93 +237,6 @@ export function AiInsights() {
           ))}
         </ul>
       ) : <p className="nn-empty">{feed.status === 'loading' ? 'Reading the chart…' : 'Nothing notable in the last 30 bars.'}</p>}
-    </NnCard>
-  )
-}
-
-// ---- movers -----------------------------------------------------------------------
-
-export function TopMovers() {
-  useTick(4000, NN)
-  const [tab, setTab] = useState<'g' | 'l'>('g')
-  const rows = Object.entries(state.tickers)
-    .filter(([s, t]) => s.endsWith('USDT') && (t.qvol ?? 0) > 2e7 && t.last > 0)
-    .sort((a, b) => (tab === 'g' ? b[1].pct - a[1].pct : a[1].pct - b[1].pct))
-    .slice(0, 5)
-  return (
-    <NnCard title="Top Movers" icon={NI.trend} className="nn-mov">
-      <div className="nn-seg nn-seg-full">
-        <button type="button" className={tab === 'g' ? 'on' : ''} onClick={() => setTab('g')}>Gainers</button>
-        <button type="button" className={tab === 'l' ? 'on' : ''} onClick={() => setTab('l')}>Losers</button>
-      </div>
-      <ul className="nn-movl">
-        {rows.map(([s, t]) => (
-          <li key={s}>
-            <CoinBadge sym={s} size={20} />
-            <b>{short(s)}</b>
-            <i className={t.pct >= 0 ? 'up' : 'dn'}>{pct(t.pct)}</i>
-            <em>${pfmt(t.last)}</em>
-          </li>
-        ))}
-        {!rows.length && <li className="nn-empty">Waiting for tickers…</li>}
-      </ul>
-    </NnCard>
-  )
-}
-
-// ---- mini heatmap -------------------------------------------------------------------
-
-/** The page feed's bars as of reload `gen`, as a small liquidation heatmap. */
-function heatFor(gen: number) {
-  const cs = getFeed().candles
-  return gen && cs.length > 60 ? buildHeatmap(cs.slice(-160), { bins: 70, model: MODELS[0], oi: [], funding: null }) : null
-}
-
-export function MiniHeatmap() {
-  const feed = useFeed()
-  const cv = useRef<HTMLCanvasElement>(null)
-  // Rebuilt when the bars reload, not on every tick of the forming bar.
-  const heat = useMemo(() => heatFor(feed.dataGen), [feed.dataGen])
-  useEffect(() => {
-    const c = cv.current
-    if (!c || !heat) return
-    const W = c.clientWidth
-    const H = c.clientHeight
-    if (!W || !H) return
-    const dpr = window.devicePixelRatio || 1
-    c.width = W * dpr
-    c.height = H * dpr
-    const ctx = c.getContext('2d')
-    if (!ctx) return
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
-    const map = COLORMAPS.plasma
-    const cw = W / heat.cols
-    const bh = H / heat.bins
-    for (let x = 0; x < heat.cols; x++)
-      for (let b = 0; b < heat.bins; b++) {
-        const v = heat.grid[x * heat.bins + b] / (heat.max * 0.6 || 1)
-        const [r, g, bl] = colorAt(map, Math.min(1, v))
-        ctx.fillStyle = `rgb(${r | 0},${g | 0},${bl | 0})`
-        ctx.fillRect(x * cw, H - (b + 1) * bh, cw + 0.5, bh + 0.5)
-      }
-    const y = (p: number) => H - ((p - heat.priceMin) / (heat.priceMax - heat.priceMin)) * H
-    ctx.strokeStyle = 'rgba(255,255,255,.85)'
-    ctx.lineWidth = 1
-    ctx.beginPath()
-    heat.candles.forEach((k, i) => (i ? ctx.lineTo((i + 0.5) * cw, y(k.c)) : ctx.moveTo(0.5 * cw, y(k.c))))
-    ctx.stroke()
-  }, [heat])
-  return (
-    <NnCard title="Liquidity Heatmap" icon={NI.fire} className="nn-mh" right={<span className="nn-chip">{feed.tf}</span>}>
-      <div className="nn-mh-wrap">
-        <canvas ref={cv} />
-        {heat && (
-          <div className="nn-mh-ax">
-            {[0, 0.25, 0.5, 0.75, 1].map((f) => <span key={f}>{pfmt(heat.priceMax - f * (heat.priceMax - heat.priceMin))}</span>)}
-          </div>
-        )}
-      </div>
-      <p className="nn-note">Estimated liquidation clusters on the last 160 bars; white line is price.</p>
     </NnCard>
   )
 }
@@ -406,13 +297,12 @@ export function NnMultiTf() {
   const [tf, setTf] = useState('15m')
   const [read, setRead] = useState<{ k: string; r: Read | null } | null>(null)
   const key = sym + tf
-  useEffect(() => {
-    let alive = true
-    const load = () => {
+  usePolled(
+    (alive) => {
       if (getActiveTab() !== 'neuralnet') return
       loadCandleWindow(sym, tf, 160)
         .then((cs) => {
-          if (!alive) return
+          if (!alive()) return
           if (cs.length < 60) return setRead({ k: key, r: null })
           const S = series(cs)
           const i = cs.length - 1
@@ -429,15 +319,12 @@ export function NnMultiTf() {
             },
           })
         })
-        .catch(() => alive && setRead({ k: key, r: null }))
-    }
-    load()
-    const id = setInterval(load, 60_000)
-    return () => {
-      alive = false
-      clearInterval(id)
-    }
-  }, [sym, tf, key])
+        .catch(() => alive() && setRead({ k: key, r: null }))
+    },
+    60_000,
+    NN,
+    { key },
+  )
   const r = read?.k === key ? read.r : null
   const rows: Array<[string, string, string, 'g' | 'r' | 'a']> = r
     ? [

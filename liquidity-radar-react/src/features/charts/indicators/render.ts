@@ -153,11 +153,6 @@ export interface IndicatorColumn {
   values: ArrayLike<number | null | undefined>
 }
 
-/** The fraction of the chart's height `n` indicator panes take at the bottom. */
-export function paneBottom(n: number): number {
-  return n <= 0 ? 0 : n === 1 ? 0.3 : Math.min(0.62, 0.22 * n)
-}
-
 /** A renderer for one chart, drawing whatever `getItems` returns. */
 export function createIndicatorRenderer(
   getItems: () => IndicatorInstance[],

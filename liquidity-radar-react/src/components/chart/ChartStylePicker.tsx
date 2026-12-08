@@ -2,6 +2,7 @@
 // as a small coloured preview of what it puts on the chart. No text label on
 // the trigger — the icon is the label, and hovering names it.
 import { useEffect, useRef, useState } from 'react'
+import { useDismiss } from '../common/useDismiss'
 import {
   CHART_STYLES,
   getChartStyle,
@@ -382,24 +383,7 @@ export function ChartStylePicker() {
   // Kagi's ATR/percent switch decides whether the size block shows.
   useEffect(() => subscribeReversalSettings(() => force((n) => n + 1)), [])
 
-  useEffect(() => {
-    if (!open) return
-    const onDown = (e: MouseEvent) => {
-      if (!wrapRef.current?.contains(e.target as Node)) setOpen(false)
-    }
-    const onEsc = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return
-      // Capture phase, so the engine's global Escape does not also fire.
-      e.stopPropagation()
-      setOpen(false)
-    }
-    document.addEventListener('keydown', onEsc, true)
-    document.addEventListener('pointerdown', onDown, true)
-    return () => {
-      document.removeEventListener('pointerdown', onDown, true)
-      document.removeEventListener('keydown', onEsc, true)
-    }
-  }, [open])
+  useDismiss(open, () => setOpen(false), { inside: [wrapRef] })
 
   const current = getChartStyle()
   const def = styleDef(current)

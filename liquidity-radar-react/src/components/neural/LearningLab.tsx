@@ -4,8 +4,9 @@
 // intelligence), Model (on track, metrics, calibration study), Journal, and the
 // in-browser paper engine (controls, models, performance, log, records,
 // backtest lab). Only the open sub-tab is mounted, so only its cards load.
-import { useEffect, useState } from 'react'
-import { pfmt } from '../../utils/format'
+import { useState } from 'react'
+import { pfmt, timeAgo } from '../../utils/format'
+import { usePolled } from '../common/usePolled'
 import { STRATS, stats } from '../../features/selflearn/strategy'
 import type { StratId } from '../../features/selflearn/strategy'
 import {
@@ -52,10 +53,7 @@ import { Brain } from './Brain'
 const LAB = ['selflearn']
 const short = marketLabel
 const dt = (t: number) => new Date(t).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
-const ago = (t: number, now: number) => {
-  const m = Math.max(0, Math.round((now - t) / 60_000))
-  return m < 1 ? 'just now' : m < 60 ? m + 'm ago' : m < 1440 ? Math.round(m / 60) + 'h ago' : Math.round(m / 1440) + 'd ago'
-}
+const ago = (t: number, now: number) => timeAgo(t, now, 'minutes')
 const sgn = (v: number, d = 2, u = '') => (v >= 0 ? '+' : '') + v.toFixed(d) + u
 
 // ---- header & controls ----------------------------------------------------------
@@ -433,17 +431,12 @@ function FullLog() {
 function BotActivity() {
   const [d, setD] = useState<{ trades: BotTrade[]; events: BotEvent[] } | null>(null)
   const [err, setErr] = useState('')
-  useEffect(() => {
-    if (!SERVER_BOT) return
-    let alive = true
-    const load = () => loadBot().then((x) => { if (alive) { setD(x); setErr('') } }).catch((e) => alive && setErr(String(e)))
-    load()
-    const id = setInterval(load, 60_000)
-    return () => {
-      alive = false
-      clearInterval(id)
-    }
-  }, [])
+  usePolled(
+    (alive) => loadBot().then((x) => { if (alive()) { setD(x); setErr('') } }).catch((e) => alive() && setErr(String(e))),
+    60_000,
+    LAB,
+    { enabled: SERVER_BOT },
+  )
   if (err) return <p className="nn-err">{err}</p>
   if (!d) return null
   return (

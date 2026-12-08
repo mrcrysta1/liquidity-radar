@@ -5904,6 +5904,264 @@ plot(request.security("ETHUSDT", "60", ta.sma(close, 2)), "eth")`
   ok('lhm: week on a phone gets 2-day ticks on midnights', tt.length >= 3 && tt.every(([i, d]) => d && new Date(hrs[i]).getUTCHours() === 0), tt)
 }
 
+// ---- code dedupe (2026-12-08): shared helpers must reproduce what each call site had --------
+{
+  const F = await import(src('utils/format.ts'))
+  // fmtUsd — one copy (was liqHeatmap/engine + sidePanels/metrics, identical).
+  eq('fmtUsd: billions / millions / thousands / units', [F.fmtUsd(1.234e9), F.fmtUsd(2.5e6), F.fmtUsd(7_650), F.fmtUsd(42.4)], ['1.23B', '2.50M', '7.7K', '42'])
+  eq('fmtUsd: metrics re-exports the same function', fmtUsd, F.fmtUsd)
+
+  // timeAgo styles: each one is a former inline helper, reproduced exactly.
+  const now = 1_765_000_000_000
+  const at = (ms) => now - ms
+  const oldFull = (ts) => {
+    const s = Math.max(1, Math.floor((now - ts) / 1000))
+    if (s < 60) return s + 's ago'
+    const m = Math.floor(s / 60)
+    if (m < 60) return m + 'm ago'
+    const h = Math.floor(m / 60)
+    if (h < 24) return h + 'h ' + (m % 60) + 'm ago'
+    return Math.floor(h / 24) + 'd ago'
+  }
+  const oldRounded = (t) => {
+    const s = Math.max(0, Math.round((now - t) / 1000))
+    if (s < 60) return 'just now'
+    const m = Math.round(s / 60)
+    if (m < 60) return m + 'm ago'
+    const h = Math.round(m / 60)
+    return h < 48 ? h + 'h ago' : Math.round(h / 24) + 'd ago'
+  }
+  const oldMinutes = (t) => {
+    const m = Math.max(0, Math.round((now - t) / 60_000))
+    return m < 1 ? 'just now' : m < 60 ? m + 'm ago' : m < 1440 ? Math.round(m / 60) + 'h ago' : Math.round(m / 1440) + 'd ago'
+  }
+  const oldShort = (t) => {
+    const s = Math.max(0, Math.round((now - t) / 1000))
+    return s < 60 ? s + 's ago' : s < 3600 ? Math.round(s / 60) + 'm ago' : Math.round(s / 3600) + 'h ago'
+  }
+  const oldRecent = (t) => {
+    const s = Math.max(0, Math.round((now - t) / 1000))
+    return s < 10 ? 'just now' : s < 60 ? s + 's ago' : s < 3600 ? Math.round(s / 60) + 'm ago' : Math.round(s / 3600) + 'h ago'
+  }
+  const oldHours = (ts) => {
+    const m = Math.max(0, Math.round((now - ts) / 60000))
+    return m < 1 ? 'just now' : m < 60 ? m + 'm ago' : Math.floor(m / 60) + 'h ago'
+  }
+  const oldUnits = (ms) => {
+    const m = Math.max(0, Math.round(ms / 60_000))
+    return m < 60 ? m + ' min' : m < 48 * 60 ? (m / 60).toFixed(1) + ' h' : Math.round(m / 1440) + ' d'
+  }
+  // Elapsed times straddling every threshold of every style (ms).
+  const spans = [0, 400, 1_000, 5_000, 9_600, 10_000, 29_500, 30_500, 59_000, 60_000, 61_000, 89_000, 90_001, 150_000, 240_000,
+    35 * 60_000, 59 * 60_000 + 29_000, 59 * 60_000 + 31_000, 3_600_000, 3_600_000 + 40_000, 2 * 3_600_000 + 10 * 60_000,
+    23 * 3_600_000 + 50 * 60_000, 24 * 3_600_000, 47 * 3_600_000, 47 * 3_600_000 + 50 * 60_000, 48 * 3_600_000, 3 * 86_400_000 + 7_200_000]
+  const same = (name, style, old) => eq('timeAgo ' + style + ': ' + name, spans.map((ms) => F.timeAgo(at(ms), now, style)), spans.map((ms) => old(at(ms))))
+  same('matches utils/format (default)', 'full', oldFull)
+  same('matches signals/board ago', 'rounded', oldRounded)
+  same('matches LearningLab / NeuralViews ago', 'minutes', oldMinutes)
+  same('matches BinanceAccount ago', 'short', oldShort)
+  same('matches AccountMenu ago', 'recent', oldRecent)
+  same('matches EconomicCalendar ago', 'hours', oldHours)
+  eq('timeAgo units: matches chat/botContext ago', spans.map((ms) => F.timeAgo(at(ms), now, 'units')), spans.map(oldUnits))
+  eq('timeAgo: default style and clock are the old timeAgo(ts)', F.timeAgo(Date.now() - 5_000), '5s ago')
+  eq('timeAgo: sample wording', [F.timeAgo(at(90_000), now, 'full'), F.timeAgo(at(5_000), now, 'rounded'), F.timeAgo(at(150 * 60_000), now, 'units')], ['1m ago', 'just now', '2.5 h'])
+  const B2 = await import(src('features/signals/board.ts'))
+  eq('board.ago is the rounded style', spans.map((ms) => B2.ago(at(ms), now)), spans.map((ms) => F.timeAgo(at(ms), now, 'rounded')))
+
+  // esc: compare.ts / llm.ts now use utils/format's (which also escapes the apostrophe).
+  eq('esc: html specials', F.esc('<a href="x">&\'</a>'), '&lt;a href=&quot;x&quot;&gt;&amp;&#39;&lt;/a&gt;')
+
+  // rsiArr — the multi-chart's Wilder RSI, now in utils/indicators.
+  const IND = await import(src('utils/indicators.ts'))
+  const closes = Array.from({ length: 80 }, (_, i) => 100 + Math.sin(i / 2.7) * 6 + Math.cos(i / 1.3) * 2 + i * 0.05)
+  const oldRsiPoints = (cs, period = 14) => {
+    const out = []
+    if (cs.length <= period) return out
+    let gain = 0
+    let loss = 0
+    for (let i = 1; i <= period; i++) {
+      const d = cs[i] - cs[i - 1]
+      if (d > 0) gain += d
+      else loss -= d
+    }
+    gain /= period
+    loss /= period
+    for (let i = period + 1; i < cs.length; i++) {
+      const d = cs[i] - cs[i - 1]
+      gain = (gain * (period - 1) + Math.max(0, d)) / period
+      loss = (loss * (period - 1) + Math.max(0, -d)) / period
+      out.push(loss === 0 ? 100 : 100 - 100 / (1 + gain / loss))
+    }
+    return out
+  }
+  const r14 = IND.rsiArr(closes, 14)
+  eq('rsiArr: aligned to closes, null through the seed window', [r14.length, r14.slice(0, 15).every((v) => v === null), r14[15] !== null], [80, true, true])
+  eq('rsiArr: bit-identical to the old multi-chart loop', r14.filter((v) => v !== null), oldRsiPoints(closes))
+  eq('rsiArr: last value is calcRSI', r14[79], IND.calcRSI(closes, 14))
+  eq('rsiArr(7): bit-identical to the old loop', IND.rsiArr(closes, 7).filter((v) => v !== null), oldRsiPoints(closes, 7))
+  eq('rsiArr: too short → all null', IND.rsiArr([1, 2, 3], 14), [null, null, null])
+  eq('rsiArr: only gains reads 100', IND.rsiArr(Array.from({ length: 20 }, (_, i) => i), 14)[19], 100)
+
+  // board.regimeOf — EMA and ATR now via utils/indicators; same numbers.
+  const daily = Array.from({ length: 70 }, (_, i) => {
+    const c = 50_000 + Math.sin(i / 5) * 1500 + i * 40
+    return { t: i * 86_400_000, o: c - 100, h: c + 350 + (i % 3) * 50, l: c - 300 - (i % 2) * 70, c }
+  })
+  const oldEma = (v, p) => {
+    const k = 2 / (p + 1)
+    let e = v[0]
+    for (let i = 1; i < v.length; i++) e = v[i] * k + e * (1 - k)
+    return e
+  }
+  const oldRegime = (d) => {
+    const cs = d.map((x) => x.c)
+    const last = cs[cs.length - 1]
+    const e20 = oldEma(cs, 20)
+    const e50 = oldEma(cs, 50)
+    const trend = last > e20 && e20 > e50 ? 'up' : last < e20 && e20 < e50 ? 'down' : 'range'
+    let tr = 0
+    const n = 14
+    for (let i = d.length - n; i < d.length; i++) {
+      const prev = d[i - 1].c
+      tr += Math.max(d[i].h - d[i].l, Math.abs(d[i].h - prev), Math.abs(d[i].l - prev))
+    }
+    return { trend, volPct: (tr / n / last) * 100 }
+  }
+  eq('regimeOf: bit-identical to the old inline EMA/ATR', B2.regimeOf(daily), oldRegime(daily))
+  const downDaily = daily.map((d, i) => ({ ...d, c: 60_000 - i * 120, h: 60_000 - i * 120 + 200, l: 60_000 - i * 120 - 200 }))
+  eq('regimeOf: downtrend still identical', B2.regimeOf(downDaily), oldRegime(downDaily))
+  eq('emaArr last = scalar ema', IND.emaArr(closes, 20)[closes.length - 1], oldEma(closes, 20))
+
+  // tfMs: alerts now use services/timeframe's. Same for every fixed-length timeframe.
+  const BASE_MS_LOCAL = { '1s': 1000, '1m': 60000, '3m': 180000, '5m': 300000, '15m': 900000, '30m': 1800000, '1h': 3600000, '2h': 7200000, '4h': 14400000, '6h': 21600000, '8h': 28800000, '12h': 43200000, '1d': 86400000, '3d': 259200000, '1w': 604800000 }
+  const oldAlertTfMs = (tf) => {
+    const d = tfDef(tf)
+    return (BASE_MS_LOCAL[d.base] || 86400000) * d.factor
+  }
+  const { tfMs } = await import(src('services/timeframe.ts'))
+  const fixedTfs = ['1s', '5s', '1m', '3m', '5m', '15m', '45m', '1h', '3h', '4h', '12h', '1d', '3d', '1w', '3w']
+  eq('tfMs(tfDef): the alerts helper for every fixed-length timeframe', fixedTfs.map((t) => tfMs(tfDef(t))), fixedTfs.map(oldAlertTfMs))
+  eq('tfMs(tfDef): a month is 30 days (the alerts copy said 1 day)', tfMs(tfDef('1M')), 30 * 86400000)
+
+  // ML standardizer — shared by model.ts and rl.ts; same arithmetic as both copies.
+  const S = await import(src('features/ml/standardize.ts'))
+  const oldStd = (rows) => {
+    const n = rows.length
+    const dims = rows[0].length
+    const mean = new Array(dims).fill(0)
+    for (const r of rows) for (let d = 0; d < dims; d++) mean[d] += r[d] / n
+    const std = new Array(dims).fill(0)
+    for (const r of rows) for (let d = 0; d < dims; d++) std[d] += (r[d] - mean[d]) ** 2 / n
+    for (let d = 0; d < dims; d++) std[d] = Math.sqrt(std[d]) || 1
+    return { mean, std }
+  }
+  const rows = Array.from({ length: 37 }, (_, i) => [Math.sin(i) * 3.1, i * 0.37 - 5, 7, (i % 5) ** 2 / 3, Math.cos(i * 0.9) * 1e-3])
+  const sNew = S.computeStandardizer(rows)
+  const sOld = oldStd(rows)
+  ok('standardize: mean bit-identical', sNew.mean.every((v, i) => Object.is(v, sOld.mean[i])), sNew.mean)
+  ok('standardize: std bit-identical', sNew.std.every((v, i) => Object.is(v, sOld.std[i])), sNew.std)
+  eq('standardize: an exactly flat column gets std 1', S.computeStandardizer([[2, 5], [2, 7]]).std, [1, 1])
+  eq('standardize: rows = old model.ts map', S.standardizeRows(rows, sNew), rows.map((r) => r.map((v, d) => (v - sOld.mean[d]) / sOld.std[d])))
+  eq('standardize: one = old rl.ts map', S.standardizeOne(rows[5], sNew), rows[5].map((v, d) => (v - sOld.mean[d]) / sOld.std[d]))
+
+  // withAlpha: lineFamily's is the one export; the palette's callers only pass #rrggbb.
+  const oldPaletteAlpha = (color, a) => {
+    let h = color.trim()
+    if (/^#[0-9a-f]{3}$/i.test(h)) h = '#' + h[1] + h[1] + h[2] + h[2] + h[3] + h[3]
+    if (!/^#[0-9a-f]{6}$/i.test(h)) return color
+    const n = parseInt(h.slice(1), 16)
+    return 'rgba(' + (n >> 16) + ',' + ((n >> 8) & 255) + ',' + (n & 255) + ',' + a + ')'
+  }
+  const { withAlpha } = await import(src('features/charts/series/lineFamily.ts'))
+  const cols = ['#089981', '#F23645', '#2962ff', '#fff', ' #0f0 ']
+  eq('withAlpha: equals the removed palette copy on its inputs', cols.map((c) => withAlpha(c, 0.5)), cols.map((c) => oldPaletteAlpha(c, 0.5)))
+  eq('withAlpha: accepts a preformatted alpha (Pine runtime)', withAlpha('#ff0000', '0.50'), 'rgba(255,0,0,0.50)')
+  // (api/client's `proxied` is browser-only — its import chain touches the DOM
+  // adapters — so the one URL builder is covered by the browser smoke gates.)
+
+  // tradeTape: one download per symbol, shared and sliced.
+  const T = await import(src('services/tradeTape.ts'))
+  const raw = Array.from({ length: 1000 }, (_, i) => ({ id: 5000 + i, time: 1_700_000_000_000 + i * 250, price: String(100 + i * 0.01), qty: String(0.5 + (i % 7) * 0.25), isBuyerMaker: i % 3 === 0 }))
+  let calls = []
+  T.resetTradeTape(async (u) => {
+    calls.push(u)
+    return raw
+  })
+  const [a1, a2, a3] = await Promise.all([T.tradeTape('BTCUSDT', 1000), T.tradeTape('BTCUSDT', 1000), T.tradeTape('BTCUSDT', 500)])
+  eq('tradeTape: three concurrent readers → one request', calls.length, 1)
+  eq('tradeTape: asks for the endpoint maximum', calls[0], 'https://api.binance.com/api/v3/trades?symbol=BTCUSDT&limit=1000')
+  eq('tradeTape: rows parsed to numbers', a1[3], { id: 5003, time: 1_700_000_000_750, price: 100.03, qty: 1.25, isBuyerMaker: true })
+  eq('tradeTape: same tape for the second reader', a2, a1)
+  eq('tradeTape: limit=500 is the newest 500 (what Binance would return for limit=500)', a3, a1.slice(500))
+  const a4 = await T.tradeTape('BTCUSDT', 1000)
+  eq('tradeTape: a fresh tape is reused without a request', [calls.length, a4 === a1 || JSON.stringify(a4) === JSON.stringify(a1)], [1, true])
+  await T.tradeTape('ETHUSDT', 500)
+  eq('tradeTape: another symbol is its own request', calls.length, 2)
+  // Consumers' derived numbers are what they computed from the raw JSON before.
+  const flowOld = (() => {
+    const f = { buyUsd: 0, sellUsd: 0, lb: 0, ls: 0, rb: 0, rs: 0 }
+    raw.forEach((t) => {
+      const usd = +t.price * +t.qty
+      const buy = !t.isBuyerMaker
+      if (buy) f.buyUsd += usd
+      else f.sellUsd += usd
+      if (usd >= 25000) {
+        if (buy) f.lb++
+        else f.ls++
+      } else if (buy) f.rb++
+      else f.rs++
+    })
+    return f
+  })()
+  const flowNew = (() => {
+    const f = { buyUsd: 0, sellUsd: 0, lb: 0, ls: 0, rb: 0, rs: 0 }
+    a1.forEach((t) => {
+      const usd = t.price * t.qty
+      const buy = !t.isBuyerMaker
+      if (buy) f.buyUsd += usd
+      else f.sellUsd += usd
+      if (usd >= 25000) {
+        if (buy) f.lb++
+        else f.ls++
+      } else if (buy) f.rb++
+      else f.rs++
+    })
+    return f
+  })()
+  eq('tradeTape: Order Flow sums identical on parsed rows', flowNew, flowOld)
+  eq('tradeTape: whale filter identical', a1.filter((t) => t.price * t.qty >= 50000).length, raw.filter((t) => Number(t.price) * Number(t.qty) >= 50000).length)
+  T.resetTradeTape(async () => {
+    throw new Error('offline')
+  })
+  let failed = false
+  await T.tradeTape('BTCUSDT').catch(() => (failed = true))
+  eq('tradeTape: a failure rejects and caches nothing', failed, true)
+  eq('tradeTape: parseTrades tolerates junk', T.parseTrades([null, 'x', { id: '1', time: '2', price: '3', qty: '4', isBuyerMaker: 0 }]), [{ id: 1, time: 2, price: 3, qty: 4, isBuyerMaker: false }])
+  eq('tradeTape: parseTrades of a non-array is empty', T.parseTrades({ code: -1 }), [])
+  T.resetTradeTape()
+
+  // fearGreed: one ?limit=30 answer for the header and the Home history.
+  const G = await import(src('services/fearGreed.ts'))
+  const fng = { data: Array.from({ length: 30 }, (_, i) => ({ value: String(50 + i), value_classification: 'Neutral', timestamp: String(1_765_000_000 - i * 86400) })) }
+  calls = []
+  G.resetFearGreed(async (u) => {
+    calls.push(u)
+    return fng
+  })
+  const [g1, g2] = await Promise.all([G.fearGreed(), G.fearGreed()])
+  eq('fearGreed: concurrent readers share one request', [calls.length, calls[0]], [1, 'https://api.alternative.me/fng/?limit=30'])
+  eq('fearGreed: 30 rows, newest first (today = [0])', [g1.length, g1[0].value, g2 === g1], [30, '50', true])
+  const g3 = await G.fearGreed()
+  eq('fearGreed: a fresh answer is reused', [calls.length, g3 === g1], [1, true])
+  G.resetFearGreed(async () => ({ data: [] }))
+  eq('fearGreed: an empty answer is returned, not cached', await G.fearGreed(), [])
+  eq('fearGreed: parseFng of junk', G.parseFng(null), [])
+  G.resetFearGreed()
+
+  // (oiDivergence.regimeFromState reads the live store, whose import chain is
+  // browser-only; the side panel's block was a verbatim copy of it.)
+}
+
 console.log('\n' + pass + ' passed, ' + fails.length + ' failed')
 if (fails.length) {
   fails.forEach((f) => console.log('  FAIL  ' + f))

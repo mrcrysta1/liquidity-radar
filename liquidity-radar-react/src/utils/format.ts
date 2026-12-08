@@ -67,14 +67,67 @@ export function nfmt(n: number): string {
   return fmt(n, 2)
 }
 
-export function timeAgo(ts: number): string {
-  const s = Math.max(1, Math.floor((Date.now() - ts) / 1000))
-  if (s < 60) return s + 's ago'
-  const m = Math.floor(s / 60)
-  if (m < 60) return m + 'm ago'
-  const h = Math.floor(m / 60)
-  if (h < 24) return h + 'h ' + (m % 60) + 'm ago'
-  return Math.floor(h / 24) + 'd ago'
+/** Dollar amounts for labels: 1.2B / 3.4M / 5.6K / 789 (no "$"). */
+export const fmtUsd = (v: number): string =>
+  v >= 1e9
+    ? (v / 1e9).toFixed(2) + 'B'
+    : v >= 1e6
+      ? (v / 1e6).toFixed(2) + 'M'
+      : v >= 1e3
+        ? (v / 1e3).toFixed(1) + 'K'
+        : v.toFixed(0)
+
+/**
+ * How a relative time reads. Each style is one panel's established wording,
+ * kept exactly so the screens keep their text:
+ * - full:    "5s ago", "4m ago", "2h 10m ago", "3d ago" (floors; never below 1s)
+ * - rounded: "just now" (<60s), "4m ago", "2h ago" (<48h), "3d ago" (rounds)
+ * - minutes: "just now" (<1m), "4m ago", "2h ago" (<24h), "3d ago" (rounds)
+ * - short:   "5s ago", "4m ago", "2h ago" (rounds; no days)
+ * - recent:  "just now" (<10s), then as `short`
+ * - hours:   "just now" (<1m), "4m ago", "2h ago" (floors hours; no days)
+ * - units:   "4 min", "2.5 h" (<48h), "3 d" — no "ago"; the caller adds it
+ */
+export type TimeAgoStyle = 'full' | 'rounded' | 'minutes' | 'short' | 'recent' | 'hours' | 'units'
+
+export function timeAgo(ts: number, now: number = Date.now(), style: TimeAgoStyle = 'full'): string {
+  switch (style) {
+    case 'rounded': {
+      const s = Math.max(0, Math.round((now - ts) / 1000))
+      if (s < 60) return 'just now'
+      const m = Math.round(s / 60)
+      if (m < 60) return m + 'm ago'
+      const h = Math.round(m / 60)
+      return h < 48 ? h + 'h ago' : Math.round(h / 24) + 'd ago'
+    }
+    case 'minutes': {
+      const m = Math.max(0, Math.round((now - ts) / 60_000))
+      return m < 1 ? 'just now' : m < 60 ? m + 'm ago' : m < 1440 ? Math.round(m / 60) + 'h ago' : Math.round(m / 1440) + 'd ago'
+    }
+    case 'short':
+    case 'recent': {
+      const s = Math.max(0, Math.round((now - ts) / 1000))
+      if (style === 'recent' && s < 10) return 'just now'
+      return s < 60 ? s + 's ago' : s < 3600 ? Math.round(s / 60) + 'm ago' : Math.round(s / 3600) + 'h ago'
+    }
+    case 'hours': {
+      const m = Math.max(0, Math.round((now - ts) / 60000))
+      return m < 1 ? 'just now' : m < 60 ? m + 'm ago' : Math.floor(m / 60) + 'h ago'
+    }
+    case 'units': {
+      const m = Math.max(0, Math.round((now - ts) / 60_000))
+      return m < 60 ? m + ' min' : m < 48 * 60 ? (m / 60).toFixed(1) + ' h' : Math.round(m / 1440) + ' d'
+    }
+    default: {
+      const s = Math.max(1, Math.floor((now - ts) / 1000))
+      if (s < 60) return s + 's ago'
+      const m = Math.floor(s / 60)
+      if (m < 60) return m + 'm ago'
+      const h = Math.floor(m / 60)
+      if (h < 24) return h + 'h ' + (m % 60) + 'm ago'
+      return Math.floor(h / 24) + 'd ago'
+    }
+  }
 }
 
 export type ChgClass = 'up' | 'down' | 'flat'

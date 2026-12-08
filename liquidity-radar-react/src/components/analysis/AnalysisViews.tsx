@@ -1,8 +1,8 @@
 // The Analysis tab, laid out after the owner's reference design: a heatmap
 // header with timeframe and symbol pickers and an insight card; key liquidity
 // zones beside the heatmap; a stats row; volume profile, order flow,
-// liquidation levels and Fibonacci pivots; then multi-timeframe reads, the
-// takeaways and quick tools.
+// liquidation levels and Fibonacci pivots; then multi-timeframe reads and the
+// takeaways.
 //
 // The zone, level and profile cards read the heatmap's own map (shared via
 // liqHeatmap/shared), so they always agree with what the heatmap draws. Order
@@ -14,19 +14,18 @@ import { state } from '../../services/store'
 import { instrumentOf, isInstrument } from '../../constants/instruments'
 import { isSynthetic, RATIO_NA } from '../../services/syntheticSymbol'
 import { baseOf } from '../../utils/coins'
-import { cfmt, pfmt } from '../../utils/format'
+import { cfmt, fmtUsd, pfmt } from '../../utils/format'
 import { calcMACD, calcRSI, emaArr } from '../../utils/indicators'
-import { jget } from '../../api/client'
+import { tradeTape } from '../../services/tradeTape'
 import { loadCandleWindow } from '../../services/marketData'
 import { poll } from '../../services/pollScheduler'
 import { getActiveTab, subscribeActiveTab } from '../../features/actions/userActions'
-import { fmtUsd, RANGES } from '../../features/analysis/liqHeatmap/engine'
+import { RANGES } from '../../features/analysis/liqHeatmap/engine'
 import type { Heatmap } from '../../features/analysis/liqHeatmap/engine'
 import {
   getHeat,
   getRange,
   setRange,
-  setTools,
   setView,
   useHeatShared,
 } from '../../features/analysis/liqHeatmap/shared'
@@ -356,12 +355,15 @@ export function OrderFlow({ tab = 'analysis', id = 'anFlow' }: { tab?: string; i
     let alive = true
     const load = () => {
       if (getActiveTab() !== tab) return
-      jget('https://api.binance.com/api/v3/trades?symbol=' + sym + '&limit=1000')
+      // The shared tape (services/tradeTape): one download per symbol for
+      // this card, the Radar whale tape and the signal scanner — and for
+      // both mounts of this card (Analysis and the Neural chart view).
+      tradeTape(sym, 1000)
         .then((d) => {
-          if (!alive || !Array.isArray(d) || !d.length) return
+          if (!alive || !d.length) return
           const f: Flow = { buyUsd: 0, sellUsd: 0, lb: 0, ls: 0, rb: 0, rs: 0, mins: 0, n: d.length }
-          ;(d as Array<{ price: string; qty: string; isBuyerMaker: boolean; time: number }>).forEach((t) => {
-            const usd = +t.price * +t.qty
+          d.forEach((t) => {
+            const usd = t.price * t.qty
             const buy = !t.isBuyerMaker
             if (buy) f.buyUsd += usd
             else f.sellUsd += usd
@@ -393,8 +395,11 @@ export function OrderFlow({ tab = 'analysis', id = 'anFlow' }: { tab?: string; i
   const r = 46
   const c = 2 * Math.PI * r
   const net = f ? f.buyUsd - f.sellUsd : 0
+  // The same source as the header's status pill: live streams open, and this
+  // market's trades loaded.
+  const live = !!f && document.getElementById('statusTxt')?.textContent === 'Live'
   return (
-    <Card title="Order Flow" icon={I.flow} id={id} className="an-of" right={<span className="an-live on">Live</span>}>
+    <Card title="Order Flow" icon={I.flow} id={id} className="an-of" right={<span className={'an-live' + (live ? ' on' : '')}>{live ? 'Live' : 'Polling'}</span>}>
       <small className="an-sub">Buy vs sell volume · last {f ? f.n.toLocaleString() + ' trades' + (f.mins ? ` (${f.mins < 1 ? '<1' : Math.round(f.mins)} min)` : '') : '1,000 trades'}</small>
       {isSynthetic(sym) ? <p className="an-empty">{RATIO_NA}.</p> : isInstrument(sym) ? <p className="an-empty">No public trade tape for {sym}.</p> : !f ? <p className="an-empty">Loading trades…</p> : (
         <div className="an-ofb">
@@ -614,26 +619,6 @@ export function AiAnalysis() {
       <button type="button" className="an-idea" onClick={() => { w.switchTab?.('signals'); w.switchSigMode?.('search'); w.analyzeSigCoin?.(instrumentOf(sym) ? sym : baseOf(sym)) }}>
         Trade Idea <Ico d={I.arrow} size={14} />
       </button>
-    </Card>
-  )
-}
-
-// ---- quick tools -----------------------------------------------------------------------------
-
-export function AnQuickTools() {
-  const tools: Array<[string, string, () => void]> = [
-    ['Draw Zones', I.pen, () => w.switchTab?.('radar')],
-    ['Fibonacci', I.fib, () => scrollTo('anFib')],
-    ['Order Flow', I.flow, () => scrollTo('anFlow')],
-    ['Heatmap Settings', I.gear, () => { setTools(true); scrollTo('anHeatmap') }],
-  ]
-  return (
-    <Card title="Quick Tools" className="an-qt">
-      <div className="an-qtg">
-        {tools.map(([l, ic, fn]) => (
-          <button key={l} type="button" onClick={fn}><span className="an-zi"><Ico d={ic} size={16} /></span>{l}</button>
-        ))}
-      </div>
     </Card>
   )
 }

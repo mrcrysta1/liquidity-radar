@@ -4,6 +4,8 @@
 // With the server bot's record: a "BTC 1h" column for past US releases and,
 // on a click, the last releases of that kind (CalendarEvidence.tsx).
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { useDismiss } from '../common/useDismiss'
+import { timeAgo } from '../../utils/format'
 import { useProNews } from '../../features/news/pro/useNews'
 import {
   actualTone,
@@ -27,10 +29,7 @@ const RANGES = [
   { id: 'all', label: 'All', days: 0 },
 ]
 
-const ago = (ts: number) => {
-  const m = Math.max(0, Math.round((Date.now() - ts) / 60000))
-  return m < 1 ? 'just now' : m < 60 ? m + 'm ago' : Math.floor(m / 60) + 'h ago'
-}
+const ago = (ts: number) => timeAgo(ts, Date.now(), 'hours')
 const until = (ts: number) => {
   const s = Math.max(0, Math.round((ts - Date.now()) / 1000))
   const d = Math.floor(s / 86400)
@@ -62,23 +61,7 @@ export function EconomicCalendar() {
     }
   }, [refreshCalendar])
 
-  useEffect(() => {
-    if (!ccyOpen) return
-    const onDown = (e: MouseEvent) => {
-      if (!ccyRef.current?.contains(e.target as Node)) setCcyOpen(false)
-    }
-    const onEsc = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return
-      e.stopPropagation()
-      setCcyOpen(false)
-    }
-    document.addEventListener('pointerdown', onDown, true)
-    document.addEventListener('keydown', onEsc, true)
-    return () => {
-      document.removeEventListener('pointerdown', onDown, true)
-      document.removeEventListener('keydown', onEsc, true)
-    }
-  }, [ccyOpen])
+  useDismiss(ccyOpen, () => setCcyOpen(false), { inside: [ccyRef] })
 
   // Everything except the impact filter, so the impact chips can show honest counts.
   const preImpact = useMemo(() => {

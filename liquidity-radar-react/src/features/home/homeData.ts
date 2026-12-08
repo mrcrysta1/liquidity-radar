@@ -4,6 +4,7 @@
 // cached, and never refetched faster than its source actually changes.
 import { jget } from '../../api/client'
 import { fetchKlineRows } from '../../services/failover'
+import { fearGreed } from '../../services/fearGreed'
 
 export interface GlobalStats {
   totalMcapUsd: number
@@ -85,15 +86,14 @@ export function refreshGlobal(): Promise<void> {
   })
 }
 
-/** The last 30 daily Fear & Greed readings — the index updates once a day. */
+/** The last 30 daily Fear & Greed readings — the index updates once a day.
+ *  Shares the header's download (services/fearGreed). */
 export function refreshFgHistory(): Promise<void> {
   if (Date.now() - fgAt < 3_600_000) return Promise.resolve()
   return once('fg', async () => {
-    const r = (await jget('https://api.alternative.me/fng/?limit=30', 12000)) as {
-      data?: Array<{ value: string; timestamp: string }>
-    }
-    if (!r?.data?.length) return
-    fgHist = r.data
+    const rows = await fearGreed()
+    if (!rows.length) return
+    fgHist = rows
       .map((x) => ({ t: Number(x.timestamp) * 1000, v: Number(x.value) }))
       .filter((x) => isFinite(x.v))
       .sort((a, b) => a.t - b.t)

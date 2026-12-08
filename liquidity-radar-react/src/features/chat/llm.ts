@@ -10,6 +10,7 @@ import { appGuide } from './actions'
 import { PROJECT_KNOWLEDGE, wantsProjectKnowledge } from './projectKnowledge'
 import { botContext } from './botContextLive'
 import { storageGet, storageSet } from '../../services/storage'
+import { esc } from '../../utils/format'
 
 export interface ChatTurn {
   role: 'user' | 'assistant'
@@ -82,14 +83,6 @@ export function llmAvailable(): boolean | null {
 export function resetChatHistory(): void {
   history.length = 0
   storageSet(HISTORY_KEY, history)
-}
-
-function esc(s: string): string {
-  return s
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
 }
 
 /**

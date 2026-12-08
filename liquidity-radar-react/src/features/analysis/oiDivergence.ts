@@ -55,7 +55,13 @@ export function dismissDivergenceAlert(): void {
   emit()
 }
 
-function regimeFromState(): Regime | null {
+/**
+ * Price × open-interest regime over the last five OI samples: OI change
+ * against the price change since the first sample's time (falling back to
+ * the last ~17 candles). Null until five OI points and five candles exist.
+ * The chart side panel's Derivatives card shows this same read.
+ */
+export function regimeFromState(): Regime | null {
   const oiH = state.oiHist
   const candles = state.candles
   if (!oiH || oiH.length < 5 || !candles || candles.length < 5) return null

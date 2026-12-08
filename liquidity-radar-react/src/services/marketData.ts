@@ -12,6 +12,8 @@ import { yahooCandles } from './yahoo'
 import { isSynthetic, parseSynthetic, synthesize } from './syntheticSymbol'
 import { jget } from '../api/client'
 import { cooldownLeft } from '../api/rateLimit'
+import { fearGreed } from './fearGreed'
+import { tradeTape } from './tradeTape'
 import { state } from './store'
 import {
   md,
@@ -470,6 +472,7 @@ export async function fetchFR(): Promise<void> {
   const fut = futuresSymbolOf(state.symbol)
   if (!fut) {
     state.fr = null
+    frSnap = null
     return
   }
   await symbolScoped(
@@ -477,6 +480,7 @@ export async function fetchFR(): Promise<void> {
     () => jget('https://fapi.binance.com/fapi/v1/premiumIndex?symbol=' + fut.sym),
     (d) => {
       state.fr = perUnitPremium(d as object, fut.mult)
+      frSnap = { sym: fut.sym, at: Date.now(), row: state.fr }
       hooks!.onFR()
     },
     (e) => {
@@ -484,9 +488,23 @@ export async function fetchFR(): Promise<void> {
       // coin's funding, and analytics would go on reading it as this one's.
       console.warn('premiumIndex', e)
       state.fr = null
+      frSnap = null
       hooks!.onFRfail()
     },
   )
+}
+
+/** The premiumIndex row fetchFR last stored, tagged with its contract and time. */
+let frSnap: { sym: string; at: number; row: unknown } | null = null
+
+/**
+ * The funding row already polled for futures contract `futSym` (fetchFR, every
+ * 30 s), when it is that contract's and younger than `maxAge`; undefined
+ * otherwise. Lets the venue table reuse it instead of asking Binance again.
+ * The rate itself is a ratio, so the per-unit rescale does not touch it.
+ */
+export function cachedFunding(futSym: string, maxAge = 60_000): unknown | undefined {
+  return frSnap && frSnap.sym === futSym && Date.now() - frSnap.at < maxAge ? frSnap.row : undefined
 }
 
 export async function fetchOI(): Promise<void> {
@@ -517,9 +535,11 @@ export async function fetchOI(): Promise<void> {
 
 export async function fetchFG(): Promise<void> {
   try {
-    const d = (await jget('https://api.alternative.me/fng/')) as { data?: unknown[] }
-    if (d.data && d.data[0]) {
-      state.fg = d.data[0]
+    // One ?limit=30 download shared with the Home dashboard's history
+    // (services/fearGreed); today is the newest row.
+    const rows = await fearGreed()
+    if (rows[0]) {
+      state.fg = rows[0]
       hooks!.onFG()
     }
   } catch (e) {
@@ -549,20 +569,19 @@ export async function fetchWhales(): Promise<void> {
   }
   // A failure keeps the tape (it is this coin's — setSymbol clears it on a
   // switch); a late tape for a coin the user has left is dropped.
+  // The shared tape (services/tradeTape): the Order Flow card and the signal
+  // scanner read this same download instead of making their own.
   await symbolScoped(
     () => state.symbol,
-    (sym) =>
-      jget('https://api.binance.com/api/v3/trades?symbol=' + sym + '&limit=1000') as Promise<
-        Array<{ id: unknown; time: unknown; price: unknown; qty: unknown; isBuyerMaker: unknown }>
-      >,
+    (sym) => tradeTape(sym, 1000),
     (trades) => {
       const big: WhaleTape[] = trades
         .map((t) => ({
           id: t.id,
-          time: Number(t.time),
-          price: Number(t.price),
-          qty: Number(t.qty),
-          usd: Number(t.price) * Number(t.qty),
+          time: t.time,
+          price: t.price,
+          qty: t.qty,
+          usd: t.price * t.qty,
           maker: t.isBuyerMaker,
         }))
         .filter((t) => t.usd >= 50000)

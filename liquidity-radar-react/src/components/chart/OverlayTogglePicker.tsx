@@ -5,6 +5,7 @@
 import { Fragment, useEffect, useRef, useState } from 'react'
 import { CvdBadge } from './CvdBadge'
 import { useFitMenu } from './useFitMenu'
+import { useDismiss } from '../common/useDismiss'
 import { SERVER_BOT } from '../../features/selflearn/serverBot'
 import {
   getShowBotTrades,
@@ -239,25 +240,7 @@ export function OverlayTogglePicker() {
 
   useEffect(() => onOverlayTogglesChange(() => force((n) => n + 1)), [])
 
-  useEffect(() => {
-    if (!open) return
-    const onDown = (e: MouseEvent) => {
-      if (!wrapRef.current?.contains(e.target as Node)) setOpen(false)
-    }
-    const onEsc = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return
-      // Capture phase, so the engine's global Escape (which exits full screen)
-      // does not also fire: closing the menu is the whole gesture here.
-      e.stopPropagation()
-      setOpen(false)
-    }
-    document.addEventListener('keydown', onEsc, true)
-    document.addEventListener('pointerdown', onDown, true)
-    return () => {
-      document.removeEventListener('pointerdown', onDown, true)
-      document.removeEventListener('keydown', onEsc, true)
-    }
-  }, [open])
+  useDismiss(open, () => setOpen(false), { inside: [wrapRef] })
 
   const onCount = PANES.filter((p) => p.get()).length
 

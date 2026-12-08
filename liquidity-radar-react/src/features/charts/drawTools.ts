@@ -74,12 +74,6 @@ export function toggleDrawTool(id: string): void {
   setDrawTool(tool === id ? null : id)
 }
 
-export function isMagnet(): boolean {
-  return magnetMode !== 'off'
-}
-export function setMagnet(on: boolean): void {
-  setMagnetMode(on ? 'weak' : 'off')
-}
 export function getMagnetMode(): MagnetMode {
   return magnetMode
 }
