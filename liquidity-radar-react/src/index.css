@@ -5670,7 +5670,7 @@ html[data-palette="glass"] .acct-card{background:linear-gradient(145deg,rgba(255
    A dense TradingView-style table: sticky header, sticky symbol column when it
    scrolls sideways, right-aligned mono numbers, rating pills. Tokens only, so
    light and dark both follow the chosen palette. */
-.sc-card{padding:14px}
+.scr-card{padding:14px}
 .sc-toolbar{display:flex;flex-direction:column;gap:10px;margin-bottom:10px}
 .sc-presets{display:flex;flex-wrap:wrap;gap:6px}
 .sc-chip{font:inherit;font-size:var(--text-sm);font-weight:600;padding:5px 11px;border-radius:999px;border:1px solid var(--border);background:var(--sunk-1);color:var(--muted);cursor:pointer;transition:color .15s,background-color .15s,border-color .15s}
@@ -5733,7 +5733,7 @@ html[data-palette="glass"] .acct-card{background:linear-gradient(145deg,rgba(255
 .sc-empty b{color:var(--txt);font-size:var(--text-md)}
 .sc-empty .sc-reset{margin-top:6px}
 @media (max-width:760px){
-  .sc-card{padding:10px}
+  .scr-card{padding:10px}
   .sc-scroll{max-height:none}
   .sc-search{max-width:none;flex-basis:100%}
   .sc-sym{min-width:130px}
