@@ -390,7 +390,7 @@ export function Sidebar() {
                   className={'tab-btn' + (n.id === activeTab ? ' active' : '')}
                   data-tab={n.id}
                   aria-label={n.label + ' tab'}
-                  aria-selected={n.id === activeTab}
+                  aria-current={n.id === activeTab ? 'page' : undefined}
                   title={n.label}
                   onClick={() => go(n.id)}
                 >

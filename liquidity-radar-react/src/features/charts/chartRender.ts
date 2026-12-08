@@ -941,13 +941,15 @@ function legendRowsHtml(rows: ReturnType<typeof indicatorLegend>): string {
         r.uid +
         '" title="' +
         (r.hidden ? 'Show' : 'Hide') +
-        '" aria-pressed="' +
+        '" aria-label="' +
+        (r.hidden ? 'Show' : 'Hide') +
+        ' indicator" aria-pressed="' +
         !r.hidden +
         '">' +
         (r.hidden ? EYE_OFF : EYE_ON) +
         '</button><button type="button" data-act="rm" data-uid="' +
         r.uid +
-        '" title="Remove">' +
+        '" title="Remove" aria-label="Remove indicator">' +
         REMOVE +
         '</button></span></div>',
     )

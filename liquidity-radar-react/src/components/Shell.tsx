@@ -124,10 +124,11 @@ export function Shell() {
             <button className="theme-btn icon-btn" id="paletteBtn" title="Colour themes" aria-label="Colour themes"><PaletteIcon /></button>
             {/* Both glyphs are always here; CSS shows the one for the mode you would switch to. */}
             <button className="theme-btn icon-btn" id="themeBtn" title="Switch light / dark" aria-label="Switch light or dark mode"><SunIcon className="ico-sun" /><MoonIcon className="ico-moon" /></button>
-            <div className="status-pill" id="statusPill"><span className="dot"></span><span id="statusTxt">Try</span></div>
+            <div className="status-pill" id="statusPill" role="status" aria-live="polite"><span className="dot"></span><span id="statusTxt">Try</span></div>
           </div>
         </div>
-        <div className="tickerbar"><div className="ticker-track" id="tickerTrack"></div></div>
+        {/* Prices change every second: a marquee is announced only on request (implicit aria-live="off"). */}
+        <div className="tickerbar" role="marquee" aria-label="Price ticker"><div className="ticker-track" id="tickerTrack"></div></div>
       </header>
       
       <div className="container">

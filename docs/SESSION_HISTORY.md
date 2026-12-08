@@ -18,6 +18,51 @@ Entry format:
 
 ---
 
+## 2026-12-09 — Startup cost + UX consistency (states, a11y); learning bot untouched
+- Asked: cut what the web entry downloads at startup, make every tab's
+  loading / empty / error states one consistent set, and an accessibility
+  pass with its own smoke script; zero changes to selflearn, radar-worker,
+  native.ts, components/neural.
+- Done (branch perf/startup-and-ux-polish, PR opened by the lead):
+  - Startup: the Capacitor bridge (@capacitor/core, app, capgo updater and
+    local-notifications) left the web entry — `src/nativeDetect.ts` answers
+    isNativeApp synchronously from the bridge globals Capacitor itself tests
+    (`androidBridge`, `webkit.messageHandlers.bridge`, `window.Capacitor`);
+    main.tsx imports `./native` only when it says yes and still runs
+    initNativeApp before the first render; alerts/nativeNotify loads the
+    notifications plugin on first use. native.ts itself is unchanged.
+    index.html: dns-prefetch for fstream.binance.com; vite plugin
+    `dnsPrefetchAuth` adds the Supabase host at build time when
+    VITE_SUPABASE_URL is set. `<img>`s in the Home news tile and the
+    multi-chart header carry width/height.
+  - States: `components/common/State.tsx` (`Loading` role=status,
+    `Empty`, `ErrorState` role=alert with optional Retry) + State.css
+    (zero-specificity base, so each card's own class keeps its look).
+    Wired into Analysis (6 cards), LiqHeatmap, Radar (gauge, pivots), Home
+    (tile empty/error incl. news Retry and feed Reload), Screener,
+    Signals, Settings sources, Market wishlist, Calendar evidence.
+  - A11y: rail nav uses aria-current="page" (was aria-selected on a
+    button); status pill role=status aria-live=polite; ticker
+    role=marquee (not announced every second); chart legend eye/remove
+    buttons get aria-labels; focus-visible ring extended to links,
+    textareas, role=button/tab and tabindex elements (one rule, --primary).
+    `scripts/smoke-a11y.mjs` + `npm run smoke:a11y` (puppeteer-core, 12
+    hand-written checks, desktop + phone widths).
+- Status/numbers: entry chunk 403.42 kB / 119.81 kB gz → 389.60 kB /
+  114.61 kB gz; new lazy `native` chunk 6.53 kB (2.84 gz) loads only in the
+  app. lint 12 warnings / 0 errors (baseline), tsc clean, npm test 2216 +
+  220 pass, build + check:bundle pass. --dim contrast measured, no token
+  change needed: dark 4.99 (card) / 4.65 (card2) / 5.32 (bg); light 5.16 /
+  4.89 / 4.63 — all ≥ 4.5:1. Not run: smoke suites incl. smoke:a11y
+  (lead's call; `node --check` passes). Fence diff empty.
+- Open: the `store-*` chunk (45.65 kB gz) was NOT deferred — it is the
+  chart indicator store (registry + pine indicator + series plugins),
+  imported statically by chartRender/companionCharts/alerts rules and used
+  on the first chart paint, not an auth/sync module; deferring it means an
+  async indicator pipeline (chart-core change). Supabase dns-prefetch only
+  appears in builds that have the env var (Vercel), not in a local build
+  without .env.
+
 ## 2026-12-08 — Code dedupe: shared fetches, helpers, hooks (learning bot untouched)
 - Asked: remove code duplication / duplicate data fetching; learning bot untouched.
 - Done (PR #224, branch refactor/code-dedupe):
