@@ -88,7 +88,7 @@ const Screener = lazy(() => loadScreener().then((m) => ({ default: m.Screener })
 const AiAssistant = lazy(() => import('./chat/AiAssistant').then((m) => ({ default: m.AiAssistant })))
 const OnboardingTour = lazy(() => import('./onboarding/OnboardingTour').then((m) => ({ default: m.OnboardingTour })))
 const EconomicCalendar = lazy(() => loadCalendar().then((m) => ({ default: m.EconomicCalendar })))
-import { useEffect, useRef } from 'react'
+import { useEffect } from 'react'
 import { switchTab } from '../features/actions/userActions'
 const w = window as any
 
@@ -110,23 +110,6 @@ export function Shell() {
     }, 8000)
     return () => clearTimeout(id)
   }, [])
-  // Pro Terminal embed — the iframe src is only set once the Pro tab becomes
-  // visible (IntersectionObserver) so the embedded app's streams don't run in
-  // the background while the user is on another tab. Dev serves pro-terminal on
-  // :5174; production serves the pre-built /pro/ assets from the same deploy.
-  const proRef = useRef<HTMLIFrameElement>(null)
-  useEffect(() => {
-    const PRO_SRC = (import.meta as any).env?.DEV ? 'http://localhost:5174' : '/pro/'
-    const el = proRef.current
-    const tab = document.getElementById('tab-pro')
-    if (!el || !tab) return
-    const obs = new IntersectionObserver((entries) => {
-      if (entries[0].isIntersecting) { el.src = PRO_SRC; obs.disconnect() }
-    }, { threshold: 0 })
-    obs.observe(tab)
-    return () => obs.disconnect()
-  }, [])
-
   return (
     <>
       <Sidebar />
@@ -549,12 +532,6 @@ export function Shell() {
       <section className="tab-section" id="tab-settings">
         <DashHead zone="analytics" name="Settings" sub="Learn how every tool and model works, check data sources, and change the look" />
         <Guard name="Settings"><WhenTab tab="settings" preload={loadSettings}><Suspense fallback={<TabLoading />}><SettingsPage /></Suspense></WhenTab></Guard>
-      </section>
-
-      <section className="tab-section" id="tab-pro">
-        <div className="pro-frame">
-          <iframe ref={proRef} id="proFrame" title="Pro Terminal" aria-label="Embedded Pro Terminal (order book, tape, liquidations, cross-exchange, structure, futures, alerts, news)"></iframe>
-        </div>
       </section>
 
       </main>

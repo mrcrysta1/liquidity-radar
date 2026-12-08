@@ -6,8 +6,8 @@
 //   navigations  network-first; the cached index.html only when offline
 //   icons etc.   network-first, cached copy when offline
 //   everything else — market APIs, websockets, any cross-origin request,
-//   /api/* (feed proxy, chat) and /pro/* (the Pro Terminal, which has its
-//   own worker) — is not intercepted at all, so live data is never cached.
+//   /api/* (feed proxy, chat) — is not intercepted at all, so live data is
+//   never cached.
 //
 // Because HTML is always fetched fresh when online, a deploy is picked up on
 // the next load whatever version of this file is running. Bump VERSION only
@@ -122,7 +122,7 @@ self.addEventListener('notificationclick', (e) => {
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => {
       const own = list.find((c) => {
         const u = new URL(c.url)
-        return u.origin === self.location.origin && !u.pathname.startsWith('/pro') && 'focus' in c
+        return u.origin === self.location.origin && 'focus' in c
       })
       if (own) return own.focus()
       return self.clients.openWindow ? self.clients.openWindow('/') : undefined
@@ -137,7 +137,7 @@ self.addEventListener('fetch', (e) => {
   // Never touch exchange APIs, websockets, fonts or any other origin.
   if (url.origin !== self.location.origin) return
   const p = url.pathname
-  if (p.startsWith('/api/') || p === '/pro' || p.startsWith('/pro/')) return
+  if (p.startsWith('/api/')) return
   if (req.mode === 'navigate') {
     e.respondWith(navigate(req))
     return

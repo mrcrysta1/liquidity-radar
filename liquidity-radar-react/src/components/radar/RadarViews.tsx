@@ -147,15 +147,6 @@ export function RadarHero() {
             <b>{trend === 'bull' ? 'Bullish' : trend === 'bear' ? 'Bearish' : 'Neutral'}</b>
           </span>
         </span>
-        <button
-          type="button"
-          className="rd-trade"
-          onClick={() => go('pro')}
-          title="Open the Pro Terminal for this market"
-        >
-          Pro Terminal
-          <HomeIcon id="overview" size={16} />
-        </button>
       </div>
     </section>
   )

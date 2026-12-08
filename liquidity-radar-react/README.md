@@ -27,7 +27,6 @@ browser-visible (`VITE_*`) and which are server-only.
 | `src/services/`        | Shared data layer: `store`, `market`, `streams` (WebSocket multiplexer), `dataSources` (failover). |
 | `src/engine/app.ts`    | Legacy boot/orchestration seam (`@ts-nocheck`), shrinking as features move out.                    |
 | `api/*.mjs`            | Vercel functions: `chat` (LLM proxy), `discord`, `fetch` (allowlisted news proxy), `alert-webhook`. |
-| `pro-terminal/`        | Pro Terminal sub-app, built separately and copied to `dist/pro` by `scripts/build-pro.mjs`.        |
 | `scripts/`             | Build helpers, the test runners and the puppeteer smoke tests.                                     |
 
 Charts use `lightweight-charts` v5. Styles live in `src/index.css` (plain CSS
