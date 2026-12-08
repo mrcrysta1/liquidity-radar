@@ -3,8 +3,7 @@
 // serverless — api/fetch.mjs). When that proxy isn't serving real feed bytes
 // (unreachable, or a dev/preview server answering with its SPA index.html),
 // the call rejects and the caller moves on to its next source.
-const BASE = (import.meta as any).env?.VITE_PROXY_BASE ?? ''
-export const proxied = (url: string) => `${BASE}/api/fetch?url=${encodeURIComponent(url)}`
+import { proxied } from '../../../api/client'
 
 /** Feed payloads are XML/JSON — reject HTML (e.g. an SPA fallback page or error page) so callers route to the next source. */
 function looksLikeFeed(text: string): boolean {

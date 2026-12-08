@@ -14,13 +14,13 @@ import { state } from '../../services/store'
 import { instrumentOf, isInstrument } from '../../constants/instruments'
 import { isSynthetic, RATIO_NA } from '../../services/syntheticSymbol'
 import { baseOf } from '../../utils/coins'
-import { cfmt, pfmt } from '../../utils/format'
+import { cfmt, fmtUsd, pfmt } from '../../utils/format'
 import { calcMACD, calcRSI, emaArr } from '../../utils/indicators'
-import { jget } from '../../api/client'
+import { tradeTape } from '../../services/tradeTape'
 import { loadCandleWindow } from '../../services/marketData'
 import { poll } from '../../services/pollScheduler'
 import { getActiveTab, subscribeActiveTab } from '../../features/actions/userActions'
-import { fmtUsd, RANGES } from '../../features/analysis/liqHeatmap/engine'
+import { RANGES } from '../../features/analysis/liqHeatmap/engine'
 import type { Heatmap } from '../../features/analysis/liqHeatmap/engine'
 import {
   getHeat,
@@ -356,12 +356,15 @@ export function OrderFlow({ tab = 'analysis', id = 'anFlow' }: { tab?: string; i
     let alive = true
     const load = () => {
       if (getActiveTab() !== tab) return
-      jget('https://api.binance.com/api/v3/trades?symbol=' + sym + '&limit=1000')
+      // The shared tape (services/tradeTape): one download per symbol for
+      // this card, the Radar whale tape and the signal scanner — and for
+      // both mounts of this card (Analysis and the Neural chart view).
+      tradeTape(sym, 1000)
         .then((d) => {
-          if (!alive || !Array.isArray(d) || !d.length) return
+          if (!alive || !d.length) return
           const f: Flow = { buyUsd: 0, sellUsd: 0, lb: 0, ls: 0, rb: 0, rs: 0, mins: 0, n: d.length }
-          ;(d as Array<{ price: string; qty: string; isBuyerMaker: boolean; time: number }>).forEach((t) => {
-            const usd = +t.price * +t.qty
+          d.forEach((t) => {
+            const usd = t.price * t.qty
             const buy = !t.isBuyerMaker
             if (buy) f.buyUsd += usd
             else f.sellUsd += usd

@@ -1,4 +1,5 @@
 import { noteCall } from '../../services/dataSources'
+import { proxied } from '../../api/client'
 import { COINS } from '../../constants/market'
 import { esc, pfmt, timeAgo } from '../../utils/format'
 import { $ } from '../../utils/dom'
@@ -122,9 +123,7 @@ async function rawNewsFetchProxy(i: number, to?: number): Promise<RssResponse> {
   const h = setTimeout(() => c.abort(), to || 15000)
   try {
     const t0 = Date.now()
-    const r = await fetch('/api/fetch?url=' + encodeURIComponent(NEWS_RSS[i][1]), {
-      signal: c.signal,
-    })
+    const r = await fetch(proxied(NEWS_RSS[i][1]), { signal: c.signal })
     // Recorded against the same-origin proxy, which is its own source.
     noteCall('/api/fetch', r.ok, r.status, Date.now() - t0)
     if (!r.ok) throw new Error('proxy http ' + r.status)

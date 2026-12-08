@@ -23,6 +23,7 @@
 // When spot has not updated for a while (the market is closed at weekends)
 // the last good basis is kept rather than letting the perpetual's weekend
 // drift pass for spot.
+import { proxied } from '../api/client'
 
 const SPOT_URL: Record<string, string> = { XAUUSDT: 'https://api.gold-api.com/price/XAU' }
 const BACKUP_URL: Record<string, string> = {
@@ -37,9 +38,6 @@ const basis: Record<string, number> = {}
 const fromSpot: Record<string, boolean> = {}
 const fetchedAt: Record<string, number> = {}
 const inflight: Record<string, Promise<void> | undefined> = {}
-
-/** Same-origin proxy route (api/fetch.mjs in production, feedProxy in dev). */
-export const proxied = (url: string): string => '/api/fetch?url=' + encodeURIComponent(url)
 
 async function json(url: string): Promise<unknown> {
   const r = await fetch(url, { signal: AbortSignal.timeout(6000) })

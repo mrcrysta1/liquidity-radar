@@ -220,6 +220,16 @@ export async function jget(url: string, toOrOpts?: number | JgetOptions): Promis
   }
 }
 
+// Base of the same-origin /api/fetch proxy (api/fetch.mjs in production,
+// feedProxy in dev). VITE_PROXY_BASE points it at another host; unset, it is
+// same-origin. Read defensively: this module is also imported by Node tests.
+const PROXY_BASE: string =
+  (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_PROXY_BASE ?? ''
+
+/** The proxy URL that fetches `url` for a host that sends no CORS headers. */
+export const proxied = (url: string): string =>
+  PROXY_BASE + '/api/fetch?url=' + encodeURIComponent(url)
+
 // Feed getter for CORS-less hosts (Forex Factory, RSS feeds): prefers the
 // same-origin /api/fetch proxy (Vercel function in prod) and falls back to a
 // direct jget2 when the proxy is unavailable (e.g. plain `vite dev`).
@@ -232,7 +242,7 @@ export async function jgetProxied(
   const h = setTimeout(() => c.abort(), to)
   const t0 = Date.now()
   try {
-    const r = await fetch('/api/fetch?url=' + encodeURIComponent(url), { signal: c.signal })
+    const r = await fetch(proxied(url), { signal: c.signal })
     // Recorded against the *upstream* source, not the proxy: the register
     // documents where the data comes from, not how it got here.
     noteCall(url, r.ok, r.status, Date.now() - t0)
