@@ -30,6 +30,7 @@ import {
   onConfluenceChange,
 } from '../../features/analysis/confluence'
 import { getMLState, onMLChange, trainForSymbol } from '../../features/ml/store'
+import { holdoutSummary } from '../../features/ml/edge'
 import { getOverallStats, onPaperTradingChange } from '../../features/ml/paperTrading'
 import {
   getShowConfluence,
@@ -568,10 +569,16 @@ function DirectionModel() {
               </li>
             ))}
           </ul>
-          {acc != null && (
+          {acc != null && ml.trained && (
             <small className="rd-foot">
-              Backtest accuracy {(acc * 100).toFixed(1)}% on {ml.trained?.backtestN} held-out bars —
-              not a guarantee.
+              {holdoutSummary({
+                accuracy: acc,
+                baseline: ml.trained.baselineAccuracy,
+                n: ml.trained.backtestN,
+                brier: ml.trained.backtestBrier,
+                baseRateBrier: ml.trained.baseRateBrier,
+              })}{' '}
+              Not a guarantee.
             </small>
           )}
         </div>

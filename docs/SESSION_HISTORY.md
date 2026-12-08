@@ -18,6 +18,57 @@ Entry format:
 
 ---
 
+## 2026-12-08 — Signals board, ML pipeline and bot execution round
+- Asked: "improve our board which is the auto signal generator, and our
+  machine learning model, in a smart way, and auto trades effectively".
+- Done (branch feature/signals-ml-bot-round):
+  - Signals board: every card now says why — the 4 terms that moved the
+    score most (signed points), confluence (% of score weight that agrees),
+    the daily regime (up/down/range, with/against it, vol %/day) and the
+    neural read with its holdout. Freshness: "scanned Xm ago · long since …";
+    a sweep older than 3 missed scans is marked Stale (levels greyed, not
+    counted as active). Plan state vs live price: "TP1 reached / Stop hit
+    since scan", "ran past entry — chasing". Risk line from the levels
+    (risk %, R:R to TP1 and TP2). Sort: conviction / score / newest / tightest
+    stop. Header: Win Rate with its 95% interval; "Avg. RR" (always 1:2.0 by
+    construction) replaced by "Avg. Result" in R from graded calls.
+    De-dup: a 4h cool-down after a call closes before the same market opens
+    another (it re-opened on the very next sweep). Storage key unchanged
+    (lr-sigCalls-v1). New pure module features/signals/board.ts.
+  - Direction model (Radar card + scanner): holdout Brier vs the base-rate
+    control computed and shown ("vs X% always-guessing … Brier skill"); the
+    old line showed accuracy without the baseline. Train and predict on
+    closed bars only (the live row was the half-built bar). Leakage test:
+    feature rows identical whether or not later candles exist.
+  - Bot (testnet only): exit fills read in 7-day windows (a trade held over
+    7 days was closed as 'error' with no P&L, hiding F1's long winners from
+    health/journal); a re-placed stop beside a stale closePosition stop is
+    sized reduce-only (was refused -4130 every tick, position left on the
+    looser stop); a failed entry order is journaled (plan skipped with the
+    reason, warn event, shadow trade) instead of a bare "tick failed".
+- Status/numbers:
+  - Neural read walk-forward (10 crypto majors, 1h, 400-bar windows every 48
+    bars, 750 out-of-sample predictions): live model accuracy 51.6% (always-up
+    56.5%), Brier 0.2588 vs base-rate control 0.2503 (worse, paired diff
+    +0.0085, 95% CI +0.0014..+0.0156). Candidates: inputs clipped at ±3σ
+    0.2552 (CI −0.0014..+0.0113), logistic 0.2567 — neither beats the control,
+    so no model change shipped. The scanner's edge gate let the read move the
+    score in 12 of 750 windows; those were 50% right (−13.8 bp per call).
+  - Scanner replay (same data, last ~100 days, default weights, no
+    whale/neural): old rule 718 decided calls, 52.2% T1-before-stop
+    [48.6–55.9], +0.045R; 323 of 776 calls opened ≤2h after the previous one
+    closed. With the cool-down: 584 calls, 51.0% [47.0–55.1], +0.021R — no
+    proven edge either way. With the daily trend 54.6% (n 249) vs against it
+    45.8% (n 214), p≈0.06: shown as a flag, not used to filter. Medium
+    conviction did not beat Low (49.5% vs 51.8%).
+  - Gates: lint 0 errors (12 warnings, baseline), tsc, engine 2137 (+43) +
+    API 254 tests, build, bundle budgets PASS; board checked at 1440 and 390
+    px (no page overflow, 0 JS errors). Worker: 282 tests pass (+3).
+- Open: the neural term and the conviction tiers show no measured skill —
+  candidates to drop or rework in a later round (needs owner decision).
+  Timed-out entries that filled are closed, not adopted (clientOrderId
+  lookup would be a follow-up).
+
 ## 2026-12-08 — Responsive sweep (all tabs)
 - Asked: "complete our project responsiveness issues … most advanced
   responsive UI".

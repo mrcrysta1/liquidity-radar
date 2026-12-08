@@ -7,9 +7,9 @@
 // this session's audit has been finding and fixing elsewhere in this app.
 import * as tf from '@tensorflow/tfjs'
 import type { CandleFlat } from '../../services/market'
-import { FEATURE_NAMES, buildDataset, latestFeatures } from './features'
+import { FEATURE_NAMES, buildDataset, closedBars, latestFeatures } from './features'
 import type { Sample } from './features'
-import { majorityBaseline } from './edge'
+import { brierScore, majorityBaseline } from './edge'
 import { ensureCpuBackend } from './tfBackend'
 
 export interface Standardizer {
@@ -27,6 +27,11 @@ export interface TrainedModel {
   /** Accuracy of always guessing the holdout's more common direction. The
    *  model has an edge only to the extent it beats this (see edge.ts). */
   baselineAccuracy: number
+  /** Holdout Brier score of the model's probabilities (lower is better). */
+  backtestBrier: number | null
+  /** Holdout Brier of the control that always predicts the training window's
+   *  up-rate. The probabilities carry information only if they beat this. */
+  baseRateBrier: number | null
   trainedAt: number
   symbol: string
   tf: string
@@ -92,17 +97,17 @@ async function fit(model: tf.LayersModel, train: Sample[], epochs: number): Prom
   }
 }
 
-function evalAccuracy(model: tf.LayersModel, test: Sample[]): number {
-  if (!test.length) return 0.5
+function evalHoldout(model: tf.LayersModel, test: Sample[]): { accuracy: number; probs: number[] } {
+  if (!test.length) return { accuracy: 0.5, probs: [] }
   return tf.tidy(() => {
     const xs = tf.tensor2d(test.map((s) => s.x))
     const preds = model.predict(xs) as tf.Tensor
-    const arr = preds.dataSync()
+    const probs = Array.from(preds.dataSync())
     let correct = 0
     test.forEach((s, i) => {
-      if ((arr[i] >= 0.5 ? 1 : 0) === s.y) correct++
+      if ((probs[i] >= 0.5 ? 1 : 0) === s.y) correct++
     })
-    return correct / test.length
+    return { accuracy: correct / test.length, probs }
   })
 }
 
@@ -128,6 +133,8 @@ export async function trainModel(
    */
   epochs = 40,
 ): Promise<TrainedModel | null> {
+  // Closed bars only, for training and (in predict) for the live row alike.
+  candles = closedBars(candles, tfId)
   const dataset = buildDataset(candles, horizon)
   if (dataset.length < MIN_SAMPLES) return null
   await ensureCpuBackend()
@@ -145,8 +152,10 @@ export async function trainModel(
 
   const evalModel = buildModel(FEATURE_NAMES.length)
   await fit(evalModel, trainScaled, epochs)
-  const backtestAccuracy = evalAccuracy(evalModel, testScaled)
+  const { accuracy: backtestAccuracy, probs } = evalHoldout(evalModel, testScaled)
   evalModel.dispose()
+  const testY = testSet.map((s) => s.y)
+  const upRate = trainSet.length ? trainSet.reduce((a, s) => a + s.y, 0) / trainSet.length : 0.5
 
   // Now the model that actually predicts: full dataset, its own standardizer.
   const fullStd = computeStandardizer(dataset.map((s) => s.x))
@@ -159,7 +168,9 @@ export async function trainModel(
     standardizer: fullStd,
     backtestAccuracy,
     backtestN: testSet.length,
-    baselineAccuracy: majorityBaseline(testSet.map((s) => s.y)),
+    baselineAccuracy: majorityBaseline(testY),
+    backtestBrier: brierScore(probs, testY),
+    baseRateBrier: brierScore(testY.map(() => upRate), testY),
     trainedAt: Date.now(),
     symbol,
     tf: tfId,
@@ -174,7 +185,7 @@ export interface Prediction {
 }
 
 export function predict(trained: TrainedModel, candles: CandleFlat[]): Prediction | null {
-  const f = latestFeatures(candles)
+  const f = latestFeatures(closedBars(candles, trained.tf))
   if (!f) return null
   return tf.tidy(() => {
     const scaled = standardize([f], trained.standardizer)
@@ -213,7 +224,7 @@ export function getDirectionActivations(
   trained: TrainedModel,
   candles: CandleFlat[],
 ): DirectionActivations | null {
-  const f = latestFeatures(candles)
+  const f = latestFeatures(closedBars(candles, trained.tf))
   if (!f) return null
   const hiddenLayer = trained.model.layers[0]
   const outputLayer = trained.model.layers[2]

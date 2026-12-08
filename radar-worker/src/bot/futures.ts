@@ -498,8 +498,13 @@ export class Futures {
     return rows.filter((x) => x.asset === 'USDT').reduce((a, x) => a + Number(x.income), 0)
   }
 
-  async fills(symbol: string, startTime: number): Promise<Fill[]> {
-    const rows = (await this.request('GET', '/fapi/v1/userTrades', { symbol, startTime, limit: 1000 })) as Array<Record<string, string | number | boolean>>
+  /**
+   * This symbol's fills from startTime. Binance answers at most 7 days per
+   * request (from startTime when no endTime is sent): a longer span is read in
+   * 7-day windows by the caller (trader.ts fillsBetween).
+   */
+  async fills(symbol: string, startTime: number, endTime?: number): Promise<Fill[]> {
+    const rows = (await this.request('GET', '/fapi/v1/userTrades', { symbol, startTime, endTime, limit: 1000 })) as Array<Record<string, string | number | boolean>>
     return rows.map((x) => ({
       id: Number(x.id),
       orderId: Number(x.orderId),

@@ -90,7 +90,8 @@ export interface Exchange {
   cancelAlgo(symbol: string, algoId: number): Promise<void>
   /** This market's working algo orders (the stops); throws when they cannot be read. */
   openAlgo(symbol: string): Promise<AlgoOrder[]>
-  fills(symbol: string, startTime: number): Promise<Fill[]>
+  /** Fills from startTime, to endTime when given; Binance answers at most 7 days per request. */
+  fills(symbol: string, startTime: number, endTime?: number): Promise<Fill[]>
   /** Funding paid (negative) or received over [startTime, endTime], USDT; optional (0 without it). */
   funding?(symbol: string, startTime: number, endTime: number): Promise<number>
 }
@@ -243,6 +244,11 @@ function transient(e: unknown): boolean {
   if (typeof x?.status === 'number') return x.status >= 500 || x.status === 429 || x.status === 418
   return x?.name === 'TimeoutError' || x?.name === 'AbortError' || x?.name === 'TypeError'
 }
+
+/** Binance's longest userTrades span per request (7 days), less a millisecond. */
+export const FILL_WINDOW_MS = 7 * 86_400_000 - 1
+/** Binance keeps fills for about 3 months; older windows are not asked for. */
+export const FILL_HISTORY_MS = 89 * 86_400_000
 
 /** closePosition as the exchange lists it; a list without the field is read as ours (always closePosition). */
 const closesPosition = (a: AlgoOrder) => a.closePosition !== false && a.closePosition !== 'false'
@@ -767,9 +773,15 @@ export class SymbolTrader {
       return false
     }
     if (side > 0 ? open.sl >= mark : open.sl <= mark) return emergency(`the stop ${open.sl} is already through the mark ${mark}`)
+    // Binance allows one closePosition stop per direction (-4130): while a
+    // non-protective one still stands (it is cancelled only once the new stop is
+    // in), the replacement is sized to the position, as the trail's are. A
+    // closePosition re-place there was refused on every tick, forever.
+    const blocked = algos.some((a) => (a.side ?? exitSide) === exitSide && closesPosition(a))
+    const qty = blocked && this.rules ? roundStep(Math.abs(pos.amt), this.rules.stepSize, this.rules.quantityPrecision) : undefined
     let id: number
     try {
-      id = await this.placeStop(exitSide, open.sl, `rb-sl-${open.id}-r${Date.now().toString(36)}`)
+      id = await this.placeStop(exitSide, open.sl, `rb-sl-${open.id}-r${Date.now().toString(36)}`, qty)
     } catch (e) {
       // A looser stop that is still on the right side of the mark protects the
       // position: keep it and try the tighter one again, rather than close
@@ -790,7 +802,7 @@ export class SymbolTrader {
     await this.store.setLegs(open.id, open.tpOrderId, id)
     open.slAlgoId = id
     this.stopFails.delete(open.id)
-    await this.store.event('warn', this.symbol, `trade #${open.id}: ${why} → re-placed at ${open.sl} (#${id}, closePosition)`)
+    await this.store.event('warn', this.symbol, `trade #${open.id}: ${why} → re-placed at ${open.sl} (#${id}, ${qty ? `${qty} reduce-only` : 'closePosition'})`)
     // The old, non-protective ones go only once the new stop is in place.
     await cancelRest(stops)
     return true
@@ -821,9 +833,24 @@ export class SymbolTrader {
     return total
   }
 
+  /**
+   * Every fill of this market in [start, end], read in 7-day windows: one
+   * request with only a startTime answers the 7 days after it, so a trade held
+   * longer (F1 trends run for weeks) found no exit fill and was closed as an
+   * error with no P&L — dropped from health and the journal. Windows older than
+   * Binance keeps are not asked for.
+   */
+  private async fillsBetween(start: number, end: number): Promise<Fill[]> {
+    const out = new Map<number, Fill>()
+    for (let s = Math.max(start, end - FILL_HISTORY_MS); s <= end; s += FILL_WINDOW_MS + 1)
+      for (const f of await this.ex.fills(this.symbol, s, Math.min(end, s + FILL_WINDOW_MS))) out.set(f.id, f)
+    return [...out.values()].sort((a, b) => a.time - b.time || a.id - b.id)
+  }
+
   private async finalize(open: OpenTrade, now: number): Promise<void> {
     const entrySide = open.side > 0 ? 'BUY' : 'SELL'
-    const fills = await this.ex.fills(this.symbol, open.openedAt - 5000)
+    // A minute past this tick: fills carry the exchange's clock.
+    const fills = await this.fillsBetween(open.openedAt - 5000, Math.max(now, Date.now()) + 60_000)
     const exits = fills.filter((f) => f.side !== entrySide && f.time >= open.openedAt)
     if (!exits.length) {
       // Fills can lag the position by a moment; give it a few ticks.
@@ -1510,7 +1537,19 @@ export class SymbolTrader {
       await skip([stale], 'warn')
       return [stale]
     }
-    const o = await this.ex.marketOrder(this.symbol, side > 0 ? 'BUY' : 'SELL', sz.qty, false, `rb-in-${now}`)
+    let o: { orderId: number; avgPrice: string; executedQty: string }
+    try {
+      o = await this.ex.marketOrder(this.symbol, side > 0 ? 'BUY' : 'SELL', sz.qty, false, `rb-in-${now}`)
+    } catch (e) {
+      // Writes are never resent (futures.ts): a timed-out order may still have
+      // filled, and the next tick closes such an unrecorded position. The
+      // decision is journaled here (plan, event) and kept as a shadow trade, so
+      // the signal's outcome is still measured; it used to end as a bare
+      // "tick failed" line with the plan left at the previous bar.
+      const why = `entry order failed (${(e as Error).message}) — not resent; a fill it may still have made is closed next tick`
+      await skip([why], 'warn')
+      return [why]
+    }
     const fill = await this.entryFill(o, last.c)
     const qty = Number(o.executedQty) || Number(sz.qty)
     const sl = Number(roundTick(fill - side * slDist, this.rules.tickSize, this.rules.pricePrecision))
