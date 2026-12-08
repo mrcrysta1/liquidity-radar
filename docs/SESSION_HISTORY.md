@@ -18,6 +18,27 @@ Entry format:
 
 ---
 
+## 2026-12-09 — Fix: a failed data request no longer reloads the page
+- Asked: part of "fix all issues, 100 % score" — the layout smoke suite failed
+  on master (scenario 8 "execution context destroyed … navigation").
+- Done (PR opened by the lead, branch fix/chunk-reload-on-data-errors):
+  - Cause: `import(x).then(m => m.jget(url))` in services/fearGreed and
+    services/tradeTape (from #224) is folded by the bundler into Vite's
+    chunk-preload wrapper, so a failed request (alternative.me or Binance
+    unreachable, CORS, offline) was reported as `vite:preloadError`; main.tsx
+    then reloaded the page, once per 10 s window — in production too.
+  - main.tsx reloads only for genuine chunk-load failures (message matched);
+    anything else is left to reject into its caller.
+  - fearGreed, tradeTape, pine/securityFeed, SignalTrust and the Shell bot
+    start load the module and call it as two statements, so no data call sits
+    inside the import wrapper (bot modules untouched; only the call site).
+- Status/numbers: lint 0 errors (12 warnings baseline), tsc clean, engines
+  2216 + API 220 pass, build + check:bundle PASS, smoke PASS; layout suite: no
+  app-triggered reload any more (diagnostic run logs every navigation); one
+  intermittent candle-timing miss in scenario 8 remains under machine load.
+- Open: the layout suite now prints `[nav]` lines and the rejected import's
+  stack (PR #227 carries that diagnostic).
+
 ## 2026-12-08 — Code dedupe: shared fetches, helpers, hooks (learning bot untouched)
 - Asked: remove code duplication / duplicate data fetching; learning bot untouched.
 - Done (PR #224, branch refactor/code-dedupe):

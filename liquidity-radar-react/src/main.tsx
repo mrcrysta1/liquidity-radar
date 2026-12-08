@@ -17,7 +17,22 @@ createRoot(document.getElementById('root')!).render(<App />)
 // A new deploy renames the lazy chunks, so a tab left open from the previous
 // build gets a 404 the first time it opens a lazy panel. Reload once into the
 // new build; the session flag stops a loop if the chunk is missing for real.
+//
+// Only a genuine chunk-load failure counts. Vite reports whatever rejected
+// inside its import wrapper, and the bundler folds `import(x).then(m => m.f())`
+// chains into that wrapper, so a data fetch failing inside such a chain used
+// to arrive here too and reload the page on every network error.
+const CHUNK_LOAD_FAILURE =
+  /dynamically imported module|Importing a module script failed|Unable to preload CSS|error loading dynamically|module script failed|Loading chunk|Loading CSS chunk/i
+const isChunkLoadFailure = (err: unknown): boolean => {
+  const msg = err instanceof Error ? err.message : String(err ?? '')
+  return CHUNK_LOAD_FAILURE.test(msg)
+}
 window.addEventListener('vite:preloadError', (e) => {
+  const payload = (e as Event & { payload?: unknown }).payload
+  // Not a missing chunk: leave the event alone so Vite rethrows the error
+  // into the import's caller, which handles it like any other rejection.
+  if (!isChunkLoadFailure(payload)) return
   try {
     if (sessionStorage.getItem('lr-chunk-reload')) return
     sessionStorage.setItem('lr-chunk-reload', '1')
