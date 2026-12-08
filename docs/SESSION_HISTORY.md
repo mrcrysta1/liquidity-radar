@@ -18,6 +18,42 @@ Entry format:
 
 ---
 
+## 2026-12-08 — Code dedupe: shared fetches, helpers, hooks (learning bot untouched)
+- Asked: remove code duplication / duplicate data fetching; learning bot untouched.
+- Done (branch refactor/code-dedupe, no PR yet):
+  - Data: one Binance trade-tape download per symbol (services/tradeTape —
+    whale tape, Analysis/Neural Order Flow card and the signal scanner all
+    read it; 10 s reuse, in-flight requests shared); one Fear & Greed call
+    (services/fearGreed, ?limit=30 feeds the header and Home history); the
+    venue table reuses the funding row fetchFR already polled
+    (marketData.cachedFunding); one `proxied(url)` builder in api/client.
+  - Computation: multi-chart RSI via utils/indicators `rsiArr`; signals/board
+    EMA/ATR via emaArr/calcATR; alerts tfMs from services/timeframe; one
+    `timeAgo(ts, now, style)` (7 styles, text identical per call site);
+    `fmtUsd` and `esc` in utils/format; `withAlpha` only in series/lineFamily;
+    ML standardizer in features/ml/standardize.ts (model.ts + rl.ts, bit
+    identical); oiDivergence exports `regimeFromState()` for the side panel;
+    unused indicators/math `vwap` deleted. Kept: rangeBars `atr` (Wilder
+    smoothing, not the same formula as calcATR).
+  - Hooks: `useDismiss` (components/common) replaces 11 copies of the
+    click-outside + capture-phase Escape effect; `usePolled` (built on
+    pollScheduler) drives the 13 Self Learning / Neural panel loops — same
+    intervals, pauses when hidden or when the panel's tab is not open, reloads
+    on return. pollScheduler also gates the depth-heatmap book sampler, the
+    heatmap symbol poll, the close countdown and the kline badge ager.
+  - Tests: scripts/test-engines.mjs compares each shared helper with the
+    code it replaced on fixed series (2216 engine assertions pass).
+- Status/numbers: lint 12 warnings / 0 errors (baseline), tsc clean,
+  npm test 2216 + 254 pass, build and bundle budgets pass. Not run: smoke
+  suites (lead's call). features/selflearn, radar-worker and ML maths
+  untouched.
+- Open: lead to smoke by hand — Analysis Order Flow updates, pickers close on
+  outside click / Escape, Neural panels refresh on returning to the tab.
+  Behaviour notes: compare/llm HTML escaping now also escapes `'` (&#39;);
+  alerts on 1M/3M bars bucket by 30 days per bar (the old local copy said 1
+  day); VITE_PROXY_BASE now applies to every proxied fetch, not only the
+  news text fetcher.
+
 ## 2026-12-08 — Price Action chart — MT5 + TradingView + CoinGlass look
 - Asked: "I want to look advance like a combination of MetaTrader 5,
   TradingView and the CoinGlass legend" (Radar tab main chart).
