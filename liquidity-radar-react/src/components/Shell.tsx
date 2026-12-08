@@ -4,16 +4,14 @@
 import { TimeframePicker } from './chart/TimeframePicker'
 import { LayoutPicker } from './chart/LayoutPicker'
 import { ToolbarOverflow } from './chart/ToolbarOverflow'
-import { IndicatorPicker } from './chart/IndicatorPicker'
-import { ReplayBar, ReplayButton } from './chart/ReplayBar'
 import { CoinPicker } from './chart/CoinPicker'
 import { CompareButton } from './chart/CompareButton'
 import { LogoMark } from './Logo'
 import { BellIcon, MoonIcon, PaletteIcon, SunIcon } from './icons'
 import { WhaleLegend } from './chart/WhaleLegend'
-import { ChartStylePicker } from './chart/ChartStylePicker'
 import { ChartBottomBar, ChartNavOverlay } from './chart/ScaleNav'
 import { lazy, Suspense } from 'react'
+import type { ComponentType, ReactNode } from 'react'
 
 // Shown while a lazy tab's code downloads, so a slow link isn't a blank section.
 function TabLoading() {
@@ -23,11 +21,51 @@ function TabLoading() {
     </div>
   )
 }
+// Click-opened chart tools, the alerts dialog and the account menu are not
+// needed to paint the first screen, so each lives in its own chunk. The
+// wrapper mounts in the same place as the component did, so the markup below
+// is unchanged; the code arrives right after the entry bundle instead of
+// inside it. `fallback` holds the space for a control that is always on
+// screen (the header's account button).
+function lazyPart<P extends object>(load: () => Promise<ComponentType<P>>, fallback: ReactNode = null) {
+  const Inner = lazy(() => load().then((C) => ({ default: C })))
+  return function LazyPart(props: P) {
+    return (
+      <Suspense fallback={fallback}>
+        <Inner {...props} />
+      </Suspense>
+    )
+  }
+}
+// A tab's own views: mounted the first time that tab opens (WhenTab) and, when
+// `preload` is given, fetched quietly on idle like the other lazy tabs.
+function lazyTabPart<P extends object>(
+  tab: string,
+  load: () => Promise<ComponentType<P>>,
+  opts: { preload?: () => Promise<unknown>; fallback?: ReactNode } = {},
+) {
+  const Part = lazyPart(load, opts.fallback)
+  return function LazyTabPart(props: P) {
+    return (
+      <WhenTab tab={tab} preload={opts.preload}>
+        <Part {...props} />
+      </WhenTab>
+    )
+  }
+}
 const loadLiqHeatmap = () => import('./analysis/LiqHeatmap')
 const loadCrossExchange = () => import('./analysis/CrossExchangeTable')
 const LiqHeatmap = lazy(() => loadLiqHeatmap().then((m) => ({ default: m.LiqHeatmap })))
 const CrossExchangeTable = lazy(() => loadCrossExchange().then((m) => ({ default: m.CrossExchangeTable })))
-import { DrawEditTools, DrawQuickTools, DrawToolPicker } from './chart/DrawToolPicker'
+const loadDrawTools = () => import('./chart/DrawToolPicker')
+const DrawToolPicker = lazyPart(() => loadDrawTools().then((m) => m.DrawToolPicker))
+const DrawQuickTools = lazyPart(() => loadDrawTools().then((m) => m.DrawQuickTools))
+const DrawEditTools = lazyPart(() => loadDrawTools().then((m) => m.DrawEditTools))
+const IndicatorPicker = lazyPart(() => import('./chart/IndicatorPicker').then((m) => m.IndicatorPicker))
+const ChartStylePicker = lazyPart(() => import('./chart/ChartStylePicker').then((m) => m.ChartStylePicker))
+const loadReplay = () => import('./chart/ReplayBar')
+const ReplayBar = lazyPart(() => loadReplay().then((m) => m.ReplayBar))
+const ReplayButton = lazyPart(() => loadReplay().then((m) => m.ReplayButton))
 import { ScreenshotButton } from './chart/ScreenshotButton'
 import { ChartDataMenu } from './chart/ChartDataMenu'
 import { OverlayTogglePicker } from './chart/OverlayTogglePicker'
@@ -43,12 +81,12 @@ const LearningLab = lazy(() => loadLab().then((m) => ({ default: m.LearningLab }
 const BubblesCanvas = lazy(() => loadBubbles().then((m) => ({ default: m.BubblesCanvas })))
 const loadRadarPanels = () => Promise.all([loadRLPanel(), loadCrossExchange()])
 import { renderAlerts } from '../features/alerts/alerts'
-import { AlertsModal } from './alerts/AlertsModal'
+const AlertsModal = lazyPart(() => import('./alerts/AlertsModal').then((m) => m.AlertsModal))
 import { openModal } from '../utils/dom'
-import { ChartSidePanel } from './chart/ChartSidePanel'
+const ChartSidePanel = lazyPart(() => import('./chart/ChartSidePanel').then((m) => m.ChartSidePanel))
 import { AlertRailButton, DrawHistoryButtons } from './chart/ChartActions'
 import { ChartSettingsButton } from './chart/ChartSettingsButton'
-import { DrawingPropsBar } from './chart/DrawingPropsBar'
+const DrawingPropsBar = lazyPart(() => import('./chart/DrawingPropsBar').then((m) => m.DrawingPropsBar))
 import { DrawingContextMenu } from './chart/DrawingContextMenu'
 import { Footer } from './footer/Footer'
 import { DashHead } from './DashHead'
@@ -61,22 +99,37 @@ import { HomeDashboard, HomeHero } from './HomeDashboard'
 import { RadarHero, RadarLower, RadarMetrics, RadarSide } from './radar/RadarViews'
 import { QuickTools, WorkspaceHead } from './charts/ChartsViews'
 import { MultiChartGrid } from './chart/MultiChartGrid'
-import { SignalsBoard, SignalsHead } from './signals/SignalsViews'
-import { TscScanner } from './signals/TscScanner'
-import { AccountMenu } from './auth/AccountMenu'
+// Signals and Analysis views: the scanner itself (features/signals) runs from
+// the engine and writes into the always-present legacy ids, so these views
+// only need to exist once their tab is opened.
+const loadSignalsViews = () => import('./signals/SignalsViews')
+const SignalsHead = lazyTabPart('signals', () => loadSignalsViews().then((m) => m.SignalsHead), {
+  preload: loadSignalsViews,
+  fallback: <TabLoading />,
+})
+const SignalsBoard = lazyTabPart('signals', () => loadSignalsViews().then((m) => m.SignalsBoard))
+const TscScanner = lazyPart(() => import('./signals/TscScanner').then((m) => m.TscScanner))
+// The header's account button is always on screen: a same-size placeholder
+// keeps the header from shifting while its chunk lands.
+const AccountMenu = lazyPart(
+  () => import('./auth/AccountMenu').then((m) => m.AccountMenu),
+  <button type="button" className="theme-btn icon-btn acct-trigger" aria-label="Sign in" disabled />,
+)
 import { initAuth } from '../features/auth/session'
-import {
-  AiAnalysis,
-  AnalysisHead,
-  AnalysisStats,
-  AnQuickTools,
-  LiqLevels,
-  LiqZones,
-  MultiTf,
-  OrderFlow,
-  TopZones,
-  VolumeProfile,
-} from './analysis/AnalysisViews'
+const loadAnalysisViews = () => import('./analysis/AnalysisViews')
+const AnalysisHead = lazyTabPart('analysis', () => loadAnalysisViews().then((m) => m.AnalysisHead), {
+  preload: loadAnalysisViews,
+  fallback: <TabLoading />,
+})
+const LiqZones = lazyTabPart('analysis', () => loadAnalysisViews().then((m) => m.LiqZones))
+const AnalysisStats = lazyTabPart('analysis', () => loadAnalysisViews().then((m) => m.AnalysisStats))
+const VolumeProfile = lazyTabPart('analysis', () => loadAnalysisViews().then((m) => m.VolumeProfile))
+const OrderFlow = lazyTabPart('analysis', () => loadAnalysisViews().then((m) => m.OrderFlow))
+const LiqLevels = lazyTabPart('analysis', () => loadAnalysisViews().then((m) => m.LiqLevels))
+const TopZones = lazyTabPart('analysis', () => loadAnalysisViews().then((m) => m.TopZones))
+const MultiTf = lazyTabPart('analysis', () => loadAnalysisViews().then((m) => m.MultiTf))
+const AiAnalysis = lazyTabPart('analysis', () => loadAnalysisViews().then((m) => m.AiAnalysis))
+const AnQuickTools = lazyTabPart('analysis', () => loadAnalysisViews().then((m) => m.AnQuickTools))
 import { ClockChip } from './home/ClockChip'
 import { HeaderSearch } from './search/HeaderSearch'
 import { WhenTab } from './WhenTab'
@@ -447,7 +500,7 @@ export function Shell() {
       </section>
       
       <section className="tab-section" id="tab-bubbles">
-        <Guard name="Bubbles"><WhenTab tab="bubbles" preload={loadBubbles}><Suspense fallback={<TabLoading />}><BubblesCanvas /></Suspense></WhenTab></Guard>
+        <Guard name="Bubbles"><WhenTab tab="bubbles" prefetch={loadBubbles}><Suspense fallback={<TabLoading />}><BubblesCanvas /></Suspense></WhenTab></Guard>
       </section>
       
       <section className="tab-section" id="tab-analysis">

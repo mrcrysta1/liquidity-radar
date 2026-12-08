@@ -9,6 +9,11 @@ import { storageGetRaw, storageSetRaw } from '../services/storage'
 import { LogoMark } from './Logo'
 import { getActiveTab, subscribeActiveTab, switchTab } from '../features/actions/userActions'
 import { trapFocus } from '../utils/dom'
+import { prefetchTab } from './tabPrefetch'
+
+// Hovering or focusing a nav item is intent: a tab that asked for it
+// (WhenTab `prefetch`) starts downloading its code before the click.
+const intent = (id: string) => ({ onPointerEnter: () => prefetchTab(id), onFocus: () => prefetchTab(id) })
 
 type TabId =
   | 'home'
@@ -274,6 +279,7 @@ export function Sidebar() {
               aria-label={item.label}
               aria-current={id === activeTab ? 'page' : undefined}
               onClick={() => go(id)}
+              {...intent(id)}
             >
               <span className="tabbar-ico">
                 <NavIcon id={id} />
@@ -345,6 +351,7 @@ export function Sidebar() {
                       className={'navsheet-item' + (n.id === activeTab ? ' active' : '')}
                       aria-current={n.id === activeTab ? 'page' : undefined}
                       onClick={() => go(n.id)}
+                      {...intent(n.id)}
                     >
                       <span className="navsheet-ico">
                         <NavIcon id={n.id} />
@@ -395,6 +402,7 @@ export function Sidebar() {
                   aria-selected={n.id === activeTab}
                   title={n.label}
                   onClick={() => go(n.id)}
+                  {...intent(n.id)}
                 >
                   <span className="sidenav-ico">
                     <NavIcon id={n.id} />
