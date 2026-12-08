@@ -18,6 +18,44 @@ Entry format:
 
 ---
 
+## 2026-12-08 — Remove the Pro Terminal and the duplicated UI
+- Asked: remove the Pro Terminal page and the duplicated UI; keep the
+  learning bot untouched.
+- Done (branch refactor/remove-pro-and-dup-ui):
+  - Pro Terminal gone: `liquidity-radar-react/pro-terminal/`,
+    `scripts/build-pro.mjs`, the `build` chain, check-bundle's dist/pro scan,
+    the CI install/test steps, the eslint ignore, the service worker's /pro
+    exclusions, README rows, the sidebar tab, the Shell iframe, the Radar
+    hero CTA; the Signals tip button opens Charts. test-api.mjs drops the
+    standalone-proxy half of the fetch tests (api/fetch.mjs never imported
+    those modules). `features/news/pro/*` is the app's own code and stays.
+  - Dead code: NeuralNetViz, TradeLedger, MLPredictionPanel, ConfluencePanel,
+    the features/charts barrel, analysis/calendar.ts (fetchFromXoomar moved
+    to features/news/pro/xoomar.ts for the assistant), and unused exports
+    (vwap, mdTfs, isMagnet/setMagnet, getFavorites/isFavorite/getWatchlists,
+    isOhlcStyle, paneBottom, universeSize). Test-covered exports stay.
+  - Duplicates removed, data still shown elsewhere: Radar Market Overview
+    (Market Watch), Fear & Greed card (metrics gauge), Direction Model strip
+    (Direction Model card), Strategy links (Dashboard footer), "View Trade
+    History" button; the visible Intelligence row (F&G canvas, ML Price
+    Forecast table, Whale Order Tracker) and the hidden rd/sg/an-legacy
+    blocks plus their DOM writers (renderAnalysis, renderFG, renderWhales,
+    renderHero, renderSignals/setSigFilter, setSymbol's dash writes, the
+    engine's N/A writers); Dashboard's F&G tile inside Market Overview;
+    Neural Net's mini heatmap card, Order Flow card mount, Backtest chart
+    view, Top Movers, F&G arc; Analysis Quick Tools (Order Flow pill now
+    reads the header stream status); Charts Quick Tools block.
+  - CSS: only rules whose selectors targeted removed markup (262 rules /
+    ~21 KB, scripted and grep-verified), plus the three row grids that
+    lost cards (Dashboard mo-stats, Neural nn-row-a/b).
+- Status/numbers: lint 0 errors (12 warnings, baseline), tsc, engine 2168 +
+  API 220 tests (was 254: the 34 pro-proxy cases), build, bundle budgets
+  PASS. Smoke suites left to the lead; `scripts/smoke.mjs` samples
+  `#heroPrice`, now on the React hero.
+- Open: nothing under features/selflearn, radar-worker or the Self Learning
+  tab was touched. The lead should eyeball Radar (lower section), Neural Net
+  rows and the Analysis Order Flow pill on phone widths.
+
 ## 2026-12-08 — Price Action chart — MT5 + TradingView + CoinGlass look
 - Asked: "I want to look advance like a combination of MetaTrader 5,
   TradingView and the CoinGlass legend" (Radar tab main chart).
