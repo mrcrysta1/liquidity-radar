@@ -1,6 +1,5 @@
 // Tests for the serverless functions (api/chat.mjs, api/fetch.mjs,
-// api/bot-account.mjs) and the Pro
-// terminal's standalone feed proxy (pro-terminal/server/*).
+// api/bot-account.mjs).
 //
 // Dependency-free like test-engines.mjs. No network: global fetch is replaced
 // by a mock for the handler checks.
@@ -22,8 +21,6 @@ brain.setKnowledge([])
 for (const k of ['SUPABASE_URL', 'SUPABASE_SERVICE_ROLE_KEY', 'VITE_WHALE_DB_URL']) delete process.env[k]
 const feed = await import(mod('api/fetch.mjs'))
 const acct = await import(mod('api/bot-account.mjs'))
-const pro = await import(mod('pro-terminal/server/allowlist.mjs'))
-const proServer = await import(mod('pro-terminal/server/proxy.mjs'))
 
 let pass = 0
 const fails = []
@@ -359,7 +356,7 @@ const chatReq = (headers, body) => ({
 }
 
 // -------------------------------------------------------- fetch: helpers
-for (const [name, m] of [['api', feed], ['pro', pro]]) {
+for (const [name, m] of [['api', feed]]) {
   ok(m.safeContentType('text/html; charset=utf-8') === 'text/plain; charset=utf-8', name + ' type: html -> text/plain')
   ok(m.safeContentType('') === 'text/plain; charset=utf-8', name + ' type: missing -> text/plain')
   ok(m.safeContentType('image/svg+xml') === 'text/plain; charset=utf-8', name + ' type: svg -> text/plain')
@@ -384,7 +381,6 @@ for (const [name, m] of [['api', feed], ['pro', pro]]) {
   ok(lru.size === 2 && lru.get('b') === undefined && lru.get('a') === 1, name + ' lru: evicts least recently used')
 }
 ok(!feed.allowedUrl('https://api.allorigins.win/raw?url=x'), 'api allow: allorigins not allow-listed')
-ok(!pro.allowedUrl('https://api.allorigins.win/raw?url=x'), 'pro allow: allorigins not allow-listed')
 
 // -------------------------------------------------------- fetch: handlers
 {
@@ -396,13 +392,8 @@ ok(!pro.allowedUrl('https://api.allorigins.win/raw?url=x'), 'pro allow: allorigi
     await feed.default({ method: 'GET', query: { url }, headers: { 'sec-fetch-site': 'same-origin', 'x-forwarded-for': '192.0.2.' + Math.floor(Math.random() * 250) } }, res)
     return res
   }
-  const node = async (url) => {
-    const res = mockRes()
-    await proServer.handle({ url: '/api/fetch?url=' + encodeURIComponent(url) }, res)
-    return res
-  }
 
-  for (const [name, call] of [['api', vercel], ['pro', node]]) {
+  for (const [name, call] of [['api', vercel]]) {
     mockFetch({ [FEED]: () => new Response(RSS, { headers: { 'content-type': 'application/rss+xml' } }) })
     let res = await call(FEED)
     ok(res.statusCode === 200 && res.body === RSS, name + ' handler: allowed feed -> 200')

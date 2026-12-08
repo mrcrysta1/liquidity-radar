@@ -1,12 +1,7 @@
-// Analysis-tab analytics engine. Faithful extraction of the engine's
-// runAnalytics / renderAnalysis blocks: collapses candles into the AI
-// composite + indicator snapshot plus the liquidation / funding / volume
-// profile math, stores the derived state (_ai/_atr/_sr/_liq), and renders
-// the analysis tab DOM. computeAnalytics (pure math) and renderAnalysis
-// (DOM) are separated so the engine only orchestrates the trigger.
-import { $ } from '../../utils/dom'
-import { pfmt, cfmt, nfmt } from '../../utils/format'
-import { baseOf } from '../../utils/coins'
+// Analytics pass over the current candles: collapses them into the AI
+// composite + indicator snapshot plus the liquidation / funding math, and
+// stores the derived state (_ai/_atr/_sr/_liq) the React views and the
+// alert engine read. Pure math — the legacy DOM writer it used to feed is gone.
 import { aiComposite, calcATR, dailyVolPct, forecastFrom, supportResistance } from '../../utils/indicators'
 import { state } from '../../services/store'
 import { tfDef, tfMs } from '../../services/timeframe'
@@ -58,7 +53,6 @@ export interface AnalyticsSnapshot {
   fc: Forecast
   mark: number
   liq: LiqCalc | null
-  vpHtml: string | null
 }
 
 export function computeAnalytics(): AnalyticsSnapshot | null {
@@ -122,32 +116,6 @@ export function computeAnalytics(): AnalyticsSnapshot | null {
     state._liq = { lz, sz, oiN }
   }
 
-  let vpHtml: string | null = null
-  if (state.candles.length) {
-    const w = state.candles.slice(-96)
-    const lo = Math.min(...w.map((c) => c.l))
-    const hi = Math.max(...w.map((c) => c.h))
-    const bins = 22
-    const buckets = new Array(bins).fill(0) as number[]
-    w.forEach((c) => {
-      let bi = Math.floor(((c.c - lo) / ((hi - lo) || 1)) * bins)
-      bi = Math.min(bins - 1, bi)
-      buckets[bi] += c.v as number
-    })
-    const maxB = Math.max(...buckets) || 1
-    const pocIdx = buckets.indexOf(maxB)
-    const lastP = w[w.length - 1].c
-    let html = ''
-    for (let i = bins - 1; i >= 0; i--) {
-      const pl = lo + i * ((hi - lo) / bins)
-      const midP = pl + ((hi - lo) / bins) / 2
-      const wpct = (buckets[i] / maxB) * 100
-      const isPoc = i === pocIdx, isCur = lastP >= pl && lastP <= pl + ((hi - lo) / bins)
-      html += '<div class="vp-row' + (isPoc ? ' poc' : '') + (isCur ? ' cur' : '') + '"><span class="vp-lbl">' + pfmt(midP) + '</span><span class="vp-zone"><span class="vp-bar" style="width:' + Math.max(2, wpct).toFixed(1) + '%"></span></span><span class="vp-val">' + nfmt(buckets[i]) + '</span><span class="vp-flag">' + (isPoc ? '★POC' : isCur ? '◀ LIVE' : '') + '</span></div>'
-    }
-    vpHtml = html
-  }
-
   return {
     last,
     rsi: a.rsi,
@@ -174,130 +142,6 @@ export function computeAnalytics(): AnalyticsSnapshot | null {
     fc,
     mark,
     liq,
-    vpHtml,
   }
 }
 
-export function renderAnalysis(s: AnalyticsSnapshot): void {
-  $('mRSI')!.textContent = s.rsi.toFixed(1)
-  $('mRSI')!.style.color = s.rsiZone[0] === 'OVERBOUGHT' ? 'var(--red)' : s.rsiZone[0] === 'OVERSOLD' ? 'var(--green)' : 'var(--txt)'
-  $('mRSIZone')!.textContent = s.rsiZone[0]; $('mRSIZone')!.className = 'badge ' + s.rsiZone[1]
-
-  $('mMACD')!.textContent = (s.mBull ? '+' : '') + s.histPct + '%'
-  $('mMACD')!.style.color = s.mBull ? 'var(--green)' : 'var(--red)'
-  $('mMACDZone')!.textContent = s.mBull ? 'BULLISH' : 'BEARISH'; $('mMACDZone')!.className = 'badge ' + (s.mBull ? 'b-green' : 'b-red')
-  // The raw histogram the Technical Indicators card used to carry: the tile's
-  // headline is the percentage, which compares across coins, but the absolute
-  // value is what a MACD reader actually wants beneath it.
-  $('mMACDSub')!.textContent = 'hist ' + s.macdHist.toFixed(s.last > 100 ? 2 : 6) + ' · 12/26/9'
-
-  $('mEMA')!.textContent = pfmt(s.e20)
-  $('mEMAZone')!.textContent = s.above ? 'PRICE ABOVE' : 'PRICE BELOW'; $('mEMAZone')!.className = 'badge ' + (s.above ? 'b-green' : 'b-red')
-  $('mEMASub')!.textContent = (s.above ? 'uptrend bias' : 'downtrend bias') + ' · Δ ' + s.e20Pct + '%'
-
-  $('mBB')!.textContent = s.pb.toFixed(1) + '%'
-  $('mBBZone')!.textContent = s.bbZone[0]; $('mBBZone')!.className = 'badge ' + s.bbZone[1]
-  // Live band prices rather than a static "20, 2σ" caption — the one thing the
-  // card said that the tile did not.
-  $('mBBSub')!.textContent = 'bands ' + pfmt(s.bbLo) + ' – ' + pfmt(s.bbUp)
-
-  $('mVT')!.textContent = s.vt
-  $('mVTZone')!.textContent = s.vtc[0]; $('mVTZone')!.className = 'badge ' + s.vtc[1]
-
-  $('mAIScore')!.textContent = (s.score > 0 ? '+' : '') + s.score
-  $('mAIScore')!.style.color = s.color
-  $('mAIZone')!.textContent = s.label; $('mAIZone')!.className = 'badge ' + s.badge
-  $('mAIMarker')!.style.left = 'calc(' + s.mkPos + '% - 2px)'
-
-  $('mVol')!.textContent = s.dv.toFixed(2) + '%'
-  $('mVol')!.style.color = s.dv > 4 ? 'var(--red)' : s.dv > 1.5 ? 'var(--amber)' : 'var(--green)'
-  const volNote = $('mVol')!.nextElementSibling
-  if (volNote) volNote.textContent = s.dvNote
-
-  $('fcBias')!.textContent = s.fc.bias
-  $('fcBias')!.style.color = s.fc.bias.indexOf('UP') === 0 ? 'var(--green)' : 'var(--red)'
-  $('fcConf')!.textContent = s.fc.rows[3].conf + '%'
-  $('fcRows')!.innerHTML = s.fc.rows.map((r) => {
-    const col = r.dp >= 0 ? 'var(--green)' : 'var(--red)'
-    return '<tr><td>' + r.label + '</td><td><b>' + pfmt(r.pred) + '</b></td><td style="color:' + col + '">' + (r.dp > 0 ? '+' : '') + r.dp.toFixed(2) + '%</td><td>' + pfmt(r.lo) + ' – ' + pfmt(r.hi) + '</td><td>' + r.conf + '%<span class="conf-bar"><i style="width:' + r.conf + '%"></i></span></td></tr>'
-  }).join('')
-
-  $('liqSym')!.textContent = state.symbol
-  $('vpSym')!.textContent = state.symbol + ' · 96 BARS'
-  if (s.mark != null) $('liqMark')!.textContent = '$' + pfmt(s.mark)
-  // Only a perpetual has a premium index; for everything else this is simply
-  // the last traded price, and saying otherwise would misdescribe the number.
-  const markSrc = $('liqMarkSrc')
-  if (markSrc) markSrc.textContent = state.fr ? 'fapi premium index' : 'last traded price'
-  if (state.fr) {
-    const rate = parseFloat((state.fr as FrLike).lastFundingRate)
-    $('mFR')!.textContent = (rate * 100).toFixed(4) + '%'
-    $('mFR')!.style.color = rate > 0 ? 'var(--green)' : rate < 0 ? 'var(--red)' : 'var(--txt)'
-    $('mFRNext')!.textContent = rate > 0 ? 'longs pay shorts' : rate < 0 ? 'shorts pay longs' : 'flat'
-    if ((state.fr as FrLike).nextFundingTime) {
-      const upd = () => {
-        // The symbol can change out from under this timer. Switching to a
-        // market with no funding — spot gold, EUR/USD, the S&P — nulls
-        // state.fr, and this kept reading it once a second.
-        const fr = state.fr as FrLike | null
-        if (!fr || !fr.nextFundingTime) {
-          clearInterval(state._frTimer as number | undefined)
-          state._frTimer = undefined
-          return
-        }
-        const ms = fr.nextFundingTime - Date.now()
-        if (ms < 0) return
-        const hh = Math.floor(ms / 3600000), mm = Math.floor((ms % 3600000) / 60000), ss = Math.floor((ms % 60000) / 1000)
-        $('mFRNext')!.textContent = (rate > 0 ? 'longs pay · ' : 'shorts pay · ') + String(hh).padStart(2, '0') + ':' + String(mm).padStart(2, '0') + ':' + String(ss).padStart(2, '0') + ' to funding'
-      }
-      upd()
-      clearInterval(state._frTimer as number | undefined)
-      state._frTimer = setInterval(upd, 1000)
-    }
-  } else {
-    // Nothing published for this market. Stop the countdown and say so,
-    // rather than leaving the previous symbol's funding on screen.
-    clearInterval(state._frTimer as number | undefined)
-    state._frTimer = undefined
-    $('mFR')!.textContent = '—'
-    $('mFR')!.style.color = 'var(--muted)'
-    $('mFRNext')!.textContent = 'no funding on this market'
-  }
-  if (s.liq) {
-    const oiN = s.liq.oiN
-    $('mOI')!.textContent = cfmt(oiN)
-    $('mOISub')!.textContent = nfmt(s.liq.oiRaw) + ' ' + baseOf(state.symbol) + ' contracts'
-    $('liqOI')!.textContent = cfmt(oiN)
-    $('liqATR')!.textContent = '$' + pfmt(s.liq.atr)
-    $('liqLongRange')!.textContent = '$' + pfmt(s.liq.lzLo) + ' — $' + pfmt(s.liq.lzHi)
-    $('liqShortRange')!.textContent = '$' + pfmt(s.liq.szLo) + ' — $' + pfmt(s.liq.szHi)
-    $('liqLongEst')!.textContent = 'estimated trapped-notional magnet: ' + cfmt(s.liq.leLong) + ' (' + (((s.liq.lzHi / s.mark) - 1) * 100).toFixed(2) + '% below mark)'
-    $('liqShortEst')!.textContent = 'estimated trapped-notional magnet: ' + cfmt(s.liq.leShort) + ' (' + (((s.liq.szLo / s.mark) - 1) * 100).toFixed(2) + '% above mark)'
-    const lB = $('liqLongBar'), sB = $('liqShortBar')
-    if (lB) lB.style.width = s.liq.liqLBars + '%'
-    if (sB) sB.style.width = s.liq.liqSBars + '%'
-    $('liqLev')!.textContent = Math.abs(parseFloat(s.liq.srDist)) + '% below support at $' + pfmt(s.liq.sup)
-  } else {
-    // These panels are written straight into the DOM, so without this the
-    // previous symbol's numbers simply stayed on screen under the new
-    // symbol's heading — spot gold was showing Bitcoin's support level and
-    // liquidation clusters, which is far worse than showing nothing.
-    const dash = (id: string, txt = '—') => {
-      const el = $(id)
-      if (el) el.textContent = txt
-    }
-    dash('mOI')
-    dash('mOISub', 'no open interest on this market')
-    dash('liqOI')
-    dash('liqATR')
-    dash('liqLongRange')
-    dash('liqShortRange')
-    dash('liqLongEst', 'no perpetual futures for this market')
-    dash('liqShortEst', 'no perpetual futures for this market')
-    dash('liqLev', 'no liquidation model for this market')
-    const lB = $('liqLongBar'), sB = $('liqShortBar')
-    if (lB) lB.style.width = '0%'
-    if (sB) sB.style.width = '0%'
-  }
-  if (s.vpHtml != null) $('vpList')!.innerHTML = s.vpHtml
-}

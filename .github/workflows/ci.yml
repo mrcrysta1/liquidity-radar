@@ -1,6 +1,6 @@
 # App checks for the React app (liquidity-radar-react): lint, type check, engine
-# tests, production build (main app + nested pro-terminal) and the pro-terminal
-# unit tests. Runs on pull requests to master and on pushes to master, only when
+# tests, production build and bundle budgets. Runs on pull requests to master
+# and on pushes to master, only when
 # the web app (or this workflow) changes. The job "checks" is the one to mark as
 # a required status check.
 #
@@ -44,15 +44,9 @@ jobs:
           # directly, which needs Node's built-in type stripping.
           node-version: 24
           cache: npm
-          cache-dependency-path: |
-            liquidity-radar-react/package-lock.json
-            liquidity-radar-react/pro-terminal/package-lock.json
+          cache-dependency-path: liquidity-radar-react/package-lock.json
       - name: Install dependencies
         run: npm ci
-      # The build (scripts/build-pro.mjs) also builds the nested Pro Terminal app;
-      # installing it explicitly keeps the install step visible and cached.
-      - name: Install pro-terminal dependencies
-        run: npm ci --prefix pro-terminal
       - name: Lint
         run: npm run lint
       - name: Type check
@@ -63,5 +57,3 @@ jobs:
         run: npm run build
       - name: Bundle budgets
         run: npm run check:bundle
-      - name: Test pro-terminal
-        run: npm test --prefix pro-terminal

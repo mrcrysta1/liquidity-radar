@@ -181,9 +181,6 @@ let current: ChartStyleId = (function () {
 export function getChartStyle(): ChartStyleId {
   return current
 }
-export function isOhlcStyle(): boolean {
-  return styleDef(current).ohlc
-}
 
 type Listener = () => void
 const listeners: Listener[] = []

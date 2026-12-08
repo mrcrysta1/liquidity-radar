@@ -23,7 +23,7 @@ import {
 import { baseOf, coinMeta } from '../utils/coins'
 import { $, showToast, closeModal } from '../utils/dom'
 import { softFail } from '../utils/log'
-import { computeAnalytics, renderAnalysis } from '../features/analysis'
+import { computeAnalytics } from '../features/analysis'
 import { fetchNews, fetchTrending, fetchBreaking, wireNewsUI, primeNewsCache } from '../features/news/newsFeed'
 
 import { state } from '../services/store'
@@ -57,7 +57,6 @@ import {
   isNewDataset,
   showChartStatus,
   updateChartLast,
-  renderHero,
   renderTicker,
   mapCandle,
   renderWhaleBubbles,
@@ -71,10 +70,10 @@ import {
 } from '../features/charts/multiCharts'
 import { switchTab, setSymbol, wireUserActions, getActiveTab, subscribeActiveTab, subscribeSymbol } from '../features/actions/userActions'
 import { exitReplay } from '../features/charts/replay'
-import { analyzeSigCoin, onSigSearch, startAutoScan, switchSigMode, setSigFilter } from '../features/signals'
+import { analyzeSigCoin, onSigSearch, startAutoScan, switchSigMode } from '../features/signals'
 import { renderMemeUniverse } from '../features/bubbles'
 import { pushMsg } from '../features/chat/log' // not ../features/chat: keeps the assistant out of the boot bundle
-import { renderFG, renderTopCoins, renderFutures, renderWhales } from '../features/snapshots'
+import { renderTopCoins, renderFutures } from '../features/snapshots'
 import { startConfluence } from '../features/analysis/confluence'
 import { startDivergenceWatch } from '../features/analysis/oiDivergence'
 import { mlOnCandles, setMLWanted } from '../features/ml/store'
@@ -104,7 +103,6 @@ onOverlayTogglesChange(syncMLWanted);
 function runAnalytics(){
   const s = computeAnalytics()
   if (!s) return
-  renderAnalysis(s)
   document.title = baseOf(state.symbol)+' '+pfmt(s.last)+' · Liquidity Radar'
 }
 
@@ -122,7 +120,6 @@ function setWsStatus(){
 }
 const streamCb={
   onStatus:setWsStatus,
-  onHero:renderHero,
   onTickerLive:function(t){
     checkRLPriceTick(state.symbol, t.last);
     document.querySelectorAll('#tickerTrack [data-sym="'+state.symbol+'"]').forEach(function(el){
@@ -182,8 +179,6 @@ document.addEventListener('click',e=>{
   if(!t||!t.closest)return;
   const chart=t.closest('[data-chart-sym]');
   if(chart){setSymbol(chart.dataset.chartSym);switchTab('radar');return;}
-  const filt=t.closest('[data-sigfilter]');
-  if(filt){setSigFilter(filt.dataset.sigfilter);return;}
   const pal=t.closest('.pal-card[data-palette]');
   if(pal)selectPalette(pal.dataset.palette);
 });
@@ -246,7 +241,7 @@ function init(){
 
   // Instant start (services/snapshot): the prices and chart saved last time
   // are on screen before the first request; wave 0 replaces them.
-  if (restoreSnapshot()) { renderTicker(); renderHero(); renderTopCoins(); }
+  if (restoreSnapshot()) { renderTicker(); renderTopCoins(); }
   startSnapshots();
 
   // Wave 0 — the screen the user is looking at. Price, chart, live stream.
@@ -317,7 +312,7 @@ function init(){
 // --- expose module-scope functions to window (classic-script globals no
 // longer exist in ES modules; inline/generated onclick handlers rely on them)
 const __LR_EXPOSE:[string,any][]=[
-  ['$',$,],['switchTab',switchTab,],['switchSigMode',switchSigMode,],['setSigFilter',setSigFilter,],
+  ['$',$,],['switchTab',switchTab,],['switchSigMode',switchSigMode,],
   ['onSigSearch',onSigSearch,],['analyzeSigCoin',analyzeSigCoin,],
   ['closeModal',closeModal,],
   ['addAlert',addAlert,],['enableAlerts',enableAlerts,],
@@ -342,12 +337,11 @@ export function initApp(){
     connectStreams,
     disconnectStreams,
     streamCb,
-    renderHero,
     renderTicker,
   })
   wireMarketHooks({
     onTickers() {
-      renderTicker();renderHero();renderTopCoins();checkAlerts();
+      renderTicker();renderTopCoins();checkAlerts();
       $('topCoinsUpd').textContent=(tickerFeed.freshness==='LIVE'?'LIVE':tickerFeed.freshness+' · '+tickerFeed.name.toUpperCase())+' · '+new Date().toLocaleTimeString();
     },
     onTickersStale(){
@@ -379,13 +373,15 @@ export function initApp(){
       showChartStatus('Chart data is unavailable. Retrying automatically.', ()=>fetchKlines(state.symbol));
       showToast('Klines unavailable — check network/Binance access');
     },
-    onFR(){ runAnalytics();renderHero(); },
-    onFRfail(){ $('mFR').textContent='N/A'; },
+    // Funding, open interest, fear & greed and the whale list are read from
+    // state by the React views; nothing is written into the DOM for them.
+    onFR(){ runAnalytics(); },
+    onFRfail(){},
     onOI(){ runAnalytics(); },
-    onOIfail(){ $('mOI').textContent='N/A'; },
-    onFG(){ renderFG(); },
-    onFGfail(){ $('fngClass').textContent='feed unreachable'; },
-    onWhales(){ renderWhales(); renderWhaleBubbles(); },
+    onOIfail(){},
+    onFG(){},
+    onFGfail(){},
+    onWhales(){ renderWhaleBubbles(); },
   })
   init()
 }

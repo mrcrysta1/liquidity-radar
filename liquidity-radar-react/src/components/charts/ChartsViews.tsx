@@ -1,7 +1,7 @@
 // The Charts tab, after the owner's reference: the main chart beside a Chart
-// Intelligence panel, a multi-chart workspace with layout controls, and a
-// Quick Tools bar. All figures come from live state; the workspace panels
-// themselves are drawn by features/charts/multiCharts.
+// Intelligence panel and a multi-chart workspace with layout controls. All
+// figures come from live state; the workspace panels themselves are drawn by
+// features/charts/multiCharts.
 import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
 import { state } from '../../services/store'
@@ -20,8 +20,6 @@ import { signalData } from '../../features/signals'
 import { getIndicators, subscribeIndicators } from '../../features/charts/indicators/store'
 import { indicatorDef, instanceLabel } from '../../features/charts/indicators/registry'
 import {
-  mcAdd,
-  mcCanAdd,
   mcColumns,
   mcCount,
   mcSetColumns,
@@ -29,8 +27,6 @@ import {
 } from '../../features/charts/multiCharts'
 import { PanelIndicatorButtons } from '../chart/PanelIndicatorButtons'
 import { LinkSyncOptions } from '../chart/LinkSyncOptions'
-import { renderAlerts } from '../../features/alerts/alerts'
-import { openModal, showToast } from '../../utils/dom'
 
 type Candle = { t: number; o: number; h: number; l: number; c: number; v: number }
 
@@ -365,66 +361,5 @@ export function WorkspaceHead() {
           (this workspace's and the layouts around the main chart). */}
       <PanelIndicatorButtons />
     </div>
-  )
-}
-
-/**
- * Shortcuts the chart's own toolbar does not have. Replay, Indicators, the
- * grid-column cycle and PNG export were here too, duplicating the toolbar's
- * replay / indicators / snapshot buttons and the grid select above.
- */
-export function QuickTools() {
-  const now = useTick(5000, ['multichart'])
-  const tools: Array<{ title: string; sub: string; icon: HomeIconId; run: () => void }> = [
-    {
-      title: 'Compare',
-      sub: 'Add this asset to the grid',
-      icon: 'venues',
-      run: () =>
-        mcCanAdd()
-          ? mcAdd(state.symbol, '1h')
-          : showToast('The workspace is full — remove a chart first'),
-    },
-    {
-      title: 'Alerts',
-      sub: 'Price alerts',
-      icon: 'bell',
-      run: () => {
-        renderAlerts()
-        openModal('alModal')
-      },
-    },
-  ]
-  const live = document.getElementById('statusTxt')?.textContent === 'Live'
-  return (
-    <section className="card qt" aria-label="Quick tools">
-      <header className="qt-head">
-        <HomeIcon id="radar" size={18} />
-        Quick Tools
-      </header>
-      <div className="qt-grid">
-        {tools.map((t) => (
-          <button key={t.title} type="button" onClick={t.run}>
-            <span className="qt-ico">
-              <HomeIcon id={t.icon} size={22} />
-            </span>
-            <span>
-              <b>{t.title}</b>
-              <small>{t.sub}</small>
-            </span>
-          </button>
-        ))}
-        <div className="qt-status">
-          <span>
-            <i className={live ? 'on' : ''} />
-            Market Status <em className={live ? 'up' : 'dn'}>{live ? 'Live' : 'Connecting'}</em>
-          </span>
-          <small>
-            Last update{' '}
-            {new Date(now).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-          </small>
-        </div>
-      </div>
-    </section>
   )
 }
