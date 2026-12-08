@@ -23,6 +23,7 @@ import { runBt } from '../../features/selflearn/engine'
 import { useSL } from '../../features/selflearn/useSL'
 import { botLevels, botOverlayKey, botTradeMarkers } from '../../features/selflearn/botChart'
 import { BOT_POLL_MS, loadBotChart, planFor, SERVER_BOT } from '../../features/selflearn/botChartData'
+import { usePolled } from '../common/usePolled'
 import type { BotChartData } from '../../features/selflearn/botChartData'
 import { storageGet, storageSet } from '../../services/storage'
 import { OrderFlow } from '../analysis/AnalysisViews'
@@ -45,6 +46,7 @@ const VIEWS: Array<[View, string, string]> = [
 const sec = (t: number) => Math.floor(t / 1000) as UTCTimestamp
 const pair = (s: string) => (instrumentOf(s) ? s : baseOf(s) + '/USDT')
 const BOT_KEY = 'lr-nnShowBotTrades'
+const NN = ['neuralnet']
 
 function Tool({ label, icon, on, onClick }: { label: string; icon: string; on?: boolean; onClick: () => void }) {
   return (
@@ -224,21 +226,16 @@ function ChartPane({ view, full, setFull }: { view: View; full: boolean; setFull
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tradeKey, view, feed.dataGen])
 
-  // Poll the bot while its overlay is on.
-  useEffect(() => {
-    if (!botOn) return
-    let live = true
-    const pull = () =>
+  // Poll the bot while its overlay is on (and only while this tab is looked at).
+  usePolled(
+    (live) =>
       loadBotChart()
-        .then((d) => live && setBot(d))
-        .catch(() => { /* keep the last good read; the next poll retries */ })
-    pull()
-    const id = setInterval(pull, BOT_POLL_MS)
-    return () => {
-      live = false
-      clearInterval(id)
-    }
-  }, [botOn])
+        .then((d) => live() && setBot(d))
+        .catch(() => { /* keep the last good read; the next poll retries */ }),
+    BOT_POLL_MS,
+    NN,
+    { enabled: botOn },
+  )
 
   // Bot trades on this market: entry / exit markers, and Entry / SL / TP lines
   // for its open trade and live or paper plan. Own markers and lines, so the

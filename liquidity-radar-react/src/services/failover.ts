@@ -19,6 +19,7 @@ import { state } from './store'
 import { $ } from '../utils/dom'
 import { BASE_MS, DEFAULT_TF, resample } from './timeframe'
 import { KlineHub } from './klineHub'
+import { poll } from './pollScheduler'
 import {
   ProviderChain,
   createPacer,
@@ -525,10 +526,11 @@ export function setKlineFeed(
   r: { freshness: Freshness; ts: number; name: string; primary: boolean; error?: string },
 ): void {
   feed = { key, ...r }
-  if (!ticking && typeof setInterval === 'function') {
+  if (!ticking && typeof setTimeout === 'function') {
     ticking = true
-    // Ages LIVE down to DELAYED/STALE when nothing new arrives.
-    setInterval(renderKlineBadge, 5000)
+    // Ages LIVE down to DELAYED/STALE when nothing new arrives. A badge nobody
+    // can see need not age: pollScheduler pauses it while the page is hidden.
+    poll(renderKlineBadge, 5000)
   }
   renderKlineBadge()
 }

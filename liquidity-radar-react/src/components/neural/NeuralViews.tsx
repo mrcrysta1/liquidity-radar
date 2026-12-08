@@ -5,7 +5,8 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { state } from '../../services/store'
 import { baseOf } from '../../utils/coins'
 import { instrumentOf } from '../../constants/instruments'
-import { pfmt } from '../../utils/format'
+import { pfmt, timeAgo } from '../../utils/format'
+import { usePolled } from '../common/usePolled'
 import { loadCandleWindow } from '../../services/marketData'
 import { getActiveTab } from '../../features/actions/userActions'
 import { signalData } from '../../features/signals/signals'
@@ -30,10 +31,7 @@ const NN = ['neuralnet']
 const w = window as unknown as { switchTab?: (t: string) => void }
 const pair = (s: string) => (instrumentOf(s) ? s : baseOf(s) + '/USDT')
 const pct = (v: number | null | undefined, d = 2) => (v == null || !isFinite(v) ? '—' : (v >= 0 ? '+' : '') + v.toFixed(d) + '%')
-const ago = (t: number, now: number) => {
-  const m = Math.max(0, Math.round((now - t) / 60_000))
-  return m < 1 ? 'just now' : m < 60 ? m + 'm ago' : m < 1440 ? Math.round(m / 60) + 'h ago' : Math.round(m / 1440) + 'd ago'
-}
+const ago = (t: number, now: number) => timeAgo(t, now, 'minutes')
 const short = marketLabel
 
 /** ATR% of the last bar against the last 200: where today's volatility sits. */
@@ -406,13 +404,12 @@ export function NnMultiTf() {
   const [tf, setTf] = useState('15m')
   const [read, setRead] = useState<{ k: string; r: Read | null } | null>(null)
   const key = sym + tf
-  useEffect(() => {
-    let alive = true
-    const load = () => {
+  usePolled(
+    (alive) => {
       if (getActiveTab() !== 'neuralnet') return
       loadCandleWindow(sym, tf, 160)
         .then((cs) => {
-          if (!alive) return
+          if (!alive()) return
           if (cs.length < 60) return setRead({ k: key, r: null })
           const S = series(cs)
           const i = cs.length - 1
@@ -429,15 +426,12 @@ export function NnMultiTf() {
             },
           })
         })
-        .catch(() => alive && setRead({ k: key, r: null }))
-    }
-    load()
-    const id = setInterval(load, 60_000)
-    return () => {
-      alive = false
-      clearInterval(id)
-    }
-  }, [sym, tf, key])
+        .catch(() => alive() && setRead({ k: key, r: null }))
+    },
+    60_000,
+    NN,
+    { key },
+  )
   const r = read?.k === key ? read.r : null
   const rows: Array<[string, string, string, 'g' | 'r' | 'a']> = r
     ? [

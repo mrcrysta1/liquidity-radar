@@ -3,7 +3,8 @@
 // became a real trade, a paper (shadow) trade or was skipped, and why. Each card
 // also shows how the same plan would be sized on a small real-money account,
 // with the bot's own sizing code (radar-worker/src/bot/plan.ts).
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
+import { usePolled } from '../common/usePolled'
 import { pfmt } from '../../utils/format'
 import { SERVER_BOT, loadPlans } from '../../features/selflearn/serverBot'
 import type { BotPlan, PlanSize } from '../../features/selflearn/serverBot'
@@ -72,20 +73,17 @@ function Plan({ p }: { p: BotPlan }) {
   )
 }
 
+const LAB = ['selflearn']
+
 export function PlannedTrades() {
   const [plans, setPlans] = useState<BotPlan[] | null>(null)
   const [err, setErr] = useState('')
-  useEffect(() => {
-    if (!SERVER_BOT) return
-    let alive = true
-    const load = () => loadPlans().then((x) => { if (alive) { setPlans(x); setErr('') } }).catch((e) => alive && setErr(String(e)))
-    load()
-    const id = setInterval(load, 60_000)
-    return () => {
-      alive = false
-      clearInterval(id)
-    }
-  }, [])
+  usePolled(
+    (alive) => loadPlans().then((x) => { if (alive()) { setPlans(x); setErr('') } }).catch((e) => alive() && setErr(String(e))),
+    60_000,
+    LAB,
+    { enabled: SERVER_BOT },
+  )
   if (!SERVER_BOT) return null
   return (
     <NnCard title="Planned trades" icon={NI.target} className="pt" right={<small className="pt-sub">latest bar, every market</small>}>

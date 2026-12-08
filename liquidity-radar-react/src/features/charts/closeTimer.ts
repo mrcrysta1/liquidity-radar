@@ -13,12 +13,14 @@ import { chartPalette, mainPaneHeight } from './chartPalette'
 import { chartSettings } from './chartSettings'
 import { getChartStyle } from './chartStyle'
 import { heikinAshiBar } from './series/heikinAshi'
+import { poll } from '../../services/pollScheduler'
 
 type Any = any
 
 const ID = 'closeTimer'
 let el: HTMLElement | null = null
-let timer: ReturnType<typeof setInterval> | null = null
+/** Unregisters the one-second tick (pollScheduler), or null while not mounted. */
+let timer: (() => void) | null = null
 /** Set by the chart so the timer can ask where the last price sits. */
 let deps: { chart: Any; series: () => Any } | null = null
 
@@ -45,7 +47,8 @@ export function mountCloseTimer(chart: Any, series: () => Any): void {
     el.className = 'close-timer'
     wrap.appendChild(el)
   }
-  if (!timer) timer = setInterval(updateCloseTimer, 1000)
+  // Hidden page: no tick (nothing to see); the first tick on return catches up.
+  if (!timer) timer = poll(updateCloseTimer, 1000)
   updateCloseTimer()
 }
 
@@ -125,6 +128,6 @@ function labelWidth(chart: Any, price: number): number {
 }
 
 export function unmountCloseTimer(): void {
-  if (timer) clearInterval(timer)
+  if (timer) timer()
   timer = null
 }

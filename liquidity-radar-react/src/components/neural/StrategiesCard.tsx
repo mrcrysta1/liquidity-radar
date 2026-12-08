@@ -4,7 +4,8 @@
 // expectancy, the drawdown in R, the record as independent decisions (trades
 // on one candle or day count as one) and its last state change. Data from bot_state
 // 'strategy:*' (radar-worker/src/bot/health.ts).
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
+import { usePolled } from '../common/usePolled'
 import { SERVER_BOT, loadStrategies } from '../../features/selflearn/serverBot'
 import type { BotStrategy, BotStrategyState } from '../../features/selflearn/botStrategies'
 import { NnCard } from './parts'
@@ -63,20 +64,17 @@ function Strategy({ s }: { s: BotStrategy }) {
   )
 }
 
+const LAB = ['selflearn']
+
 export function StrategiesCard() {
   const [rows, setRows] = useState<BotStrategy[] | null>(null)
   const [err, setErr] = useState('')
-  useEffect(() => {
-    if (!SERVER_BOT) return
-    let alive = true
-    const load = () => loadStrategies().then((x) => { if (alive) { setRows(x); setErr('') } }).catch((e) => alive && setErr(String(e)))
-    load()
-    const id = setInterval(load, 60_000)
-    return () => {
-      alive = false
-      clearInterval(id)
-    }
-  }, [])
+  usePolled(
+    (alive) => loadStrategies().then((x) => { if (alive()) { setRows(x); setErr('') } }).catch((e) => alive() && setErr(String(e))),
+    60_000,
+    LAB,
+    { enabled: SERVER_BOT },
+  )
   // Nothing to show until the bot runs several strategies (BOT_STRATEGIES).
   if (!SERVER_BOT || (rows && !rows.length && !err)) return null
   return (
