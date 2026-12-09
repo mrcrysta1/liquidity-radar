@@ -641,10 +641,24 @@ server.listen(PORT, async () => {
       )
       .catch((e) => 'probe failed: ' + e.message)
     console.log('network (api.binance.com):', network)
-    if (network !== 'online') throw new Error('network unavailable: ' + network)
 
     // Dark: the full pass on the main chart.
     await freshLoad({ 'lr-tf': '1h', 'lr-chartPrefs': { style: 'candle' } })
+    if (network !== 'online') {
+      // The runner cannot reach Binance directly (GitHub's US runners are
+      // geo-blocked) but the app has its own failover hosts, so gate on what
+      // the app draws rather than on the direct probe.
+      const t0 = Date.now()
+      let k = await ink('#chart')
+      while (!inked(k) && Date.now() - t0 < 30000) {
+        await sleep(500)
+        k = await ink('#chart')
+      }
+      if (!inked(k))
+        throw new Error('network unavailable: ' + network + '; no candles reached the app in 30 s')
+      network = 'via app failover (direct api.binance.com: ' + network + ')'
+      console.log('network: candles render; continuing', network)
+    }
     menuOk = await menuMatches()
     console.log('picker lists CHART_STYLES: ' + (menuOk ? 'pass' : 'FAIL'))
     for (const s of PHASES.includes('main') ? STYLES : []) {
