@@ -21,7 +21,13 @@ let cache: { at: number; rows: FngRow[] } | null = null
 let inflight: Promise<FngRow[]> | null = null
 // The app's REST adapter, loaded when first needed so this module stays
 // importable by the Node unit tests (which inject a getter via resetFearGreed).
-const viaClient = (url: string): Promise<unknown> => import('../api/client.ts').then((m) => m.jget(url, 12000))
+// Two statements on purpose: `import(x).then(m => m.jget(url))` gets folded
+// into Vite's chunk-preload wrapper, so a failed request would be reported
+// as a failed chunk (vite:preloadError) and reload the page.
+const viaClient = async (url: string): Promise<unknown> => {
+  const m = await import('../api/client.ts')
+  return m.jget(url, 12000)
+}
 let fetchJson: (url: string) => Promise<unknown> = viaClient
 
 /** The rows of an alternative.me answer, newest first; [] for anything else. */

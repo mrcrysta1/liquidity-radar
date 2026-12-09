@@ -158,7 +158,13 @@ export function Shell() {
   // started once the page has settled so it never competes with first paint.
   useEffect(() => {
     const id = setTimeout(() => {
-      void import('../features/selflearn/engine').then((m) => m.startSelfLearning())
+      // Load, then start, as two statements: a `.then` chained onto `import()`
+      // is folded into Vite's chunk-preload wrapper, where an error thrown by
+      // the start would be reported as a failed chunk and reload the page.
+      void (async () => {
+        const m = await import('../features/selflearn/engine')
+        m.startSelfLearning()
+      })()
     }, 8000)
     return () => clearTimeout(id)
   }, [])
