@@ -37,6 +37,7 @@ function PanelIcon({ sym }: { sym: string }) {
   return (
     <i
       className="tk-ico"
+      data-glyph={meta.icon}
       style={{ borderColor: meta.color + '66', background: meta.color + '1f', color: meta.color }}
     >
       {img && /^https:\/\//.test(img) ? <img src={img} alt="" width={20} height={20} loading="lazy" /> : meta.icon}

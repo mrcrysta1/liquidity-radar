@@ -64,7 +64,7 @@ export function OBImbalanceGauge() {
       title="Bid vs ask depth within ±1% of mid price — a live spoofing/absorption read, not a directional signal on its own."
     >
       <div style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 100 }}>
-        <span className="sec-title" style={{ fontSize: 12 }}>
+        <span className="sec-title" style={{ fontSize: 12, whiteSpace: 'nowrap' }}>
           Book Imbalance
         </span>
         <span style={{ fontSize: 'var(--text-xs)', color, fontWeight: 700 }}>

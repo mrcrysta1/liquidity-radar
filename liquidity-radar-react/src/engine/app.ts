@@ -183,9 +183,19 @@ document.addEventListener('click',e=>{
   if(pal)selectPalette(pal.dataset.palette);
 });
 // A news thumbnail that fails to load is hidden (error events don't bubble: capture).
+// A coin logo that fails (CoinGecko down, blocked or rate limited) used to
+// leave the browser's broken-image glyph in the badge; the badge falls back
+// to its glyph, kept on the host as data-glyph.
 document.addEventListener('error',e=>{
   const t=e.target;
-  if(t&&t.classList&&t.classList.contains('news-thumb'))t.style.display='none';
+  if(!t||!t.classList)return;
+  if(t.classList.contains('news-thumb')){t.style.display='none';return;}
+  // Only hide, never remove: React owns some of these nodes (CoinBadge has
+  // its own onError and is left alone).
+  if(t.tagName==='IMG'){
+    const host=t.closest('.tk-ico');
+    if(host){t.style.display='none';host.classList.add('tk-fallback');}
+  }
 },true);
 // Keyboard users reach the same rows with Tab; Enter or Space opens them.
 document.addEventListener('keydown',e=>{

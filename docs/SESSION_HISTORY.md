@@ -18,6 +18,52 @@ Entry format:
 
 ---
 
+## 2026-12-09 — Responsive audit: every tab, popup and screen size
+- Asked: "test on every click and every screen every pop up every screen
+  size ... empty spacing issues and extra spacing issues and designing
+  issues".
+- Method: headless-Chrome sweep of all 12 tabs plus the Alerts, Colour
+  Themes, Search, Account and More-sheet popups, chart full screen and the
+  Settings sub-tabs at 360x740, 390x844, 430x932, 640x960, 844x390
+  (landscape), 768x1024, 1024x768, 1280x800, 1440x900 and 1920x1080;
+  ~300 shots, each with a DOM audit (horizontal overflow, off-screen
+  elements, clipped text, tap targets under 28px, gaps over 36px, empty
+  boxes, overlapping fixed bars) and then read by eye.
+- Found and fixed:
+  - Self Learning tab was blank on deployments without the server bot
+    (every Overview card returned null): an explanatory card with a button
+    to the on-device engine.
+  - Coin logos: a CoinGecko image that failed to load left the browser's
+    broken-image glyph in the Radar hero, Dashboard and ticker; CoinBadge
+    falls back to the coin glyph on error, and the ticker/multi-chart
+    badges (plain DOM) get the same through a document-level error
+    listener + data-glyph (hide, never remove: React owns some nodes).
+  - News headlines showed raw entities ("Long &amp; Short"): decoded once
+    at feed-normalisation time (render still escapes).
+  - Colour Themes modal on a phone grew past both screen edges with its top
+    unreachable: modal boxes cap at the viewport and scroll inside.
+  - Alerts modal: "Price / %" tab wrapped to two lines; tabs stay one line.
+  - Neural Net header at 360px: the Auto trading tile wrapped to three
+    lines; the three tiles share one row with one-line text.
+  - Analysis header at <=640px: the 1m..1D timeframe pills were boxed into
+    the title column and ran off the right edge; they span the full width.
+  - Market tab: the Fear & Greed tile showed only the number; the caption
+    now reads the index ("extreme fear") instead of the leader/laggard
+    text that was hidden on phones; at <=380px the three stat tiles go 2+1.
+  - Phone landscape (844x390): the Radar hero's stats row took a third of
+    the height; hidden there, assistant button 40px.
+  - Tap targets: Alerts Enable/Test/Clear (20px) and heatmap range pills
+    (27px) now >=28/32px. Book Imbalance title no longer wraps.
+- Checked and left alone: desktop 1024-1920 every tab (clean after the
+  round-2 grid); the full-page captures' "gaps" on the Radar metrics were
+  capture artefacts (true scrolled shots are fine).
+- Status/numbers: lint 0 errors, tsc, engine + API + component tests,
+  build, smoke, smoke:layout — see the PR.
+- Open: screener table needs a horizontal scroll under ~1500px (by design);
+  Analysis "AI Insights" card leaves the rest of its header row empty on
+  desktop; the assistant button still floats over whatever is bottom-right
+  on phones.
+
 ## 2026-12-09 — Radar spacing, round 2 (phone first screen, desktop hole)
 - Asked: "the browser also not equally managed spacing ... resolve the empty
   spaces and smartly manage all the things".
