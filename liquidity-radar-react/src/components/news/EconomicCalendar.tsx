@@ -17,6 +17,7 @@ import {
 import { releaseCategory } from '../../features/news/calendarEvidence'
 import { HAS_BOT, useReactions } from '../../features/news/useCalendarEvidence'
 import { ReactionCell, ReleaseHistory } from './CalendarEvidence'
+import './EconomicCalendar.css'
 
 const IMPACTS: Impact[] = ['High', 'Medium', 'Low', 'Holiday']
 const CCY = ['USD', 'EUR', 'GBP', 'JPY', 'AUD', 'CAD', 'CHF', 'NZD', 'CNY']

@@ -14,7 +14,7 @@
 // non-circular offline transition set — still Q-learning with a Bellman
 // backup, just built without the circularity of "the next state depends on
 // which action a still-training policy would have taken."
-import * as tf from '@tensorflow/tfjs'
+import * as tf from './tf'
 import type { CandleFlat } from '../../services/market'
 import { FEATURE_NAMES, allSteps } from './features'
 import type { StepData } from './features'
