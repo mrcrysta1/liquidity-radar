@@ -4713,6 +4713,37 @@ if barstate.islast
   eq('update: status error carries the reason', U.updateStatusText(st('error', { error: 'GitHub answered 403' })), 'Last check failed: GitHub answered 403')
 }
 
+// ---- Live tape → screen (services/liveTickMath) ----
+{
+  const L = await import(src('services/liveTickMath.ts'))
+  // A frame's prints fold to the last price plus the frame's extremes.
+  const f1 = L.foldPending(null, { p: 100, q: 1, T: 1000 })
+  eq('tape: first print opens the frame at its price', [f1.hi, f1.lo, f1.p], [100, 100, 100])
+  const f2 = L.foldPending(L.foldPending(f1, { p: 103, q: 1, T: 1001 }), { p: 99, q: 2, T: 1002 })
+  eq('tape: frame keeps its high and low, last price wins', [f2.p, f2.hi, f2.lo, f2.T], [99, 103, 99, 1002])
+  // Applying to the bar still forming: the wick takes the frame's extremes.
+  const bar = { t: 0, o: 100, h: 101, l: 99.5, c: 100.5, v: 1 }
+  eq('tape: close, high and low follow the frame', L.applyTradeToBar(bar, f2, 60_000), { ...bar, c: 99, h: 103, l: 99 })
+  eq('tape: a print of the next bar is left to the kline stream', L.applyTradeToBar(bar, { ...f2, T: 60_000 }, 60_000), null)
+  eq('tape: a print before the bar opened is ignored', L.applyTradeToBar(bar, { ...f2, T: -1 }, 60_000), null)
+  eq('tape: nothing to paint when the bar already shows it', L.applyTradeToBar({ ...bar, c: 99, h: 103, l: 99 }, f2, 60_000), null)
+  // Kline frames older than the last print keep that price.
+  const k = { t: 0, o: 100, h: 101, l: 99.5, c: 100.2, v: 5 }
+  eq('tape: an older kline frame keeps the newer trade price', L.keepNewerTrade(k, { p: 102, q: 1, T: 5000 }, 4000, 60_000), { ...k, c: 102, h: 102 })
+  eq('tape: a newer kline frame wins over the trade', L.keepNewerTrade(k, { p: 102, q: 1, T: 3000 }, 4000, 60_000), k)
+  eq('tape: a trade of the next bar never touches this one', L.keepNewerTrade(k, { p: 102, q: 1, T: 70_000 }, 4000, 60_000), k)
+  eq('tape: no trade yet → frame as is', L.keepNewerTrade(k, null, 4000, 60_000), k)
+  // miniTicker → ticker row fields.
+  const m = L.tickerFromMini({ c: '110', o: '100', h: '112', l: '98', q: '12345' })
+  eq('tape: miniTicker change is computed from the 24h open', [m.last, m.open, m.pct, m.high, m.low, m.qvol], [110, 100, 10, 112, 98, 12345])
+  eq('tape: miniTicker without a usable price is dropped', L.tickerFromMini({ c: '0', o: '1', h: '1', l: '1' }), null)
+  eq('tape: miniTicker without an open has 0% change', L.tickerFromMini({ c: '5', o: '0', h: '5', l: '5' }).pct, 0)
+  // Stats frames vs the tape.
+  ok('tape: a stats frame older than the last print is stale', L.staleAgainstTape(2000, 1500))
+  ok('tape: a stats frame after the last print is not', !L.staleAgainstTape(1000, 1500))
+  ok('tape: no print yet → never stale', !L.staleAgainstTape(null, 1500))
+}
+
 // ---- r3-sync: link groups (features/charts/linkGroupsMath) ----
 {
   const L = await import(src('features/charts/linkGroupsMath.ts'))

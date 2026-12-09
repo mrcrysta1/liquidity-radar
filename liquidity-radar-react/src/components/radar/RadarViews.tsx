@@ -113,9 +113,12 @@ export function RadarHero() {
         </div>
       </div>
       <div className="rd-hero-price">
+        {/* #heroPrice / #heroChg / #heroPct are also written in place by the
+            trade tape (engine/app streamCb.onTickerLive), between this
+            component's once-a-second renders. */}
         <b id="heroPrice">{last ? '$' + pfmt(last) : '—'}</b>
-        <span className={up ? 'up' : 'dn'}>
-          {pct(t?.pct)}{' '}
+        <span id="heroChg" className={up ? 'up' : 'dn'}>
+          <i id="heroPct">{pct(t?.pct)}</i>{' '}
           {abs != null && (
             <small>
               ({(abs >= 0 ? '+' : '') + (Math.abs(abs) >= 1 ? abs.toFixed(2) : abs.toPrecision(3))})

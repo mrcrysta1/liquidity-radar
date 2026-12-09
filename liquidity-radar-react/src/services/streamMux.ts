@@ -159,6 +159,11 @@ export class StreamMux {
   /** Bring the server's subscriptions in line with the wanted set. */
   private flush(): void {
     if (!this.open || !this.ws) return
+    // A socket already closing (Binance answers a client Close ~2s late)
+    // logged "WebSocket is already in CLOSING or CLOSED state" for every
+    // frame sent into it during a fast switch; its close handler reconnects
+    // and resubscribes the wanted set, so there is nothing to send here.
+    if (this.ws.readyState !== undefined && this.ws.readyState !== 1) return
     const add: string[] = []
     const del: string[] = []
     this.wanted.forEach((_h, k) => {
@@ -324,6 +329,8 @@ export class StreamMux {
 /** A kline event exactly as Binance sends it (`{ e: 'kline', s, k: {...} }`). */
 export type KlineEvent = { e: string; s?: string; k: Record<string, unknown> }
 export type KlineHandler = (d: KlineEvent) => void
+/** An aggTrade event as Binance sends it (`{ e: 'aggTrade', s, p, q, T, m }`). */
+export type AggTradeEvent = { e: string; s?: string; p: string | number; q: string | number; T: number; m?: boolean; E?: number }
 
 /** Binance allows 1024 streams per connection; stay well inside it. */
 export const MAX_HUB_STREAMS = 200
@@ -346,7 +353,8 @@ export class KlineHub {
   constructor(opts: Partial<HubOptions> = {}) {
     this.opts = {
       url: 'wss://stream.binance.com:9443/stream',
-      flushMs: 250,
+      // A cell's switch used to wait 250ms before its SUBSCRIBE went out.
+      flushMs: 100,
       idleCloseMs: 15_000,
       ...opts,
     }
@@ -383,9 +391,23 @@ export class KlineHub {
   static key(sym: string, interval: string): string {
     return sym.toLowerCase() + '@kline_' + interval
   }
+  static tradeKey(sym: string): string {
+    return sym.toLowerCase() + '@aggTrade'
+  }
 
   subscribe(sym: string, interval: string, h: KlineHandler): () => void {
-    const k = KlineHub.key(sym, interval)
+    return this.follow(KlineHub.key(sym, interval), h)
+  }
+
+  /**
+   * The symbol's trade tape (every fill, no cadence limit), for cells that
+   * want their last bar to move between the 2s kline frames.
+   */
+  subscribeTrades(sym: string, h: (d: AggTradeEvent) => void): () => void {
+    return this.follow(KlineHub.tradeKey(sym), h as unknown as KlineHandler)
+  }
+
+  private follow(k: string, h: KlineHandler): () => void {
     let set = this.subs.get(k)
     if (!set) {
       if (this.subs.size >= MAX_HUB_STREAMS)
@@ -419,7 +441,9 @@ export class KlineHub {
 
   private deliver(k: string, data: unknown): void {
     const d = data as KlineEvent | null
-    if (!d || d.e !== 'kline' || !d.k) return
+    if (!d) return
+    // Each key names its own event type; anything else on the stream is noise.
+    if (k.endsWith('@aggTrade') ? d.e !== 'aggTrade' : d.e !== 'kline' || !d.k) return
     const set = this.subs.get(k)
     if (!set) return
     set.forEach((h) => {

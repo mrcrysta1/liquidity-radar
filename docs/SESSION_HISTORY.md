@@ -18,6 +18,49 @@ Entry format:
 
 ---
 
+## 2026-12-10 — Real-time price: every surface follows the trade tape
+- Asked: "fastest price action, without delay, actual exact real-time
+  price".
+- Measured first (headless Chrome, WebSocket hooked in the page, DOM
+  watched; 40s samples; ms from a BTC aggTrade frame to the screen):
+  master — hero p50 151 / p90 455 / max 928 (41 updates: it re-rendered
+  once a second), focused strip row 14, chart legend 11; every other strip
+  coin moved only with the 20s REST poll; Charts-tab cells only with the
+  2s kline frames (1 header change per frame); a coin switch showed its
+  first live move 2.4–3.6s after the click (streams waited for five REST
+  calls).
+- Done:
+  - Hero price and change written in place from the tape (engine/app
+    onTickerLive; ids #heroPrice/#heroChg/#heroPct): p50 8 / p90 15 /
+    max 63ms, 370 updates in the same 40s.
+  - Strip coins: one <sym>@miniTicker per strip coin on the same spot
+    socket, rows patched once a frame (onStripLive): live within ~12ms of
+    the frame instead of up to 20s.
+  - Coin switch: connectStreams right after disconnectStreams, before the
+    REST loads (resetCandles already emptied the series, so early frames
+    are dropped); main mux minGapMs 600 → 200, kline hub flushMs 250 → 100:
+    first live move 0.5–1.6s after the click.
+  - Charts tab: the shared kline hub carries <sym>@aggTrade too; layout
+    companions and workspace cells patch their last bar once a frame from
+    the tape (176 header updates in 15s) and keep a newer print over an
+    older kline frame.
+  - Accuracy: a frame's highest and lowest prints go into the wick (only
+    the last was kept); the once-a-second @ticker frame and the 20s REST
+    snapshot no longer step the focused price back behind the tape
+    (liveTickMath.staleAgainstTape; fetchTickers merges stats only).
+  - Cost: a same-bar kline frame patches one bar in the store instead of
+    re-validating up to 5000; workspace cells compute RSI once per frame
+    instead of twice.
+  - services/liveTickMath.ts holds the pure parts (foldPending,
+    applyTradeToBar, keepNewerTrade, tickerFromMini, staleAgainstTape):
+    17 engine tests.
+- Status/numbers: lint 0, tsc, engine 2285, build, smoke, smoke:layout —
+  see the PR table.
+- Open: candles after a coin switch are still REST-bound (350–990ms);
+  indicators still recompute over the whole series every 250ms; the
+  animation-frame coalescing freezes prices while the page is hidden (by
+  design).
+
 ## 2026-12-09 — Responsive audit: every tab, popup and screen size
 - Asked: "test on every click and every screen every pop up every screen
   size ... empty spacing issues and extra spacing issues and designing

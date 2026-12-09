@@ -24,6 +24,7 @@ import {
   mdStoreOB,
   mdSym,
   mdTf,
+  mdTradeAge,
 } from './market'
 import type { CandleFlat } from './market'
 import { DEFAULT_TF, createFolder, mainFolder, mergeOlderPage, mergeReload, resample, tfDef } from './timeframe'
@@ -74,7 +75,24 @@ export async function fetchTickers(): Promise<void> {
       console.warn('tickers', r.error)
       return
     }
+    // The focused coin's row is live from the trade tape; a snapshot that is
+    // already seconds old must not step its price back (nor drop the 24h
+    // `open` the tape recomputes the change from). Merge stats, keep the price.
+    const live = mdTradeAge() < 15_000 ? state.symbol : null
     Object.keys(r.data).forEach((sym) => {
+      const cur = state.tickers[sym] as (Record<string, number> & { open?: number }) | undefined
+      if (sym === live && cur && cur.last > 0) {
+        const d = r.data[sym] as unknown as Record<string, number | undefined>
+        const merged: Record<string, number | undefined> = {
+          ...cur,
+          high: Math.max(d.high ?? cur.high ?? 0, cur.last),
+          low: Math.min(d.low ?? cur.low ?? cur.last, cur.last),
+          qvol: d.qvol ?? cur.qvol,
+          trades: d.trades ?? cur.trades,
+        }
+        state.tickers[sym] = merged as unknown as (typeof state.tickers)[string]
+        return
+      }
       state.tickers[sym] = r.data[sym]
     })
     tickerFeed.freshness = r.freshness

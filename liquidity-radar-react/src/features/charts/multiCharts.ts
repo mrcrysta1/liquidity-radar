@@ -24,6 +24,9 @@ import { chartPalette } from './chartPalette'
 import { withAlpha } from './series/lineFamily'
 import { mdCacheGet, mdCachePut, mdDebug, mdHearbeat, mdSym, mdTf, mdVal } from '../../services/market'
 import { klineHub } from '../../services/failover'
+import { bucketEnd, tfDef } from '../../services/timeframe'
+import { applyTradeToBar, foldPending, keepNewerTrade } from '../../services/liveTickMath'
+import type { PendingTrade } from '../../services/liveTickMath'
 import { loadCandleWindow } from '../../services/marketData'
 import { getActiveTab, subscribeActiveTab } from '../actions/userActions'
 import { isInstrument } from '../../constants/instruments'
@@ -63,6 +66,10 @@ interface McPanel {
   loading?: boolean
   /** When a live-bar gap last forced a reload (throttle). */
   gapAt?: number
+  /** The frame's trades not yet painted, and the last one painted. */
+  tradePending?: PendingTrade | null
+  tradeFrame?: number
+  lastTrade?: PendingTrade | null
   [key: string]: Any
 }
 
@@ -261,7 +268,7 @@ function rsiPoints(candles: Any[], period = 14): Array<{ time: number; value: nu
 }
 
 /** Price, change and RSI readout in the panel header. */
-function mcPaintHead(p: McPanel): void {
+function mcPaintHead(p: McPanel, rsi?: Array<{ time: number; value: number }>): void {
   const px = document.getElementById('mcPx' + p.id)
   const last = p.candles[p.candles.length - 1]
   if (px && last) {
@@ -272,8 +279,35 @@ function mcPaintHead(p: McPanel): void {
       '<b>' + pfmt(last.c) + '</b><i class="' + (chg >= 0 ? 'up' : 'dn') + '">' + (chg >= 0 ? '+' : '') + chg.toFixed(2) + '%</i>'
   }
   const rsiEl = document.getElementById('mcRsiV' + p.id)
-  const pts = rsiPoints(p.candles)
+  // The caller may already hold this frame's RSI; it was computed twice per tick.
+  const pts = rsi ?? rsiPoints(p.candles)
   if (rsiEl && pts.length) rsiEl.textContent = pts[pts.length - 1].value.toFixed(1)
+}
+
+/** Header price only (the tape path: every frame, so no RSI pass). */
+function mcPaintPrice(p: McPanel, c: Any): void {
+  const b = document.querySelector<HTMLElement>('#mcPx' + p.id + ' b')
+  if (b) b.textContent = pfmt(c.c)
+}
+
+/**
+ * The tape between kline frames: the last bar's close and wick follow every
+ * fill, painted once per frame, as the main chart does.
+ */
+function mcPaintTrades(p: McPanel, handle: Any): void {
+  p.tradeFrame = 0
+  const tr = p.tradePending
+  p.tradePending = null
+  if (!tr || handle._dead || !p.candleSeries) return
+  const arr = p.candles
+  const last = arr[arr.length - 1]
+  if (!last) return
+  const c = applyTradeToBar(last, tr, bucketEnd(last.t, tfDef(mdTf(p.interval))))
+  if (!c) return
+  p.lastTrade = tr
+  arr[arr.length - 1] = c
+  p.candleSeries.update(mapCandle(c))
+  mcPaintPrice(p, c)
 }
 
 /** Stop following the panel's indicator set (its chart is going away). */
@@ -337,7 +371,7 @@ function mcUpdateLast(p: McPanel, c: Any): void {
   const pts = rsiPoints(p.candles)
   if (pts.length) p.rsiSeries?.update(pts[pts.length - 1])
   mcScheduleIndicators(p)
-  mcPaintHead(p)
+  mcPaintHead(p, pts)
   p.drawOv?.redraw()
 }
 
@@ -649,19 +683,34 @@ function mcConnectWS(p: McPanel): void {
       handle._dead = true
       if (handle.off) handle.off()
       handle.off = null
+      if (handle.offTrade) handle.offTrade()
+      handle.offTrade = null
+      if (p.tradeFrame) cancelAnimationFrame(p.tradeFrame)
+      p.tradeFrame = 0
+      p.tradePending = null
+      p.lastTrade = null
     }
     p.ws = handle
     handle.off = klineHub.subscribe(s, iv, function (d: Any) {
       if (handle._dead) return
       try {
         const k = d.k
-        const c = { t: k.t, o: +k.o, h: +k.h, l: +k.l, c: +k.c, v: +k.v }
+        let c = { t: k.t, o: +k.o, h: +k.h, l: +k.l, c: +k.c, v: +k.v }
         if (!mdVal.candle(c)) return
+        // A frame older than the last print already drawn keeps that price.
+        c = keepNewerTrade(c, p.lastTrade ?? null, +(d as Any).E || 0, bucketEnd(c.t, tfDef(iv)))
         mdHearbeat('ws')
         mcMerge(p, [c])
       } catch (e) {
         mdDebug.log('ws', 'mc handler', e)
       }
+    })
+    handle.offTrade = klineHub.subscribeTrades(s, function (d) {
+      if (handle._dead) return
+      const price = +d.p
+      if (!isFinite(price) || price <= 0) return
+      p.tradePending = foldPending(p.tradePending ?? null, { p: price, q: +d.q, T: +d.T })
+      if (!p.tradeFrame) p.tradeFrame = requestAnimationFrame(() => mcPaintTrades(p, handle))
     })
   } catch (e) {
     mdDebug.log('ws', 'mc create', e)

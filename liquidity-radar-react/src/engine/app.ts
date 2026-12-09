@@ -118,6 +118,7 @@ function setWsStatus(){
   // secondary: refresh health monitor + pill (non-disruptive augmentation)
   try{mdPill()}catch(e){softFail('mdPill',e)}
 }
+let stripRenderAt=0;
 const streamCb={
   onStatus:setWsStatus,
   onTickerLive:function(t){
@@ -128,6 +129,24 @@ const streamCb={
     cEl.className='chg '+chgCls(t.pct);
     cEl.textContent=(t.pct>0?'+':'')+t.pct.toFixed(2)+'%';
     });
+    // The Radar hero re-renders once a second (RadarViews useTick); the price
+    // and change are written in place here so they move with the tape.
+    const hp=$('heroPrice');
+    if(hp&&t.last>0){
+      hp.textContent='$'+pfmt(t.last);
+      const hc=$('heroChg'),hpct=$('heroPct');
+      if(hc)hc.className=t.pct>=0?'up':'dn';
+      if(hpct)hpct.textContent=(t.pct>0?'+':'')+t.pct.toFixed(2)+'%';
+    }
+  },
+  // Strip coins other than the focused one: their miniTicker moved. Patch the
+  // rows in place; a full redraw only when a row is missing, at most every 2s.
+  onStripLive:function(syms){
+    if(patchTickerPrices(syms))return;
+    const now=Date.now();
+    if(now-stripRenderAt<2000)return;
+    stripRenderAt=now;
+    renderTicker();
   },
   // The badge reports freshness + source (services/failover), not just the socket.
   onKlineLive:noteKlineLive,
