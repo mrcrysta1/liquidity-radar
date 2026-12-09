@@ -1,35 +1,15 @@
-import { noteCall } from '../../services/dataSources'
-import { proxied } from '../../api/client'
 import { COINS } from '../../constants/market'
 import { esc, pfmt, timeAgo } from '../../utils/format'
 import { $ } from '../../utils/dom'
 import { mdVal } from '../../services/market'
 import { state } from '../../services/store'
 import { safeUrl } from '../../utils/url'
-import { newsSimplify, type NewsItem, type RssItem } from './newsItem'
-import { hedge, loadNewsProgressive, type NewsLoadUpdate, type NewsPhase } from './newsLoad'
+import { newsSimplify, type NewsItem } from './newsItem'
+import { loadNewsProgressive, type NewsLoadUpdate, type NewsPhase } from './newsLoad'
+import { NEWS_TAB_FEEDS } from './feeds'
+import { loadFeedItems } from './feedFetch'
 
 export type { NewsItem }
-
-interface RssResponse {
-  status?: string
-  items?: RssItem[]
-}
-
-const NEWS_RSS: Array<[string, string, string]> = [
-  ['CoinDesk', 'https://www.coindesk.com/arc/outboundfeeds/rss/', '#2563EB'],
-  ['Cointelegraph', 'https://cointelegraph.com/rss', '#14B8A6'],
-  ['CryptoSlate', 'https://cryptoslate.com/feed/', '#7C3AED'],
-  ['Decrypt', 'https://decrypt.co/feed', '#0891B2'],
-  ['The Block', 'https://www.theblock.co/rss.xml', '#F59E0B'],
-  ['CoinGape', 'https://coingape.com/feed/', '#EC4899'],
-  ['BeInCrypto', 'https://beincrypto.com/feed/', '#10B981'],
-  ['Bitcoin Magazine', 'https://bitcoinmagazine.com/feed', '#F97316'],
-  ['U.Today', 'https://u.today/rss', '#3B82F6'],
-  ['AMBCrypto', 'https://ambcrypto.com/feed/', '#22D3EE'],
-  ['The Crypto Times', 'https://www.cryptotimes.io/feed/', '#A78BFA'],
-  ['Bitcoinist', 'https://bitcoinist.com/feed/', '#FBBF24'],
-]
 
 const newsCache: { news: NewsItem[] } = { news: [] }
 
@@ -77,93 +57,15 @@ function newsCacheLoad(): { t: number; news: NewsItem[] } | null {
   }
 }
 
-function newsFeedUrl(i: number): string {
-  return 'https://api.rss2json.com/v1/api.json?rss_url=' + encodeURIComponent(NEWS_RSS[i][1])
-}
-
-function rawNewsFetch(i: number, to?: number): Promise<RssResponse> {
-  const c = new AbortController()
-  const h = setTimeout(() => c.abort(), to || 15000)
-  const url = newsFeedUrl(i)
-  const t0 = Date.now()
-  return fetch(url, { signal: c.signal })
-    .then((r) => {
-      noteCall(url, r.ok, r.status, Date.now() - t0)
-      return r.json()
-    })
-    .catch((e) => {
-      noteCall(url, false, 0, Date.now() - t0)
-      throw e
-    })
-    .finally(() => clearTimeout(h))
-}
-
-function parseRssXml(xml: string): RssResponse {
-  const p = new DOMParser().parseFromString(xml, 'text/xml')
-  const items = Array.from(p.querySelectorAll('item'))
-  return {
-    status: 'ok',
-    items: items.map((it) => {
-      const get = (sel: string) => {
-        const el = it.querySelector(sel)
-        return el ? (el.textContent || '').trim() : ''
-      }
-      return {
-        title: get('title'),
-        link: get('link'),
-        pubDate: get('pubDate'),
-        thumbnail: get('enclosure url, thumbnail'),
-      }
-    }),
-  }
-}
-
-async function rawNewsFetchProxy(i: number, to?: number): Promise<RssResponse> {
-  const c = new AbortController()
-  const h = setTimeout(() => c.abort(), to || 15000)
-  try {
-    const t0 = Date.now()
-    const r = await fetch(proxied(NEWS_RSS[i][1]), { signal: c.signal })
-    // Recorded against the same-origin proxy, which is its own source.
-    noteCall('/api/fetch', r.ok, r.status, Date.now() - t0)
-    if (!r.ok) throw new Error('proxy http ' + r.status)
-    return parseRssXml(await r.text())
-  } finally {
-    clearTimeout(h)
-  }
-}
-
-// Per-source budgets. rss2json usually answers in 1-3 s; the proxy is asked
-// as well once rss2json has had a head start, so one slow source no longer
-// costs a feed the sum of both timeouts.
-const RSS2JSON_TIMEOUT = 7000
-const PROXY_TIMEOUT = 7000
-const PROXY_HEAD_START = 3500
 /** After this the loading state ends with whatever has arrived. */
 const NEWS_DEADLINE = 8000
 
-function rawNewsFetchAny(i: number): Promise<RssResponse> {
-  // rss2json (CORS-enabled) first, then the same-origin /api/fetch proxy.
-  // A 200 from rss2json can still carry status:"error" (feed it cannot
-  // read), which used to drop the feed without trying the proxy.
-  return hedge(
-    () =>
-      rawNewsFetch(i, RSS2JSON_TIMEOUT).then((r) => {
-        if (!r || r.status !== 'ok' || !r.items) throw new Error('rss2json ' + (r && r.status))
-        return r
-      }),
-    () => rawNewsFetchProxy(i, PROXY_TIMEOUT),
-    PROXY_HEAD_START,
-  )
-}
-
 function feedItems(i: number): Promise<NewsItem[] | null> {
-  return rawNewsFetchAny(i).then((res) => {
-    if (!res || res.status !== 'ok' || !res.items) return null
-    return res.items
-      .map(newsSimplify(NEWS_RSS[i][0], NEWS_RSS[i][2]))
-      .filter((n): n is NewsItem => !!n)
-  })
+  // The shared feed pipeline (feedFetch): rss2json hedged with /api/fetch.
+  const f = NEWS_TAB_FEEDS[i]
+  return loadFeedItems(f).then((items) =>
+    items.map(newsSimplify(f.name, f.color)).filter((n): n is NewsItem => !!n),
+  )
 }
 
 const newsStatus: { phase: NewsPhase | 'idle'; cachedAt: number | null } = {
@@ -207,17 +109,17 @@ function renderNewsAll(): void {
   const strip = $('newsSrcStrip')
   if (strip)
     strip.innerHTML =
-      NEWS_RSS.filter((n) => srcCounts[n[0]])
+      NEWS_TAB_FEEDS.filter((f) => srcCounts[f.name])
         .map(
-          (n) =>
+          (f) =>
             '<span class="news-src-tag' +
-            (newsState.src === n[0] ? ' on' : '') +
+            (newsState.src === f.name ? ' on' : '') +
             '" data-src="' +
-            esc(n[0]) +
+            esc(f.name) +
             '"><b>' +
-            esc(n[0]) +
+            esc(f.name) +
             '</b> ' +
-            srcCounts[n[0]] +
+            srcCounts[f.name] +
             '</span>',
         )
         .join('') || ''
@@ -286,7 +188,7 @@ export async function fetchNews(): Promise<void> {
   // Every feed at once (staggered 120ms so rss2json's free tier doesn't drop
   // any), rendered as each lands; see loadNewsProgressive for the rules.
   const final = await loadNewsProgressive({
-    total: NEWS_RSS.length,
+    total: NEWS_TAB_FEEDS.length,
     fetchFeed: feedItems,
     onUpdate: apply,
     cached: newsCache.news,

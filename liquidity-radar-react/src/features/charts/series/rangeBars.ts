@@ -12,6 +12,7 @@
 //
 // Pure: no DOM, no store — scripts/test-engines.mjs runs it directly.
 import type { CandleFlat } from '../../../services/market'
+import { rma, trueRange } from '../../../utils/indicators.ts'
 
 /** The chart works in whole seconds, so bars are spaced at least this far apart. */
 export const STEP_MS = 1000
@@ -68,21 +69,14 @@ export function buildRangeBars(src: CandleFlat[], range: number): CandleFlat[] {
   return out
 }
 
-/** Wilder's ATR over the candles; null until `len` + 1 candles exist. */
+/**
+ * Wilder's ATR over the candles (utils/indicators rma of the true range,
+ * the first candle's own range left out); null until `len` + 1 candles exist.
+ */
 export function atr(src: CandleFlat[], len = 14): number | null {
-  if (src.length <= len) return null
-  let sum = 0
-  let val = 0
-  for (let i = 1; i < src.length; i++) {
-    const k = src[i]
-    const pc = src[i - 1].c
-    const tr = Math.max(k.h - k.l, Math.abs(k.h - pc), Math.abs(k.l - pc))
-    if (i <= len) {
-      sum += tr
-      if (i === len) val = sum / len
-    } else val = (val * (len - 1) + tr) / len
-  }
-  return val > 0 ? val : null
+  const r = rma(trueRange(src).slice(1), len)
+  const val = r[r.length - 1]
+  return val != null && val > 0 ? val : null
 }
 
 /**

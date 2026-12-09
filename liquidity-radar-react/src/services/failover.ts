@@ -18,7 +18,7 @@ import type { CandleFlat } from './market'
 import { state } from './store'
 import { $ } from '../utils/dom'
 import { BASE_MS, DEFAULT_TF, resample } from './timeframe'
-import { KlineHub } from './klineHub'
+import { KlineHub } from './streamMux'
 import { poll } from './pollScheduler'
 import {
   ProviderChain,

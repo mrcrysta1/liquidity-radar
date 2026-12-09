@@ -1,4 +1,5 @@
-// One combined-stream Binance socket for the focused symbol's live streams.
+// One combined-stream Binance socket for the focused symbol's live streams, and
+// (KlineHub, below) the shared socket the companion charts ride on.
 //
 // The main chart used to open four sockets per symbol (ticker, trade tape,
 // kline, depth) and close all four on every coin or timeframe switch. Binance
@@ -35,6 +36,17 @@ export interface MuxOptions {
   onChange?: () => void
   /** The socket was lost without being asked to close. */
   onDrop?: (reason: string) => void
+  /**
+   * Put the wanted streams on the connect URL (default), so the first data
+   * needs no extra frame. `false` connects to the bare endpoint and sends one
+   * SUBSCRIBE as soon as it opens (what the kline hub always did).
+   */
+  streamsInUrl?: boolean
+  /** Streams per SUBSCRIBE / UNSUBSCRIBE frame (default: all in one frame). */
+  maxPerFrame?: number
+  /** Reconnect backoff: `retryBaseMs` x 2^attempt, capped at 30s, plus up to `retryJitterMs`. */
+  retryBaseMs?: number
+  retryJitterMs?: number
 }
 
 interface SocketLike {
@@ -157,18 +169,21 @@ export class StreamMux {
     })
     if (!add.length && !del.length) return
     this.lastFlush = Date.now()
-    if (del.length) {
-      this.send({ method: 'UNSUBSCRIBE', params: del, id: this.msgId++ })
-      del.forEach((k) => {
+    const per = this.opts.maxPerFrame || Infinity
+    for (let i = 0; i < del.length; i += per) {
+      const params = del.slice(i, i + per)
+      this.send({ method: 'UNSUBSCRIBE', params, id: this.msgId++ })
+      params.forEach((k) => {
         this.server.delete(k)
         this.since.delete(k)
         this.opts.onLive?.(k, false, false)
       })
     }
-    if (add.length) {
-      this.send({ method: 'SUBSCRIBE', params: add, id: this.msgId++ })
-      const now = Date.now()
-      add.forEach((k) => {
+    const now = Date.now()
+    for (let i = 0; i < add.length; i += per) {
+      const params = add.slice(i, i + per)
+      this.send({ method: 'SUBSCRIBE', params, id: this.msgId++ })
+      params.forEach((k) => {
         this.server.add(k)
         this.since.set(k, now)
         this.opts.onLive?.(k, true, false)
@@ -226,13 +241,14 @@ export class StreamMux {
 
   private ensure(): void {
     if (this.ws || this.retryTimer || !this.wanted.size) return
-    const names = [...this.wanted.keys()]
+    const inUrl = this.opts.streamsInUrl !== false
+    const names = inUrl ? [...this.wanted.keys()] : []
     let ws: SocketLike
     try {
       const Ctor = (globalThis as unknown as { WebSocket: new (url: string) => SocketLike })
         .WebSocket
       // The streams ride on the URL, so the first data needs no extra frame.
-      ws = new Ctor(this.opts.base + '?streams=' + names.join('/'))
+      ws = new Ctor(inUrl ? this.opts.base + '?streams=' + names.join('/') : this.opts.base)
     } catch (e) {
       this.retry()
       return
@@ -250,8 +266,10 @@ export class StreamMux {
         this.opts.onLive?.(k, true, false)
       })
       this.opts.onChange?.()
-      // The wanted set may have changed while connecting.
-      this.scheduleFlush()
+      // The wanted set may have changed while connecting; a bare-URL socket
+      // subscribes everything it wants right away.
+      if (inUrl) this.scheduleFlush()
+      else this.flush()
       if (!this.wanted.size) this.scheduleIdleClose()
     }
     ws.onmessage = (ev) => {
@@ -282,13 +300,134 @@ export class StreamMux {
 
   private retry(): void {
     if (this.retryTimer || !this.wanted.size) return
-    // 1.2s x 2^attempt, capped at 30s, with jitter.
+    // 1.2s x 2^attempt (hub: 0.5s x 2^attempt), capped at 30s, with jitter.
+    // The exponent cap only keeps the power finite; the 30s cap bites first.
     const delay =
-      Math.min(30_000, 1200 * Math.pow(2, Math.min(this.attempt++, 5))) +
-      Math.floor(Math.random() * 400)
+      Math.min(30_000, (this.opts.retryBaseMs ?? 1200) * Math.pow(2, Math.min(this.attempt++, 10))) +
+      Math.floor(Math.random() * (this.opts.retryJitterMs ?? 400))
     this.retryTimer = setTimeout(() => {
       this.retryTimer = null
       this.ensure()
     }, delay)
+  }
+}
+
+// ---- Shared kline hub -------------------------------------------------------
+//
+// The companion / workspace charts share one socket, with subscriptions
+// reference-counted per stream. This used to be its own multiplexer
+// (services/klineHub.ts, ported from the Pro terminal); it is now a thin layer
+// over StreamMux with the hub's own timings: a bare connect URL and one
+// SUBSCRIBE on open, frames of at most 100 streams, 250ms coalescing, no
+// minimum gap, a 15s idle close and a 0.5s x 2^n reconnect backoff.
+
+/** A kline event exactly as Binance sends it (`{ e: 'kline', s, k: {...} }`). */
+export type KlineEvent = { e: string; s?: string; k: Record<string, unknown> }
+export type KlineHandler = (d: KlineEvent) => void
+
+/** Binance allows 1024 streams per connection; stay well inside it. */
+export const MAX_HUB_STREAMS = 200
+
+export interface HubOptions {
+  url: string
+  /** Delay before pending (un)subscriptions are sent, so bursts coalesce. */
+  flushMs: number
+  /** Close the socket after this long with no subscriptions. */
+  idleCloseMs: number
+  onStatus?: (up: boolean, url: string) => void
+}
+
+export class KlineHub {
+  private opts: HubOptions
+  private mux: StreamMux
+  private subs = new Map<string, Set<KlineHandler>>()
+  private up = false
+
+  constructor(opts: Partial<HubOptions> = {}) {
+    this.opts = {
+      url: 'wss://stream.binance.com:9443/stream',
+      flushMs: 250,
+      idleCloseMs: 15_000,
+      ...opts,
+    }
+    this.mux = new StreamMux({
+      base: this.opts.url,
+      flushMs: this.opts.flushMs,
+      minGapMs: 0,
+      idleCloseMs: this.opts.idleCloseMs,
+      streamsInUrl: false,
+      maxPerFrame: 100,
+      retryBaseMs: 500,
+      retryJitterMs: 300,
+      onChange: () => {
+        const now = this.mux.connected
+        if (now === this.up) return
+        this.up = now
+        this.opts.onStatus?.(now, this.opts.url)
+      },
+    })
+  }
+
+  get streamCount(): number {
+    return this.subs.size
+  }
+  get connected(): boolean {
+    return this.mux.connected
+  }
+  /** Sockets created — the tests use it to prove multiplexing. */
+  get socketsOpened(): number {
+    return this.mux.socketsOpened
+  }
+
+  /** `sym` is a Binance symbol (BTCUSDT), `interval` a native Binance interval. */
+  static key(sym: string, interval: string): string {
+    return sym.toLowerCase() + '@kline_' + interval
+  }
+
+  subscribe(sym: string, interval: string, h: KlineHandler): () => void {
+    const k = KlineHub.key(sym, interval)
+    let set = this.subs.get(k)
+    if (!set) {
+      if (this.subs.size >= MAX_HUB_STREAMS)
+        throw new Error('Stream limit reached (' + MAX_HUB_STREAMS + ')')
+      set = new Set()
+      this.subs.set(k, set)
+      this.sync()
+    }
+    set.add(h)
+    let done = false
+    return () => {
+      if (done) return
+      done = true
+      const s = this.subs.get(k)
+      if (!s) return
+      s.delete(h)
+      if (s.size) return
+      this.subs.delete(k)
+      this.sync()
+    }
+  }
+
+  /** Hand the mux the current stream set; each stream fans out to its subscribers. */
+  private sync(): void {
+    const want: Record<string, StreamHandler> = {}
+    this.subs.forEach((_s, k) => {
+      want[k] = (data) => this.deliver(k, data)
+    })
+    this.mux.want(want)
+  }
+
+  private deliver(k: string, data: unknown): void {
+    const d = data as KlineEvent | null
+    if (!d || d.e !== 'kline' || !d.k) return
+    const set = this.subs.get(k)
+    if (!set) return
+    set.forEach((h) => {
+      try {
+        h(d)
+      } catch (e) {
+        /* one bad handler must not starve the rest */
+      }
+    })
   }
 }

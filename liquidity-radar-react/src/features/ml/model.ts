@@ -5,7 +5,7 @@
 // (tf.tidy where possible) — leaving GPU-backed tensors uncollected is a
 // real, fast memory leak in a long-running session, exactly the class of bug
 // this session's audit has been finding and fixing elsewhere in this app.
-import * as tf from '@tensorflow/tfjs'
+import * as tf from './tf'
 import type { CandleFlat } from '../../services/market'
 import { FEATURE_NAMES, buildDataset, closedBars, latestFeatures } from './features'
 import type { Sample } from './features'

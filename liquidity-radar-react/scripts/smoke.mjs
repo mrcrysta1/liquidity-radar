@@ -115,8 +115,6 @@ server.listen(PORT, async () => {
 
     await page.goto(`http://127.0.0.1:${PORT}/`, { waitUntil: 'domcontentloaded' })
 
-    const count = (sel) => page.evaluate((s) => document.querySelectorAll(s).length, sel)
-
     // Assert the invariant, not a headcount: every section must be reachable
     // and every nav button must point at a section that exists. A raw count
     // breaks whenever navigation is rearranged, which tells you nothing.

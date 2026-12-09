@@ -1,0 +1,73 @@
+/* Liquidation heat map (components/analysis/LiqHeatmap.tsx).
+   Moved out of index.css: these rules are only used by this lazy view,
+   so they load with its chunk instead of on every first paint. */
+
+.liqhm-seg{display:flex;gap:2px;background:var(--sunk-2);border:1px solid var(--border2);border-radius:8px;padding:2px}
+.liqhm-cmaps{display:flex;gap:4px}
+.liqhm-cmap{
+  width:18px;height:20px;border-radius:5px;border:1px solid var(--border2);
+  cursor:pointer;padding:0;transition:transform .12s,border-color .14s;
+}
+.liqhm-cmap:hover{transform:scale(1.1)}
+.liqhm-thr{
+  display:flex;align-items:center;gap:6px;font-size:var(--text-xs);color:var(--dim);
+  font-family:var(--mono);white-space:nowrap;
+}
+.liqhm-chk{display:flex;align-items:center;gap:5px;font-size:var(--text-xs);color:var(--dim);font-family:var(--mono)}
+.liqhm-stage{display:flex;align-items:stretch;gap:0;margin-top:10px;height:clamp(300px,42vh,460px);
+  border:1px solid var(--border);border-radius:10px;overflow:hidden;background:#0C0A1A}
+.liqhm-wrap{position:relative;flex:1;min-width:0;height:100%;touch-action:pan-y;cursor:crosshair;
+  -webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
+.liqhm-wrap canvas.liqhm-over{pointer-events:none}
+.liqhm-legend{position:relative;flex:0 0 60px;display:flex;flex-direction:column;align-items:flex-start;
+  padding:10px 0 24px 6px;background:#0C0A1A;border-left:1px solid rgba(255,255,255,.06)}
+.liqhm-legend-u{position:absolute;top:0;left:6px;right:0;font:600 9px var(--mono);letter-spacing:.06em;color:#6F7790}
+.liqhm-ramp{position:relative;flex:1;width:10px;margin-top:4px;border-radius:3px;background:var(--liq-ramp-v);
+  box-shadow:inset 0 0 0 1px rgba(255,255,255,.08)}
+.liqhm-tick{position:absolute;left:14px;bottom:calc(var(--p) * 100%);transform:translateY(50%);
+  font:500 10px/1 var(--mono);color:#9AA3B8;white-space:nowrap}
+.liqhm-tick::before{content:'';position:absolute;left:-6px;top:50%;width:4px;height:1px;background:rgba(255,255,255,.35)}
+.liqhm-tip{
+  position:absolute;left:0;top:0;z-index:6;pointer-events:none;visibility:hidden;
+  display:flex;flex-direction:column;gap:4px;min-width:168px;padding:8px 10px;
+  background:rgba(14,12,30,.94);border:1px solid rgba(255,255,255,.12);border-radius:8px;
+  font-family:var(--mono);font-size:11px;color:#9AA3B8;box-shadow:0 8px 24px rgba(0,0,0,.45);
+  -webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px);
+}
+.liqhm-tip-t{color:#C8CEDD;font-weight:600;padding-bottom:4px;border-bottom:1px solid rgba(255,255,255,.08)}
+.liqhm-tip-r{display:flex;align-items:center;justify-content:space-between;gap:14px}
+.liqhm-sw{width:9px;height:9px;border-radius:2px;flex-shrink:0;box-shadow:0 0 0 1px rgba(255,255,255,.25)}
+.liqhm-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:10px}
+.liqhm-pills{display:flex;gap:2px;padding:2px;border-radius:9px;background:var(--sunk-2);border:1px solid var(--hair-2)}
+.liqhm-state{position:absolute;inset:0;z-index:5;display:grid;place-items:center;padding:16px;overflow:hidden;
+  background:#0C0A1A}
+.liqhm-state::after{content:'';position:absolute;inset:0;transform:translateX(-100%);
+  background:linear-gradient(100deg,transparent 20%,rgba(124,92,255,.10) 50%,transparent 80%);animation:skSweep 1.6s linear infinite}
+[data-theme="light"] .liqhm-seg{background:var(--card2)}
+@media (max-width:600px){
+.liqhm-stage{flex-direction:column}
+.liqhm-wrap{flex:1;height:auto;min-height:0}
+.liqhm-legend{flex:0 0 34px;flex-direction:row;align-items:flex-start;padding:6px 64px 0 34px;border-left:none;border-top:1px solid rgba(255,255,255,.06)}
+.liqhm-legend-u{top:5px;left:6px;right:auto}
+.liqhm-ramp{flex:1;width:auto;height:8px;margin:0;background:var(--liq-ramp-h)}
+.liqhm-tick{left:calc(var(--p) * 100%);bottom:auto;top:12px;transform:translateX(-50%)}
+.liqhm-tick::before{left:50%;top:-4px;width:1px;height:4px}
+.liqhm-bar{gap:6px}
+.liqhm-tip{min-width:150px;font-size:10.5px}
+.liqhm-quote{display:none}
+.liqhm-bar .liqhm-pills{flex:1 1 100%}
+}
+@media (max-width:900px){
+.liqhm-cmap{width:30px;height:28px}
+}
+.liqhm-fire{color:#ff5a3c;filter:drop-shadow(0 0 6px rgba(255,90,60,.6))}
+.liqhm-views{display:flex;gap:4px;padding:3px;border-radius:10px;background:var(--sunk-2);border:1px solid var(--hair-2)}
+.liqhm-lev{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:10px;font-size:11.5px;color:var(--muted)}
+#tab-analysis .liqhm-tools{margin-top:10px}
+.liqhm-note{margin:8px 0 0;font-size:var(--text-xs);color:var(--dim)}
+.liqhm-full .liqhm-stage,#tab-analysis .liqhm-full .liqhm-stage{flex:1;min-height:0;height:auto}
+@media (max-width:760px){
+.liqhm-thr{display:none}
+.liqhm-stage{height:clamp(300px,52vh,420px)}
+.liqhm-views{order:3;flex-basis:100%;overflow-x:auto}
+}

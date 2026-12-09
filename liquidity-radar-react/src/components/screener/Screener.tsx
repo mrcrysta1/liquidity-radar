@@ -219,7 +219,7 @@ export function Screener() {
   const loading = !all.length && !offline
 
   return (
-    <div className="card sc-card">
+    <div className="card scr-card">
       <div className="sc-toolbar">
         <div className="sc-presets" role="group" aria-label="Presets">
           {PRESETS.map((p) => (

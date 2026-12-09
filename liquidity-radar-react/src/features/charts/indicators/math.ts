@@ -4,42 +4,23 @@
 // indicator has not warmed up yet, so a series index always lines up with a
 // candle index.
 import type { CandleFlat } from '../../../services/market'
+// The shared moving averages, RSI, true range / ATR and anchored VWAP live in
+// utils/indicators; the chart keeps its names for them here.
+import {
+  smaArr as sma,
+  emaSeries as ema,
+  rsiSeries as rsi,
+  trueRange,
+  atrSeries as atr,
+  rma,
+  vwapBands,
+  vwapPeriod,
+} from '../../../utils/indicators.ts'
+
+export { sma, ema, rsi, trueRange, atr, rma, vwapBands }
 
 export type Series = (number | null)[]
 const NaNs = (n: number): Series => Array(n).fill(null)
-
-export function sma(v: number[], p: number): Series {
-  const out = NaNs(v.length)
-  let s = 0
-  for (let i = 0; i < v.length; i++) {
-    s += v[i]
-    if (i >= p) s -= v[i - p]
-    if (i >= p - 1) out[i] = s / p
-  }
-  return out
-}
-
-export function ema(v: number[], p: number): Series {
-  const out = NaNs(v.length)
-  const k = 2 / (p + 1)
-  let prev: number | null = null
-  let seed = 0
-  for (let i = 0; i < v.length; i++) {
-    if (i < p - 1) {
-      seed += v[i]
-      continue
-    }
-    if (i === p - 1) {
-      seed += v[i]
-      prev = seed / p
-      out[i] = prev
-      continue
-    }
-    prev = v[i] * k + (prev as number) * (1 - k)
-    out[i] = prev
-  }
-  return out
-}
 
 export function wma(v: number[], p: number): Series {
   const out = NaNs(v.length)
@@ -48,31 +29,6 @@ export function wma(v: number[], p: number): Series {
     let s = 0
     for (let j = 0; j < p; j++) s += v[i - j] * (p - j)
     out[i] = s / den
-  }
-  return out
-}
-
-export function rsi(close: number[], p = 14): Series {
-  const out = NaNs(close.length)
-  let g = 0
-  let l = 0
-  for (let i = 1; i < close.length; i++) {
-    const d = close[i] - close[i - 1]
-    const up = Math.max(d, 0)
-    const dn = Math.max(-d, 0)
-    if (i <= p) {
-      g += up
-      l += dn
-      if (i === p) {
-        g /= p
-        l /= p
-        out[i] = l === 0 ? 100 : 100 - 100 / (1 + g / l)
-      }
-      continue
-    }
-    g = (g * (p - 1) + up) / p
-    l = (l * (p - 1) + dn) / p
-    out[i] = l === 0 ? 100 : 100 - 100 / (1 + g / l)
   }
   return out
 }
@@ -106,81 +62,6 @@ export function bollinger(close: number[], p = 20, mult = 2) {
     lower[i] = m - mult * sd
   }
   return { mid, upper, lower }
-}
-
-export function trueRange(c: CandleFlat[]): number[] {
-  return c.map((k, i) =>
-    i === 0
-      ? k.h - k.l
-      : Math.max(k.h - k.l, Math.abs(k.h - c[i - 1].c), Math.abs(k.l - c[i - 1].c)),
-  )
-}
-
-export function atr(c: CandleFlat[], p = 14): Series {
-  const tr = trueRange(c)
-  const out = NaNs(c.length)
-  let prev = 0
-  for (let i = 0; i < tr.length; i++) {
-    if (i < p) {
-      prev += tr[i]
-      if (i === p - 1) {
-        prev /= p
-        out[i] = prev
-      }
-      continue
-    }
-    prev = (prev * (p - 1) + tr[i]) / p
-    out[i] = prev
-  }
-  return out
-}
-
-/** Where an anchored VWAP restarts: 1 each UTC day, 2 each week (Monday), 3 each month. */
-function vwapPeriod(t: number, anchor: number): number {
-  if (anchor === 3) {
-    const d = new Date(t)
-    return d.getUTCFullYear() * 12 + d.getUTCMonth()
-  }
-  const day = Math.floor(t / 86400000)
-  // 1970-01-01 was a Thursday: shift so weeks start on Monday.
-  return anchor === 2 ? Math.floor((day + 3) / 7) : day
-}
-
-/**
- * Anchored VWAP with optional bands, as TradingView's VWAP: the session, week
- * or month restarts it, and the bands sit `mult` volume-weighted standard
- * deviations either side (mult 0: no bands).
- */
-export function vwapBands(c: CandleFlat[], anchor = 1, mult = 0): { v: Series; u: Series; l: Series } {
-  const v = NaNs(c.length)
-  const u = NaNs(c.length)
-  const l = NaNs(c.length)
-  let pv = 0
-  let pv2 = 0
-  let vol = 0
-  let period = NaN
-  for (let i = 0; i < c.length; i++) {
-    const k = vwapPeriod(c[i].t, anchor)
-    if (k !== period) {
-      period = k
-      pv = 0
-      pv2 = 0
-      vol = 0
-    }
-    const tp = (c[i].h + c[i].l + c[i].c) / 3
-    pv += tp * c[i].v
-    pv2 += tp * tp * c[i].v
-    vol += c[i].v
-    if (!vol) continue
-    const mean = pv / vol
-    v[i] = mean
-    if (mult > 0) {
-      const sd = Math.sqrt(Math.max(0, pv2 / vol - mean * mean))
-      u[i] = mean + mult * sd
-      l[i] = mean - mult * sd
-    }
-  }
-  return { v, u, l }
 }
 
 export function stochastic(c: CandleFlat[], kP = 14, dP = 3) {
@@ -316,25 +197,6 @@ export function onDefined(s: Series, fn: (v: number[]) => Series): Series {
   let last = NaN
   const tail = s.slice(start).map((x) => (x == null || !isFinite(x) ? last : (last = x)))
   return [...NaNs(start), ...fn(tail).map((x) => (x == null || !isFinite(x) ? null : x))]
-}
-
-/** Wilder's moving average (RMA / SMMA): SMA seed, then (prev*(p-1)+x)/p. */
-export function rma(v: number[], p: number): Series {
-  const out = NaNs(v.length)
-  let prev = 0
-  for (let i = 0; i < v.length; i++) {
-    if (i < p) {
-      prev += v[i]
-      if (i === p - 1) {
-        prev /= p
-        out[i] = prev
-      }
-      continue
-    }
-    prev = (prev * (p - 1) + v[i]) / p
-    out[i] = prev
-  }
-  return out
 }
 
 export function highest(v: number[], p: number): Series {

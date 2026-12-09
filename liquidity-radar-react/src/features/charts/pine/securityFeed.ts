@@ -49,8 +49,14 @@ function load(key: string, symbol: string, tf: string, want: number): void {
   e.loading = true
   e.want = want
   const entry = e
-  import('../../../services/marketData')
-    .then((m) => m.loadCandleWindow(symbol, appTf(tf), want))
+  // Load the module, then fetch, as separate steps: a `.then` chained straight
+  // onto `import()` is folded into Vite's chunk-preload wrapper, where a failed
+  // request would be reported as a failed chunk (vite:preloadError).
+  const load = async () => {
+    const m = await import('../../../services/marketData')
+    return m.loadCandleWindow(symbol, appTf(tf), want)
+  }
+  load()
     .then((rows) => {
       entry.bars = rows.map((k) => ({ t: k.t, o: k.o, h: k.h, l: k.l, c: k.c, v: k.v }))
       entry.at = Date.now()
