@@ -766,6 +766,23 @@ server.listen(PORT, async () => {
     await scenario(8, 'Rapid clicks between cells settle consistently', async (check) => {
       let s = await snap()
       const allSyms = [s.sym, ...s.cells.map((c) => symOfTitle(c.title))].sort().join()
+      // Ticker prices for every coin up front: the fetch used to sit inside
+      // the 5 s window below, so a slow Binance answer failed the check even
+      // when the chart had already settled (ticks move far less than 10 %).
+      const prices = await page.evaluate(async (syms) => {
+        const out = {}
+        await Promise.all(
+          syms.map(async (sym) => {
+            try {
+              const r = await fetch('https://api.binance.com/api/v3/ticker/price?symbol=' + sym)
+              out[sym] = Number((await r.json()).price)
+            } catch (e) {
+              out[sym] = null
+            }
+          }),
+        )
+        return out
+      }, [s.sym, ...s.cells.map((c) => symOfTitle(c.title))])
       const seq = [1, 2, 3, 0, 2, 1, 3]
       let lastWant = ''
       for (const pos of seq) {
@@ -800,14 +817,7 @@ server.listen(PORT, async () => {
       )
       // Stale-response guard: the main chart's candles (its legend shows the
       // last one) must belong to the coin it claims to show.
-      const price = await page.evaluate(async (sym) => {
-        try {
-          const r = await fetch('https://api.binance.com/api/v3/ticker/price?symbol=' + sym)
-          return Number((await r.json()).price)
-        } catch (e) {
-          return null
-        }
-      }, s.sym)
+      const price = prices[s.sym]
       if (!price) {
         console.log('    (skipped candle sanity: no ticker price for ' + s.sym + ')')
         return
