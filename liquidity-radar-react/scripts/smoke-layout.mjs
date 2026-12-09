@@ -10,8 +10,8 @@
 //
 // Server and Chrome discovery mirror scripts/smoke.mjs.
 import http from 'node:http'
-import { createReadStream, existsSync } from 'node:fs'
-import { dirname, resolve, extname } from 'node:path'
+import { createReadStream, existsSync, mkdirSync } from 'node:fs'
+import { dirname, resolve, extname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import puppeteer from 'puppeteer-core'
 
@@ -19,6 +19,9 @@ const __dirname = dirname(fileURLToPath(import.meta.url))
 const DIST = resolve(__dirname, '..', 'dist')
 const PORT = Number(process.env.SMOKE_PORT) || 8718
 const ORIGIN = `http://127.0.0.1:${PORT}`
+/** SMOKE_SHOTS=<dir> saves a screenshot of each failed scenario (CI keeps them as artifacts). */
+const SHOTS = process.env.SMOKE_SHOTS || ''
+if (SHOTS) mkdirSync(SHOTS, { recursive: true })
 const MIME = {
   '.html': 'text/html',
   '.js': 'text/javascript',
@@ -29,6 +32,7 @@ const MIME = {
 }
 function findChrome() {
   if (process.env.CHROME_PATH) return process.env.CHROME_PATH
+  if (process.env.PUPPETEER_EXECUTABLE_PATH) return process.env.PUPPETEER_EXECUTABLE_PATH
   const candidates =
     process.platform === 'win32'
       ? [
@@ -85,7 +89,13 @@ const EXTERNAL_NOISE = [
   'ERR_INTERNET_DISCONNECTED',
   'rss2json',
 ]
-const isNoise = (m) => EXTERNAL_NOISE.some((p) => m.includes(p))
+// GitHub's US runners cannot open Binance WebSockets (geo-block); CI sets
+// SMOKE_NO_BINANCE_WS=1 so those handshake failures are not counted as app errors.
+const NO_BINANCE_WS = !!process.env.SMOKE_NO_BINANCE_WS
+const isBinanceWs = (m) =>
+  /WebSocket connection to 'wss:\/\/(stream|fstream|dstream)\.binance/.test(m)
+const isNoise = (m) =>
+  EXTERNAL_NOISE.some((p) => m.includes(p)) || (NO_BINANCE_WS && isBinanceWs(m))
 // Chrome logs a console error when a socket the app is tearing down (coin or
 // interval switch) gets a server ping after close, or is closed while still
 // connecting. Browser-level socket lifecycle: counted and reported, not failed.
@@ -146,6 +156,8 @@ async function scenario(id, name, fn) {
   check('no console/page errors', errs.length === 0, errs.slice(0, 5))
   const ok = !fatal && checks.every((c) => c.ok)
   results.push({ id, name, ok, checks, fatal, errors: errs })
+  if (!ok && SHOTS && page)
+    await page.screenshot({ path: join(SHOTS, `layout-${id}.png`), fullPage: true }).catch(() => {})
   console.log(`\n[${ok ? 'PASS' : 'FAIL'}] ${id}. ${name}`)
   if (fatal) console.log('    FATAL: ' + fatal)
   for (const c of checks)
@@ -350,9 +362,63 @@ server.listen(PORT, async () => {
       args: ['--no-sandbox', '--disable-gpu'],
     })
     page = await browser.newPage()
+    // A navigation mid-scenario destroys the execution context and fails the
+    // scenario with a puppeteer error; log every main-frame navigation with
+    // its type and the app's chunk-reload flag so the cause is visible.
+    page.on('framenavigated', async (f) => {
+      if (f !== page.mainFrame()) return
+      let info
+      try {
+        info = await page.evaluate(() => {
+          const diag = sessionStorage.getItem('lr-preload-diag')
+          sessionStorage.removeItem('lr-preload-diag')
+          return (
+            ((performance.getEntriesByType('navigation')[0] || {}).type || '?') +
+            ' chunk-reload=' +
+            sessionStorage.getItem('lr-chunk-reload') +
+            (diag ? ' ' + diag : '')
+          )
+        })
+      } catch {
+        info = '(context gone)'
+      }
+      console.log('    [nav] ' + f.url() + ' ' + info)
+    })
+    page.on('response', (r) => {
+      if (r.status() >= 400 && /\/assets\//.test(r.url()))
+        console.log('    [http ' + r.status() + '] ' + r.url().slice(-70))
+    })
+    // The app reloads once when a lazy chunk fails to import (main.tsx,
+    // vite:preloadError). Print the rejected import so a reload has a cause.
+    await page.evaluateOnNewDocument(() => {
+      window.addEventListener(
+        'vite:preloadError',
+        (e) => {
+          const p = e.payload || {}
+          const msg =
+            '[preload-error] ' +
+            (p.message || String(p)) +
+            ' | ' +
+            String(p.stack || '')
+              .split('\n')
+              .slice(0, 12)
+              .join(' <- ')
+          console.log(msg)
+          // The app reloads right away, which can drop the console line:
+          // keep it across the reload too.
+          try {
+            sessionStorage.setItem('lr-preload-diag', msg)
+          } catch {
+            /* no storage */
+          }
+        },
+        true,
+      )
+    })
     page.on('pageerror', (e) => recordError('pageerror: ' + e.message))
     page.on('console', (m) => {
       if (m.type() === 'error') recordError('console: ' + m.text().slice(0, 300))
+      else if (m.text().startsWith('[preload-error]')) console.log('    ' + m.text().slice(0, 400))
     })
 
     await page.goto(ORIGIN + '/', { waitUntil: 'domcontentloaded' })
@@ -700,6 +766,23 @@ server.listen(PORT, async () => {
     await scenario(8, 'Rapid clicks between cells settle consistently', async (check) => {
       let s = await snap()
       const allSyms = [s.sym, ...s.cells.map((c) => symOfTitle(c.title))].sort().join()
+      // Ticker prices for every coin up front: the fetch used to sit inside
+      // the 5 s window below, so a slow Binance answer failed the check even
+      // when the chart had already settled (ticks move far less than 10 %).
+      const prices = await page.evaluate(async (syms) => {
+        const out = {}
+        await Promise.all(
+          syms.map(async (sym) => {
+            try {
+              const r = await fetch('https://api.binance.com/api/v3/ticker/price?symbol=' + sym)
+              out[sym] = Number((await r.json()).price)
+            } catch (e) {
+              out[sym] = null
+            }
+          }),
+        )
+        return out
+      }, [s.sym, ...s.cells.map((c) => symOfTitle(c.title))])
       const seq = [1, 2, 3, 0, 2, 1, 3]
       let lastWant = ''
       for (const pos of seq) {
@@ -734,14 +817,7 @@ server.listen(PORT, async () => {
       )
       // Stale-response guard: the main chart's candles (its legend shows the
       // last one) must belong to the coin it claims to show.
-      const price = await page.evaluate(async (sym) => {
-        try {
-          const r = await fetch('https://api.binance.com/api/v3/ticker/price?symbol=' + sym)
-          return Number((await r.json()).price)
-        } catch (e) {
-          return null
-        }
-      }, s.sym)
+      const price = prices[s.sym]
       if (!price) {
         console.log('    (skipped candle sanity: no ticker price for ' + s.sym + ')')
         return
@@ -972,11 +1048,10 @@ server.listen(PORT, async () => {
       // bar from the live one even on SOL's 4h. Near the right edge it would
       // still sit inside the live 4h bar.
       const a = await hoverAt(0.4, synced)
-      check(
-        'hovering the main chart switches every companion legend to a past bar',
-        synced(a),
-        { live, hovered: a },
-      )
+      check('hovering the main chart switches every companion legend to a past bar', synced(a), {
+        live,
+        hovered: a,
+      })
       const b = await hoverAt(0.25, (l) => l.some((t, i) => t !== a[i]))
       check(
         'a different hovered time shows a different bar',
@@ -1083,7 +1158,11 @@ server.listen(PORT, async () => {
       const cellsOf = (s) => s.cells.map((c) => [c.pos, symOfTitle(c.title), c.meta])
       const wantCells = cellsOf(want)
       const wantInd = (want.mainInd || []).map((i) => i.type)
-      check('setup: 4 cells, distinct coins', want.cells.length === 3 && new Set(wantCells.map((c) => c[1]).concat(want.sym)).size === 4, wantCells)
+      check(
+        'setup: 4 cells, distinct coins',
+        want.cells.length === 3 && new Set(wantCells.map((c) => c[1]).concat(want.sym)).size === 4,
+        wantCells,
+      )
       check('setup: main chart has an indicator', wantInd.length === 1, want.mainInd)
 
       const openMenu = async () => {
@@ -1096,10 +1175,22 @@ server.listen(PORT, async () => {
       await page.type('.layout-menu .sl-input', 'Test')
       await page.keyboard.press('Enter')
       await sleep(300)
-      const stored = await page.evaluate(() => JSON.parse(localStorage.getItem('lr-savedLayouts-v1') || 'null'))
-      check('saved under lr-savedLayouts-v1 (v1)', stored?.v === 1 && stored.items?.[0]?.name === 'Test', stored)
-      check('snapshot holds the 4-cell layout', stored?.items?.[0]?.snapshot?.n === 4, stored?.items?.[0]?.snapshot)
-      const listed = await page.$$eval('.layout-menu .sl-name', (b) => b.map((x) => x.getAttribute('aria-label')))
+      const stored = await page.evaluate(() =>
+        JSON.parse(localStorage.getItem('lr-savedLayouts-v1') || 'null'),
+      )
+      check(
+        'saved under lr-savedLayouts-v1 (v1)',
+        stored?.v === 1 && stored.items?.[0]?.name === 'Test',
+        stored,
+      )
+      check(
+        'snapshot holds the 4-cell layout',
+        stored?.items?.[0]?.snapshot?.n === 4,
+        stored?.items?.[0]?.snapshot,
+      )
+      const listed = await page.$$eval('.layout-menu .sl-name', (b) =>
+        b.map((x) => x.getAttribute('aria-label')),
+      )
       check('listed as "Load layout Test"', listed.includes('Load layout Test'), listed)
       await page.click('#radarChartCard .layout-btn') // close
       await sleep(200)
@@ -1112,7 +1203,9 @@ server.listen(PORT, async () => {
       const changedS = await snap()
       check(
         'precondition: setup changed',
-        changedS.cells.length === 1 && changedS.sym === 'XRPUSDT' && indCount(changedS.mainInd) === 0,
+        changedS.cells.length === 1 &&
+          changedS.sym === 'XRPUSDT' &&
+          indCount(changedS.mainInd) === 0,
         { cells: changedS.cells.length, sym: changedS.sym, ind: changedS.mainInd },
       )
 
@@ -1122,14 +1215,21 @@ server.listen(PORT, async () => {
       await sleep(2000)
       const s = await snap()
       check('menu closed after loading', !(await page.$('.layout-menu')))
-      check('4 cells again', s.cells.length === 3 && s.layout?.n === 4, { cells: s.cells.length, n: s.layout?.n })
+      check('4 cells again', s.cells.length === 3 && s.layout?.n === 4, {
+        cells: s.cells.length,
+        n: s.layout?.n,
+      })
       check('active cell 0 again', s.wrapOrder === '0' && s.layout?.active === 0, s.wrapOrder)
       check('active chart coin restored (' + want.sym + ')', s.sym === want.sym, s.sym)
       check('active chart timeframe restored (' + want.lsTf + ')', s.lsTf === want.lsTf, s.lsTf)
-      check('every companion coin + timeframe restored', JSON.stringify(cellsOf(s)) === JSON.stringify(wantCells), {
-        want: wantCells,
-        got: cellsOf(s),
-      })
+      check(
+        'every companion coin + timeframe restored',
+        JSON.stringify(cellsOf(s)) === JSON.stringify(wantCells),
+        {
+          want: wantCells,
+          got: cellsOf(s),
+        },
+      )
       check(
         'main indicator restored',
         JSON.stringify((s.mainInd || []).map((i) => i.type)) === JSON.stringify(wantInd),
@@ -1143,7 +1243,9 @@ server.listen(PORT, async () => {
       await sleep(2500)
       await gotoCharts()
       await openMenu()
-      const after = await page.$$eval('.layout-menu .sl-name', (b) => b.map((x) => x.getAttribute('aria-label')))
+      const after = await page.$$eval('.layout-menu .sl-name', (b) =>
+        b.map((x) => x.getAttribute('aria-label')),
+      )
       check('saved list persists across reload', after.includes('Load layout Test'), after)
 
       // Rename, then delete with confirm (keyboard-free paths are covered above).
@@ -1156,7 +1258,9 @@ server.listen(PORT, async () => {
       await page.type('.layout-menu .sl-input', 'Test 2')
       await page.keyboard.press('Enter')
       await sleep(200)
-      const renamed = await page.$$eval('.layout-menu .sl-name', (b) => b.map((x) => x.getAttribute('aria-label')))
+      const renamed = await page.$$eval('.layout-menu .sl-name', (b) =>
+        b.map((x) => x.getAttribute('aria-label')),
+      )
       check('rename', renamed.join() === 'Load layout Test 2', renamed)
       await page.click('.layout-menu [aria-label="Delete layout Test 2"]')
       await sleep(150)
@@ -1167,8 +1271,14 @@ server.listen(PORT, async () => {
       check('delete asks first', /Test 2/.test(asking.text) && asking.stored === 1, asking)
       await page.click('.layout-menu .sl-btn.danger.pri')
       await sleep(200)
-      const left = await page.evaluate(() => JSON.parse(localStorage.getItem('lr-savedLayouts-v1') || 'null'))
-      check('deleted', (await page.$$('.layout-menu .sl-name')).length === 0 && left?.items?.length === 0, left)
+      const left = await page.evaluate(() =>
+        JSON.parse(localStorage.getItem('lr-savedLayouts-v1') || 'null'),
+      )
+      check(
+        'deleted',
+        (await page.$$('.layout-menu .sl-name')).length === 0 && left?.items?.length === 0,
+        left,
+      )
       await page.click('#radarChartCard .layout-btn')
     })
   } catch (e) {

@@ -122,6 +122,67 @@ Entry format:
   appears in builds that have the env var (Vercel), not in a local build
   without .env.
 
+## 2026-12-08 — Component tests + browser smoke suites in CI (learning bot untouched)
+- Asked: raise test coverage from "engine/API unit tests only" to React
+  component + browser coverage, and run the smoke suites on GitHub Actions;
+  learning bot (features/selflearn, radar-worker, native.ts) untouched.
+- Done (branch test/component-tests-and-ci-smoke, PR opened by the lead):
+  - Component tests: vitest 5.1.2 + @testing-library/react 16.3.3 +
+    jest-dom 8.0.0 + jsdom 31.0.1 (exact pins, one justified dependency
+    addition). `vitest.config.ts` (jsdom, `src/test/setup.ts` stubs fetch and
+    WebSocket so nothing reaches Binance, include `src/**/*.test.{ts,tsx}`).
+    `npm run test:ui` runs them; `npm test` now runs engines + API + components;
+    `npm run test:ui:coverage` prints a v8 text + lcov summary (no thresholds).
+    11 suites / 95 tests: Sidebar + real switchTab (rail, phone bar, sheet,
+    section/button `.active`, collapse memory), Shell (12 sections, nav ↔
+    section invariant, engine ids, chart card hop between Radar and Charts
+    hosts, lazy tab mounts on open, #track-record), HomeDashboard (every tile
+    skeleton → data, movers order, venue bps, liquidation totals, watchlist,
+    market overview, tick re-render), RadarHero (price / change / range /
+    volume, 1 s tick, pauses off-tab, confluence verdict), SettingsPage (tab
+    memory, source register search + transport filter, palette cards re-skin
+    <html>), features/theme (sun/moon button writes `data-theme` + lr-theme,
+    light/dark palette faces, picker), usePolled, useDismiss, WhenTab,
+    services/tradeTape and services/fearGreed (one request per symbol within
+    TTL, in-flight dedupe, failures not cached).
+  - CI: `.github/workflows/ci.yml` gains a `smoke` job — builds once, then
+    runs `npm run smoke` (8717), `smoke:layout` (8718) and `smoke:styles`
+    (8719) serially in one job (no port clashes), Chrome from
+    browser-actions/setup-chrome via CHROME_PATH (scripts also honour
+    PUPPETEER_EXECUTABLE_PATH; `/usr/bin/google-chrome` fallback), screenshots
+    uploaded as an artifact on failure (`SMOKE_SHOTS` — smoke.mjs final state,
+    smoke-layout.mjs failed scenarios; `STYLE_SHOTS` for styles). `checks`
+    job unchanged apart from running the component tests through the
+    coverage script; worker-ci.yml untouched.
+- Status/numbers: lint 12 warnings / 0 errors (baseline), tsc clean,
+  npm test 2216 engine + 220 API + 95 component assertions pass (component
+  run ≈ 30 s; v8 coverage of src/ 11.4 % statements / 12.7 % lines — a
+  starting line, not a target), build and bundle budgets pass. 2026-12-09,
+  refreshed on master (#225/#226/#228/#229 in; lockfile regenerated): lint
+  0/0, tsc, 2258 + 220 + 95 tests, build, budgets; local smoke 12/12 and
+  smoke:layout 12/12. Suite fixes found by running them: scenario 8 fetched
+  its ticker price inside the 5 s window (prices now fetched before the
+  clicks); dropped CoinGecko icons are not app errors; the styles suite no
+  longer aborts on a direct api.binance.com ping (GitHub's US runners are
+  geo-blocked for REST too, but the app's failover delivers candles — gate on
+  the chart rendering) and reports the Tick style as SKIP there (it is built
+  from the live trade stream, which the runner cannot open). Sidebar test
+  follows #228's aria-current. CI smoke job on the runner: smoke 11 pass +
+  1 skip (streams), layout 12/12, styles 22 styles pass + tick SKIP.
+  features/selflearn, radar-worker, native.ts: zero diff.
+- Open:
+  - First CI run showed the streams gate failing on the US runner (Binance
+    WebSockets geo-blocked). The smoke step now sets SMOKE_NO_BINANCE_WS=1:
+    that one gate reports SKIP and socket failures are not app errors; every
+    other gate stays enforced. Local runs are unchanged.
+the smoke job depends on live Binance data — GitHub's US runners are
+  sometimes refused (HTTP 451), which would fail "streams live" / "hero
+  price" gates; watch the first runs and decide whether to make the smoke job
+  non-required. WhenTab has no saveData branch to test (the asked-for
+  assertion does not apply to the current component). Coverage thresholds
+  still to be chosen.
+
+
 ## 2026-12-08 — Streams, feeds, indicators: one layer each; lint at zero warnings
 - Asked: code-quality follow-ups from the 2026-12-08 audit — one kline
   WebSocket layer, one RSS/news pipeline, all EMA/SMA/RSI/ATR/VWAP maths via
