@@ -12,6 +12,8 @@ import { PALETTES, applyPalette, activePalette } from '../features/theme/theme'
 import { useTick } from './useTick'
 import { Empty } from './common/State'
 import { storageGet, storageSet } from '../services/storage'
+import { isNativeApp } from '../nativeDetect'
+import { AppUpdateCard } from './settings/AppUpdateCard'
 import './SettingsPage.css'
 
 // The Learning library is a large read; it loads only when its tab is opened.
@@ -283,6 +285,8 @@ export function SettingsPage() {
   }, [])
   return (
     <>
+      {/* The Android app's updater, above the tabs so a stuck phone finds it at once. */}
+      {isNativeApp && <AppUpdateCard />}
       <div className="set-tabs" role="tablist" aria-label="Settings sections">
         <button type="button" role="tab" aria-selected={tab === 'learning'} className={tab === 'learning' ? 'on' : ''} onClick={() => pick('learning')}>
           Learning

@@ -4703,6 +4703,14 @@ if barstate.islast
   eq('update: no web asset → nothing', U.planUpdate(rel('0a1b2c3d', null), run('abc', '2.0.8-n0a1b2c3d')), { kind: 'none' })
   const noDigest = rel('0a1b2c3d', 'fff1234def56'); delete noDigest.assets[1].digest
   eq('update: no digest → no checksum', U.planUpdate(noDigest, run('abc', '2.0.8-n0a1b2c3d')), { kind: 'web', version: 'fff1234def56', url: 'https://x/web.zip' })
+  eq('update: latest web build read from the release', U.latestWebVersion(rel('0a1b2c3d', 'fff1234def56')), 'fff1234def56')
+  eq('update: no web asset → no latest', U.latestWebVersion(rel('0a1b2c3d', null)), undefined)
+  const st = (phase, extra = {}) => ({ phase, checkedAt: 1, webVersion: 'abc1234def56', ...extra })
+  eq('update: status idle', U.updateStatusText(st('idle')), 'Not checked yet')
+  eq('update: status ready names the build', U.updateStatusText(st('ready', { latest: 'fff1234def56' })), 'Update fff1234 downloaded — restart to use it')
+  eq('update: status none, same build', U.updateStatusText(st('none', { latest: 'abc1234def56' })), 'Up to date')
+  eq('update: status none, newer build not taken', U.updateStatusText(st('none', { latest: 'fff1234def56' })), 'Release fff1234 is newer but was not taken')
+  eq('update: status error carries the reason', U.updateStatusText(st('error', { error: 'GitHub answered 403' })), 'Last check failed: GitHub answered 403')
 }
 
 // ---- r3-sync: link groups (features/charts/linkGroupsMath) ----

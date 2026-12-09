@@ -6244,3 +6244,22 @@ html.native-app :is(input,textarea,select,[contenteditable="true"]){-webkit-user
   .bb-item{display:grid;grid-template-columns:auto minmax(0,1fr);column-gap:10px;row-gap:2px}
   .bb-item .ni-time{grid-column:2}
   .bb-item a+.ni-time{margin-top:-4px}}
+
+/* ---- Android app: self-update banner and Settings card (src/native.ts) ---- */
+.upd-banner{
+  position:fixed;left:12px;right:12px;bottom:calc(74px + env(safe-area-inset-bottom,0px));z-index:1450;
+  display:flex;align-items:center;gap:10px;padding:10px 12px 10px 14px;border-radius:12px;
+  background:var(--card2);border:1px solid var(--primary);color:var(--txt);box-shadow:var(--shade-2);font-size:13px;
+}
+.upd-banner>span{flex:1;min-width:0}
+.upd-banner>button{border:0;border-radius:8px;padding:7px 12px;font:inherit;font-weight:700;cursor:pointer;background:var(--primary);color:#fff}
+.upd-banner>.upd-later{background:transparent;color:var(--muted);font-size:18px;line-height:1;padding:4px 6px;font-weight:400}
+@media(min-width:901px){.upd-banner{left:auto;right:20px;bottom:20px;max-width:420px}}
+.upd-card .upd-rows{display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px 16px;margin:0;font-size:13px}
+.upd-card .upd-rows dt{color:var(--muted)}
+.upd-card .upd-rows dd{margin:0;font-family:var(--mono);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.upd-card .upd-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.upd-card .upd-actions .btn-sm{border:1px solid var(--border2);background:var(--sunk-2);color:var(--txt);border-radius:8px;padding:7px 12px;font:inherit;font-size:12.5px;cursor:pointer}
+.upd-card .upd-actions .btn-sm.primary{background:var(--primary);border-color:var(--primary);color:#fff;font-weight:700}
+.upd-card .upd-actions .btn-sm:disabled{opacity:.5;cursor:default}
+.upd-card .upd-note{margin:10px 0 0;font-size:12px;color:var(--muted);max-width:60ch}
