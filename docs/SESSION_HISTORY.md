@@ -18,6 +18,29 @@ Entry format:
 
 ---
 
+## 2026-12-09 — Phone chart: fill the canvas (round 1)
+- Asked: "generate multiple ideas for managing the empty spaces and make the
+  full canvas of chart" (screenshot of a 360px phone: full-screen button alone
+  on a toolbar row, candles in the left half of the plot, a quarter of the
+  pane empty above the bars, indicator name in the legend one word per line);
+  then "make the recommended screenshots".
+- Done (≤640px only, desktop unchanged): full-screen button moved to the
+  empty right end of the timeframe row (toolbar 114 → 76px on 360px phones);
+  price axis prints whole units above 10,000 and its minimum width is 44px
+  (axis 64 → 50px); right offset 10 → 3 bars; price-scale margins 12%/8%
+  instead of the library's 20%/10% and marker autoscale padding off (candles
+  take ~71% of the pane height, was ~60%); volume-profile bars capped to 11%
+  of a phone plot; legend indicator names ellipsise on one line.
+- Status/numbers: lint 0 errors, tsc, engine 2262 + API 220 + component 95
+  tests, build, smoke:layout 12/12 PASS. smoke 11/12: the 12th gate failed
+  only on Kraken/OKX ERR_NAME_NOT_RESOLVED (this machine's DNS, three runs).
+  smoke:styles was stopped by the system for low memory after 5 of 46
+  sections (all passing) — to be rerun before merge. Before/after shots at
+  390 and 360px linked in the PR.
+- Open: round 2 ideas not built — chart-first phone mode (open the Charts
+  tab in the shipped full-screen + idle auto-hide), viewport-based chart
+  height instead of the fixed 380px, bottom tool rail folded into "…".
+
 ## 2026-12-09 — Price-action legend folded away; TSC alert sound checked
 - Asked: the legend (coin, O/H/L/C, indicator names and values) over the
   price-action chart "does not look good — hide these details, only one very

@@ -163,7 +163,9 @@ function paint(candles: CandleFlat[]): void {
   const cw = plotRight(canvas.clientWidth)
   const ch = mainPaneHeight(chart, canvas.clientHeight)
   if (cw < 1) return
-  const maxBarPx = Math.max(40, cw * 0.16)
+  // A phone plot (~290px) gave the longest bar 46px, a sixth of the candles'
+  // room; there it stays a thinner strip.
+  const maxBarPx = cw < 480 ? Math.max(28, cw * 0.11) : Math.max(40, cw * 0.16)
   ctx.save()
   ctx.beginPath()
   ctx.rect(0, 0, cw, ch)

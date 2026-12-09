@@ -121,11 +121,20 @@ export function volumeColor(up: boolean): string {
  * time-zone formatters (./timezone); `daily` reports whether the chart's bars
  * are a day or longer, which are dated by their UTC session.
  */
+/**
+ * A phone-width plot (the ≤640px layout in index.css). The candles there get
+ * ~290px, so every pixel the axis and the margins give back is visible.
+ */
+export function narrowPlot(): boolean {
+  return typeof window !== 'undefined' && !!window.matchMedia && window.matchMedia('(max-width:640px)').matches
+}
+
 export function tvChartOptions(
   p: ChartPalette = chartPalette(),
   daily?: () => boolean,
 ): Record<string, unknown> {
   const tz = chartTzOptions(daily)
+  const narrow = narrowPlot()
   // The user's chart settings (background, grid, crosshair, label mode) ride
   // on top, so every chart built or re-themed from here honours them.
   const st = settingsChartOptions(chartSettings(), p.bg) as Any
@@ -157,7 +166,11 @@ export function tvChartOptions(
       // default, see the Scales setting — keeps the labels off each other.
       tickMarkDensity: 3.4,
       entireTextOnly: true,
-      minimumWidth: 64,
+      minimumWidth: narrow ? 44 : 64,
+      // The library leaves 20% of the pane empty above the bars and 10% below.
+      // On a phone that was ~85px of a 290px pane: tighter there, with room
+      // kept for the markers drawn above the highest bar.
+      ...(narrow ? { scaleMargins: { top: 0.12, bottom: 0.08 } } : {}),
     },
     timeScale: { ...tz.timeScale, borderVisible: true, borderColor: p.border },
     crosshair: {
