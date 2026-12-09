@@ -43,7 +43,8 @@ Entry format:
   - Alerts dialog: a "Test" button beside "Enable" rings and notifies exactly
     as a fired alert does, so the sound and permission can be checked by hand.
 - Status/numbers: lint 0/0, tsc, engines 2262 (+4 lookback tests) + API 220,
-  build, budgets, smoke 12/12, smoke:layout 12/12 PASS; styles + a11y below.
+  build, budgets, smoke 12/12, smoke:layout 12/12, smoke:styles 23 x 9,
+  smoke:a11y 17/17 PASS; component tests 95 pass after the master merge.
   Probe (headless Chrome, seeded rule): without a prior gesture the chime was
   deferred and rang on the first click (0 → 2 oscillator starts), with one it
   rang at once; notification constructed, toast shown, log written, once-rule
