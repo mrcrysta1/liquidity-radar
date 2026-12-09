@@ -39,7 +39,10 @@ export function stopLiquidations(): void {
   }
 }
 
-const LIQ_URL = 'wss://fstream.binance.com/ws/!forceOrder@arr'
+// Binance split the USD-M streams in late 2026: forceOrder, markPrice, ticker,
+// kline and aggTrade arrive only on the /market route; the old /ws path opens,
+// answers SUBSCRIBE and never sends a frame (issue #200).
+const LIQ_URL = 'wss://fstream.binance.com/market/ws/!forceOrder@arr'
 
 function connect(): void {
   try {

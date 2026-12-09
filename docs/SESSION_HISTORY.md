@@ -18,6 +18,36 @@ Entry format:
 
 ---
 
+## 2026-12-09 — Binance futures streams silent: liquidations and gold live data
+- Asked: "anything burning?" — the one open issue (#200, 2026-12-02) said the
+  USD-M futures sockets open but never send a frame.
+- Found: true. From here, `fstream.binance.com/ws/…` and `/stream?…` opened,
+  acknowledged SUBSCRIBE and sent 0 frames in 15 s for !forceOrder@arr,
+  markPrice, aggTrade, ticker and kline (even btcusdt@aggTrade), while depth
+  still answered and spot was fine. Binance split the routes: those streams
+  arrive on `/market/ws` and `/market/stream`; depth and bookTicker on
+  `/public`. So the Live Liquidations panel stayed on "Listening…" and gold
+  (XAUUSD → perp XAUUSDT) had no live ticker, trades or candle updates.
+- Done (branch fix/futures-stream-routes): liquidations.ts and the
+  data-source register use the /market route; perpData.ts exports the two
+  bases and `perpWsFor(stream)`; services/streams.ts groups gold's streams by
+  base, so the mux opens one /market socket (ticker, aggTrade, kline) and one
+  /public socket (depth). Spot untouched; the bot does not use these hosts.
+  Two older gold bugs the flowing data exposed: the market-data store's
+  symbol check accepted only …USDT names, so gold's ticker and book were
+  refused and the pill fell to "Try — tickers stale, ob stale" seconds after
+  every load (and the live ladder never updated); and the frame validator
+  rejected the futures host's depth frames (b/a instead of bids/asks).
+  mdVal.sym now accepts app instruments, wsMsg both depth shapes
+  (services/market.test.ts covers them).
+- Status/numbers: lint 0/0, tsc, engines 2262 + API 220 + component 98 (+3),
+  build, budgets, smoke 12/12, smoke:layout 12/12. Probe on the build (CDP
+  frame counts): forceOrder on /market 21 frames, panel LIVE with 9–18 rows;
+  gold /market/stream 186–287 frames, /public depth 153–250; pill "Live · 4
+  live streams" and still Live 25 s later (was Try after 3 s); 0 page errors.
+- Open: reply on issue #200 once merged. No new dependency taken (the issue
+  proposed one).
+
 ## 2026-12-09 — Price-action legend folded away; TSC alert sound checked
 - Asked: the legend (coin, O/H/L/C, indicator names and values) over the
   price-action chart "does not look good — hide these details, only one very
