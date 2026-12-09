@@ -74,8 +74,12 @@ Entry format:
   app. lint 12 warnings / 0 errors (baseline), tsc clean, npm test 2216 +
   220 pass, build + check:bundle pass. --dim contrast measured, no token
   change needed: dark 4.99 (card) / 4.65 (card2) / 5.32 (bg); light 5.16 /
-  4.89 / 4.63 — all ≥ 4.5:1. Not run: smoke suites incl. smoke:a11y
-  (lead's call; `node --check` passes). Fence diff empty.
+  4.89 / 4.63 — all ≥ 4.5:1. Fence diff empty. 2026-12-09, refreshed on
+  master (#225/#226/#229 in): lint 0/0, tsc, 2258 + 220 tests, build,
+  budgets; smoke 12/12, smoke:layout 12/12, smoke:styles 23 x 9 all pass,
+  smoke:a11y 17/17 (the AI dock was a role=dialog without aria-modal and
+  tripped the dialogs check: it is a floating panel that leaves the page
+  usable, so it is now a named complementary landmark). 0 app errors.
 - Open: the `store-*` chunk (45.65 kB gz) was NOT deferred — it is the
   chart indicator store (registry + pine indicator + series plugins),
   imported statically by chartRender/companionCharts/alerts rules and used
