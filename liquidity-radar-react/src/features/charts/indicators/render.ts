@@ -47,7 +47,7 @@ import {
 } from './mtf'
 import { mtfCandles, mtfVersion, subscribeMtf } from './mtfFeed'
 import { state } from '../../../services/store'
-import { volumeColor } from '../chartPalette'
+import { narrowPlot, volumeColor } from '../chartPalette'
 import { chartSettings } from '../chartSettings'
 import { PINE_TYPE, pineLive, pineStatus, subscribePine } from '../pine/indicator'
 import { createPineDrawings } from '../pine/overlay'
@@ -658,7 +658,10 @@ export function createIndicatorRenderer(
         syncPaneFormat(h, data, inst.precision)
         // lightweight-charts v5: markers are a plugin on the series.
         if (out.kind === 'signal') {
-          if (!h.markers) h.markers = createSeriesMarkers(h.series, [])
+          // The plugin pads the autoscale by a marker's height plus its text
+          // (~45px each way): on a phone pane that was another sixth of the
+          // candles' room, so there the price-scale margin alone makes room.
+          if (!h.markers) h.markers = createSeriesMarkers(h.series, [], { autoScale: !narrowPlot() })
           h.markers.setMarkers(markers)
         }
       })

@@ -56,6 +56,7 @@ import {
   tvLastPrice,
   syncTvWatermark,
   mainPaneHeight,
+  narrowPlot,
 } from './chartPalette'
 import {
   drawToolDef,
@@ -451,6 +452,9 @@ function chartPrice(p: number): string {
   // volume / OBV panes: "-10,000,000.00" there widened the price scale and
   // squeezed the candles. Values far past any price are counts — compact them.
   if (Math.abs(p) >= 1e5 && Math.abs(p) > 20 * Math.abs(last.c)) return nfmt(p)
+  // A phone axis printing "70,000.00" was 64px of a 352px chart; above 10,000
+  // the cents say nothing a trader reads there, so the axis prints whole units.
+  if (Math.abs(last.c) >= 1e4 && narrowPlot()) return fmt(p, 0)
   return fmt(p, Math.min(priceDecimals(p), priceDecimals(last.c)))
 }
 /**
@@ -510,7 +514,9 @@ export function initChart(): void {
       ...tv.timeScale,
       timeVisible: true,
       secondsVisible: false,
-      rightOffset: 10,
+      // Ten bars of blank right margin is TradingView's desktop feel; on a
+      // phone plot it was ~70 of ~290px, so there the last bar sits closer.
+      rightOffset: narrowPlot() ? 3 : 10,
       barSpacing: 7,
     },
     // Normal (free) crosshair, as before; magnet snapping is the drawing tools'.

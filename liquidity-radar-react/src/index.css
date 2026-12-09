@@ -6207,6 +6207,13 @@ html.native-app :is(input,textarea,select,[contenteditable="true"]){-webkit-user
   #radarChartCard .tvb .coin-picker{flex:1 1 auto;min-width:0}
   #radarChartCard .tvb .tf-picker{order:20;flex:1 1 0;min-width:0}
   #radarChartCard .tvb #wsKlineState{order:21}
+  /* Full screen joins the timeframe row's empty right end: left in the first
+     row it wrapped alone onto a third row on 360px phones (~40px of chart). */
+  #radarChartCard .tvb #fsBtn{order:22}
+  /* An indicator's name in the legend was squeezed to one word per line
+     ("TSC / Outside / Bar / ..."): the name gives way, the values keep theirs. */
+  #radarChartCard .legend .leg-ind{max-width:100%;min-width:0}
+  #radarChartCard .legend .leg-ind i{flex:0 1 auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   #radarChartCard .tvb .tvb-label{display:none}
   #radarChartCard .tvb .tvb-text{padding:0 5px}
   #radarChartCard .tvb #fsBtn{min-width:32px;min-height:0;font-size:0}
