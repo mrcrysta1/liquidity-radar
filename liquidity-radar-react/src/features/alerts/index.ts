@@ -7,6 +7,7 @@ export {
   enableAlerts,
   removeAlert,
   renderAlerts,
+  testAlert,
   toggleAlert,
 } from './alerts'
 export type { AlertItem, NewRule } from './alerts'

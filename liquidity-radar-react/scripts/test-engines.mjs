@@ -4658,6 +4658,12 @@ if barstate.islast
   eq('tsc rule: long fires on closed 100% buy', !!R.tscRuleHit({ condition: 'tsc_long', value: 50 }, formingAfter), true)
   eq('tsc rule: short ignores a buy', R.tscRuleHit({ condition: 'tsc_short', value: 50 }, formingAfter), null)
   eq('tsc rule: forming bar is not judged', R.tscRuleHit({ condition: 'tsc_any', value: 1 }, bars.slice(0, 4)), null)
+  // A signal whose bar closed between two engine checks is still found (lookback in closed bars).
+  const late = [...bars.slice(0, 4), { o: 12.5, h: 12.7, l: 12.4, c: 12.6, t: 4 }, { o: 12.6, h: 12.8, l: 12.5, c: 12.7, t: 5 }, { o: 12.7, h: 12.9, l: 12.6, c: 12.8, t: 9 }]
+  eq('tsc rule: two closed bars back is missed with lookback 1', R.tscRuleHit({ condition: 'tsc_long', value: 50 }, late), null)
+  eq('tsc rule: lookback 3 catches it and reports its age', R.tscRuleHit({ condition: 'tsc_long', value: 50 }, late, 3)?.age, 2)
+  eq('tsc rule: lookback keeps the side filter', R.tscRuleHit({ condition: 'tsc_short', value: 50 }, late, 3), null)
+  eq('tsc rule: the newest closed signal has age 0', R.tscRuleHit({ condition: 'tsc_long', value: 50 }, formingAfter, 3)?.age, 0)
   const weak = [...bars.slice(0, 3), { o: 9, h: 13, l: 7, c: 10.5, t: 3 }, { o: 10, h: 10.2, l: 9.9, c: 10, t: 4 }]
   eq('tsc rule: weak below the grade does not fire', R.tscRuleHit({ condition: 'tsc_any', value: 50 }, weak), null)
   eq('tsc rule: weak fires when all grades allowed', R.tscRuleHit({ condition: 'tsc_any', value: 1 }, weak)?.grade, 1)

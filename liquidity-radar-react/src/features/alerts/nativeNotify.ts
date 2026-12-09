@@ -114,29 +114,73 @@ export async function nativeNotify(title: string, body: string, sym?: string): P
 }
 
 let ctx: AudioContext | null = null
+/** A chime asked for while the context was suspended: played once it runs. */
+let pendingChime = false
+const audioCtor = (): typeof AudioContext | undefined =>
+  window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
+
+/** The two notes, on a running context. */
+function ring(): void {
+  if (!ctx) return
+  const t0 = ctx.currentTime
+  ;[880, 1320].forEach((f, k) => {
+    const o = ctx!.createOscillator()
+    const g = ctx!.createGain()
+    o.type = 'sine'
+    o.frequency.value = f
+    const t = t0 + k * 0.18
+    g.gain.setValueAtTime(0.0001, t)
+    g.gain.exponentialRampToValueAtTime(0.25, t + 0.02)
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.35)
+    o.connect(g).connect(ctx!.destination)
+    o.start(t)
+    o.stop(t + 0.4)
+  })
+}
+
+/**
+ * Browsers keep an AudioContext suspended until the page has seen a user
+ * gesture (autoplay policy); resume() then settles only once one happens. A
+ * chime from the alert loop on a page that was merely reloaded used to be
+ * dropped there; it is now held and rung when the context runs.
+ */
+function resumeThenRing(): void {
+  if (!ctx) return
+  void ctx.resume().then(() => {
+    if (pendingChime && ctx?.state === 'running') {
+      pendingChime = false
+      ring()
+    }
+  })
+}
+function primeAlertAudio(): void {
+  try {
+    const AC = audioCtor()
+    if (!AC) return
+    ctx = ctx ?? new AC()
+    resumeThenRing()
+  } catch {
+    /* no audio */
+  }
+}
+if (typeof window !== 'undefined' && !isNativeApp)
+  for (const ev of ['pointerdown', 'keydown', 'touchend'])
+    window.addEventListener(ev, primeAlertAudio, { capture: true, passive: true })
 
 /** A short two-note chime (website; the app's notification has its own sound). */
 export function playAlertChime(): void {
   if (!alertSoundOn()) return
   try {
-    const AC = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
+    if (typeof navigator.vibrate === 'function') navigator.vibrate([150, 80, 150])
+    const AC = audioCtor()
     if (!AC) return
     ctx = ctx ?? new AC()
-    if (ctx.state === 'suspended') void ctx.resume()
-    const t0 = ctx.currentTime
-    ;[880, 1320].forEach((f, k) => {
-      const o = ctx!.createOscillator()
-      const g = ctx!.createGain()
-      o.type = 'sine'
-      o.frequency.value = f
-      const t = t0 + k * 0.18
-      g.gain.setValueAtTime(0.0001, t)
-      g.gain.exponentialRampToValueAtTime(0.25, t + 0.02)
-      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.35)
-      o.connect(g).connect(ctx!.destination)
-      o.start(t)
-      o.stop(t + 0.4)
-    })
+    if (ctx.state === 'running') {
+      ring()
+      return
+    }
+    pendingChime = true
+    resumeThenRing()
   } catch {
     /* no audio: the notification and toast still show */
   }

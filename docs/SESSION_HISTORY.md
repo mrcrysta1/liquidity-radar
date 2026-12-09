@@ -18,6 +18,40 @@ Entry format:
 
 ---
 
+## 2026-12-09 — Price-action legend folded away; TSC alert sound checked
+- Asked: the legend (coin, O/H/L/C, indicator names and values) over the
+  price-action chart "does not look good — hide these details, only one very
+  small dotted expand, default not showing"; and "check alert sound /
+  notification when the TSC makes an alert is working, if not resolve".
+- Done (branch fix/chart-legend-tsc-alerts):
+  - Legend: a 20 x 14 px dotted pill at the chart's top-left
+    (components/chart/LegendToggle.tsx); the legend and the indicator-pane
+    legends stay hidden until it is pressed, the choice is remembered
+    (lr-legendOpen), the pill takes a 38 x 32 finger. Companion charts keep
+    their small legends.
+  - TSC alerts: the engine path was traced end to end (ticker pass every
+    ~20 s → tscRuleHit on the rule's candles → once per bar → chime +
+    browser notification + toast; Android: system notification). Two real
+    gaps fixed: (1) the website chime used an AudioContext the browser keeps
+    suspended until the page has seen a click or key — a page that was only
+    reloaded rang nothing; the context is now primed on the first gesture and
+    a refused chime is held and rung when it resumes (plus a short vibration
+    on phones). (2) A TSC rule only judged the newest closed bar, while the
+    engine's candle cache refreshes up to a few minutes apart, so on 1m a
+    signal bar that closed between two checks was skipped; rules now look
+    back three closed bars and fire once per signal bar.
+  - Alerts dialog: a "Test" button beside "Enable" rings and notifies exactly
+    as a fired alert does, so the sound and permission can be checked by hand.
+- Status/numbers: lint 0/0, tsc, engines 2262 (+4 lookback tests) + API 220,
+  build, budgets, smoke 12/12, smoke:layout 12/12 PASS; styles + a11y below.
+  Probe (headless Chrome, seeded rule): without a prior gesture the chime was
+  deferred and rang on the first click (0 → 2 oscillator starts), with one it
+  rang at once; notification constructed, toast shown, log written, once-rule
+  disabled. Legend: hidden by default, pill 20 x 14 at desktop and phone,
+  opens to left:30px, survives reload, 0 page errors.
+- Open: the Android app's own notification channel was not exercised here
+  (needs a device); use the Test button in the app to confirm it rings.
+
 ## 2026-12-09 — Fix: a failed data request no longer reloads the page
 - Asked: part of "fix all issues, 100 % score" — the layout smoke suite failed
   on master (scenario 8 "execution context destroyed … navigation").
