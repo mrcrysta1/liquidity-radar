@@ -2670,7 +2670,7 @@ function redrawDrawings(includePreview?: Any): void {
 function tickIcon(key: string, glyph: string, color: string): string {
   const img = (state.marketCaps as Record<string, { image?: string }> | undefined)?.[key]?.image
   const inner = img && /^https:\/\//.test(img) ? '<img src="' + img.replace(/"/g, '') + '" alt="" loading="lazy">' : glyph
-  return '<i class="tk-ico" style="border-color:' + color + '66;background:' + color + '1f;color:' + color + '">' + inner + '</i>'
+  return '<i class="tk-ico" data-glyph="' + glyph.replace(/"/g, '&quot;') + '" style="border-color:' + color + '66;background:' + color + '1f;color:' + color + '">' + inner + '</i>'
 }
 
 export function renderTicker(): void {

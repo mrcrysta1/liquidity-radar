@@ -189,13 +189,31 @@ export function newsSentiment(title: string): 'pos' | 'neg' | 'neu' {
   return s > 0 ? 'pos' : s < 0 ? 'neg' : 'neu'
 }
 
+const NAMED_ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', rsquo: '’', lsquo: '‘', rdquo: '”', ldquo: '“', ndash: '–', mdash: '—', hellip: '…' }
+/**
+ * Some feeds double-encode their titles ("Crypto Long &amp; Short"), which
+ * showed up literally because every title is HTML-escaped again on render.
+ * Decode the common named and numeric entities; the render-time escape keeps
+ * the result safe.
+ */
+export function decodeEntities(s: string): string {
+  if (!s.includes('&')) return s
+  return s.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (m, code: string) => {
+    if (code[0] === '#') {
+      const n = code[1] === 'x' || code[1] === 'X' ? parseInt(code.slice(2), 16) : parseInt(code.slice(1), 10)
+      return Number.isFinite(n) && n > 0 && n < 0x110000 ? String.fromCodePoint(n) : m
+    }
+    return NAMED_ENTITIES[code.toLowerCase()] ?? m
+  })
+}
+
 export function newsSimplify(
   src: string,
   color: string,
 ): (it: RssItem | null | undefined) => NewsItem | null {
   return function (it) {
     if (!it || !it.title || typeof it.title !== 'string' || !it.title.trim()) return null
-    const title = it.title.trim()
+    const title = decodeEntities(it.title.trim())
     // rss2json sends "2026-10-24 10:00:00"; the /api/fetch proxy hands over the
     // raw RFC 822 pubDate ("Fri, 24 Oct 2026 10:00:00 +0000"), which the
     // space-to-T rewrite turns into NaN ("NaNd ago", and a NaN sort key).

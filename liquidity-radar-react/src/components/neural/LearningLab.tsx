@@ -523,6 +523,15 @@ export function LearningLab() {
           ))}
         </div>
       </nav>
+      {tab === 'overview' && !SERVER_BOT && (
+        // Every Overview card needs the server bot's database; without it the
+        // tab used to be blank, with nothing to say why or where to go.
+        <div className="card lab-offline" role="status">
+          <b>No trading bot is connected to this deployment</b>
+          <p>The Overview, Strategies, Market &amp; News, Model, Journal and Track record sections show the server bot's work. This build has no bot database configured, so they stay empty. The on-device learning engine still runs here.</p>
+          <button type="button" className="dt-cta" onClick={() => pick('engine')}>Open the learning engine</button>
+        </div>
+      )}
       {tab === 'overview' && (
         <>
           <Guard name="Binance account"><BinanceAccount><BotActivity /></BinanceAccount></Guard>

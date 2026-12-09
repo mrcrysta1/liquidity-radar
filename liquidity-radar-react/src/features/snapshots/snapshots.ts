@@ -68,11 +68,17 @@ export function renderTopCoins(): void {
     const bot = sorted[sorted.length - 1]
     const topKey = Object.keys(COINS).find((k) => state.tickers[COINS[k].sym] === top)
     const botKey = Object.keys(COINS).find((k) => state.tickers[COINS[k].sym] === bot)
-    $('moFGc')!.innerHTML = topKey ? 'leader <span style="color:var(--green)">' + topKey + ' ' + (top.pct > 0 ? '+' : '') + top.pct.toFixed(1) + '%</span> · laggard <span style="color:var(--red)">' + botKey + ' ' + bot.pct.toFixed(1) + '%</span>' : ''
+    if (!state.fg) $('moFGc')!.innerHTML = topKey ? 'leader <span style="color:var(--green)">' + topKey + ' ' + (top.pct > 0 ? '+' : '') + top.pct.toFixed(1) + '%</span> · laggard <span style="color:var(--red)">' + botKey + ' ' + bot.pct.toFixed(1) + '%</span>' : ''
   }
   if (state.fg) {
     $('moFG')!.textContent = (state.fg as FngData).value
     $('moFG')!.style.color = fngColor(parseInt((state.fg as FngData).value, 10))
+    // The caption under the index is its own reading ("Extreme fear"), not
+    // the day's leader/laggard, which left the tile blank whenever that pair
+    // could not be resolved.
+    const fg = state.fg as FngData & { value_classification?: string }
+    const cls = fg.value_classification ?? fg.classification
+    if (cls && $('moFGc')) $('moFGc')!.textContent = cls.toLowerCase()
   }
 }
 
