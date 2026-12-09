@@ -123,8 +123,18 @@ Entry format:
 - Status/numbers: lint 12 warnings / 0 errors (baseline), tsc clean,
   npm test 2216 engine + 220 API + 95 component assertions pass (component
   run ≈ 30 s; v8 coverage of src/ 11.4 % statements / 12.7 % lines — a
-  starting line, not a target), build and bundle budgets pass. Not run locally: smoke suites
-  (lead's call); the smoke job was validated by reading + `node --check`.
+  starting line, not a target), build and bundle budgets pass. 2026-12-09,
+  refreshed on master (#225/#226/#228/#229 in; lockfile regenerated): lint
+  0/0, tsc, 2258 + 220 + 95 tests, build, budgets; local smoke 12/12 and
+  smoke:layout 12/12. Suite fixes found by running them: scenario 8 fetched
+  its ticker price inside the 5 s window (prices now fetched before the
+  clicks); dropped CoinGecko icons are not app errors; the styles suite no
+  longer aborts on a direct api.binance.com ping (GitHub's US runners are
+  geo-blocked for REST too, but the app's failover delivers candles — gate on
+  the chart rendering) and reports the Tick style as SKIP there (it is built
+  from the live trade stream, which the runner cannot open). Sidebar test
+  follows #228's aria-current. CI smoke job on the runner: smoke 11 pass +
+  1 skip (streams), layout 12/12, styles 22 styles pass + tick SKIP.
   features/selflearn, radar-worker, native.ts: zero diff.
 - Open:
   - First CI run showed the streams gate failing on the US runner (Binance
