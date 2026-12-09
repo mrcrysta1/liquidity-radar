@@ -71,7 +71,13 @@ Entry format:
   66.4 → 64.0 KB gz. Lint 0 errors (12 warnings, baseline), tsc clean, engine
   2168 + API 254 tests pass, build + check:bundle PASS. Merged on top of
   #223 + #224 (index.css 6,230 lines after dropping the rules of the removed
-  components); gates re-run green. Smoke suites still to run serially.
+  components); gates re-run green. 2026-12-09, with #229 merged in: smoke
+  12/12 (only CoinGecko icon downloads timed out on QUIC — network, not app);
+  smoke:layout 11/12 twice, the miss being scenario 8's 5 s candle window on
+  a network where one direct Binance klines call took 10.5 s (candles
+  correct, late; the #229 "context destroyed" failure is gone); smoke:styles
+  23 styles x 9 checks all pass (TPO zoom-out inked 23 % of columns vs the
+  25 % bar once, passed on rerun). 0 app errors in every run.
 - Open: components/neural/StrategiesCard.css defines `.sc-card`, which is
   also the Screener's card class — once the Neural chunk has loaded, the
   Screener card takes the strategies-card look (pre-existing; needs a rename
