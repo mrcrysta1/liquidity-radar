@@ -82,6 +82,8 @@ const EXTERNAL_NOISE = [
   'net::ERR_CONNECTION',
   'ERR_ABORTED',
   'rss2json',
+  // Coin icons come from a third-party CDN; a dropped image is not an app error.
+  'coin-images.coingecko.com',
 ]
 // GitHub's US runners cannot open Binance WebSockets (geo-block), so CI sets
 // SMOKE_NO_BINANCE_WS=1: the streams gate is reported as SKIP and the socket
