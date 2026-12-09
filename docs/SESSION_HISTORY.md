@@ -18,6 +18,27 @@ Entry format:
 
 ---
 
+## 2026-12-09 — Fix: a failed data request no longer reloads the page
+- Asked: part of "fix all issues, 100 % score" — the layout smoke suite failed
+  on master (scenario 8 "execution context destroyed … navigation").
+- Done (PR opened by the lead, branch fix/chunk-reload-on-data-errors):
+  - Cause: `import(x).then(m => m.jget(url))` in services/fearGreed and
+    services/tradeTape (from #224) is folded by the bundler into Vite's
+    chunk-preload wrapper, so a failed request (alternative.me or Binance
+    unreachable, CORS, offline) was reported as `vite:preloadError`; main.tsx
+    then reloaded the page, once per 10 s window — in production too.
+  - main.tsx reloads only for genuine chunk-load failures (message matched);
+    anything else is left to reject into its caller.
+  - fearGreed, tradeTape, pine/securityFeed, SignalTrust and the Shell bot
+    start load the module and call it as two statements, so no data call sits
+    inside the import wrapper (bot modules untouched; only the call site).
+- Status/numbers: lint 0 errors (12 warnings baseline), tsc clean, engines
+  2216 + API 220 pass, build + check:bundle PASS, smoke PASS; layout suite: no
+  app-triggered reload any more (diagnostic run logs every navigation); one
+  intermittent candle-timing miss in scenario 8 remains under machine load.
+- Open: the layout suite now prints `[nav]` lines and the rejected import's
+  stack (PR #227 carries that diagnostic).
+
 ## 2026-12-09 — Startup cost + UX consistency (states, a11y); learning bot untouched
 - Asked: cut what the web entry downloads at startup, make every tab's
   loading / empty / error states one consistent set, and an accessibility
@@ -62,6 +83,103 @@ Entry format:
   async indicator pipeline (chart-core change). Supabase dns-prefetch only
   appears in builds that have the env var (Vercel), not in a local build
   without .env.
+
+## 2026-12-08 — Streams, feeds, indicators: one layer each; lint at zero warnings
+- Asked: code-quality follow-ups from the 2026-12-08 audit — one kline
+  WebSocket layer, one RSS/news pipeline, all EMA/SMA/RSI/ATR/VWAP maths via
+  utils/indicators, lint from 12 warnings to 0 with `--max-warnings 0`, and
+  the Screener/neural `.sc-card` CSS collision; learning bot untouched.
+- Done (branch refactor/streams-feeds-indicators, PR opened by the lead):
+  - Streams: services/klineHub.ts deleted; `KlineHub` now lives in
+    services/streamMux.ts as a thin ref-counting layer over `StreamMux`,
+    which gained the options that reproduce the hub's wire behaviour
+    exactly (bare connect URL + SUBSCRIBE on open, 100-stream frames, 250 ms
+    coalescing, 15 s idle close, 0.5 s × 2ⁿ backoff). Same API, callers
+    import from ./streamMux. Main-chart mux defaults unchanged.
+  - News: features/news/feeds.ts (18 publishers listed once; NEWS_TAB_FEEDS
+    = the News tab's 12, PRO_NEWS_FEEDS = the pro module's 11, each in its
+    old order; one RSS/Atom parser) and features/news/feedFetch.ts (one
+    `loadFeedItems(feed, via)` with the tab's rss2json-hedged route and the
+    pro module's proxy-only route, one per-feed cache with 60 s reuse and
+    shared in-flight requests). pro/rss.ts keeps its exports and shapes the
+    shared raw items (`newsItemsFrom`); useNews.refreshNews reads from the
+    shared path (it has no live caller — EconomicCalendar only uses the
+    calendar half of useProNews).
+  - Indicators: utils/indicators gains emaSeries, rsiSeries, trueRange, rma,
+    atrSeries, anchoredVwap, vwapBands/vwapPeriod; charts/indicators/math.ts
+    re-exports them under its names, series/rangeBars.ts atr, drawings/ops.ts
+    anchoredVwap and the signals sparkline EMA all call utils. Pine runtime's
+    streaming ta.* left as is (per-bar state machines, not array copies).
+  - Lint: 12 unused-binding warnings removed in code (no disables, no rule
+    changes); `"lint": "eslint . --max-warnings 0"`.
+  - CSS: Screener card is `.scr-card` (Screener.tsx + 2 index.css rules);
+    neural/StrategiesCard files untouched.
+- Status/numbers: lint 0 errors / 0 warnings; tsc clean; npm test 2258
+  engine + 220 api assertions pass (+42 new: hub wire behaviour, feed
+  registry/adapter, indicator equivalence against the old inline bodies —
+  EMA/RSI/ATR/RMA/VWAP bit-identical, chart SMA equal to 1e-9); build OK;
+  all bundle budgets respected (entry 118 KB gz). Fence diff over
+  features/selflearn, radar-worker, native.ts and components/neural is empty.
+  2026-12-09, refreshed on master (#225 + #229 in): lint 0/0, tsc, 2258 +
+  220 tests, build, budgets; smoke 12/12; smoke:layout 11/12 twice (scenario
+  8's 5 s window was spent on the suite's own ticker fetch, fixed in #227;
+  companions stream OHLC in scenario 11); smoke:styles 23 x 9 all pass (four
+  consecutive styles hit one slow-data window on the first run and passed on
+  rerun). Probe on the built app: News loads 110 stories, source strip lists
+  11 publishers; Screener card padding 14 px desktop / 10 px phone.
+- Open: socket-drop recovery not exercised by a suite (manual). Behaviour
+  notes: the News tab's
+  proxy route now rejects an HTML (non-feed) reply instead of parsing it as
+  an empty feed, reads Atom entries and published/updated/dc:date where an
+  RSS item lacks pubDate; calendar proxy fetches are now counted in the
+  data-source register under /api/fetch; chart SMA uses the per-window sum
+  (differences ≤ 1e-9).
+
+## 2026-12-08 — Optimise the project — bundle and CSS
+- Asked: optimise the project — bundle and CSS; learning bot untouched.
+- Done (PR #225, branch perf/bundle-and-css; features/selflearn, radar-worker,
+  native.ts and the Self Learning tab components not touched):
+  - Entry bundle: the click-opened chart tools (drawing / indicator / style
+    pickers, replay bar, side panel, drawing properties), the alerts dialog,
+    the account menu and the Signals + Analysis tab views are lazy chunks
+    (React.lazy + Suspense wrappers in Shell.tsx; markup unchanged). Signals
+    and Analysis views sit behind WhenTab like the other lazy tabs — the
+    scanner runs from the engine and writes into the always-present ids.
+  - TensorFlow: features/ml/tf.ts imports tfjs-core + tfjs-layers +
+    tfjs-backend-cpu (pinned 4.22.0) instead of the umbrella, which also
+    shipped the WebGL backend, the converter and tfjs-data; cpu backend and
+    ops unchanged.
+  - WhenTab skips the idle prefetch on Data Saver / 2g-3g links; Bubbles
+    (matter-js) is prefetched on hover/focus of its nav item, not for all.
+  - index.css dedup with a computed-style gate: a headless-Chrome script
+    recorded ~130 computed properties of every element on all 12 tabs, dark +
+    light, 1440x900 + 390x844, before and after each step; every step is
+    cascade-neutral (the only diffs are live-data boxes). Steps: duplicate
+    selector rules folded (79), identical declaration blocks shared via
+    selector lists (72), same-query @media blocks merged (191 rules, 170 → 136
+    blocks), calendar / heat-map / learning-library rules moved into their
+    lazy chunks' CSS (144 rules).
+  - scripts/check-bundle.mjs budgets set to measured + 10 % (entry 80 KB,
+    vendor 76, tfjs 67, CSS 71, 16 KB default); a tfjs-backend-webgl chunk
+    now fails the check.
+- Status/numbers: entry 423.6 KB raw / 123.7 KB gz → 239.7 / 72.5; first-load
+  JS 439 → 395 KB gz; index.css 7,052 → 6,599 lines, 377 → 354 KB raw,
+  66.4 → 64.0 KB gz. Lint 0 errors (12 warnings, baseline), tsc clean, engine
+  2168 + API 254 tests pass, build + check:bundle PASS. Merged on top of
+  #223 + #224 (index.css 6,230 lines after dropping the rules of the removed
+  components); gates re-run green. 2026-12-09, with #229 merged in: smoke
+  12/12 (only CoinGecko icon downloads timed out on QUIC — network, not app);
+  smoke:layout 11/12 twice, the miss being scenario 8's 5 s candle window on
+  a network where one direct Binance klines call took 10.5 s (candles
+  correct, late; the #229 "context destroyed" failure is gone); smoke:styles
+  23 styles x 9 checks all pass (TPO zoom-out inked 23 % of columns vs the
+  25 % bar once, passed on rerun). 0 app errors in every run.
+- Open: components/neural/StrategiesCard.css defines `.sc-card`, which is
+  also the Screener's card class — once the Neural chunk has loaded, the
+  Screener card takes the strategies-card look (pre-existing; needs a rename
+  in a Self Learning component, so left alone). nn-/lab-/sc-/ai- rules stay
+  in index.css (their hosts are protected components or the chat launcher
+  that is visible at first paint).
 
 ## 2026-12-08 — Code dedupe: shared fetches, helpers, hooks (learning bot untouched)
 - Asked: remove code duplication / duplicate data fetching; learning bot untouched.

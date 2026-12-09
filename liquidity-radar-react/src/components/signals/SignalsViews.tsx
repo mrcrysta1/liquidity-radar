@@ -13,6 +13,7 @@ import type { KeyboardEvent, ReactNode } from 'react'
 import { state } from '../../services/store'
 import { baseOf, coinMeta } from '../../utils/coins'
 import { pfmt } from '../../utils/format'
+import { emaArr } from '../../utils/indicators'
 import { instrumentOf, isInstrument } from '../../constants/instruments'
 import { signalData, signalExpectancy, signalHitRate, signalLearning } from '../../features/signals/signals'
 import { wilson } from '../../features/signals/outcomes'
@@ -227,12 +228,8 @@ function MiniCandles({ candles, side, last }: { candles: Candle[]; side: Side; l
   const px = last ?? bars[bars.length - 1].c
   const tagY = Math.min(H - 8, Math.max(8, y(Math.min(hi, Math.max(lo, px)))))
   const col = side === 'SELL' ? 'var(--red)' : side === 'BUY' ? 'var(--green)' : 'var(--amber)'
-  const k = 2 / 11
-  const ema: string[] = []
-  for (let i = 0, e = bars[0].c; i < bars.length; i++) {
-    e = i ? bars[i].c * k + e * (1 - k) : bars[i].c
-    ema.push(`${(i + 0.5) * step},${y(e)}`)
-  }
+  // EMA(10) seeded from the first close (utils/indicators emaArr).
+  const ema = emaArr(bars.map((b) => b.c), 10).map((e, i) => `${(i + 0.5) * step},${y(e)}`)
   const ticks = [hi, lo + span * 0.66, lo + span * 0.33, lo]
   return (
     <svg className="sg-mini" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" aria-hidden="true">

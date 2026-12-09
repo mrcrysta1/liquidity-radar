@@ -139,7 +139,6 @@ export function AnalysisHead() {
   useTick(1500, ANALYSIS)
   useHeatShared()
   const [sec, setSec] = useState('liq')
-  const sym = state.symbol
   const t = ticker()
   const range = getRange()
   const z = zones(getHeat().heat)

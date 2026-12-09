@@ -1,9 +1,11 @@
 // Ported from pro-terminal/src/store/useNews.ts (Pro Terminal news store) as a
 // plain React hook so no zustand dependency is introduced in the main app.
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { NEWS_SOURCES, parseFeed, dedupe, type NewsItem } from './rss'
+import { NEWS_SOURCES, newsItemsFrom, dedupe, type NewsItem } from './rss'
 import { parseFF, FF_URLS, XOOMAR_URL, MONTH_MS, mergeCalendar, calendarSpanDays, parseXoomar, type CalendarEvent } from './forexFactory'
 import { fetchText } from './fetchText'
+import { PRO_NEWS_FEEDS } from '../feeds'
+import { loadFeedItems } from '../feedFetch'
 
 export type SourceStatus = Record<string, 'ok' | 'error' | 'loading'>
 export type CalendarStatus = 'idle' | 'loading' | 'ok' | 'error'
@@ -38,8 +40,9 @@ export function useProNews(): ProNewsState {
     const status: SourceStatus = {}
     NEWS_SOURCES.forEach((s) => (status[s.id] = 'loading'))
     setSourceStatus({ ...status })
+    // The shared feed pipeline (features/news/feedFetch): proxy only, as before.
     const results = await Promise.allSettled(
-      NEWS_SOURCES.map(async (s) => parseFeed(await fetchText(s.url), s)),
+      PRO_NEWS_FEEDS.map(async (f, i) => newsItemsFrom(await loadFeedItems(f, 'proxy'), NEWS_SOURCES[i])),
     )
     const all: NewsItem[] = []
     const st: SourceStatus = {}

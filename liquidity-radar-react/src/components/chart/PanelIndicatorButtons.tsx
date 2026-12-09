@@ -5,12 +5,15 @@
 // renders them for the Charts workspace. This finds those placeholders
 // whenever either grid changes and portals the regular IndicatorPicker into
 // each, bound to that panel's own indicator store.
-import { useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { IndicatorPicker } from './IndicatorPicker'
 import { isPanelSlot, panelIndicatorStore } from '../../features/charts/indicators/panelStore'
 import { subscribeLayout } from '../../features/charts/companionCharts'
 import { onMcChange } from '../../features/charts/multiCharts'
+
+// Same chunk as the main chart's picker (Shell.tsx loads it lazily too): a
+// panel's indicators button is clicked, never needed to paint the first screen.
+const IndicatorPicker = lazy(() => import('./IndicatorPicker').then((m) => ({ default: m.IndicatorPicker })))
 
 interface Mount {
   el: HTMLElement
@@ -60,11 +63,13 @@ export function PanelIndicatorButtons() {
     <>
       {mounts.map((m) =>
         createPortal(
-          <IndicatorPicker
-            store={panelIndicatorStore(m.slot)}
-            variant="panel"
-            chartLabel={m.el.dataset.indLabel}
-          />,
+          <Suspense fallback={null}>
+            <IndicatorPicker
+              store={panelIndicatorStore(m.slot)}
+              variant="panel"
+              chartLabel={m.el.dataset.indLabel}
+            />
+          </Suspense>,
           m.el,
           m.key,
         ),

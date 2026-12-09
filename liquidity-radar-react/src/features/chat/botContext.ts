@@ -29,7 +29,6 @@ export interface BotSnapshot {
 export const BOT_CONTEXT_MAX = 5000
 
 const DAY = 86_400_000
-const num = (v: unknown): number | null => (v == null || v === '' || !Number.isFinite(Number(v)) ? null : Number(v))
 const fR = (v: number | null | undefined, d = 2): string => (v == null || !Number.isFinite(v) ? '—' : (v >= 0 ? '+' : '') + v.toFixed(d) + 'R')
 const fUsd = (v: number | null | undefined): string => (v == null || !Number.isFinite(v) ? '—' : (v < 0 ? '-' : '') + '$' + Math.abs(v).toLocaleString('en-US', { maximumFractionDigits: 2 }))
 const fPx = (v: number | null | undefined): string => {

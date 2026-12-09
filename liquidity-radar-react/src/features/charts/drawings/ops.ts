@@ -2,6 +2,7 @@
 // long/short position sums, the side check on a position's stop and the
 // anchored VWAP. No chart, no DOM, so the tests can run them directly.
 import type { Pt } from './geometry'
+import { anchoredVwap } from '../../../utils/indicators.ts'
 
 /**
  * Shift-constrain: snap the vector from (x0, y0) to (x, y) to the nearest of
@@ -133,21 +134,5 @@ export interface VwapBar {
   v: number
 }
 
-/**
- * Anchored VWAP: cumulative (typical price × volume) ÷ cumulative volume from
- * the anchor bar on. Bars with no volume carry the previous value (or their
- * typical price before any volume has traded) so the line has no holes.
- */
-export function anchoredVwap(bars: VwapBar[]): number[] {
-  let pv = 0
-  let vol = 0
-  return bars.map((b) => {
-    const tp = (b.h + b.l + b.c) / 3
-    const v = Number(b.v) || 0
-    if (v > 0) {
-      pv += tp * v
-      vol += v
-    }
-    return vol > 0 ? pv / vol : tp
-  })
-}
+/** Anchored VWAP from the anchor bar on (utils/indicators). */
+export { anchoredVwap }

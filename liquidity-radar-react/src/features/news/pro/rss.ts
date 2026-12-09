@@ -1,4 +1,9 @@
 // Ported from pro-terminal/src/core/news/rss.ts (Pro Terminal news feed).
+// The feed list and the XML parser now live in ../feeds (shared with the News
+// tab); this module shapes the shared pipeline's raw items as its NewsItems.
+import { PRO_NEWS_FEEDS, parseFeedXml, type NewsCategory } from '../feeds.ts'
+import type { RssItem } from '../newsItem.ts'
+
 export interface NewsItem {
   id: string
   title: string
@@ -6,7 +11,7 @@ export interface NewsItem {
   source: string
   ts: number
   summary?: string
-  category: 'crypto' | 'markets' | 'macro' | 'regulatory' | 'exchange'
+  category: NewsCategory
 }
 export interface NewsSource {
   id: string
@@ -14,20 +19,13 @@ export interface NewsSource {
   url: string
   category: NewsItem['category']
 }
-export const NEWS_SOURCES: NewsSource[] = [
-  { id: 'coindesk', name: 'CoinDesk', url: 'https://www.coindesk.com/arc/outboundfeeds/rss/', category: 'crypto' },
-  { id: 'cointelegraph', name: 'Cointelegraph', url: 'https://cointelegraph.com/rss', category: 'crypto' },
-  { id: 'theblock', name: 'The Block', url: 'https://www.theblock.co/rss.xml', category: 'crypto' },
-  { id: 'decrypt', name: 'Decrypt', url: 'https://decrypt.co/feed', category: 'crypto' },
-  { id: 'blockworks', name: 'Blockworks', url: 'https://blockworks.co/feed', category: 'crypto' },
-  { id: 'bitcoinmag', name: 'Bitcoin Magazine', url: 'https://bitcoinmagazine.com/feed', category: 'crypto' },
-  { id: 'cnbc', name: 'CNBC Markets', url: 'https://www.cnbc.com/id/10000664/device/rss/rss.html', category: 'markets' },
-  { id: 'fed', name: 'Federal Reserve', url: 'https://www.federalreserve.gov/feeds/press_all.xml', category: 'macro' },
-  { id: 'sec', name: 'SEC', url: 'https://www.sec.gov/news/pressreleases.rss', category: 'regulatory' },
-  { id: 'cftc', name: 'CFTC', url: 'https://www.cftc.gov/RSS/RSSGP/rssgp.xml', category: 'regulatory' },
-  { id: 'gnews-btc', name: 'Google News · Bitcoin', url: 'https://news.google.com/rss/search?q=bitcoin+OR+crypto+when:1d&hl=en-US&gl=US&ceid=US:en', category: 'crypto' },
-]
-const txt = (el: Element | null | undefined, sel: string) => el?.querySelector(sel)?.textContent?.trim() ?? ''
+export const NEWS_SOURCES: NewsSource[] = PRO_NEWS_FEEDS.map(({ id, name, url, category }) => ({
+  id,
+  name,
+  url,
+  category,
+}))
+const str = (v: unknown): string => (typeof v === 'string' ? v : '')
 const strip = (h: string) =>
   h
     .replace(/<[^>]+>/g, ' ')
@@ -37,23 +35,26 @@ const strip = (h: string) =>
     .replace(/&quot;/g, '"')
     .replace(/\s+/g, ' ')
     .trim()
-/** Parse RSS 2.0 or Atom into NewsItems. Works in the browser (DOMParser). */
-export function parseFeed(xml: string, source: NewsSource): NewsItem[] {
-  const doc = new DOMParser().parseFromString(xml, 'text/xml')
+/**
+ * The pro module's NewsItems from a feed's raw items (features/news/feedFetch):
+ * the first 40 entries, HTML stripped from title and summary, summary capped
+ * at 240 characters, untitled entries dropped.
+ */
+export function newsItemsFrom(raw: RssItem[], source: NewsSource): NewsItem[] {
   const out: NewsItem[] = []
-  const items = [...doc.querySelectorAll('item')]
-  const entries = items.length ? items : [...doc.querySelectorAll('entry')]
-  for (const it of entries.slice(0, 40)) {
-    const title = strip(txt(it, 'title'))
+  for (const it of raw.slice(0, 40)) {
+    const title = strip(str(it.title).trim())
     if (!title) continue
-    const link = txt(it, 'link') || it.querySelector('link')?.getAttribute('href') || ''
-    const date =
-      txt(it, 'pubDate') || txt(it, 'published') || txt(it, 'updated') || it.getElementsByTagName('dc:date')[0]?.textContent || ''
-    const ts = Date.parse(date) || Date.now()
-    const summary = strip(txt(it, 'description') || txt(it, 'summary') || txt(it, 'content')).slice(0, 240)
+    const link = it.link || ''
+    const ts = Date.parse(it.pubDate || '') || Date.now()
+    const summary = strip(str(it.summary ?? it.description)).slice(0, 240)
     out.push({ id: `${source.id}:${link || title}`, title, link, source: source.name, ts, summary, category: source.category })
   }
   return out
+}
+/** Parse RSS 2.0 or Atom into NewsItems. Works in the browser (DOMParser). */
+export function parseFeed(xml: string, source: NewsSource): NewsItem[] {
+  return newsItemsFrom(parseFeedXml(xml), source)
 }
 /** Near-duplicate collapse: same normalized title prefix within 6h keeps the earliest. */
 export function dedupe(items: NewsItem[]): NewsItem[] {

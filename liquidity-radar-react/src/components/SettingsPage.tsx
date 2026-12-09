@@ -12,6 +12,7 @@ import { PALETTES, applyPalette, activePalette } from '../features/theme/theme'
 import { useTick } from './useTick'
 import { Empty } from './common/State'
 import { storageGet, storageSet } from '../services/storage'
+import './SettingsPage.css'
 
 // The Learning library is a large read; it loads only when its tab is opened.
 const LearningLibrary = lazy(() =>

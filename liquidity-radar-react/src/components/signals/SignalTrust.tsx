@@ -15,11 +15,18 @@ let cacheAt = 0
 function botData(now: number): Promise<BotData> {
   if (!cache || now - cacheAt > 120_000) {
     cacheAt = now
-    cache = import('../../features/selflearn/serverBot').then((m) => Promise.all([m.loadPlans().catch(() => null), m.loadAudit().catch(() => null)])).then(([plans, audit]) => ({
-      plans: plans ?? [],
-      verdicts: Object.fromEntries((audit?.strategies ?? []).map((s) => [s.id, s.verdict])),
-      at: Date.now(),
-    }))
+    // The module load and the data calls are separate statements: a `.then`
+    // chained straight onto `import()` is folded into Vite's chunk-preload
+    // wrapper, and a failing request would then count as a failed chunk.
+    cache = (async (): Promise<BotData> => {
+      const m = await import('../../features/selflearn/serverBot')
+      const [plans, audit] = await Promise.all([m.loadPlans().catch(() => null), m.loadAudit().catch(() => null)])
+      return {
+        plans: plans ?? [],
+        verdicts: Object.fromEntries((audit?.strategies ?? []).map((s) => [s.id, s.verdict])),
+        at: Date.now(),
+      }
+    })()
   }
   return cache
 }

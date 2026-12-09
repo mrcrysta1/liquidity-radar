@@ -26,7 +26,13 @@ const inflight = new Map<string, Promise<TapeTrade[]>>()
 // The app's REST adapter (rate limit, Binance slot queue, dedup), loaded when
 // first needed so this module stays importable by the Node unit tests, which
 // inject their own getter through resetTradeTape.
-const viaClient = (url: string): Promise<unknown> => import('../api/client.ts').then((m) => m.jget(url))
+// Two statements on purpose: `import(x).then(m => m.jget(url))` gets folded
+// into Vite's chunk-preload wrapper, so a failed request would be reported
+// as a failed chunk (vite:preloadError) and reload the page.
+const viaClient = async (url: string): Promise<unknown> => {
+  const m = await import('../api/client.ts')
+  return m.jget(url)
+}
 let fetchJson: (url: string) => Promise<unknown> = viaClient
 
 /** Numbers out of Binance's string fields; rows that are not objects are dropped. */
