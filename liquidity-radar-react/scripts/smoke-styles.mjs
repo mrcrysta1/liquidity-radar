@@ -39,6 +39,7 @@ const MIME = {
 }
 function findChrome() {
   if (process.env.CHROME_PATH) return process.env.CHROME_PATH
+  if (process.env.PUPPETEER_EXECUTABLE_PATH) return process.env.PUPPETEER_EXECUTABLE_PATH
   const candidates =
     process.platform === 'win32'
       ? [
@@ -104,10 +105,16 @@ function readStyles() {
 }
 const ONLY = (process.env.STYLE_IDS || '').split(',').filter(Boolean)
 const PHASES = (process.env.STYLE_PHASES || 'main,light,layout').split(',')
-const STYLES = readStyles()
-  .filter((s) => !ONLY.length || ONLY.includes(s.id))
+const ALL_STYLES = readStyles()
+// Tick bars are built from the live trade stream (chartStyle.ts), so a runner
+// that cannot open Binance sockets (SMOKE_NO_BINANCE_WS) cannot test them.
+const STREAM_ONLY = process.env.SMOKE_NO_BINANCE_WS ? ['tick'] : []
+const STYLES = ALL_STYLES.filter((s) => !ONLY.length || ONLY.includes(s.id))
+  .filter((s) => !STREAM_ONLY.includes(s.id))
   .sort((a, b) => (b.id === 'candle') - (a.id === 'candle'))
 console.log('styles under test (' + STYLES.length + '): ' + STYLES.map((s) => s.id).join(', '))
+if (STREAM_ONLY.length)
+  console.log('skipped, need the live trade stream (SMOKE_NO_BINANCE_WS): ' + STREAM_ONLY.join(', '))
 /**
  * A far zoom-out pages in older history and redraws every bar. The longest
  * main-thread task it causes is compared with what plain Candles cost in the
@@ -132,7 +139,13 @@ const EXTERNAL_NOISE = [
   'ERR_INTERNET_DISCONNECTED',
   'rss2json',
 ]
-const isNoise = (m) => EXTERNAL_NOISE.some((p) => m.includes(p))
+// GitHub's US runners cannot open Binance WebSockets (geo-block); CI sets
+// SMOKE_NO_BINANCE_WS=1 so those handshake failures are not counted as app errors.
+const NO_BINANCE_WS = !!process.env.SMOKE_NO_BINANCE_WS
+const isBinanceWs = (m) =>
+  /WebSocket connection to 'wss:\/\/(stream|fstream|dstream)\.binance/.test(m)
+const isNoise = (m) =>
+  EXTERNAL_NOISE.some((p) => m.includes(p)) || (NO_BINANCE_WS && isBinanceWs(m))
 const WS_LIFECYCLE = [
   'Ping received after close',
   'WebSocket is closed before the connection is established',
@@ -316,7 +329,7 @@ async function menuMatches() {
   )
   await page.keyboard.press('Escape')
   await sleep(300)
-  const want = STYLES.map((s) => s.name)
+  const want = ALL_STYLES.map((s) => s.name)
   const ok = shown.length === want.length && want.every((n, i) => shown[i] === n)
   if (!ok)
     console.log(
@@ -634,10 +647,24 @@ server.listen(PORT, async () => {
       )
       .catch((e) => 'probe failed: ' + e.message)
     console.log('network (api.binance.com):', network)
-    if (network !== 'online') throw new Error('network unavailable: ' + network)
 
     // Dark: the full pass on the main chart.
     await freshLoad({ 'lr-tf': '1h', 'lr-chartPrefs': { style: 'candle' } })
+    if (network !== 'online') {
+      // The runner cannot reach Binance directly (GitHub's US runners are
+      // geo-blocked) but the app has its own failover hosts, so gate on what
+      // the app draws rather than on the direct probe.
+      const t0 = Date.now()
+      let k = await ink('#chart')
+      while (!inked(k) && Date.now() - t0 < 30000) {
+        await sleep(500)
+        k = await ink('#chart')
+      }
+      if (!inked(k))
+        throw new Error('network unavailable: ' + network + '; no candles reached the app in 30 s')
+      network = 'via app failover (direct api.binance.com: ' + network + ')'
+      console.log('network: candles render; continuing', network)
+    }
     menuOk = await menuMatches()
     console.log('picker lists CHART_STYLES: ' + (menuOk ? 'pass' : 'FAIL'))
     for (const s of PHASES.includes('main') ? STYLES : []) {
@@ -680,6 +707,8 @@ server.listen(PORT, async () => {
     if (cells.includes('FAIL') || (!partial && cells.every((c) => c === '-'))) ok = false
     console.log(id.padEnd(12) + cells.map((c) => c.padEnd(8)).join(''))
   }
+  for (const id of STREAM_ONLY)
+    console.log(id.padEnd(12) + 'SKIP    needs the live trade stream; this runner cannot open Binance sockets')
   if (!menuOk && menuChecked) console.log('  FAIL picker menu does not list CHART_STYLES exactly')
   for (const { id } of STYLES)
     for (const c of COLUMNS) {

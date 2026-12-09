@@ -1,12 +1,14 @@
 import http from 'node:http'
-import { createReadStream, existsSync } from 'node:fs'
-import { dirname, resolve, extname } from 'node:path'
+import { createReadStream, existsSync, mkdirSync } from 'node:fs'
+import { dirname, resolve, extname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import puppeteer from 'puppeteer-core'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const DIST = resolve(__dirname, '..', 'dist')
 const PORT = 8717
+/** SMOKE_SHOTS=<dir> saves a full-page screenshot of the final state (CI keeps it on failure). */
+const SHOTS = process.env.SMOKE_SHOTS || ''
 const MIME = {
   '.html': 'text/html',
   '.js': 'text/javascript',
@@ -14,7 +16,10 @@ const MIME = {
   '.svg': 'image/svg+xml',
 }
 function findChrome() {
+  // CHROME_PATH is ours; PUPPETEER_EXECUTABLE_PATH is what browser-actions/setup-chrome and
+  // puppeteer's own docs use, so a CI runner can set either.
   if (process.env.CHROME_PATH) return process.env.CHROME_PATH
+  if (process.env.PUPPETEER_EXECUTABLE_PATH) return process.env.PUPPETEER_EXECUTABLE_PATH
   const candidates =
     process.platform === 'win32'
       ? [
@@ -39,6 +44,7 @@ function findChrome() {
   return found
 }
 const CHROME = findChrome()
+if (SHOTS) mkdirSync(SHOTS, { recursive: true })
 
 if (!existsSync(DIST)) throw new Error('dist/ not found — run `npm run build` first')
 
@@ -76,8 +82,15 @@ const EXTERNAL_NOISE = [
   'net::ERR_CONNECTION',
   'ERR_ABORTED',
   'rss2json',
+  // Coin icons come from a third-party CDN; a dropped image is not an app error.
+  'coin-images.coingecko.com',
 ]
-const isNoise = (m) => EXTERNAL_NOISE.some((p) => m.includes(p))
+// GitHub's US runners cannot open Binance WebSockets (geo-block), so CI sets
+// SMOKE_NO_BINANCE_WS=1: the streams gate is reported as SKIP and the socket
+// failures are not counted as app errors. Everything else is still gated.
+const NO_BINANCE_WS = !!process.env.SMOKE_NO_BINANCE_WS
+const isBinanceWs = (m) => /WebSocket connection to 'wss:\/\/(stream|fstream|dstream)\.binance/.test(m)
+const isNoise = (m) => EXTERNAL_NOISE.some((p) => m.includes(p)) || (NO_BINANCE_WS && isBinanceWs(m))
 
 server.listen(PORT, async () => {
   const browser = await puppeteer.launch({
@@ -86,8 +99,9 @@ server.listen(PORT, async () => {
     defaultViewport: { width: 1400, height: 1000 },
     args: ['--no-sandbox', '--disable-gpu', '--autoplay-policy=no-user-gesture-required'],
   })
+  let page = null
   try {
-    const page = await browser.newPage()
+    page = await browser.newPage()
     page.on('pageerror', (e) => jsErrors.push('pageerror: ' + e.message))
     page.on('console', (m) => {
       if (m.type() === 'error' && !isNoise(m.text()))
@@ -163,6 +177,8 @@ server.listen(PORT, async () => {
   } catch (e) {
     results.fatal = String(e && e.message)
   } finally {
+    if (SHOTS && page)
+      await page.screenshot({ path: join(SHOTS, 'smoke-final.png'), fullPage: true }).catch(() => {})
     await browser.close()
   }
 
@@ -182,7 +198,7 @@ server.listen(PORT, async () => {
     ['tab sections rendered', results.sections >= 9],
     [
       'streams live (status pill reads Live)',
-      !missing(results['t+15s']) && /^Live$/i.test(results['t+15s'].status),
+      NO_BINANCE_WS ? 'skip' : !missing(results['t+15s']) && /^Live$/i.test(results['t+15s'].status),
     ],
     ['live hero price present', !missing(results['t+15s']) && !missing(results['t+15s'].heroPrice)],
     ['ticker populated', !missing(results['t+15s']) && results['t+15s'].tickerCount >= 1],
@@ -196,6 +212,10 @@ server.listen(PORT, async () => {
   console.log('--- verdict ---')
   const failed = []
   for (const [name, ok] of gates) {
+    if (ok === 'skip') {
+      console.log('SKIP  ' + name + ' (SMOKE_NO_BINANCE_WS: runner cannot reach Binance sockets)')
+      continue
+    }
     console.log((ok ? 'PASS' : 'FAIL').padEnd(6) + name)
     if (!ok) failed.push(name)
   }
