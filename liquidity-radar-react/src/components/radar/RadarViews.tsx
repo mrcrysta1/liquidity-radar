@@ -100,7 +100,8 @@ export function RadarHero() {
   return (
     <section className="card rd-hero" aria-label="Focused market">
       <div className="rd-hero-id">
-        <CoinBadge sym={sym} size={54} />
+        {/* Phones show the hero as one row (index.css): a smaller badge there. */}
+        <CoinBadge sym={sym} size={typeof window !== 'undefined' && window.matchMedia?.('(max-width:640px)').matches ? 36 : 54} />
         <div>
           <h2>{meta.name}</h2>
           <small>

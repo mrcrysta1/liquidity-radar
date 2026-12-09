@@ -18,6 +18,26 @@ Entry format:
 
 ---
 
+## 2026-12-09 — Radar spacing, round 2 (phone first screen, desktop hole)
+- Asked: "the browser also not equally managed spacing ... resolve the empty
+  spaces and smartly manage all the things".
+- Measured (headless Chrome): 390x844 phone — sticky header 100, hero card
+  121, chart card 572: the card's bottom sat under the tab bar, so the chart
+  was never whole on the first screen. 1440x900 desktop — Key Levels + Quick
+  Stats ended 305px above the chart card's bottom (empty column) while five
+  metric tiles took a 120px row under the chart.
+- Done: phone hero is one row (badge 36, name/venue left, price over change
+  right: 121 → 60px) and the chart height follows the screen
+  (--ch clamp(380px, 100dvh - 400px, 560px): 844px phone → 444, was 380),
+  so the whole card now ends above the tab bar. Desktop ≥1101px: the Radar
+  tab is a four-column grid — chart spans three, the side cards then
+  Funding + Open Interest stack in the fourth, Long/Short + Sentiment +
+  Volatility sit under the chart as three wide tiles; the hole is gone.
+- Status/numbers: lint 0 errors, tsc, engine 2262 + API 220 + component 95
+  tests, build, smoke 12/12, smoke:layout 12/12. Shots in the PR.
+- Open: none from this order; chart-first phone mode (open Charts straight
+  into full screen) still an idea, not asked for.
+
 ## 2026-12-09 — Android app did not pick up the new build
 - Asked: "app is not auto updated ... that's the main reason so you please
   resolve this issue" (the phone still showed the previous version after

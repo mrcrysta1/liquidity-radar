@@ -1068,7 +1068,11 @@ html.radar-fs .cs-panel{height:100%;max-height:none}
 /* A tall phone in portrait has room for a proper chart; a phone on its side
    keeps the old height so the toolbar is still reachable. */
 @media(max-width:640px) and (min-height:640px){
-  :root{--ch:380px}
+  /* What is left after the sticky header (100px), the one-row hero, the chart
+     card's own toolbar, rail and padding (~150px) and the tab bar (63px): the
+     whole card fits the first screen, and a taller phone gets taller candles
+     (844px → 444, 915px → 515) instead of the same 380px everywhere. */
+  :root{--ch:clamp(380px,calc(100dvh - 400px),560px)}
 }
 
 /* Chart-style picker — icon trigger, illustrated menu */
@@ -3541,8 +3545,18 @@ td .sk,b .sk{display:inline-block;vertical-align:middle}
 /* Phones: coin and price only (no 24h high / low / volume, trend or terminal
    button), so the chart comes up straight under them. */
 @media(max-width:640px){
-  .rd-hero{gap:10px;padding:10px 12px;margin-bottom:8px}
-  .rd-hero-price b{font-size:24px}
+  /* One row: badge, name and venue on the left, price over its change on the
+     right. Two rows (121px) repeated what the chart legend shows and pushed
+     the bottom of the chart card below the fold on an 844px phone. */
+  .rd-hero{flex-wrap:nowrap;align-items:center;gap:10px;padding:8px 12px;margin-bottom:8px}
+  .rd-hero-id{flex:1 1 auto;gap:10px;min-width:0}
+  .rd-hero-id>div{min-width:0}
+  .rd-hero-id h2{font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .rd-hero-id small{font-size:11px}
+  .rd-hero-price{flex:0 0 auto;flex-direction:column;align-items:flex-end;gap:0;flex-wrap:nowrap}
+  .rd-hero-price b{font-size:19px;line-height:1.15}
+  .rd-hero-price span{font-size:12px}
+  .rd-hero-price span small{display:none}
 }
 
 /* metrics strip */
@@ -6244,6 +6258,28 @@ html.native-app :is(input,textarea,select,[contenteditable="true"]){-webkit-user
   .bb-item{display:grid;grid-template-columns:auto minmax(0,1fr);column-gap:10px;row-gap:2px}
   .bb-item .ni-time{grid-column:2}
   .bb-item a+.ni-time{margin-top:-4px}}
+
+/* ---- Radar on wide desktops: no hole beside the chart ---------------------
+   Key Levels + Quick Stats (~300px) left the right column empty for the
+   lower half of a 589px chart card, while five metric tiles took a 120px
+   row under it. The tab becomes a four-column grid: the chart spans the
+   first three (three rows tall); the side cards, then Funding and Open
+   Interest, stack in the fourth; Long/Short, Sentiment and Volatility sit
+   under the chart as three wide tiles. .rd-chart-row and .rd-metrics are
+   display:contents so their children are the grid items; everything else
+   spans the row. Below 1101px the old layout stands (the side cards already
+   drop under the chart there). */
+@media(min-width:1101px){
+  #tab-radar.active{display:grid;grid-template-columns:repeat(3,minmax(0,1fr)) 300px;gap:14px;align-items:start}
+  #tab-radar>*{grid-column:1 / -1;margin-bottom:0}
+  #tab-radar>.rd-chart-row,#tab-radar>.rd-metrics{display:contents}
+  #tab-radar .rd-chart-row>.chart-host{grid-column:1 / 4;grid-row:span 3}
+  #tab-radar .rd-chart-row>.rd-side{grid-column:4}
+  #tab-radar .rd-metrics>.rd-m:nth-child(-n+2){grid-column:4}
+  #tab-radar .rd-metrics>.rd-m:nth-child(3){grid-column:1}
+  #tab-radar .rd-metrics>.rd-m:nth-child(4){grid-column:2}
+  #tab-radar .rd-metrics>.rd-m:nth-child(5){grid-column:3}
+}
 
 /* ---- Android app: self-update banner and Settings card (src/native.ts) ---- */
 .upd-banner{
