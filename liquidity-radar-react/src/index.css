@@ -6337,3 +6337,26 @@ html.native-app :is(input,textarea,select,[contenteditable="true"]){-webkit-user
   .mk-tab .sg-stats,.bub-page .sg-stats{grid-template-columns:repeat(2,minmax(0,1fr))}
   .mk-tab .sg-stat:last-child,.bub-page .sg-stat:last-child{grid-column:1/-1}
 }
+
+/* ---------- Chart radial quick menu (features/charts/radialMenu.ts) ----------
+   Double-tap / double-click on the plot. Sizes come from the script (--s is
+   its scale on a small host); colours follow the theme tokens. */
+.rq-scrim{position:absolute;inset:0;z-index:40;background:radial-gradient(circle at var(--x) var(--y),rgb(5 10 22/.14) 0,rgb(5 10 22/.62) 240px);backdrop-filter:blur(1.2px);animation:rq-fade .16s ease-out;touch-action:none}
+[data-theme="light"] .rq-scrim{background:radial-gradient(circle at var(--x) var(--y),rgb(240 244 250/.2) 0,rgb(226 232 242/.72) 240px)}
+.rq{position:absolute;z-index:41;left:var(--x);top:var(--y);width:0;height:0;animation:rq-pop .18s cubic-bezier(.2,.8,.2,1)}
+.rq.rq-out,.rq-scrim.rq-out{animation:rq-fadeout .14s ease-in forwards;pointer-events:none}
+.rq .rq-ring{position:absolute;left:50%;top:50%;border-radius:50%;border:1px dashed rgb(var(--txtRGB,230 235 245)/.14);transform:translate(-50%,-50%);pointer-events:none}
+.rq .rq-b{position:absolute;left:50%;top:50%;display:grid;place-items:center;padding:0;border-radius:50%;background:var(--card);border:1px solid var(--border);color:var(--txt);font:700 calc(13px * var(--s,1))/1 var(--mono);box-shadow:0 6px 20px rgb(0 0 0/.4);cursor:pointer;transform:translate(calc(-50% + var(--dx)),calc(-50% + var(--dy)));transition:transform .12s,box-shadow .12s}
+.rq .rq-b:hover{transform:translate(calc(-50% + var(--dx)),calc(-50% + var(--dy))) scale(1.08)}
+.rq .rq-b:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
+.rq .rq-b.on{background:var(--primary);color:var(--on-primary,#fff);border-color:transparent;box-shadow:0 0 0 3px rgb(var(--pRGB)/.28),0 6px 20px rgb(0 0 0/.4)}
+.rq .rq-b.rq-act{background:var(--sunk-1,var(--card));color:var(--cyan);font-size:calc(16px * var(--s,1))}
+.rq .rq-b.rq-alert{font-size:calc(15px * var(--s,1))}
+.rq .rq-l{position:absolute;left:50%;top:50%;transform:translate(calc(-50% + var(--dx)),calc(-50% + var(--dy)));font:600 calc(9.5px * var(--s,1))/1 var(--font,system-ui);color:var(--txt);letter-spacing:.04em;white-space:nowrap;background:rgb(var(--bgRGB,10 16 30)/.75);padding:2px 5px;border-radius:5px;pointer-events:none}
+.rq .rq-c{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);padding:0;border-radius:50%;background:var(--card);border:1px solid var(--border);display:grid;place-content:center;color:var(--txt);text-align:center;line-height:1.05;cursor:pointer;box-shadow:0 6px 20px rgb(0 0 0/.4)}
+.rq .rq-c b{font:800 calc(12px * var(--s,1))/1 var(--mono);display:block}
+.rq .rq-c small{font:600 calc(9px * var(--s,1))/1 var(--font,system-ui);color:var(--muted);display:block;margin-top:3px}
+@keyframes rq-pop{from{transform:scale(.6);opacity:0}to{transform:scale(1);opacity:1}}
+@keyframes rq-fade{from{opacity:0}to{opacity:1}}
+@keyframes rq-fadeout{to{opacity:0;transform:scale(.92)}}
+@media(prefers-reduced-motion:reduce){.rq,.rq-scrim{animation:none}}
