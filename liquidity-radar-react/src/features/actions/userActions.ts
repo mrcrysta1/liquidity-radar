@@ -137,10 +137,15 @@ export async function setSymbol(sym: string, opts: { keepTab?: boolean } = {}): 
   cbs!.renderTicker()
   if (!opts.keepTab) switchTab('radar')
   // Stop the previous coin's streams now: left running through the fetches
-  // below, they kept writing its prices into this coin's state.
+  // below, they kept writing its prices into this coin's state — and start
+  // this coin's at once. They used to wait for the five fetches below (seconds,
+  // up to ~25s with a timeout and retry), so the hero, ticker row and candle
+  // sat still that long. resetCandles() above emptied the series, so a kline
+  // or trade frame that lands before the history has nothing to extend and is
+  // dropped; the ticker and hero go live immediately.
   cbs!.disconnectStreams(cbs!.streamCb)
-  // allSettled: one failed fetch (funding, OI...) must not stop the streams
-  // from reconnecting below.
+  cbs!.connectStreams(cbs!.streamCb)
+  // allSettled: one failed fetch (funding, OI...) must not stop the rest.
   await Promise.allSettled([
     // A Yahoo instrument has no websocket to fill in its price, so fetch one
     // up front rather than leaving the hero on a dash until the next poll.
@@ -151,7 +156,6 @@ export async function setSymbol(sym: string, opts: { keepTab?: boolean } = {}): 
     cbs!.fetchOI(),
     cbs!.fetchWhales(),
   ])
-  cbs!.connectStreams(cbs!.streamCb)
   // These instruments have no stream, so leaving the badge on "WS LIVE" or
   // "SYNCING" would claim a connection that does not exist.
   // A ratio / spread is re-polled too (services/marketData SYNTH_POLL_MS).

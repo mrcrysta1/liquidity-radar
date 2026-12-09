@@ -59,7 +59,9 @@ import { countAtOrBefore } from './replayMath'
 import { mdCacheGet, mdCachePut, mdSym, mdTf } from '../../services/market'
 import { klineHub } from '../../services/failover'
 import type { CandleFlat } from '../../services/market'
-import { TIMEFRAMES, tfDef } from '../../services/timeframe'
+import { TIMEFRAMES, bucketEnd, tfDef } from '../../services/timeframe'
+import { applyTradeToBar, foldPending, keepNewerTrade } from '../../services/liveTickMath'
+import type { PendingTrade } from '../../services/liveTickMath'
 import type { Folder } from '../../services/timeframe'
 import { storageGet, storageSet } from '../../services/storage'
 import { getTimeframe, setTimeframe, subscribeTimeframe } from './timeframes'
@@ -103,6 +105,12 @@ interface Panel {
   folder: Folder | null
   /** Unsubscribe from the kline hub. */
   off: (() => void) | null
+  /** Unsubscribe from the symbol's trade tape. */
+  offTrade?: (() => void) | null
+  /** The frame's trades not yet painted, and the last one painted. */
+  tradePending?: PendingTrade | null
+  tradeFrame?: number
+  lastTrade?: PendingTrade | null
   ro: ResizeObserver | null
   token: number
   /** Indicator slot, 'c<pos>': the panel's cell in the layout. */
@@ -712,9 +720,40 @@ function destroyPanel(i: number): void {
 }
 
 function closeWs(p: Panel): void {
+  if (p.offTrade) {
+    p.offTrade()
+    p.offTrade = null
+  }
+  if (p.tradeFrame) cancelAnimationFrame(p.tradeFrame)
+  p.tradeFrame = 0
+  p.tradePending = null
+  p.lastTrade = null
   if (!p.off) return
   p.off()
   p.off = null
+}
+
+/**
+ * The tape between kline frames: the last bar's close and wick follow every
+ * fill, painted once per frame, as the main chart does. Range cells and a
+ * replay cut keep to the kline path (their bars are rebuilt from candles).
+ */
+function paintTrades(p: Panel, token: number): void {
+  p.tradeFrame = 0
+  const tr = p.tradePending
+  p.tradePending = null
+  if (!tr || p.token !== token || !p.candleSeries || p.cut || isRangeCell(p)) return
+  const arr = p.candles
+  const last = arr[arr.length - 1]
+  if (!last) return
+  const c = applyTradeToBar(last, tr, bucketEnd(last.t, tfDef(p.tf)))
+  if (!c) return
+  p.lastTrade = tr
+  arr[arr.length - 1] = c
+  p.shown = arr
+  p.candleSeries.update(priceSeriesPoint(p.style, c, barBefore(arr, c.t), arr))
+  tvLastPrice(p.candleSeries, c.c >= c.o)
+  liveLegend(p)
 }
 
 function initChart(p: Panel): void {
@@ -1093,7 +1132,9 @@ function connect(p: Panel, token: number): void {
       if (!k) return
       const raw: CandleFlat = { t: k.t, o: +k.o, h: +k.h, l: +k.l, c: +k.c, v: +k.v }
       if (!isFinite(raw.c) || raw.c <= 0) return
-      const c = p.folder ? p.folder.push(raw) : raw
+      let c = p.folder ? p.folder.push(raw) : raw
+      // A frame older than the last print already drawn keeps that price.
+      c = keepNewerTrade(c, p.lastTrade ?? null, +d.E || 0, bucketEnd(c.t, def))
       const arr = p.candles
       const lastT = arr.length ? arr[arr.length - 1].t : -Infinity
       // Bars missed while the socket was down (sleep, reconnect, a bar that
@@ -1124,6 +1165,13 @@ function connect(p: Panel, token: number): void {
       if (lb) tvLastPrice(p.candleSeries, lb.c >= lb.o)
       liveLegend(p)
       p.drawOv?.redraw()
+    })
+    p.offTrade = klineHub.subscribeTrades(String(mdSym(p.sym)), (d) => {
+      if (p.token !== token) return
+      const price = +d.p
+      if (!isFinite(price) || price <= 0) return
+      p.tradePending = foldPending(p.tradePending ?? null, { p: price, q: +d.q, T: +d.T })
+      if (!p.tradeFrame) p.tradeFrame = requestAnimationFrame(() => paintTrades(p, token))
     })
   } catch (e) {
     /* stream cap reached: the panel keeps its REST snapshot */

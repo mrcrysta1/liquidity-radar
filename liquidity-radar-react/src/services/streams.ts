@@ -18,11 +18,16 @@ import {
   mdSym,
   mdTf,
   mdVal,
+  mdNoteTrade,
+  mdResetTrade,
 } from './market'
 import { bucketEnd, mainFolder, tfDef } from './timeframe'
 import { noteStream } from './dataSources'
 import { StreamMux } from './streamMux'
 import { ingestTrade } from '../features/delta/delta'
+import { COINS, TICKER_COINS } from '../constants/market'
+import { applyTradeToBar, foldPending, keepNewerTrade, staleAgainstTape, tickerFromMini } from './liveTickMath'
+import type { MiniTicker, PendingTrade } from './liveTickMath'
 import { ingestWhaleAgg } from '../features/whales/whaleFlow'
 
 type Any = any
@@ -35,6 +40,8 @@ export interface StreamsCallbacks {
   onAnalytics(): void
   /** Live bars skipped one or more intervals (the socket dropped): reload them. */
   onKlineGap?(): void
+  /** Ticker-strip coins (not the focused one) whose price just moved on the tape. */
+  onStripLive?(syms: string[]): void
 }
 
 // A gap is refilled over REST at most this often, so a flapping socket cannot
@@ -45,7 +52,7 @@ let gapRefillAt = 0
 // The trade tape can run to hundreds of prints a second; paints are coalesced
 // onto an animation frame so a busy market cannot outrun the renderer.
 let tradeFrame = 0
-let tradePending: { p: number; q: number; T: number } | null = null
+let tradePending: PendingTrade | null = null
 /**
  * One aggTrade of the charted symbol, for the order-flow views (real
  * footprint, tick bars). `bar`/`barEnd` bound the chart bar it belongs to,
@@ -113,6 +120,8 @@ function muxFor(wsBase: string): StreamMux {
   if (!m) {
     m = new StreamMux({
       base: wsBase.replace(/\/ws\/$/, '/stream'),
+      // A coin switch used to wait up to 600ms before its SUBSCRIBE went out.
+      minGapMs: 200,
       stallMs: stallOf,
       // Per-stream URL, as dataSources matches it (…/ws/btcusdt@ticker).
       onLive: (stream, up, dropped) => {
@@ -173,6 +182,7 @@ export function connectStreams(cb: StreamsCallbacks): void {
   // Another symbol or interval: the previous market's last trade must never
   // be painted onto this one's candle.
   lastTrade = null
+  mdResetTrade()
   lastCb = cb
   watchStreams()
   const myGen = gen
@@ -252,8 +262,12 @@ export function connectStreams(cb: StreamsCallbacks): void {
     // 24h open, kept so a trade print can recompute the change without
     // waiting for the next once-a-second stats frame.
     t.open = +d.o ? +d.o + b : t.open
-    t.last = +d.c + b
-    t.pct = +d.P
+    // A once-a-second frame older than the last print must not step the
+    // price back until the next trade.
+    if (!staleAgainstTape(lastTrade?.T, +d.E)) {
+      t.last = +d.c + b
+      t.pct = +d.P
+    }
     t.high = +d.h + b
     t.low = +d.l + b
     t.qvol = +d.q
@@ -272,8 +286,9 @@ export function connectStreams(cb: StreamsCallbacks): void {
     const t = ticker()
     t.last = tr.p
     if (t.open > 0) t.pct = ((tr.p - t.open) / t.open) * 100
-    if (tr.p > t.high) t.high = tr.p
-    if (!(t.low > 0) || tr.p < t.low) t.low = tr.p
+    if (tr.hi > t.high) t.high = tr.hi
+    if (!(t.low > 0) || tr.lo < t.low) t.low = tr.lo
+    mdNoteTrade(tr.T)
     publishTicker(t)
 
     const arr = state.candles
@@ -281,17 +296,12 @@ export function connectStreams(cb: StreamsCallbacks): void {
     if (!last) return
     // Outside the bar still forming: the kline stream opens the next one, and
     // guessing here would stretch a closed candle.
-    if (tr.T < last.t || tr.T >= bucketEnd(last.t, def)) return
-    if (tr.p === last.c && tr.p <= last.h && tr.p >= last.l) return
     // Replaced rather than mutated: the folder may be holding this same object
-    // as its in-progress bucket, and it owns the authoritative numbers.
+    // as its in-progress bucket, and it owns the authoritative numbers. The
+    // frame's highest and lowest prints go into the wick, not only the last.
+    const c = applyTradeToBar(last, tr, bucketEnd(last.t, def))
+    if (!c) return
     lastTrade = tr
-    const c = {
-      ...last,
-      c: tr.p,
-      h: tr.p > last.h ? tr.p : last.h,
-      l: tr.p < last.l ? tr.p : last.l,
-    }
     arr[arr.length - 1] = c
     mdPatchLastCandle(state.symbol, tf, c)
     cb.onChartLast(c)
@@ -321,7 +331,7 @@ export function connectStreams(cb: StreamsCallbacks): void {
       tf,
     }
     tradeListeners.forEach((fn) => fn(state.symbol, p, info))
-    tradePending = { p: p, q: +d.q, T: +d.T }
+    tradePending = foldPending(tradePending, { p, q: +d.q, T: +d.T })
     if (!tradeFrame) tradeFrame = raf(flushTrade)
   })
   // Resampled intervals stream their base interval and fold each tick into the
@@ -339,14 +349,14 @@ export function connectStreams(cb: StreamsCallbacks): void {
     // come every second or two, trades far more often): keep that trade's
     // price rather than let the live candle step back until the next print.
     // On resampled intervals the folded bucket otherwise rewound every frame.
-    const tr = lastTrade
-    if (tr && tr.T > +d.E && tr.T >= c.t && tr.T < bucketEnd(c.t, def))
-      c = { ...c, c: tr.p, h: Math.max(c.h, tr.p), l: Math.min(c.l, tr.p) }
+    c = keepNewerTrade(c, lastTrade, +d.E, bucketEnd(c.t, def))
     const arr = state.candles
     cb.onKlineLive()
+    let pushed = false
     if (arr.length && arr[arr.length - 1].t === c.t) {
       arr[arr.length - 1] = c
     } else if (arr.length && c.t > arr[arr.length - 1].t) {
+      pushed = true
       // A bar further away than the next interval means bars were missed while
       // the socket was down; they would otherwise be lost for good, drawn
       // edge to edge with no visible gap.
@@ -361,7 +371,10 @@ export function connectStreams(cb: StreamsCallbacks): void {
     } else {
       return
     }
-    mdStoreCandles(state.symbol, tf, arr)
+    // Re-validating the whole series (up to 5000 bars) every frame was the
+    // kline path's main cost; a same-bar update touches one bar in the store.
+    if (pushed) mdStoreCandles(state.symbol, tf, arr)
+    else mdPatchLastCandle(state.symbol, tf, c)
     cb.onChartLast(c)
     state.klineTick++
     if (state.klineTick % 8 === 0 || k.x) cb.onAnalytics()
@@ -384,6 +397,35 @@ export function connectStreams(cb: StreamsCallbacks): void {
     if (!mdStoreOB(state.symbol, ob)) return
     state.ob = ob
   })
+  // The ticker strip's other coins moved only with the 20s REST poll; their
+  // once-a-second miniTicker frames ride the same spot socket. The focused
+  // coin keeps its tape-driven row.
+  const strip: Record<string, (d: unknown) => void> = {}
+  const stripDirty = new Set<string>()
+  let stripFrame = 0
+  const flushStrip = (): void => {
+    stripFrame = 0
+    if (gen !== myGen || !stripDirty.size) return
+    const syms = Array.from(stripDirty)
+    stripDirty.clear()
+    cb.onStripLive?.(syms)
+  }
+  for (const k of TICKER_COINS) {
+    const sym = COINS[k]?.sym
+    if (!sym || sym === state.symbol || isInstrument(sym) || isSynthetic(sym)) continue
+    strip[sym.toLowerCase() + '@miniTicker'] = function (d: unknown) {
+      if (gen !== myGen) return
+      const patch = tickerFromMini(d as MiniTicker)
+      if (!patch) return
+      const cur = (state.tickers[sym] as Record<string, number> | undefined) || { trades: 0 }
+      state.tickers[sym] = { ...cur, ...patch }
+      mdStoreTicker(sym, state.tickers[sym])
+      stripDirty.add(sym)
+      if (!stripFrame) stripFrame = raf(flushStrip)
+    }
+  }
+  if (WS === SPOT_WS) Object.assign(wanted, strip)
+  else muxFor(SPOT_WS).want(strip)
   muxFor(WS).want(wanted)
   syncCount()
   cb.onStatus()

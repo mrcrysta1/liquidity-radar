@@ -152,6 +152,19 @@ export const md: MdStore = {
   series: { symbol: '', tf: '' },
 }
 
+/** Trade time of the last tape print painted for the focused symbol (0 when none). */
+let lastTradeAt = 0
+export function mdNoteTrade(tradeTimeMs: number): void {
+  if (tradeTimeMs > lastTradeAt) lastTradeAt = tradeTimeMs
+}
+/** Milliseconds since that print; Infinity before the first one. */
+export function mdTradeAge(now = Date.now()): number {
+  return lastTradeAt ? Math.max(0, now - lastTradeAt) : Infinity
+}
+export function mdResetTrade(): void {
+  lastTradeAt = 0
+}
+
 export function mdStoreTicker(sym: unknown, t: unknown): boolean {
   if (!mdVal.sym(sym) || !mdVal.obj(t)) return false
   const ticker = t as { last?: unknown }
