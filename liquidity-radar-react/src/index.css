@@ -5054,7 +5054,7 @@ html[data-palette="glass"] .acct-card{background:linear-gradient(145deg,rgba(255
    A dense TradingView-style table: sticky header, sticky symbol column when it
    scrolls sideways, right-aligned mono numbers, rating pills. Tokens only, so
    light and dark both follow the chosen palette. */
-.sc-card{padding:14px}
+.scr-card{padding:14px}
 .sc-toolbar{display:flex;flex-direction:column;gap:10px;margin-bottom:10px}
 .sc-presets{display:flex;flex-wrap:wrap;gap:6px}
 .sc-chip{font:inherit;font-size:var(--text-sm);font-weight:600;padding:5px 11px;border-radius:999px;border:1px solid var(--border);background:var(--sunk-1);color:var(--muted);cursor:pointer;transition:color .15s,background-color .15s,border-color .15s}
@@ -6161,7 +6161,7 @@ html.native-app :is(input,textarea,select,[contenteditable="true"]){-webkit-user
   .nn-fullwrap .nn-full{grid-template-rows:auto minmax(0,1fr)}
   html[data-palette="glass"]{--glass-blur:blur(14px) saturate(170%)}
   html[data-palette="glass"] body::after{background-size:120px auto,90px auto,64px auto,70px auto,50px auto,70px 70px,44px 44px,30px 30px}.bx-tiles{grid-template-columns:repeat(2,minmax(0,1fr))}.bx-head{flex-wrap:wrap}.bx-open{margin-left:0}
-  .sc-card{padding:10px}
+  .scr-card{padding:10px}
   .sc-scroll{max-height:none}
   .sc-search{max-width:none;flex-basis:100%}
   .sc-sym{min-width:130px}

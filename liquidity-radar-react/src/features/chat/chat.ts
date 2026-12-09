@@ -493,7 +493,6 @@ export async function generateReply(raw: string): Promise<string> {
       const a = d.ai
       const fc = d.fc || forecastFrom(d.closes)
       const px = state.tickers[(COINS[base] || {}).sym]
-      const dir = a.score > 15 ? 'LONG bias' : a.score < -15 ? 'SHORT bias' : 'NO-TRADE / wait'
       const cls = a.score > 15 ? 'hl-g' : a.score < -15 ? 'hl-r' : 'hl-a'
       const patStr = generateSignalSummary(base, a, d.closes, d.candles.map((c) => c.v as number))
       // The trained-in-browser model only ever covers the symbol actually
@@ -670,11 +669,11 @@ export async function generateReply(raw: string): Promise<string> {
       let s = '<b>This Week\'s Macro Events:</b><br><br>'
       const important = calData.filter(function (e) { return e.impact === 'High' })
       if (important.length) {
-        important.slice(0, 6).forEach(function (e, i) {
+        important.slice(0, 6).forEach(function (e) {
           s += '<span style="color:' + (e.impact === 'High' ? 'var(--amber)' : 'var(--dim)') + '">[IMPACT: ' + e.impact + ']</span> <b>' + esc(e.title || '') + '</b><br>' + esc(e.country || '') + ' · ' + esc(e.date || '') + ' ' + esc(e.time || '') + '<br><br>'
         })
       } else {
-        calData.slice(0, 6).forEach(function (e, i) {
+        calData.slice(0, 6).forEach(function (e) {
           s += esc(e.title || '') + ' — ' + esc(e.country || '') + ' · ' + esc(e.date || '') + '<br>'
         })
       }

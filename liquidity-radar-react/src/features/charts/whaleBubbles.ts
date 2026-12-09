@@ -122,7 +122,7 @@ function paint(): void {
     return x + ((t - c.t) / span - 0.5) * spacing * 0.8
   }
 
-  paintCoverage(ctx, v.coverage, candles[0].t, endT, xOf, paneW, paneH, v.loading)
+  paintCoverage(ctx, v.coverage, candles[0].t, endT, xOf, paneW, paneH)
 
   const list = v.orders
     .filter((o) => o.usd >= v.min && o.t >= candles[0].t && o.t < endT)
@@ -166,7 +166,6 @@ function paintCoverage(
   xOf: (t: number) => number | null,
   paneW: number,
   paneH: number,
-  loading: boolean,
 ): void {
   const now = Date.now()
   const gaps: Array<[number, number]> = []

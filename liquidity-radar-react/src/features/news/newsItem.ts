@@ -15,12 +15,17 @@ export interface NewsItem {
   sent: 'pos' | 'neg' | 'neu'
 }
 
+/** One raw feed entry: rss2json's JSON item, or the XML entry feeds.ts parsed. */
 export interface RssItem {
   title?: unknown
   link?: string
   pubDate?: string
   thumbnail?: unknown
   enclosure?: { link?: string }
+  /** rss2json's item description. */
+  description?: unknown
+  /** The XML description / summary / content text (feeds.ts). */
+  summary?: string
 }
 
 export function newsCoinsFor(title: string): string[] {
