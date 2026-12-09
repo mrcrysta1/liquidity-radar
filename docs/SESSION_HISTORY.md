@@ -18,6 +18,44 @@ Entry format:
 
 ---
 
+## 2026-12-10 — TradingView favourites and "My scripts" brought into the app
+- Asked: "read my browser, open TradingView, copy the Pine code of all the
+  indicators I have favourited and my scripts, and add the same indicators
+  to our project".
+- Collected through the owner's signed-in Chrome (Claude in Chrome): 7
+  favourites and 7 own scripts; sources fetched through TradingView's own
+  pine-facade API, handed to disk through a same-origin local page (the TV
+  page's CSP blocks requests to localhost). Mayfair Fx Scalper and Mayfair
+  Reversal Change are protected scripts (source hidden, 401): not copyable.
+- Ported 11 scripts to the engine's v5 subset and bundled them as Pine
+  examples ("TV · …", features/charts/pine/examples.ts); each one validated
+  under Node (scratchpad harness over 900 synthetic bars) and rendered on the
+  live chart in headless Chrome: MACD (crystal), Squeeze Momentum [LazyBear],
+  ATR Trailing Stops (Vervoort, HPotter), Smoothed Heiken Ashi (jackvmk),
+  Mamona Candles + BB + UT Bot, Mamona … + Trendlines with Breaks, TenUp
+  Bots S R (three variants: plain, + MAs, dynamic MAs by timeframe), Smart
+  Money Concepts & ICT Killzones, Mission Control Dashboard (SebK85).
+- Engine work the ports needed: plotcandle()/plotbar() are real now (runtime
+  → PineCandlePlot → 'candles' output kind → CandlestickSeries in the
+  indicator renderer; they used to be silently ignored); ta.highest /
+  ta.lowest run in amortised O(1) with a monotonic deque (the S/R ladders
+  with 58 long lookbacks blew the 2.5s budget); a heavy script that still
+  runs out of time on the full history is re-run on its newest half (down
+  to 500 bars) and remembered at that window, with a warning in its status;
+  worker runs get 4s instead of 2.5s (off the main thread).
+- Honest limits: the owner's SMC script on TradingView itself ends mid-line
+  (unfinished tail); the port completes the zone/killzone/levels tail from
+  its declared inputs, and killzone sessions use a fixed UTC offset (no
+  DST). Mission Control's macro feeds (FRED, DXY, TOTAL, stocks) cannot be
+  fetched here, so its table is structurally complete but shows n/a for
+  those rows. TenUp levels are drawn as horizontal lines (no trackprice).
+  Old-version scripts (v2–v4) were rewritten to v5 calls by hand.
+- Status/numbers: engine tests 2326 (+11: plotcandle, highest/lowest deque,
+  examples with candles/drawings), lint 0, tsc; build/smoke in the PR.
+- Open: the interpreter is ~1–3ms per bar on the two big scripts, so they
+  run on a window rather than 5000 bars; a faster evaluator is the next
+  step if the owner wants full history on them.
+
 ## 2026-12-10 — Real-time price: every surface follows the trade tape
 - Asked: "fastest price action, without delay, actual exact real-time
   price".

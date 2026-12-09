@@ -43,6 +43,14 @@ export interface PinePlot {
   linewidth: number
   values: Array<number | null>
 }
+/** plotcandle() / plotbar(): the script's own bars, one per chart bar. */
+export interface PineCandlePlot {
+  key: string
+  title: string
+  color: string
+  colors?: Array<string | undefined>
+  values: Array<{ o: number; h: number; l: number; c: number } | null>
+}
 export interface PineHLine {
   title: string
   price: number
@@ -73,6 +81,8 @@ export interface PineResult {
   shortTitle: string
   overlay: boolean
   plots: PinePlot[]
+  /** plotcandle() / plotbar() outputs, when the script has any. */
+  candles?: PineCandlePlot[]
   hlines: PineHLine[]
   shapes: PineShape[]
   inputs: PineInput[]
@@ -413,8 +423,6 @@ const CONSTS: Record<string, Val> = {
 }
 /** Accepted and ignored — the script still runs, the user is told. */
 const IGNORED = new Set([
-  'plotcandle',
-  'plotbar',
   'alert',
   'max_bars_back',
   'runtime.error',
@@ -645,6 +653,7 @@ export function runPine(
     warnings: [],
   }
   const plotsByKey = new Map<string, PinePlot & { offset: number }>()
+  const candlesByKey = new Map<string, PineCandlePlot>()
   const hlineKeys = new Map<string, number>()
   const fillsByKey = new Map<string, PineFill>()
   const alertsByKey = new Map<string, NonNullable<PineResult['alertconditions']>[number]>()
@@ -882,6 +891,47 @@ export function runPine(
   }
   const mean = (w: number[]) => w.reduce((a, b) => a + b, 0) / w.length
   /**
+   * ta.highest / ta.lowest in amortised O(1) per bar: a monotonic deque of
+   * bar indices over the call site's history. The window used to be rebuilt
+   * and scanned on every bar (O(len)); a script with dozens of long lookbacks
+   * (a support/resistance ladder up to 1500 bars) blew the time budget.
+   * Rebuilt from the history when the call skipped bars or the length moved.
+   */
+  const extreme = (c: CS, src: number, len: number, sign: 1 | -1): number => {
+    len = Math.floor(len)
+    const h = H(c, src)
+    if (!(len >= 1) || bar - len + 1 < 0) return NA
+    const st = c.st
+    const key = sign > 0 ? 'hi' : 'lo'
+    let dq: number[] = st[key + 'Dq']
+    const push = (k: number) => {
+      const v = h[k]
+      if (v == null || Number.isNaN(v)) {
+        st[key + 'Nan'] = k
+        return
+      }
+      while (dq.length) {
+        const back = h[dq[dq.length - 1]]
+        if (sign > 0 ? v >= back : v <= back) dq.pop()
+        else break
+      }
+      dq.push(k)
+    }
+    const from = bar - len + 1
+    if (!dq || st[key + 'Len'] !== len || st[key + 'Bar'] !== bar - 1) {
+      dq = st[key + 'Dq'] = []
+      st[key + 'Nan'] = -1
+      for (let k = from; k <= bar; k++) push(k)
+    } else {
+      push(bar)
+      while (dq.length && dq[0] < from) dq.shift()
+    }
+    st[key + 'Len'] = len
+    st[key + 'Bar'] = bar
+    if ((st[key + 'Nan'] ?? -1) >= from || !dq.length) return NA
+    return h[dq[0]]
+  }
+  /**
    * A window ta.* call that does not run on every bar (inside `if
    * barstate.islast`, a loop, a branch) reads its source's own history, as on
    * TradingView: when that source is a series with a full history (close,
@@ -979,12 +1029,10 @@ export function runPine(
       return ((src - p) / p) * 100
     },
     highest(c: CS, src: number, len: number) {
-      const w = win(H(c, src), len)
-      return w ? Math.max(...w) : NA
+      return extreme(c, src, len, 1)
     },
     lowest(c: CS, src: number, len: number) {
-      const w = win(H(c, src), len)
-      return w ? Math.min(...w) : NA
+      return extreme(c, src, len, -1)
     },
     highestbars(c: CS, src: number, len: number) {
       const w = win(H(c, src), len)
@@ -1914,6 +1962,32 @@ export function runPine(
       } else if (p.colors) p.colors[bar] = cv
       return PLOT_REF + key
     }
+    if (f === 'plotcandle' || f === 'plotbar') {
+      const key = `${scopePath}/${node.id}`
+      let p = candlesByKey.get(key)
+      const col = a(5, 'color')
+      if (!p) {
+        p = {
+          key,
+          title: String(a(4, 'title', f === 'plotbar' ? 'Bars' : 'Candles')),
+          color: isColor(col) ? normColor(col) : '#26a69a',
+          values: [],
+        }
+        candlesByKey.set(key, p)
+      }
+      const o = a(0, 'open')
+      const hi = a(1, 'high')
+      const lo = a(2, 'low')
+      const cl = a(3, 'close')
+      const bad = [o, hi, lo, cl].some((v) => isNa(v) || typeof v === 'boolean')
+      p.values[bar] = bad ? null : { o: num(o), h: num(hi), l: num(lo), c: num(cl) }
+      const cv = isColor(col) ? normColor(col) : undefined
+      if (cv && cv !== p.color) {
+        p.colors ??= []
+        p.colors[bar] = cv
+      } else if (p.colors) p.colors[bar] = cv
+      return null
+    }
     if (f === 'hline') {
       const key = `${scopePath}/${node.id}`
       if (!hlineKeys.has(key)) {
@@ -2684,6 +2758,7 @@ export function runPine(
   if (bgcolors) res.bgcolors = Array.from({ length: n }, (_, i) => bgcolors![i])
   if (barcolors) res.barcolors = Array.from({ length: n }, (_, i) => barcolors![i])
   if (alertsByKey.size) res.alertconditions = [...alertsByKey.values()]
+  if (candlesByKey.size) res.candles = [...candlesByKey.values()]
   res.plots = [...plotsByKey.values()].map(({ offset, ...p }) => {
     const values: Array<number | null> = new Array(n).fill(null)
     const colors = p.colors ? new Array<string | undefined>(n).fill(undefined) : undefined

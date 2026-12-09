@@ -2114,6 +2114,45 @@ plot(h, "hist", style=plot.style_histogram)`, c, { Fast: 10 })
   near('pine: history operator', last(r2.plots[1].values), close[close.length - 2], 1e-9)
   eq('pine: var persists across bars', last(r2.plots[2].values), 300)
   near('pine: tuple from ta.macd with an input override', last(r2.plots[3].values), last(M.macd(close, 10, 26, 9).hist), 1e-6)
+  // ta.highest / ta.lowest: the deque path matches the naive window, with NaN
+  // gaps and a changing length, and when the call skipped bars.
+  const rx = runPine(`indicator("x")
+plot(ta.highest(close, 14), "hh")
+plot(ta.lowest(close, 14), "ll")
+src = bar_index % 37 == 5 ? na : close
+plot(ta.highest(src, 9), "hhna")
+n = bar_index % 50 < 25 ? 5 : 20
+plot(ta.lowest(close, n), "llvar")
+v = 0.0
+if bar_index % 3 == 0
+    v := ta.highest(close, 10)
+plot(v, "skip")`, c)
+  const naive = (arr, len, i, f) => (i - len + 1 < 0 ? null : f(...arr.slice(i - len + 1, i + 1)))
+  const hhOk = rx.plots[0].values.every((v, i) => (v == null ? naive(close, 14, i, Math.max) == null : Math.abs(v - naive(close, 14, i, Math.max)) < 1e-9))
+  ok('pine: ta.highest matches a naive window on every bar', hhOk)
+  const llOk = rx.plots[1].values.every((v, i) => (v == null ? naive(close, 14, i, Math.min) == null : Math.abs(v - naive(close, 14, i, Math.min)) < 1e-9))
+  ok('pine: ta.lowest matches a naive window on every bar', llOk)
+  const naOk = rx.plots[2].values.every((v, i) => {
+    const gap = [...Array(9).keys()].some((k) => i - k >= 0 && (i - k) % 37 === 5)
+    return i < 8 || gap ? v == null : Math.abs(v - naive(close, 9, i, Math.max)) < 1e-9
+  })
+  ok('pine: ta.highest is na while a na sits in the window', naOk)
+  const varOk = rx.plots[3].values.every((v, i) => { const len = i % 50 < 25 ? 5 : 20; const w = naive(close, len, i, Math.min); return w == null ? v == null : Math.abs(v - w) < 1e-9 })
+  ok('pine: ta.lowest follows a changing length', varOk)
+  const skipOk = rx.plots[4].values.every((v, i) => (i % 3 !== 0 ? true : i < 9 ? true : Math.abs(v - naive(close, 10, i, Math.max)) < 1e-9))
+  ok('pine: ta.highest inside a branch that skips bars still reads the full window', skipOk)
+  // plotcandle(): the script's own bars come back as a candle output.
+  const rpc = runPine(`indicator("ha", overlay=true)
+o = ta.ema(open, 3)
+c2 = ta.ema(close, 3)
+plotcandle(o, math.max(o, c2) + 1, math.min(o, c2) - 1, c2, title="HA", color=o > c2 ? color.red : color.lime)`, c)
+  eq('pine: plotcandle makes one candle output', rpc.candles?.length, 1)
+  eq('pine: plotcandle title', rpc.candles?.[0].title, 'HA')
+  ok('pine: plotcandle has a bar per chart bar once the EMA has values', rpc.candles[0].values.filter(Boolean).length >= c.length - 3)
+  const lastBar = rpc.candles[0].values[c.length - 1]
+  ok('pine: plotcandle bar keeps o/h/l/c order', lastBar.h >= Math.max(lastBar.o, lastBar.c) && lastBar.l <= Math.min(lastBar.o, lastBar.c))
+  ok('pine: plotcandle per-bar colours are kept', Array.isArray(rpc.candles[0].colors) && rpc.candles[0].colors.some(Boolean))
+  eq('pine: plotcandle no longer warns as ignored', rpc.warnings.filter((w) => /plotcandle/.test(w)).length, 0)
   eq('pine: histogram style kept', r2.plots[3].style, 'histogram')
 
   const r3 = runPine(`indicator("x")
@@ -2192,7 +2231,11 @@ plotchar(bar_index == 5, "c", "x", location.abovebar)`, c)
     let r = null
     const err = throws(() => (r = runPine(ex.script, long)))
     ok('pine example runs: ' + ex.name, !err, err && err.message)
-    ok('pine example plots finite values: ' + ex.name, !!r && r.plots.some((p) => p.values.slice(-50).some((v) => v != null && Number.isFinite(v))))
+    // A script may draw candles (plotcandle) or lines/boxes/labels instead of plots.
+    const finitePlot = !!r && r.plots.some((p) => p.values.slice(-50).some((v) => v != null && Number.isFinite(v)))
+    const candles = !!r && !!r.candles?.some((p) => p.values.slice(-50).some((v) => v && Number.isFinite(v.c)))
+    const draws = !!r && !!r.drawings && (r.drawings.lines.length + r.drawings.boxes.length + r.drawings.labels.length + (r.drawings.tables?.length || 0)) > 0
+    ok('pine example plots finite values: ' + ex.name, finitePlot || candles || draws)
   })
   const ichi = runPine(PINE_EXAMPLES.find((x) => x.id === 'ex_ichimoku').script, long)
   const dc = M.donchian(long, 9)

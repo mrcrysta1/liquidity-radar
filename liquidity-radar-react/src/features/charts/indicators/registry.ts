@@ -116,7 +116,7 @@ export interface OutputDef {
    * · cloud (fill between the outputs named in `between`, drawn by a custom
    * series) · signal (a marker at each bar the series has a value).
    */
-  kind?: 'line' | 'histogram' | 'dots' | 'step' | 'cloud' | 'signal' | 'vprofile'
+  kind?: 'line' | 'histogram' | 'dots' | 'step' | 'cloud' | 'signal' | 'vprofile' | 'candles'
   /** Dashed, for band edges. */
   dashed?: boolean
   /** histogram: tint by sign (default) or by bar-to-bar slope. */
@@ -139,6 +139,8 @@ export interface OutputDef {
   labelFrom?: { key: string; texts: string[] }
   /** Per-bar colour overriding `color` (Pine plots coloured by condition). */
   colors?: Array<string | undefined>
+  /** candles: the bars to draw (Pine plotcandle / plotbar); the series value is the close. */
+  ohlc?: Array<{ o: number; h: number; l: number; c: number } | null>
   /** signal: individual markers (Pine plotshape) instead of one per value. */
   markers?: Array<{
     i: number

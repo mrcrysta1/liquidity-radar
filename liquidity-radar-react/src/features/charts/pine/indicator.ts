@@ -189,6 +189,20 @@ function build(inst: PineInstance, r: PineResult, candles: CandleFlat[], ms?: nu
     })
     series[key] = p.values
   })
+  // plotcandle() / plotbar(): the script's own bars, drawn as candles; the
+  // close stands in as the output's value (legend, sources).
+  r.candles?.forEach((p, i) => {
+    const key = 'pc' + i
+    outputs.push({
+      key,
+      label: cleanTitle(p.title),
+      color: p.color,
+      kind: 'candles',
+      ohlc: p.values,
+      colors: p.colors,
+    })
+    series[key] = p.values.map((v) => (v ? v.c : null))
+  })
   const shapes = r.strategy ? r.shapes.concat(tradeShapes(r.strategy)) : r.shapes
   if (shapes.length) {
     // Markers need a value to sit against: the bar's high/low on the price
@@ -430,7 +444,19 @@ interface Job {
   shape: string
   last: string
   candles: CandleFlat[]
+  /** The run covers only the last N bars (the full history was over budget). */
+  window?: number
 }
+/**
+ * A heavy script that ran out of time on the full history is re-run on the
+ * newest half, down to 500 bars, and remembered at that window (per script
+ * signature) so every later bar does not pay for a failed full run first.
+ */
+const WINDOW_MIN = 500
+const windowOf = new Map<string, { sig: string; n: number }>()
+const TOO_LONG = /took too long/i
+/** Worker runs get more room than the main thread: a slow script only delays its own lines there. */
+const WORKER_MAX_MS = 4000
 let worker: Worker | null | undefined
 let jobSeq = 0
 const jobs = new Map<number, Job>()
@@ -505,11 +531,31 @@ function onWorkerResult(msg: {
   if (removed.delete(job.inst.uid)) return
   let b: Built
   if (msg.error != null || !msg.result) {
+    // Over the time budget on this many bars: try the newest half.
+    const w = pineWorker()
+    if (w && TOO_LONG.test(msg.error || '') && job.candles.length > WINDOW_MIN) {
+      const n = Math.max(WINDOW_MIN, Math.floor(job.candles.length / 2))
+      windowOf.set(job.inst.uid, { sig: job.sig, n })
+      const slice = job.candles.slice(-n)
+      const id = ++jobSeq
+      jobs.set(id, { ...job, candles: slice, window: n })
+      inFlight.set(job.inst.uid, id)
+      w.postMessage({
+        id,
+        script: job.inst.script || '',
+        candles: slice.map((k) => ({ t: k.t, o: k.o, h: k.h, l: k.l, c: k.c, v: k.v })),
+        inputs: job.inst.pineInputs || {},
+        opts: { ...runOpts(slice, job.inst.uid), maxMs: WORKER_MAX_MS },
+      })
+      return
+    }
     const m = pineMeta(job.inst)
     const err = Object.assign(new Error(msg.error || 'Script failed'), { line: msg.line, col: msg.col })
     b = failed(job.inst, err, m.status.overlay, m.status.inputs)
   } else {
     try {
+      if (job.window)
+        msg.result.warnings.push('Ran on the last ' + job.window + ' bars: the full history was over the time budget')
       b = build(job.inst, msg.result, job.candles)
       afterRun(job.inst.uid, msg.result, job.candles)
     } catch (e) {
@@ -546,15 +592,19 @@ export function pineLive(inst: PineInstance, candles: CandleFlat[]): IndicatorDe
     // could land. When this one answers, the next draw sends the latest bars.
     if (inFlight.has(inst.uid)) return shown
     const id = ++jobSeq
-    const bars = candles.map((k) => ({ t: k.t, o: k.o, h: k.h, l: k.l, c: k.c, v: k.v }))
-    jobs.set(id, { inst, sig, shape, last, candles })
+    // A script known to be over budget on the full history runs on its window.
+    const win = windowOf.get(inst.uid)
+    if (win && win.sig !== sig) windowOf.delete(inst.uid)
+    const run = win && win.sig === sig && candles.length > win.n ? candles.slice(-win.n) : candles
+    const bars = run.map((k) => ({ t: k.t, o: k.o, h: k.h, l: k.l, c: k.c, v: k.v }))
+    jobs.set(id, { inst, sig, shape, last, candles: run, window: run.length < candles.length ? run.length : undefined })
     inFlight.set(inst.uid, id)
     w.postMessage({
       id,
       script: inst.script || '',
       candles: bars,
       inputs: inst.pineInputs || {},
-      opts: runOpts(candles, inst.uid),
+      opts: { ...runOpts(run, inst.uid), maxMs: WORKER_MAX_MS },
     })
     return shown
   }
@@ -582,6 +632,7 @@ export function pineStatus(inst: PineInstance): PineStatus {
 /** Drop the cached run for an instance (it was removed). */
 export function forgetPine(uid: string): void {
   live.delete(uid)
+  windowOf.delete(uid)
   secKeys.delete(uid)
   if (inFlight.delete(uid)) removed.add(uid)
 }
