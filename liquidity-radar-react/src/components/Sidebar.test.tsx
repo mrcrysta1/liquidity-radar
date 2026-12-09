@@ -80,7 +80,7 @@ describe('Sidebar', () => {
   it('highlights the active tab on mount and follows switchTab', () => {
     render(<Sidebar />)
     expect(railBtn('home')).toHaveClass('active')
-    expect(railBtn('home')).toHaveAttribute('aria-selected', 'true')
+    expect(railBtn('radar')).not.toHaveAttribute('aria-current')
     expect(railBtn('radar')).not.toHaveClass('active')
     const bar = screen.getByRole('navigation', { name: 'Primary' })
     expect(bar.querySelector('.tab-btn[data-tab="home"]')).toHaveAttribute('aria-current', 'page')
@@ -108,7 +108,9 @@ describe('Sidebar', () => {
     expect(placeChartForTab).toHaveBeenCalledWith('analysis')
     fireEvent.click(railBtn('news'))
     expect(activeSections()).toEqual(['tab-news'])
-    expect(document.querySelectorAll('.tab-btn[aria-selected="true"]')).toHaveLength(1)
+    const bar = screen.getByRole('navigation', { name: 'Primary' })
+    expect(bar.querySelectorAll('.tab-btn[aria-current="page"]')).toHaveLength(1)
+    expect(railBtn('news')).toHaveAttribute('aria-current', 'page')
   })
 
   it('switchTab tolerates a tab with no section and keeps buttons consistent', () => {
