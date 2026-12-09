@@ -61,6 +61,31 @@ Entry format:
   animation-frame coalescing freezes prices while the page is hidden (by
   design).
 
+## 2026-12-10 — Chart radial quick menu (MT5-style double-tap ring)
+- Asked: "just like MT5: when the user double-clicks the chart a round
+  circular menu opens with timeframes, indicators and editing; single click
+  keeps focus / unfocus" — mock-up approved for both the Radar and Charts
+  tabs.
+- Done: features/charts/radialMenu.ts (+ radialMenuMath.ts, pure geometry).
+  Double-tap (own detector on pointerup, 320ms / 28px) or double-click on
+  the plot opens a ring at that point: outer ring 1m 5m 15m 30m 1h 4h 1D 1W
+  (current one lit), inner ring Indicators / Draw / Style / Alert (they
+  press the toolbar's own buttons), hub = symbol + interval, tap to close.
+  Hosts: the main chart wherever it is parked (Radar tab, Charts tab) and
+  the workspace cells (six intervals, Indicators + Alert; the interval goes
+  through the cell's own <select>). Stays off the price/time axes (their
+  double-click still resets the scale), off an armed drawing tool, off
+  legends/buttons. Clamped inside the host; scales down to 55% in a small
+  cell. Esc / outside / scroll / resize close it; light haptic tick on
+  phones; focus lands on the current timeframe for mouse/keyboard only.
+- Status/numbers: engine tests +13 (ring geometry, clamp, scale, double-tap
+  window); browser drive at 1440x900 and 390x844: 12/12 (open, pick 1h,
+  Esc, outside, Indicators opens the picker, axis guard, workspace cell
+  ring + interval change, no page errors). lint 0, tsc, build, smoke,
+  smoke:layout — see the PR.
+- Open: layout companion cells (.rc-cell) are not hosts — their first tap
+  makes them the main chart, which then has the ring.
+
 ## 2026-12-09 — Responsive audit: every tab, popup and screen size
 - Asked: "test on every click and every screen every pop up every screen
   size ... empty spacing issues and extra spacing issues and designing

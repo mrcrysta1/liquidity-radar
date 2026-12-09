@@ -4742,6 +4742,35 @@ if barstate.islast
   ok('tape: a stats frame older than the last print is stale', L.staleAgainstTape(2000, 1500))
   ok('tape: a stats frame after the last print is not', !L.staleAgainstTape(1000, 1500))
   ok('tape: no print yet → never stale', !L.staleAgainstTape(null, 1500))
+
+// ---- Chart radial quick menu (features/charts/radialMenuMath) ----
+{
+  const R = await import(src('features/charts/radialMenuMath.ts'))
+  // A roomy host: the ring sits where the tap was, full size.
+  const a = R.ringLayout(800, 500, 400, 250)
+  eq('radial: full size on a roomy host', [a.scale, a.rOut, a.btn], [1, 118, 42])
+  eq('radial: centred on the tap', [a.cx, a.cy], [400, 250])
+  // A tap near the corner: clamped so every button stays inside.
+  const b = R.ringLayout(800, 500, 10, 490)
+  const reach = 118 + 21 + 6
+  eq('radial: clamped away from the edge', [b.cx, b.cy], [reach, 500 - reach])
+  // A 230px workspace cell: scaled down, never under 55%.
+  const c = R.ringLayout(300, 230, 150, 115)
+  ok('radial: scales down to fit a small host', c.scale < 1 && c.rOut + c.btn / 2 + 6 * c.scale <= 115 + 0.001)
+  ok('radial: scale floor is 55%', R.ringLayout(60, 60, 30, 30).scale === 0.55)
+  // Ring points: first at 12 o'clock, quarter turn to 3 o'clock.
+  const p0 = R.ringPoint(0, 4, 100)
+  const p1 = R.ringPoint(1, 4, 100)
+  ok('radial: item 0 sits at 12 o’clock', Math.abs(p0.dx) < 1e-9 && Math.abs(p0.dy + 100) < 1e-9)
+  ok('radial: item 1 of 4 sits at 3 o’clock', Math.abs(p1.dx - 100) < 1e-9 && Math.abs(p1.dy) < 1e-9)
+  const p45 = R.ringPoint(0, 4, 100, 45)
+  ok('radial: a start offset rotates the ring', Math.abs(p45.dx - 70.7107) < 1e-3 && Math.abs(p45.dy + 70.7107) < 1e-3)
+  // Double tap: close in time and place; not after the window, not far apart.
+  const t0 = { t: 1000, x: 100, y: 100 }
+  ok('radial: two taps 200ms apart = double tap', R.isDoubleTap(t0, { t: 1200, x: 105, y: 102 }))
+  ok('radial: 400ms apart is two single taps', !R.isDoubleTap(t0, { t: 1400, x: 100, y: 100 }))
+  ok('radial: 40px apart is two single taps', !R.isDoubleTap(t0, { t: 1100, x: 140, y: 100 }))
+  ok('radial: nothing before = single tap', !R.isDoubleTap(null, t0))
 }
 
 // ---- r3-sync: link groups (features/charts/linkGroupsMath) ----
