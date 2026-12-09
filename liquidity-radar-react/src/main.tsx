@@ -2,17 +2,32 @@ import { createRoot } from 'react-dom/client'
 import './index.css'
 import App from './App.tsx'
 import { bootPopout } from './features/charts/popout'
-import { initNativeApp, isNativeApp } from './native'
+import { isNativeApp } from './nativeDetect'
 
-// The Android app: /api/ routing, back button, update check (./native).
-initNativeApp()
+function boot(): void {
+  // A `?popout=1` window is the chart alone (features/charts/popout).
+  bootPopout()
 
-// A `?popout=1` window is the chart alone (features/charts/popout).
-bootPopout()
+  // NOTE: StrictMode deliberately omitted — it double-runs effects in dev and
+  // would open duplicate WebSocket streams and duplicate chart instances.
+  createRoot(document.getElementById('root')!).render(<App />)
+}
 
-// NOTE: StrictMode deliberately omitted — it double-runs effects in dev and
-// would open duplicate WebSocket streams and duplicate chart instances.
-createRoot(document.getElementById('root')!).render(<App />)
+// The Android app: /api/ routing, back button, update check (./native). The
+// Capacitor bridge is loaded only there, so the website's entry chunk no
+// longer carries it; the app still runs initNativeApp before the first render
+// (its fetch patch must be in place before the engine's first /api/ call).
+if (isNativeApp) {
+  import('./native').then(
+    (m) => {
+      m.initNativeApp()
+      boot()
+    },
+    () => boot(),
+  )
+} else {
+  boot()
+}
 
 // A new deploy renames the lazy chunks, so a tab left open from the previous
 // build gets a 404 the first time it opens a lazy panel. Reload once into the

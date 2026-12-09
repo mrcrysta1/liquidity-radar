@@ -39,6 +39,55 @@ Entry format:
 - Open: the layout suite now prints `[nav]` lines and the rejected import's
   stack (PR #227 carries that diagnostic).
 
+## 2026-12-09 — Startup cost + UX consistency (states, a11y); learning bot untouched
+- Asked: cut what the web entry downloads at startup, make every tab's
+  loading / empty / error states one consistent set, and an accessibility
+  pass with its own smoke script; zero changes to selflearn, radar-worker,
+  native.ts, components/neural.
+- Done (branch perf/startup-and-ux-polish, PR opened by the lead):
+  - Startup: the Capacitor bridge (@capacitor/core, app, capgo updater and
+    local-notifications) left the web entry — `src/nativeDetect.ts` answers
+    isNativeApp synchronously from the bridge globals Capacitor itself tests
+    (`androidBridge`, `webkit.messageHandlers.bridge`, `window.Capacitor`);
+    main.tsx imports `./native` only when it says yes and still runs
+    initNativeApp before the first render; alerts/nativeNotify loads the
+    notifications plugin on first use. native.ts itself is unchanged.
+    index.html: dns-prefetch for fstream.binance.com; vite plugin
+    `dnsPrefetchAuth` adds the Supabase host at build time when
+    VITE_SUPABASE_URL is set. `<img>`s in the Home news tile and the
+    multi-chart header carry width/height.
+  - States: `components/common/State.tsx` (`Loading` role=status,
+    `Empty`, `ErrorState` role=alert with optional Retry) + State.css
+    (zero-specificity base, so each card's own class keeps its look).
+    Wired into Analysis (6 cards), LiqHeatmap, Radar (gauge, pivots), Home
+    (tile empty/error incl. news Retry and feed Reload), Screener,
+    Signals, Settings sources, Market wishlist, Calendar evidence.
+  - A11y: rail nav uses aria-current="page" (was aria-selected on a
+    button); status pill role=status aria-live=polite; ticker
+    role=marquee (not announced every second); chart legend eye/remove
+    buttons get aria-labels; focus-visible ring extended to links,
+    textareas, role=button/tab and tabindex elements (one rule, --primary).
+    `scripts/smoke-a11y.mjs` + `npm run smoke:a11y` (puppeteer-core, 12
+    hand-written checks, desktop + phone widths).
+- Status/numbers: entry chunk 403.42 kB / 119.81 kB gz → 389.60 kB /
+  114.61 kB gz; new lazy `native` chunk 6.53 kB (2.84 gz) loads only in the
+  app. lint 12 warnings / 0 errors (baseline), tsc clean, npm test 2216 +
+  220 pass, build + check:bundle pass. --dim contrast measured, no token
+  change needed: dark 4.99 (card) / 4.65 (card2) / 5.32 (bg); light 5.16 /
+  4.89 / 4.63 — all ≥ 4.5:1. Fence diff empty. 2026-12-09, refreshed on
+  master (#225/#226/#229 in): lint 0/0, tsc, 2258 + 220 tests, build,
+  budgets; smoke 12/12, smoke:layout 12/12, smoke:styles 23 x 9 all pass,
+  smoke:a11y 17/17 (the AI dock was a role=dialog without aria-modal and
+  tripped the dialogs check: it is a floating panel that leaves the page
+  usable, so it is now a named complementary landmark). 0 app errors.
+- Open: the `store-*` chunk (45.65 kB gz) was NOT deferred — it is the
+  chart indicator store (registry + pine indicator + series plugins),
+  imported statically by chartRender/companionCharts/alerts rules and used
+  on the first chart paint, not an auth/sync module; deferring it means an
+  async indicator pipeline (chart-core change). Supabase dns-prefetch only
+  appears in builds that have the env var (Vercel), not in a local build
+  without .env.
+
 ## 2026-12-08 — Component tests + browser smoke suites in CI (learning bot untouched)
 - Asked: raise test coverage from "engine/API unit tests only" to React
   component + browser coverage, and run the smoke suites on GitHub Actions;
@@ -88,6 +137,7 @@ the smoke job depends on live Binance data — GitHub's US runners are
   non-required. WhenTab has no saveData branch to test (the asked-for
   assertion does not apply to the current component). Coverage thresholds
   still to be chosen.
+
 
 ## 2026-12-08 — Streams, feeds, indicators: one layer each; lint at zero warnings
 - Asked: code-quality follow-ups from the 2026-12-08 audit — one kline

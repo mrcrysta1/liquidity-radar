@@ -144,7 +144,7 @@ export function AiAssistant() {
       className={'ai-dock-root' + (open ? ' open' : '') + (scrolling && !open ? ' scrolled-away' : '')}
       ref={rootRef}
     >
-      <div className="ai-dock" id="aiDock" role="dialog" aria-label="Radar AI Assistant" hidden={!open}>
+      <div className="ai-dock" id="aiDock" role="complementary" aria-label="Radar AI Assistant" hidden={!open}>
         <div className="chat-head">
           <div className="ai-avatar">🤖</div>
           <div className="ai-dock-id">

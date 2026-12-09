@@ -13,6 +13,7 @@
     "smoke": "node scripts/smoke.mjs",
     "smoke:layout": "node scripts/smoke-layout.mjs",
     "smoke:styles": "node scripts/smoke-styles.mjs",
+    "smoke:a11y": "node scripts/smoke-a11y.mjs",
     "preview": "vite preview",
     "test": "node scripts/test-engines.mjs && node scripts/test-api.mjs && vitest run",
     "test:ui": "vitest run",

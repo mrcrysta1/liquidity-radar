@@ -28,7 +28,7 @@ import { isInstrument } from '../../constants/instruments'
 import { isSynthetic } from '../../services/syntheticSymbol'
 import { symOf, watchList } from '../favorites/favorites'
 import { tscTitle } from '../../services/tscMath'
-import { isNativeApp } from '../../native'
+import { isNativeApp } from '../../nativeDetect'
 import { nativeNotify, nativeNotifyAllowed, playAlertChime, requestNativeNotify } from './nativeNotify'
 import {
   ALERT_LIMITS,

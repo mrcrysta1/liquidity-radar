@@ -12,6 +12,7 @@ import {
   clipLevel,
 } from '../../features/analysis/liqHeatmap/engine'
 import { fmtUsd } from '../../utils/format'
+import { Empty, ErrorState, Loading } from '../common/State'
 import type { ColormapId, Heatmap, OiPoint } from '../../features/analysis/liqHeatmap/engine'
 import { HeatRaster, buildLut, niceTicks, rampCss, timeTicks, tickUsd } from '../../features/analysis/liqHeatmap/render'
 import { loadCandleWindow } from '../../services/marketData'
@@ -682,19 +683,19 @@ export function LiqHeatmap() {
           {(busy || status === 'error' || empty) && (
             <div className={'liqhm-state' + (heat ? ' over' : '')}>
               {status === 'error' ? (
-                <p className="err">
+                <ErrorState as="p" className="err">
                   Heatmap unavailable: {err}
                   <small>Retrying every minute.</small>
-                </p>
+                </ErrorState>
               ) : empty ? (
-                <p>
+                <Empty as="p">
                   Not enough {r.tf} history to model liquidations for this market yet.
-                </p>
+                </Empty>
               ) : (
-                <p>
+                <Loading as="p">
                   <span className="liqhm-spin" aria-hidden="true" />
                   Loading {r.label} of {r.tf} candles…
-                </p>
+                </Loading>
               )}
             </div>
           )}

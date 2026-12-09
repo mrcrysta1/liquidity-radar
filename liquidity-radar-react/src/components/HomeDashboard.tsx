@@ -22,6 +22,7 @@ import { AreaChart, PairBars } from './home/charts'
 import { priceTicks } from './home/ticks'
 import { HomeIcon } from './home/icons'
 import type { HomeIconId } from './home/icons'
+import { Empty as EmptyState, ErrorState } from './common/State'
 import {
   RANGES,
   getFgHistory,
@@ -93,8 +94,9 @@ function Tile({
   )
 }
 
+/** The tile's "nothing here" text: the shared state with the tile's own class. */
 function Empty({ children }: { children: ReactNode }) {
-  return <div className="dt-empty">{children}</div>
+  return <EmptyState className="dt-empty">{children}</EmptyState>
 }
 
 const pct = (v: number | undefined) =>
@@ -239,17 +241,9 @@ function MoversTile() {
     .slice(0, 5)
   if (!rows.length && slow)
     return (
-      <Empty>
-        Market data hasn't arrived yet. The live feed may be blocked or offline —{' '}
-        <button
-          type="button"
-          className="dt-cta"
-          style={{ display: 'inline-flex', verticalAlign: 'middle' }}
-          onClick={() => location.reload()}
-        >
-          Reload
-        </button>
-      </Empty>
+      <ErrorState className="dt-empty" retry={() => location.reload()} retryLabel="Reload">
+        Market data hasn't arrived yet. The live feed may be blocked or offline.
+      </ErrorState>
     )
   if (!rows.length)
     return (
@@ -385,17 +379,9 @@ function NewsTile({ now }: { now: number }) {
   const phase = newsLoadPhase()
   if (!items.length && phase === 'error')
     return (
-      <Empty>
-        News unavailable —{' '}
-        <button
-          type="button"
-          className="dt-cta"
-          style={{ display: 'inline-flex', verticalAlign: 'middle' }}
-          onClick={retryNews}
-        >
-          Retry
-        </button>
-      </Empty>
+      <ErrorState className="dt-empty" retry={retryNews}>
+        News unavailable.
+      </ErrorState>
     )
   if (!items.length && phase === 'empty')
     return <Empty>No headlines in the feeds right now.</Empty>
@@ -415,6 +401,8 @@ function NewsTile({ now }: { now: number }) {
                 <img
                   src={n.img}
                   alt=""
+                  width={48}
+                  height={40}
                   loading="lazy"
                   decoding="async"
                   referrerPolicy="no-referrer"
