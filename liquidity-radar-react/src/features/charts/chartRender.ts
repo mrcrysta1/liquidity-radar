@@ -102,6 +102,7 @@ import { attachOrderflow } from './orderflow/orderflow'
 import { onDeltaChange } from '../delta/delta'
 import { onOverlayTogglesChange } from './overlayToggles'
 import { afterChartFit, attachScaleNav, subscribeScaleNav, syncView as syncScaleNavView } from './scaleNav'
+import { attachRadialMenu } from './radialMenu'
 import { registerCrosshairSync } from './crosshairSync'
 import { mainLinkKey, registerTimeSync } from './linkGroups'
 import type { TimeSyncHandle } from './linkGroups'
@@ -551,6 +552,8 @@ export function initChart(): void {
   // Price-scale modes, zoom/scroll buttons and the date-range bar (scaleNav).
   attachScaleNav({ chart, el, getSeries: () => candleSeries, onSeriesChange: onPriceSeriesChange })
   followPriceScale(el)
+  // Double-tap / double-click on the plot: the radial quick menu (./radialMenu).
+  attachRadialMenu()
   // While the cursor is over a bar the legend shows that bar; live ticks must
   // not overwrite it, and leaving the chart hands it back to the live candle.
   chart.subscribeCrosshairMove((param: Any) => {
