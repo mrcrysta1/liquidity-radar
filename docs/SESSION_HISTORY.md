@@ -18,6 +18,29 @@ Entry format:
 
 ---
 
+## 2026-12-09 — Android app did not pick up the new build
+- Asked: "app is not auto updated ... that's the main reason so you please
+  resolve this issue" (the phone still showed the previous version after
+  #232 was published).
+- Found: the updater downloaded a new web build and queued it with the
+  plugin's next(), which (capacitor-updater 9) only takes effect on a cold
+  start of the app — not on background/reopen as the code comment and the
+  owner's instructions said. Returning to a running app never switched; and
+  nothing in the app showed whether a check ran, failed, or had a build
+  waiting. No on-device log was available (no adb/emulator on this machine).
+- Done (src/native.ts, services/appUpdateMath, Settings): a downloaded build
+  is applied at once when the app goes to the background (CapacitorUpdater
+  .set), or from a "Update downloaded — Restart now" banner while in use;
+  the APK case gets a banner with a Download button instead of a
+  window.confirm. The updater keeps a persisted state (phase, running /
+  latest build, last check, error, plugin rollbacks) shown in Settings →
+  "App update" with a "Check now" button and "Restart into update".
+- Status/numbers: lint 0 errors, tsc, engine 2269 (+7) + API + component
+  tests, build, smoke — see the PR. Device behaviour not testable here;
+  the Settings card is what makes the next report diagnosable.
+- Open: the owner's phone must take this build once (cold-start the app,
+  wait ~10 s, cold-start again); after that, background = update.
+
 ## 2026-12-09 — Phone chart: fill the canvas (round 1)
 - Asked: "generate multiple ideas for managing the empty spaces and make the
   full canvas of chart" (screenshot of a 360px phone: full-screen button alone

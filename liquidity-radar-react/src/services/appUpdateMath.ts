@@ -20,6 +20,59 @@ export interface Release {
   assets?: ReleaseAsset[]
 }
 
+const WEB_ASSET = /^web-([0-9a-f]{7,40})\.zip$/
+
+/** What the updater last did; persisted so Settings can show it after a restart. */
+export interface UpdateState {
+  phase: 'idle' | 'checking' | 'none' | 'downloading' | 'ready' | 'apk' | 'error'
+  /** When the last check started (ms). */
+  checkedAt: number
+  /** The web build running now (commit, 12 hex), '' for an APK built without one. */
+  webVersion: string
+  /** The web build the release offers. */
+  latest?: string
+  /** The APK's versionName ("2.0.53-nf1621f66"). */
+  versionName?: string
+  /** The staged bundle's plugin id, while phase is 'ready'. */
+  bundleId?: string
+  readyAt?: number
+  appliedAt?: number
+  error?: string
+}
+
+const short = (v?: string): string => (v ? v.slice(0, 7) : '—')
+
+/** One line for the Settings card. */
+export function updateStatusText(s: UpdateState): string {
+  switch (s.phase) {
+    case 'idle':
+      return 'Not checked yet'
+    case 'checking':
+      return 'Checking…'
+    case 'downloading':
+      return 'Downloading ' + short(s.latest) + '…'
+    case 'ready':
+      return 'Update ' + short(s.latest) + ' downloaded — restart to use it'
+    case 'apk':
+      return 'A new app version needs a one-time install'
+    case 'error':
+      return 'Last check failed: ' + (s.error || 'unknown error')
+    case 'none':
+      return s.latest && s.webVersion && s.latest !== s.webVersion
+        ? 'Release ' + short(s.latest) + ' is newer but was not taken'
+        : 'Up to date'
+  }
+}
+
+/** The web build a release offers (the commit in its web-<sha>.zip), if any. */
+export function latestWebVersion(rel: Release): string | undefined {
+  for (const a of rel.assets || []) {
+    const m = WEB_ASSET.exec(a.name)
+    if (m) return m[1]
+  }
+  return undefined
+}
+
 export type UpdatePlan =
   | { kind: 'none' }
   /** The native shell changed: only a new APK can bring this. */
@@ -30,7 +83,6 @@ export type UpdatePlan =
 const NATIVE_IN_TITLE = /\(native ([0-9a-f]{8})\)/
 const NATIVE_IN_VERSION = /-n([0-9a-f]{8})$/
 const BUILD_IN_TITLE = /\(build (\d+)\)/
-const WEB_ASSET = /^web-([0-9a-f]{7,40})\.zip$/
 
 /** The native fingerprint an APK was built from, or null for older APKs. */
 export const nativeOf = (versionName: string | undefined): string | null =>
