@@ -108,8 +108,7 @@ describe('Sidebar', () => {
     expect(placeChartForTab).toHaveBeenCalledWith('analysis')
     fireEvent.click(railBtn('news'))
     expect(activeSections()).toEqual(['tab-news'])
-    const bar = screen.getByRole('navigation', { name: 'Primary' })
-    expect(bar.querySelectorAll('.tab-btn[aria-current="page"]')).toHaveLength(1)
+    expect(rail().querySelectorAll('.tab-btn[aria-current="page"]')).toHaveLength(1)
     expect(railBtn('news')).toHaveAttribute('aria-current', 'page')
   })
 
