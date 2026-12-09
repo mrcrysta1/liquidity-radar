@@ -79,8 +79,11 @@ export const mdVal = {
   obj(x: unknown): boolean {
     return !!x && typeof x === 'object'
   },
+  // A Binance pair, or an app instrument (XAUUSD, EURUSD…): gold streams live
+  // from its perpetual, and the store refused every one of its frames before,
+  // so its ticker and book read "stale" however fast they arrived.
   sym(s: unknown): boolean {
-    return typeof s === 'string' && /^[A-Z0-9]{4,20}$/.test(s) && /USDT$/.test(s)
+    return typeof s === 'string' && /^[A-Z0-9]{4,20}$/.test(s) && (/USDT$/.test(s) || isInstrument(s))
   },
   candle(c: unknown): boolean {
     if (!mdVal.obj(c)) return false
@@ -103,9 +106,10 @@ export const mdVal = {
     if (m.e === 'kline') return !!m.k && mdVal.candle(mdFlat(m.k))
     if (m.e === '24hrTicker') return typeof m.c !== 'undefined' && mdVal.price(Number(m.c))
     if (m.e === 'depthUpdate' || m.e === 'depth') {
-      return (
-        Array.isArray(m.bids) && Array.isArray(m.asks) && m.bids.length > 0 && m.asks.length > 0
-      )
+      // Spot partial depth sends bids/asks; the futures host (gold) sends b/a.
+      const bids = m.bids ?? m.b
+      const asks = m.asks ?? m.a
+      return Array.isArray(bids) && Array.isArray(asks) && bids.length > 0 && asks.length > 0
     }
     return m.e !== undefined || m.k !== undefined || m.c !== undefined || m.bids !== undefined
   },

@@ -4,7 +4,7 @@
 import { state } from './store'
 import { binancePerpOf, isInstrument } from '../constants/instruments'
 import { isSynthetic } from './syntheticSymbol'
-import { PERP_WS } from './perpData'
+import { perpWsFor } from './perpData'
 import { spotBasis } from './spotGold'
 import {
   md,
@@ -193,7 +193,8 @@ export function connectStreams(cb: StreamsCallbacks): void {
     return
   }
   const s = (perp ?? mdSym(state.symbol) ?? '').toLowerCase()
-  const WS = perp ? PERP_WS : SPOT_WS
+  // Spot shares one socket; the futures host splits by stream type (perpWsFor).
+  const baseOf = (stream: string): string => (perp ? perpWsFor(stream) : SPOT_WS)
   // Gold's perpetual trades at a basis to spot; shift every price onto spot
   // (services/spotGold). 0 for everything else.
   const sb = (): number => (perp ? spotBasis(perp) : 0)
@@ -203,9 +204,12 @@ export function connectStreams(cb: StreamsCallbacks): void {
   md.series = { symbol: state.symbol, tf: tf }
   // Handlers for this generation, keyed by stream name; handed to the mux
   // below once all four are built.
-  const wanted: Record<string, (d: unknown) => void> = {}
-  const make = function (key: string, url: string, onMsg: (d: Any) => void): void {
-    wanted[url.slice(WS.length)] = function (d: unknown) {
+  const wantedBy = new Map<string, Record<string, (d: unknown) => void>>()
+  const make = function (key: string, stream: string, onMsg: (d: Any) => void): void {
+    const base = baseOf(stream)
+    const wanted = wantedBy.get(base) ?? {}
+    wantedBy.set(base, wanted)
+    wanted[stream] = function (d: unknown) {
       // The previous coin's or timeframe's handler must not write into the
       // current one's state.
       if (gen !== myGen) return
@@ -245,7 +249,7 @@ export function connectStreams(cb: StreamsCallbacks): void {
     })
     cb.onTickerLive(t)
   }
-  make('tk', WS + s + '@ticker', function (d: Any) {
+  make('tk', s + '@ticker', function (d: Any) {
     if (!mdVal.price(+d.c)) return
     const t = ticker()
     const b = sb()
@@ -296,7 +300,7 @@ export function connectStreams(cb: StreamsCallbacks): void {
     mdPatchLastCandle(state.symbol, tf, c)
     cb.onChartLast(c)
   }
-  make('ag', WS + s + '@aggTrade', function (d: Any) {
+  make('ag', s + '@aggTrade', function (d: Any) {
     const p = +d.p + sb()
     if (!mdVal.price(p)) return
     // Delta/whale tracking runs on every print (not coalesced to rAF like the
@@ -327,7 +331,7 @@ export function connectStreams(cb: StreamsCallbacks): void {
   // Resampled intervals stream their base interval and fold each tick into the
   // bucket still forming, so the last candle stays live rather than appearing
   // only once the bucket closes. Native intervals (factor 1) are unchanged.
-  make('kl', WS + s + '@kline_' + def.base, function (d: Any) {
+  make('kl', s + '@kline_' + def.base, function (d: Any) {
     const k = d.k
     const b = sb()
     const base = { t: k.t, o: +k.o + b, h: +k.h + b, l: +k.l + b, c: +k.c + b, v: +k.v, tb: +k.V }
@@ -371,7 +375,7 @@ export function connectStreams(cb: StreamsCallbacks): void {
   // so the live book was never live: it froze at the one REST snapshot and
   // the status pill fell to "Try" (ob stale) seconds after every load. Ask
   // for 20 and keep the 15 the ladder shows.
-  make('dp', WS + s + '@depth20@100ms', function (d: Any) {
+  make('dp', s + '@depth20@100ms', function (d: Any) {
     // Spot sends bids/asks; the futures socket (gold) sends b/a.
     const bids = d.bids || d.b
     const asks = d.asks || d.a
@@ -384,7 +388,7 @@ export function connectStreams(cb: StreamsCallbacks): void {
     if (!mdStoreOB(state.symbol, ob)) return
     state.ob = ob
   })
-  muxFor(WS).want(wanted)
+  wantedBy.forEach((w, base) => muxFor(base).want(w))
   syncCount()
   cb.onStatus()
 }
