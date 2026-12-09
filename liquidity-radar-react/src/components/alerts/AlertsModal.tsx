@@ -19,6 +19,7 @@ import {
   addRule,
   clearAlertLog,
   enableAlerts,
+  testAlert,
   removeAlert,
   renderAlerts,
   toggleAlert,
@@ -700,6 +701,9 @@ export function AlertsModal() {
             {isNativeApp ? 'Phone notifications' : 'Desktop notifications'}: <b id="alPermState">off</b> —{' '}
             <button className="al-enable-btn" onClick={() => enableAlerts()}>
               Enable
+            </button>{' '}
+            <button className="al-enable-btn" onClick={() => testAlert()} title="Ring and notify as a fired alert would">
+              Test
             </button>
             {!isNativeApp && (
               <label className="al-sound">

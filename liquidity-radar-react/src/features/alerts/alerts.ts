@@ -154,6 +154,8 @@ function candlesOf(sym: string, tf: string): CandleFlat[] | null {
   if (isChartedKey(sym, tf)) return state.candles
   return candleCache[sym + '|' + tf]?.candles ?? null
 }
+/** Closed bars a TSC rule looks back over: the candle cache can lag the market by up to three 1m bars. */
+const TSC_LOOKBACK = 3
 function candlesFor(r: AlertRule): CandleFlat[] | null {
   return r.sym ? candlesOf(r.sym, r.tf || '15m') : null
 }
@@ -362,10 +364,12 @@ function evaluate(fetchMore: boolean): void {
       // TSC: judged on the last closed bar; the alert names grade and lines.
       const c = candlesFor(r)
       if (c && c.length >= MIN_TECH_CANDLES) {
-        const h = tscRuleHit(r, c)
+        const h = tscRuleHit(r, c, TSC_LOOKBACK)
         hit = !!h
-        barT = c[c.length - 2]?.t
-        close = c[c.length - 2]?.c
+        // The signal's own bar, so once-per-bar firing keys on it.
+        const bar = c[c.length - 2 - (h?.age ?? 0)]
+        barT = bar?.t
+        close = bar?.c
         if (h) {
           title = tscTitle(h) + ' | ' + r.sym + ' ' + (r.tf || '15m')
           detail =
@@ -464,6 +468,11 @@ function evaluate(fetchMore: boolean): void {
   hooks.forEach((h) => sendWebhook(h.url, h.message))
   if (changed || fired.length) renderAlerts()
   if (fetchMore) void refreshData(next.filter((r) => r.enabled))
+}
+
+/** The Alerts dialog's Test button: ring and notify exactly as a fired rule does. */
+export function testAlert(): void {
+  notify('Test alert', 'Sound and notification check \u2014 a real alert arrives like this', state.symbol)
 }
 
 // A Pine run for a conditions rule landed: judge with it now, not in 20s.

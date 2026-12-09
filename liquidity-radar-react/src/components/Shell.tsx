@@ -9,6 +9,7 @@ import { CompareButton } from './chart/CompareButton'
 import { LogoMark } from './Logo'
 import { BellIcon, MoonIcon, PaletteIcon, SunIcon } from './icons'
 import { WhaleLegend } from './chart/WhaleLegend'
+import { LegendToggle } from './chart/LegendToggle'
 import { ChartBottomBar, ChartNavOverlay } from './chart/ScaleNav'
 import { lazy, Suspense } from 'react'
 import type { ComponentType, ReactNode } from 'react'
@@ -270,6 +271,7 @@ export function Shell() {
             </div>
             <div className="chart-layout" id="chartLayout">
               <div className="chart-wrap" id="chartWrap">
+                <LegendToggle />
                 <div className="legend" id="legendOHLC">Loading chart…</div>
                 <div id="chart"></div>
                 <span className="chart-draw-hint" id="drawHint"></span>

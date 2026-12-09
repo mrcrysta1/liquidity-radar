@@ -5132,6 +5132,15 @@ html[data-palette="glass"] .acct-card{background:linear-gradient(145deg,rgba(255
   flex-direction:column;align-items:flex-start;gap:1px;max-width:calc(100% - 90px);
 }
 [data-theme="light"] .legend{border-color:var(--border);background:none;border:0}
+/* The price-action legend folds behind a dotted pill (components/chart/LegendToggle):
+   hidden unless #chartWrap carries legend-open, then it starts right of the pill. */
+#chartWrap:not(.legend-open) .legend,#chartWrap:not(.legend-open) .pane-legends{display:none}
+#chartWrap.legend-open>.legend{left:30px}
+#chartWrap .leg-toggle{position:absolute;top:8px;left:8px;z-index:6;display:inline-grid;place-items:center;width:20px;height:14px;padding:0;border:1px dotted var(--border);border-radius:7px;background:var(--sunk-3);color:var(--muted);cursor:pointer;opacity:.7}
+#chartWrap .leg-toggle:hover,#chartWrap .leg-toggle:focus-visible,#chartWrap .leg-toggle.open{opacity:1;color:var(--txt)}
+#chartWrap .leg-toggle i{width:3px;height:3px;border-radius:50%;background:currentColor;box-shadow:-5px 0 0 currentColor,5px 0 0 currentColor}
+/* Looks 20 x 14 but takes a 38 x 32 finger. */
+#chartWrap .leg-toggle::after{content:'';position:absolute;inset:-9px}
 .legend b{font-weight:400;font-variant-numeric:tabular-nums}
 /* "BTCUSDT · 15m · Binance", then O H L C and the change in the bar's colour */
 .legend .leg-main{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 12px}

@@ -8,7 +8,7 @@
 // (used by the unit tests) resolves specifiers literally.
 import { calcRSI, emaArr, macdSeries, smaArr } from '../../utils/indicators.ts'
 import { candlesMatch } from '../../services/symbolScope.ts'
-import { tscAt } from '../../services/tscMath.ts'
+import { tscLatest } from '../../services/tscMath.ts'
 import type { Bar as TscBar, TscHit } from '../../services/tscMath.ts'
 import { MAX_MESSAGE, condText, isExpired, normalizeConds, validWebhookUrl } from './conditions.ts'
 import type { Cond } from './conditions.ts'
@@ -80,13 +80,21 @@ export const isTscCond = (c: string | undefined): boolean => !!c && c.startsWith
  * bar's grade can still change), in the rule's direction, at or above its
  * grade. null when there is none.
  */
+/**
+ * The newest TSC signal among the last `lookback` closed bars that meets the
+ * rule (the forming bar is never judged). The engine checks every ~20 s on
+ * cached candles that refresh up to a few minutes apart, so a signal whose
+ * bar closed between two checks must still be found; `age` says how many
+ * closed bars ago it was.
+ */
 export function tscRuleHit(
   rule: Pick<AlertRule, 'condition' | 'value'>,
   candles: TscBar[],
-): TscHit | null {
+  lookback = 1,
+): (TscHit & { age: number }) | null {
   const closed = candles.slice(0, -1)
-  const h = tscAt(closed, closed.length - 1)
-  if (!h || h.grade < (rule.value || 50)) return null
+  const h = tscLatest(closed, rule.value || 50, Math.max(0, lookback - 1))
+  if (!h) return null
   if (rule.condition === 'tsc_long' && h.side !== 'BUY') return null
   if (rule.condition === 'tsc_short' && h.side !== 'SELL') return null
   return h
