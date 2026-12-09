@@ -105,10 +105,16 @@ function readStyles() {
 }
 const ONLY = (process.env.STYLE_IDS || '').split(',').filter(Boolean)
 const PHASES = (process.env.STYLE_PHASES || 'main,light,layout').split(',')
-const STYLES = readStyles()
-  .filter((s) => !ONLY.length || ONLY.includes(s.id))
+const ALL_STYLES = readStyles()
+// Tick bars are built from the live trade stream (chartStyle.ts), so a runner
+// that cannot open Binance sockets (SMOKE_NO_BINANCE_WS) cannot test them.
+const STREAM_ONLY = process.env.SMOKE_NO_BINANCE_WS ? ['tick'] : []
+const STYLES = ALL_STYLES.filter((s) => !ONLY.length || ONLY.includes(s.id))
+  .filter((s) => !STREAM_ONLY.includes(s.id))
   .sort((a, b) => (b.id === 'candle') - (a.id === 'candle'))
 console.log('styles under test (' + STYLES.length + '): ' + STYLES.map((s) => s.id).join(', '))
+if (STREAM_ONLY.length)
+  console.log('skipped, need the live trade stream (SMOKE_NO_BINANCE_WS): ' + STREAM_ONLY.join(', '))
 /**
  * A far zoom-out pages in older history and redraws every bar. The longest
  * main-thread task it causes is compared with what plain Candles cost in the
@@ -323,7 +329,7 @@ async function menuMatches() {
   )
   await page.keyboard.press('Escape')
   await sleep(300)
-  const want = STYLES.map((s) => s.name)
+  const want = ALL_STYLES.map((s) => s.name)
   const ok = shown.length === want.length && want.every((n, i) => shown[i] === n)
   if (!ok)
     console.log(
@@ -701,6 +707,8 @@ server.listen(PORT, async () => {
     if (cells.includes('FAIL') || (!partial && cells.every((c) => c === '-'))) ok = false
     console.log(id.padEnd(12) + cells.map((c) => c.padEnd(8)).join(''))
   }
+  for (const id of STREAM_ONLY)
+    console.log(id.padEnd(12) + 'SKIP    needs the live trade stream; this runner cannot open Binance sockets')
   if (!menuOk && menuChecked) console.log('  FAIL picker menu does not list CHART_STYLES exactly')
   for (const { id } of STYLES)
     for (const c of COLUMNS) {
