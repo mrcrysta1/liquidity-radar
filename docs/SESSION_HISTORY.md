@@ -73,12 +73,17 @@ Entry format:
   engine + 220 api assertions pass (+42 new: hub wire behaviour, feed
   registry/adapter, indicator equivalence against the old inline bodies —
   EMA/RSI/ATR/RMA/VWAP bit-identical, chart SMA equal to 1e-9); build OK;
-  all bundle budgets respected (entry 118 KB gz). Not run: smoke suites
-  (lead's call). Fence diff over features/selflearn, radar-worker, native.ts
-  and components/neural is empty.
-- Open: lead to smoke by hand — companion/multi charts stream on one socket
-  and recover after a drop; News tab loads and the source strip lists 12
-  sources; Screener card padding unchanged. Behaviour notes: the News tab's
+  all bundle budgets respected (entry 118 KB gz). Fence diff over
+  features/selflearn, radar-worker, native.ts and components/neural is empty.
+  2026-12-09, refreshed on master (#225 + #229 in): lint 0/0, tsc, 2258 +
+  220 tests, build, budgets; smoke 12/12; smoke:layout 11/12 twice (scenario
+  8's 5 s window was spent on the suite's own ticker fetch, fixed in #227;
+  companions stream OHLC in scenario 11); smoke:styles 23 x 9 all pass (four
+  consecutive styles hit one slow-data window on the first run and passed on
+  rerun). Probe on the built app: News loads 110 stories, source strip lists
+  11 publishers; Screener card padding 14 px desktop / 10 px phone.
+- Open: socket-drop recovery not exercised by a suite (manual). Behaviour
+  notes: the News tab's
   proxy route now rejects an HTML (non-feed) reply instead of parsing it as
   an empty feed, reads Atom entries and published/updated/dc:date where an
   RSS item lacks pubDate; calendar proxy fetches are now counted in the
