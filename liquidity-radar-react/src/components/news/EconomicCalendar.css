@@ -1,0 +1,86 @@
+/* Economic calendar (components/news/EconomicCalendar.tsx).
+   Moved out of index.css: these rules are only used by this lazy tab view,
+   so they load with its chunk instead of on every first paint. */
+
+.ec-card{padding:0;overflow:hidden}
+.ec-head{
+  display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;
+  padding:12px 14px;border-bottom:1px solid var(--border);
+  background:linear-gradient(135deg,rgb(var(--pRGB)/.12),transparent 60%);
+}
+.ec-title-wrap{display:flex;align-items:center;gap:11px;min-width:0}
+.ec-icon{
+  display:flex;align-items:center;justify-content:center;width:34px;height:34px;flex-shrink:0;
+  font-size:17px;border-radius:10px;background:rgb(var(--pRGB)/.16);border:1px solid rgb(var(--pRGB)/.32);
+}
+.ec-title{font-size:14px;font-weight:800;letter-spacing:.01em;color:var(--txt)}
+.ec-sub{font-size:var(--text-xs);color:var(--dim);font-family:var(--mono);margin-top:2px}
+.ec-stat{display:inline-flex;align-items:center;gap:6px;font-size:var(--text-xs);color:var(--muted);font-family:var(--mono)}
+.ec-dot{width:7px;height:7px;border-radius:50%;background:var(--dim)}
+.ec-refresh{font-size:14px;line-height:1;padding:3px 8px}
+.ec-next{
+  display:flex;align-items:center;gap:8px;flex-wrap:wrap;
+  padding:8px 14px;border-bottom:1px solid var(--border);
+  background:rgb(var(--cRGB)/.07);font-size:12px;
+}
+.ec-next-ccy{font-family:var(--mono);font-weight:700;color:var(--txt)}
+.ec-next-title{color:var(--muted);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ec-next-in{margin-left:auto;font-family:var(--mono);font-weight:700;color:var(--cyan);white-space:nowrap}
+.ec-filters{
+  display:flex;align-items:center;gap:8px;flex-wrap:wrap;
+  padding:10px 14px;border-bottom:1px solid var(--border);background:var(--sunk-1);
+}
+.ec-search{
+  flex:1 1 180px;min-width:150px;max-width:280px;
+  background:var(--sunk-2);border:1px solid var(--border2);border-radius:20px;
+  padding:6px 13px;color:var(--txt);font-size:12px;outline:none;
+}
+.ec-search:focus{border-color:var(--primary)}
+.ec-seg{display:inline-flex;gap:2px;background:var(--sunk-2);border:1px solid var(--border2);border-radius:9px;padding:2px}
+.ec-imps{display:inline-flex;gap:4px;flex-wrap:wrap}
+.ec-imp{
+  display:inline-flex;align-items:center;gap:5px;
+  background:transparent;border:1px solid var(--border2);border-radius:8px;
+  padding:4px 9px;font-size:11px;color:var(--dim);cursor:pointer;transition:.14s;transition-property:var(--tr-visual);
+}
+.ec-only{
+  background:transparent;border:1px solid var(--border2);border-radius:8px;
+  padding:4px 10px;font-size:var(--text-xs);font-family:var(--mono);color:var(--dim);cursor:pointer;transition:.14s;transition-property:var(--tr-visual);
+}
+.ec-ccy{position:relative}
+.ec-ccy-btn{
+  display:inline-flex;align-items:center;gap:6px;
+  background:var(--sunk-2);border:1px solid var(--border2);border-radius:8px;
+  padding:5px 10px;font-size:11px;color:var(--muted);cursor:pointer;transition:.14s;transition-property:var(--tr-visual);
+}
+.ec-ccy-menu{
+  position:absolute;top:calc(100% + 6px);left:0;z-index:40;width:212px;padding:8px;
+  background:var(--card);border:1px solid var(--border2);border-radius:11px;
+  box-shadow:0 16px 40px rgba(0,0,0,.45);
+}
+.ec-ccy-presets{display:flex;gap:4px;margin-bottom:7px}
+.ec-ccy-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:4px}
+.ec-ccy-note{margin-top:7px;font-size:var(--text-xs);color:var(--dim)}
+.ec-toggle{
+  display:inline-flex;align-items:center;gap:6px;cursor:pointer;
+  border:1px solid var(--border2);border-radius:8px;padding:5px 10px;
+  font-size:11px;color:var(--dim);transition:.14s;transition-property:var(--tr-visual);
+}
+.ec-scroll{overflow-y:auto;overflow-x:auto;max-height:min(560px,58vh)}
+.ec-day-count{
+  float:right;font-family:var(--mono);font-size:var(--text-xs);font-weight:600;color:var(--dim);
+  border:1px solid var(--border2);border-radius:9px;padding:0 7px;
+}
+[data-theme="light"] .ec-filters{background:var(--card2)}
+[data-theme="light"] .ec-search,[data-theme="light"] .ec-seg,
+[data-theme="light"] .ec-ccy-btn{background:var(--card);border-color:var(--border)}
+[data-theme="light"] .ec-ccy-menu{box-shadow:0 16px 40px rgba(15,23,42,.16)}
+@media (max-width:900px){
+.ec-search{max-width:none}
+.ec-refresh{min-width:32px}
+.ec-scroll{max-height:64vh}
+}
+@media (pointer:coarse) and (max-width:900px){
+.ec-ccy-btn{min-height:34px}
+.ec-search{min-height:34px}
+}
