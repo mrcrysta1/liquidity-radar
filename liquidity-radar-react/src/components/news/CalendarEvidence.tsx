@@ -7,6 +7,7 @@ import { useEffect, useState } from 'react'
 import { historySummary, reactionFor } from '../../features/news/calendarEvidence'
 import type { HistoryRow, Move, ReactionMap } from '../../features/news/calendarEvidence'
 import { CATEGORY_LABEL } from '../../features/selflearn/newsIntel'
+import { Empty, ErrorState, Loading } from '../common/State'
 import './CalendarEvidence.css'
 
 const bot = () => import('../../features/selflearn/serverBot')
@@ -45,9 +46,9 @@ export function ReleaseHistory({ category, title, before, onClose }: { category:
         <b>Last {CATEGORY_LABEL[category] ?? title} releases</b>
         <button type="button" onClick={onClose} aria-label="Close">×</button>
       </div>
-      {rows === undefined && <p className="ce-dim">Loading past releases…</p>}
-      {rows === null && <p className="ce-dim">Past releases could not be loaded.</p>}
-      {rows && !rows.length && <p className="ce-dim">No earlier release recorded yet. The bot collects releases and their reactions from 2019 on.</p>}
+      {rows === undefined && <Loading as="p" className="ce-dim">Loading past releases…</Loading>}
+      {rows === null && <ErrorState as="p" className="ce-dim">Past releases could not be loaded.</ErrorState>}
+      {rows && !rows.length && <Empty as="p" className="ce-dim">No earlier release recorded yet. The bot collects releases and their reactions from 2019 on.</Empty>}
       {rows && rows.length > 0 && (
         <>
           {s && s.n > 0 && (

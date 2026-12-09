@@ -37,6 +37,7 @@ import {
   onOverlayTogglesChange,
 } from '../../features/charts/overlayToggles'
 import { CoinBadge } from '../common/CoinBadge'
+import { Loading } from '../common/State'
 
 const w = window as unknown as { switchTab?: (t: string) => void; setSymbol?: (s: string) => void }
 const go = (tab: string) => w.switchTab?.(tab)
@@ -276,7 +277,7 @@ export function RadarMetrics() {
           {fg?.value != null ? (
             <Gauge value={Number(fg.value)} label={fg.value_classification} size={82} />
           ) : (
-            <small>Loading…</small>
+            <Loading as="small" />
           )}
         </div>
       </div>
@@ -333,7 +334,7 @@ export function RadarSide() {
             <dd>{pfmt(p.P)}</dd>
           </dl>
         ) : (
-          <p className="rd-empty">Waiting for the 24h range…</p>
+          <Loading className="rd-empty">Waiting for the 24h range…</Loading>
         )}
         <small className="rd-foot">Classic floor pivots from the 24h high, low and last</small>
       </Card>

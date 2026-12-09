@@ -32,6 +32,7 @@ import {
 import { confluenceSummary, getConfluenceRows, onConfluenceChange } from '../../features/analysis/confluence'
 import { useTick } from '../useTick'
 import { CoinBadge } from '../common/CoinBadge'
+import { Empty, Loading } from '../common/State'
 import { CoinPicker } from '../chart/CoinPicker'
 
 type Candle = { t: number; o: number; h: number; l: number; c: number; v: number }
@@ -215,7 +216,7 @@ export function LiqZones() {
             </li>
           ))}
         </ul>
-      ) : <p className="an-empty">Building the heatmap…</p>}
+      ) : <Loading className="an-empty">Building the heatmap…</Loading>}
     </Card>
   )
 }
@@ -335,7 +336,7 @@ export function VolumeProfile() {
             )
           })}
         </ul>
-      ) : <p className="an-empty">Loading candles…</p>}
+      ) : <Loading className="an-empty">Loading candles…</Loading>}
     </Card>
   )
 }
@@ -400,7 +401,7 @@ export function OrderFlow({ tab = 'analysis', id = 'anFlow' }: { tab?: string; i
   return (
     <Card title="Order Flow" icon={I.flow} id={id} className="an-of" right={<span className={'an-live' + (live ? ' on' : '')}>{live ? 'Live' : 'Polling'}</span>}>
       <small className="an-sub">Buy vs sell volume · last {f ? f.n.toLocaleString() + ' trades' + (f.mins ? ` (${f.mins < 1 ? '<1' : Math.round(f.mins)} min)` : '') : '1,000 trades'}</small>
-      {isSynthetic(sym) ? <p className="an-empty">{RATIO_NA}.</p> : isInstrument(sym) ? <p className="an-empty">No public trade tape for {sym}.</p> : !f ? <p className="an-empty">Loading trades…</p> : (
+      {isSynthetic(sym) ? <Empty className="an-empty">{RATIO_NA}.</Empty> : isInstrument(sym) ? <Empty className="an-empty">No public trade tape for {sym}.</Empty> : !f ? <Loading className="an-empty">Loading trades…</Loading> : (
         <div className="an-ofb">
           <svg width="128" height="128" viewBox="0 0 128 128" aria-hidden="true">
             <circle cx="64" cy="64" r={r} fill="none" stroke="var(--red)" strokeWidth="12" />
@@ -466,7 +467,7 @@ export function LiqLevels() {
             ))}
           </ul>
         </>
-      ) : <p className="an-empty">Building the heatmap…</p>}
+      ) : <Loading className="an-empty">Building the heatmap…</Loading>}
     </Card>
   )
 }
@@ -500,7 +501,7 @@ export function TopZones() {
             </li>
           ))}
         </ul>
-      ) : <p className="an-empty">Needs the 24h range…</p>}
+      ) : <Loading className="an-empty">Needs the 24h range…</Loading>}
       <p className="an-note">Fibonacci pivots from the 24h high, low and last price</p>
     </Card>
   )
@@ -614,7 +615,7 @@ export function AiAnalysis() {
   return (
     <Card title="AI Analysis" icon={I.brain} className="an-ai">
       <small className="an-sub g">Key takeaways · {pair(sym)}</small>
-      {pts.length ? <ul className="an-ail">{pts.map((p) => <li key={p}>{p}</li>)}</ul> : <p className="an-empty">Gathering data…</p>}
+      {pts.length ? <ul className="an-ail">{pts.map((p) => <li key={p}>{p}</li>)}</ul> : <Loading className="an-empty">Gathering data…</Loading>}
       <button type="button" className="an-idea" onClick={() => { w.switchTab?.('signals'); w.switchSigMode?.('search'); w.analyzeSigCoin?.(instrumentOf(sym) ? sym : baseOf(sym)) }}>
         Trade Idea <Ico d={I.arrow} size={14} />
       </button>

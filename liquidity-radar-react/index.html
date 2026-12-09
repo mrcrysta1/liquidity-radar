@@ -36,6 +36,14 @@
     <link rel="preconnect" href="https://stream.binance.com" crossorigin />
     <link rel="preconnect" href="https://fapi.binance.com" crossorigin />
     <!--
+      Second wave, DNS only: the futures websocket (liquidations, mark price)
+      opens a few seconds after the spot streams; the Supabase host is added
+      at build time from VITE_SUPABASE_URL when sign-in is configured
+      (vite.config.ts, dnsPrefetchAuth) and is needed only once a stored
+      session or the account dialog loads the client.
+    -->
+    <link rel="dns-prefetch" href="https://fstream.binance.com" />
+    <!--
       Theme before first paint. features/theme/theme.ts applies the saved light/dark
       mode and palette, but only once the bundle has run; until then the page drew
       without data-palette (white fallback edges, the wrong backdrop) and switched

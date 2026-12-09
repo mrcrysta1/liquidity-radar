@@ -27,7 +27,7 @@ import type { AlertCond, AlertKind } from '../../features/alerts'
 import { CONDS_BY_KIND, TECH_CONDS, condLabel, isTscCond, tscGradeLabel } from '../../features/alerts/rules'
 import type { AlertFreq, TechCond } from '../../features/alerts/rules'
 import { alertSoundOn, requestNativeNotify, setAlertSound } from '../../features/alerts/nativeNotify'
-import { isNativeApp } from '../../native'
+import { isNativeApp } from '../../nativeDetect'
 import {
   CHANNEL_OPS,
   COND_OPS,
