@@ -2059,6 +2059,7 @@ const bar = (i, h, l, c) => ({ t: i * 60000, o: c, h, l, c, v: 1 })
   const { runPine } = await import(src('features/charts/pine/runtime.ts'))
   const { parse, PineError } = await import(src('features/charts/pine/parser.ts'))
   const { PINE_EXAMPLES, PINE_TEMPLATE } = await import(src('features/charts/pine/examples.ts'))
+  const { TV_EXAMPLES } = await import(src('features/charts/pine/tvExamples.ts'))
   const P = await import(src('features/charts/pine/indicator.ts'))
   const M = await import(src('features/charts/indicators/math.ts'))
   // The Pro terminal's fixture: a drifting sine, 15-minute bars.
@@ -2227,7 +2228,7 @@ plotchar(bar_index == 5, "c", "x", location.abovebar)`, c)
 
   // Every built-in example (ported library tests) compiles and plots.
   const long = mk(400)
-  ;[...PINE_EXAMPLES, { name: 'template', script: PINE_TEMPLATE }].forEach((ex) => {
+  ;[...PINE_EXAMPLES, ...TV_EXAMPLES, { name: 'template', script: PINE_TEMPLATE }].forEach((ex) => {
     let r = null
     const err = throws(() => (r = runPine(ex.script, long)))
     ok('pine example runs: ' + ex.name, !err, err && err.message)
