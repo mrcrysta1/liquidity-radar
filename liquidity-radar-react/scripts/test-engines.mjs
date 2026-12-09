@@ -4742,6 +4742,7 @@ if barstate.islast
   ok('tape: a stats frame older than the last print is stale', L.staleAgainstTape(2000, 1500))
   ok('tape: a stats frame after the last print is not', !L.staleAgainstTape(1000, 1500))
   ok('tape: no print yet → never stale', !L.staleAgainstTape(null, 1500))
+}
 
 // ---- Chart radial quick menu (features/charts/radialMenuMath) ----
 {
