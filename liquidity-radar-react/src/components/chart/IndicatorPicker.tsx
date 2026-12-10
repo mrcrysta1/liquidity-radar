@@ -12,6 +12,7 @@
 // re-apply a whole set; the star on a catalogue row makes it a favourite.
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { CSSProperties } from 'react'
+import { revealLegend } from '../../features/charts/legendState'
 import { createPortal } from 'react-dom'
 import {
   INDICATORS,
@@ -749,11 +750,14 @@ export function IndicatorPicker({
                               value={inst.params[p.key]}
                               onChange={(e) => setParam(inst.uid, p.key, Number(e.target.value))}
                             >
-                              {p.options.map((o, k) => (
-                                <option key={o} value={k}>
-                                  {o}
-                                </option>
-                              ))}
+                              {p.options.map((o, k) =>
+                                // An empty name is a value the choice does not start at (1-based lists).
+                                o ? (
+                                  <option key={o} value={k}>
+                                    {o}
+                                  </option>
+                                ) : null,
+                              )}
                             </select>
                           ) : (
                             <NumberField
@@ -849,7 +853,11 @@ export function IndicatorPicker({
                             className="ind-add"
                             disabled={full}
                             title={full ? 'Limit reached' : 'Add ' + d.name}
-                            onClick={() => addIndicator(d.id)}
+                            onClick={() => {
+                              addIndicator(d.id)
+                              // A folded legend showed nothing for the new one.
+                              if (store === mainIndicatorStore) revealLegend()
+                            }}
                           >
                             <span className="ind-dot" style={{ background: d.outputs[0]?.color }} />
                             <span className="ind-add-name">{d.name}</span>

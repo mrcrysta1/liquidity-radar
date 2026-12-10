@@ -21,6 +21,7 @@ import {
 import { mainIndicatorStore } from '../../features/charts/indicators/store'
 import type { IndicatorStore } from '../../features/charts/indicators/store'
 import { getDraft, setDraft } from '../../features/charts/pine/draft'
+import { revealLegend } from '../../features/charts/legendState'
 import { openStrategyTester } from './mountStrategyTester'
 
 const IND = '    '
@@ -139,6 +140,7 @@ export function PinePanel({ store = mainIndicatorStore }: { store?: IndicatorSto
     }
     const id = addPineIndicator(code, title())
     if (id) {
+      if (store === mainIndicatorStore) revealLegend()
       setTarget({ uid: id })
       setMsg({ kind: 'ok', text: 'Added "' + title() + '" to the chart.' })
       // As on TradingView, a strategy added to the chart opens its results.
@@ -372,8 +374,10 @@ export function PinePanel({ store = mainIndicatorStore }: { store?: IndicatorSto
                 className="pine-btn sm"
                 disabled={indicatorCount() >= maxIndicators()}
                 onClick={() => {
-                  if (addPineIndicator(s.script, s.name))
+                  if (addPineIndicator(s.script, s.name)) {
+                    if (store === mainIndicatorStore) revealLegend()
                     setMsg({ kind: 'ok', text: 'Added "' + s.name + '" to the chart.' })
+                  }
                 }}
               >
                 Add

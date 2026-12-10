@@ -18,6 +18,47 @@ Entry format:
 
 ---
 
+## 2026-12-10 — Indicator audit: ZigZag freeze, vanishing legend rows, BBW units, labels
+- Asked: "refine all the indicators, I noticed they are not correctly
+  working" (part of the same order as the ring / landscape work).
+- Audit first (every built-in and every TradingView port driven on the
+  live chart at 1440×900 and 390×844, legend values + console + screenshots,
+  scripts under the session scratchpad `audit/`): no page or console errors
+  anywhere; 54 of 58 built-ins and all 11 ports produce finite values. The
+  real defects, now fixed:
+  - **ZigZag froze** (indicators/math.ts `zigzag`): a leg whose extreme sat
+    closer than `depth` bars to the last pivot could never confirm, and the
+    indicator stayed dead for the rest of the series — Auto Fib, Auto Chart
+    Patterns and Auto Trendlines inherited it (stale levels thousands of
+    dollars off). Now, when price breaks the last pivot itself, that pivot
+    moves to the new extreme and the leg restarts. Engine tests cover the
+    audit's exact scenario.
+  - **Indicators with no value on the current bar vanished from the legend**
+    (render.ts indicatorLegend: ZigZag between turns, Patterns, the TenUp /
+    SMC / Mission Control ports): now listed with their eye / settings /
+    remove controls, like Volume Profile already was.
+  - **Legend folded by default hid every new indicator**: adding one from
+    the picker or the Pine panel now opens the legend once
+    (features/charts/legendState.ts `revealLegend`); the pill still folds it.
+  - **Bollinger Bandwidth** was the bare ratio ("0.02") while Quick Stats and
+    TradingView show percent ("2.02%"): now ×100.
+  - **Raw option codes in labels**: "VWAP (anchored) 1/0", "Pivot Points
+    1/1" → the anchor / type params carry option names (Daily / Weekly /
+    Monthly, Traditional / Fibonacci / Woodie / Camarilla); the picker
+    skips an empty option 0 for 1-based choices.
+  - **Mission Control covered the chart with 40 rows of "n/a"** (its macro
+    feeds do not exist here): the port gains "Hide rows without data" (on
+    by default) and the Pine table renderer drops rows no cell was set in,
+    as TradingView does.
+- Status/numbers: engine tests 2340 (+8 ZigZag / BBW), ports validated
+  under Node (warn 0); lint 0, tsc, build, bundle budgets, smoke,
+  smoke:layout — see the PR.
+- Open (not changed): four or more panes are cramped on a 480px plot (pane
+  resize ships in the pane-drag PR); the Mamona ports label most bars (that
+  is the owner's own script); Pivot Points stretch the scale as on
+  TradingView; the Volume Profile indicator overlaps the built-in VAH/POC/VAL
+  profile on the right edge.
+
 ## 2026-12-10 — Ring works with hidden toolbars, coin search from the hub, ring settings, phone landscape
 - Asked: "when tools are hidden, Indicators / Draw / Alert / Style from the
   ring do nothing; the user should be able to search the coin too; give me
