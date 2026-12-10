@@ -52,6 +52,9 @@ import { chartSettings } from '../chartSettings'
 import { PINE_TYPE, pineLive, pineStatus, subscribePine } from '../pine/indicator'
 import { createPineDrawings } from '../pine/overlay'
 import { priceFormatFor } from '../../../utils/format'
+import { storageGet, storageSet } from '../../../services/storage'
+import { COLLAPSED_PX, prunePaneSizes, sanitizePaneSizes } from './paneMath'
+import type { PaneSizes } from './paneMath'
 
 type Any = any
 
@@ -77,6 +80,8 @@ interface Held {
   n?: number
   first?: Any
   updates?: number
+  /** The output's own visibility (Style tab), as applyLook last saw it. */
+  vis?: boolean
 }
 
 /**
@@ -130,6 +135,9 @@ export interface IndicatorRendererOptions {
   symbol?(): string
   /** The main chart: Pine barcolor() recolours its candles. */
   pineBarColors?: boolean
+  /** localStorage key under which this chart's pane sizes (divider drags,
+   *  folded panes) persist. Without one they last for the session. */
+  sizesKey?: string
 }
 
 export interface IndicatorRenderer {
@@ -146,6 +154,11 @@ export interface IndicatorRenderer {
   paneOf(uid: string): number
   /** Every shown output over `candles`, index-aligned (the CSV export). */
   columns(candles: CandleFlat[]): IndicatorColumn[]
+  /** The instances owning an indicator pane, in pane order (top to bottom). */
+  paneHosts(): string[]
+  /** Fold a pane to its title row, or open it again; `on` forces a state. */
+  collapsePane(uid: string, on?: boolean): void
+  isCollapsed(uid: string): boolean
 }
 
 export interface IndicatorColumn {
@@ -168,6 +181,12 @@ export function createIndicatorRenderer(
   let mainFactor: number | null = null
   /** Pine bgcolor / label / line / box / table (../pine/overlay). */
   const pineDraw = createPineDrawings({ barColors: opts.pineBarColors })
+  /** Pane sizes as last saved (or seen): divider drags and folded panes. */
+  let sizes: PaneSizes = sanitizePaneSizes(opts.sizesKey ? storageGet<unknown>(opts.sizesKey, null) : null)
+  let sizesSig = JSON.stringify(sizes)
+  /** Undone when the chart goes (dispose): the pointer-up listener and the
+   *  resize watcher that keep folded panes at their title-row height. */
+  let unlisten: (() => void) | null = null
 
   /** How many indicator panes currently occupy the bottom of the chart — used
    * by the Delta pane to stack under them instead of overlapping. */
@@ -182,10 +201,46 @@ export function createIndicatorRenderer(
     paneOrder = []
     sizedPanes.clear()
     mainFactor = null
+    if (unlisten) unlisten()
+    unlisten = watchSizes(c)
+  }
+
+  /**
+   * A divider drag (lightweight-charts' own, mouse or touch) ends with a
+   * pointer-up somewhere on the page: read the stretch factors then and save
+   * what changed. A chart resize keeps folded panes at their title-row
+   * height, since the library scales every pane with the container.
+   */
+  function watchSizes(c: Any): (() => void) | null {
+    if (typeof window === 'undefined') return null
+    const onUp = () => setTimeout(snapshotSizes, 0)
+    window.addEventListener('pointerup', onUp, true)
+    window.addEventListener('touchend', onUp, true)
+    let ro: ResizeObserver | null = null
+    let el: HTMLElement | null
+    try {
+      el = c.chartElement?.() ?? null
+    } catch (e) {
+      el = null
+    }
+    if (el && typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(() => {
+        // After the library has laid the panes out for the new size.
+        if (sizes.collapsed.length) requestAnimationFrame(foldCollapsed)
+      })
+      ro.observe(el)
+    }
+    return () => {
+      window.removeEventListener('pointerup', onUp, true)
+      window.removeEventListener('touchend', onUp, true)
+      ro?.disconnect()
+    }
   }
 
   const keyOf = (inst: IndicatorInstance, out: string) => inst.uid + '.' + out
   const scaleOf = (host: string | null) => (host ? 'ind_' + host : 'right')
+  const hostOf = (scaleId: string) => scaleId.slice(4)
+  const folded = (scaleId: string) => scaleId !== 'right' && sizes.collapsed.includes(hostOf(scaleId))
 
   /** Live instances that should actually draw. */
   function active(): Array<{ inst: IndicatorInstance; def: IndicatorDef }> {
@@ -312,6 +367,8 @@ export function createIndicatorRenderer(
           lineWidth: 1,
           lineStyle: LINE_STYLE[x.style] ?? 2,
           axisLabelVisible: false,
+          // A folded pane shows its title row only (collapsePane).
+          lineVisible: !folded(h.scaleId),
           title: x.title,
         }),
       )
@@ -358,22 +415,168 @@ export function createIndicatorRenderer(
     // (audit U6): a pane now gets its size once, when it is created, and the
     // price pane is resized only while it still has the size set here — a
     // drag of its own divider changes its factor, and from then on it stays.
+    // A size saved from an earlier session (./paneMath, opts.sizesKey) wins
+    // over these defaults, so the chart comes back as it was left.
     try {
       const main = chart.panes()[0]
-      const want = n <= 1 ? 2.4 : 1.5 * n
+      const want = sizes.main ?? (n <= 1 ? 2.4 : 1.5 * n)
       if (main && (mainFactor == null || Math.abs(main.getStretchFactor() - mainFactor) < 1e-6)) {
         main.setStretchFactor(want)
         mainFactor = want
       }
       for (const id of [...sizedPanes]) if (!paneOrder.includes(id)) sizedPanes.delete(id)
+      let fold = false
       for (const h of held.values()) {
         if (h.scaleId === 'right' || sizedPanes.has(h.scaleId)) continue
-        h.series.getPane().setStretchFactor(1)
+        h.series.getPane().setStretchFactor(sizes.panes[hostOf(h.scaleId)] ?? 1)
         sizedPanes.add(h.scaleId)
+        if (folded(h.scaleId)) fold = true
       }
+      if (fold) foldCollapsed()
     } catch (e) {
       /* pane removed between frames */
     }
+  }
+
+  /** The native pane of an indicator pane, by scale id (null when not drawn). */
+  function nativePane(scaleId: string): Any {
+    for (const h of held.values()) {
+      if (h.scaleId !== scaleId) continue
+      try {
+        return h.series.getPane()
+      } catch (e) {
+        /* series gone */
+      }
+    }
+    return null
+  }
+
+  /**
+   * Shrink every folded pane to its title row. Its stretch factor is set
+   * directly (30px worth of the chart's height), so the other panes keep
+   * theirs and come back exactly as saved; pane.setHeight() would instead
+   * hand the freed height to the others and rewrite their factors. Nothing
+   * is done while the chart has no height (built behind the Home screen):
+   * the resize watcher and each render call back here.
+   */
+  function foldCollapsed(): void {
+    let panes: Any[]
+    let total = 0
+    try {
+      panes = chart.panes()
+      for (const p of panes) total += p.getHeight()
+    } catch (e) {
+      return
+    }
+    if (total < COLLAPSED_PX * 3) return
+    for (const id of paneOrder) {
+      if (!folded(id)) continue
+      const pane = nativePane(id)
+      if (!pane) continue
+      try {
+        if (Math.abs(pane.getHeight() - COLLAPSED_PX) <= 1) continue
+        const idx = pane.paneIndex()
+        let others = 0
+        for (const p of panes) if (p.paneIndex() !== idx) others += p.getStretchFactor()
+        if (!(others > 0)) continue
+        pane.setStretchFactor((COLLAPSED_PX * others) / (total - COLLAPSED_PX))
+      } catch (e) {
+        /* pane not laid out yet */
+      }
+    }
+  }
+
+  /**
+   * Put the native panes in the store's order: an indicator moved up or down
+   * (legend arrows, a dragged row) reorders the instances, and the panes
+   * follow. Panes are moved one at a time from the top, so each step reads
+   * the live index. Never past the last indicator pane: the Delta strip
+   * (../deltaPane) keeps the bottom.
+   */
+  function syncPaneOrder(): void {
+    paneOrder.forEach((id, k) => {
+      const pane = nativePane(id)
+      if (!pane) return
+      try {
+        if (pane.paneIndex() !== k + 1) pane.moveTo(k + 1)
+      } catch (e) {
+        /* pane gone between frames */
+      }
+    })
+  }
+
+  function paneHosts(): string[] {
+    return paneOrder.map(hostOf)
+  }
+
+  function isCollapsed(uid: string): boolean {
+    return sizes.collapsed.includes(uid)
+  }
+
+  function collapsePane(uid: string, on?: boolean): void {
+    const was = isCollapsed(uid)
+    const next = on ?? !was
+    if (next === was) return
+    const id = scaleOf(uid)
+    const pane = nativePane(id)
+    if (next) {
+      // Remember the open size, so expanding gives it back.
+      try {
+        if (pane) sizes.panes[uid] = pane.getStretchFactor()
+      } catch (e) {
+        /* pane gone */
+      }
+      sizes = { ...sizes, collapsed: sizes.collapsed.concat([uid]) }
+    } else sizes = { ...sizes, collapsed: sizes.collapsed.filter((u) => u !== uid) }
+    // Series in a folded pane are hidden rather than squashed into 30px; on
+    // expand each gets back the visibility its Style tab gave it.
+    try {
+      for (const h of held.values()) {
+        if (h.scaleId !== id) continue
+        h.series.applyOptions({ visible: !next && h.vis !== false })
+        // Guide levels (RSI 30/70, MACD 0) go with the series.
+        ;(h.lines || []).forEach((l) => l.applyOptions({ lineVisible: !next }))
+      }
+      if (next) foldCollapsed()
+      else if (pane) pane.setStretchFactor(sizes.panes[uid] ?? 1)
+    } catch (e) {
+      /* pane not mounted */
+    }
+    saveSizes()
+  }
+
+  /**
+   * Read the live stretch factors; save the ones a drag has moved off what
+   * layoutScales set. An untouched size is never recorded, so the defaults
+   * (the price pane growing when a second pane arrives) keep applying.
+   */
+  function snapshotSizes(): void {
+    if (!chart) return
+    const moved = (a: number, b: number) => Math.abs(a - b) > 1e-6
+    try {
+      const main = chart.panes()[0]
+      const next: PaneSizes = { ...sizes, panes: { ...sizes.panes } }
+      if (main && mainFactor != null && moved(main.getStretchFactor(), mainFactor))
+        next.main = main.getStretchFactor()
+      for (const id of paneOrder) {
+        if (folded(id)) continue
+        const pane = nativePane(id)
+        if (pane && moved(pane.getStretchFactor(), sizes.panes[hostOf(id)] ?? 1))
+          next.panes[hostOf(id)] = pane.getStretchFactor()
+      }
+      sizes = next
+    } catch (e) {
+      return
+    }
+    saveSizes()
+    if (sizes.collapsed.length) foldCollapsed()
+  }
+
+  function saveSizes(): void {
+    const sig = JSON.stringify(sizes)
+    if (sig === sizesSig) return
+    sizesSig = sig
+    if (opts.sizesKey) storageSet(opts.sizesKey, prunePaneSizes(sizes, paneHosts()))
   }
 
   /**
@@ -406,7 +609,8 @@ export function createIndicatorRenderer(
       priceLineVisible: false,
       crosshairMarkerVisible: false,
       title: inPane || out.axisLabel ? out.label : '',
-      visible: lk.visible,
+      // A folded pane (collapsePane) hides its series until it opens again.
+      visible: lk.visible && !folded(scaleId),
     }
     if (out.kind === 'cloud')
       return chart.addCustomSeries(cloudView(), {
@@ -479,29 +683,31 @@ export function createIndicatorRenderer(
     const sig = JSON.stringify(lk)
     if (!force && h.lookSig === sig) return
     h.lookSig = sig
+    h.vis = lk.visible
+    const vis = lk.visible && !folded(h.scaleId)
     const kind = out.kind || 'line'
     if (kind === 'cloud')
       h.series.applyOptions({
-        visible: lk.visible,
+        visible: vis,
         upColor: lk.color,
         downColor: lk.custom ? lk.color : out.colorDown || out.color,
       })
     else if (kind === 'vprofile')
       h.series.applyOptions({
-        visible: lk.visible,
+        visible: vis,
         upColor: lk.color,
         downColor: lk.custom ? lk.color : out.colorDown || out.color,
       })
     else if (kind === 'line' || kind === 'step')
       h.series.applyOptions({
-        visible: lk.visible,
+        visible: vis,
         color: lk.color,
         lineWidth: lk.width,
         lineStyle: lk.lineStyle,
       })
     else if (kind === 'candles')
-      h.series.applyOptions({ visible: lk.visible, upColor: lk.color, wickUpColor: lk.color })
-    else h.series.applyOptions({ visible: lk.visible, color: lk.color })
+      h.series.applyOptions({ visible: vis, upColor: lk.color, wickUpColor: lk.color })
+    else h.series.applyOptions({ visible: vis, color: lk.color })
   }
 
   function histColor(
@@ -577,6 +783,7 @@ export function createIndicatorRenderer(
           }
           h = { series: makeSeries(out, scaleId, inst), outputKey: out.key, scaleId, kind }
           h.lookSig = JSON.stringify(outputLook(inst, out))
+          h.vis = outputLook(inst, out).visible
           held.set(key, h)
         } else applyLook(h, out, inst)
         const lk = outputLook(inst, out)
@@ -718,12 +925,21 @@ export function createIndicatorRenderer(
       held.delete(key)
     })
 
+    // Panes sit in the store's order (an instance's position in the list),
+    // not the order the dependency walk computed them in.
+    const rank = new Map<string, number>()
+    getItems().forEach((inst, k) => rank.set(inst.uid, k))
+    panes.sort((a, b) => (rank.get(hostOf(a)) ?? 0) - (rank.get(hostOf(b)) ?? 0))
     // Pane sizes are set only when panes come or go: re-applying them on
     // every refresh (four times a second) undid a divider drag at once.
     if (panes.join('|') !== paneOrder.join('|')) {
       paneOrder = panes
+      syncPaneOrder()
       layoutScales()
     }
+    // A folded pane that the chart's own layout has moved off 30px (a
+    // divider drag next to it, a resize) is folded again; a no-op otherwise.
+    if (sizes.collapsed.length) foldCollapsed()
   }
 
   function paneOf(uid: string): number {
@@ -858,10 +1074,15 @@ export function createIndicatorRenderer(
       offPine()
       memo = null
       clearIndicators()
+      if (unlisten) unlisten()
+      unlisten = null
     },
     paneCount: indicatorPaneCount,
     paneOf,
     columns,
+    paneHosts,
+    collapsePane,
+    isCollapsed,
   }
 }
 
@@ -879,7 +1100,11 @@ export interface LegendEntry {
 
 // ---------------------------------------------------------------- main chart
 
-const main = createIndicatorRenderer(getIndicators, { symbol: () => state.symbol, pineBarColors: true })
+const main = createIndicatorRenderer(getIndicators, {
+  symbol: () => state.symbol,
+  pineBarColors: true,
+  sizesKey: 'lr-paneSizes',
+})
 // Higher-timeframe bars landing redraw every chart (each renderer's memo is
 // keyed on the feed's version, so it recomputes).
 subscribeMtf(pokeIndicatorStores)
@@ -898,3 +1123,8 @@ export const indicatorPaneCount = (): number => main.paneCount()
 export const indicatorPaneOf = (uid: string): number => main.paneOf(uid)
 /** The main chart's shown indicator outputs over `candles`, for the CSV export. */
 export const indicatorColumns = (candles: CandleFlat[]): IndicatorColumn[] => main.columns(candles)
+/** The main chart's pane-owning instances, top to bottom. */
+export const indicatorPaneHosts = (): string[] => main.paneHosts()
+/** Fold a main-chart pane to its title row, or open it again. */
+export const collapseIndicatorPane = (uid: string, on?: boolean): void => main.collapsePane(uid, on)
+export const indicatorPaneCollapsed = (uid: string): boolean => main.isCollapsed(uid)

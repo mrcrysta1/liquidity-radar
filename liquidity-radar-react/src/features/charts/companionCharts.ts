@@ -800,6 +800,7 @@ function initChart(p: Panel): void {
   p.volSeries.priceScale().applyOptions({ scaleMargins: { top: 0.8, bottom: 0 } })
   const store = panelIndicatorStore(p.slot)
   p.ind = createIndicatorRenderer(store.getIndicators, {
+    sizesKey: 'lr-paneSizes:' + store.id,
     // Candles and volume make room for the panes; with none, the panel looks
     // exactly as it did before it had indicators.
     priceLayout: (c: Any, bottom: number) => {

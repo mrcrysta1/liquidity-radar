@@ -4866,6 +4866,80 @@ if barstate.islast
   ok('radial settings: off is kept', R.sanitizeRadialSettings({ gesture: 'off' }, known).gesture === 'off')
 }
 
+// ---- Indicator pane moves and sizes (features/charts/indicators/paneMath) ----
+{
+  const P = await import(src('features/charts/indicators/paneMath.ts'))
+  const L = [{ uid: 'a' }, { uid: 'b' }, { uid: 'c' }, { uid: 'd' }]
+  const ids = (l) => l.map((i) => i.uid)
+  // moveBefore: the store's reorder.
+  eq('pane: move c before a', ids(P.moveBefore(L, 'c', 'a')), ['c', 'a', 'b', 'd'])
+  eq('pane: move a before d', ids(P.moveBefore(L, 'a', 'd')), ['b', 'c', 'a', 'd'])
+  eq('pane: move a to the end', ids(P.moveBefore(L, 'a', null)), ['b', 'c', 'd', 'a'])
+  ok('pane: moving before itself is a no-op (same array)', P.moveBefore(L, 'b', 'b') === L)
+  ok('pane: moving before the next item is a no-op', P.moveBefore(L, 'b', 'c') === L)
+  ok('pane: unknown uid leaves the list alone', P.moveBefore(L, 'zz', 'a') === L)
+  ok('pane: unknown target leaves the list alone', P.moveBefore(L, 'a', 'zz') === L)
+  // reorderTarget: a drop at pane N, as a store move.
+  const H = ['rsi', 'macd', 'obv']
+  eq('pane: drag RSI down to MACD → before OBV', P.reorderTarget(H, 'rsi', 1), { uid: 'rsi', before: 'obv' })
+  eq('pane: drag RSI to the bottom → before null', P.reorderTarget(H, 'rsi', 2), { uid: 'rsi', before: null })
+  eq('pane: drag OBV to the top → before RSI', P.reorderTarget(H, 'obv', 0), { uid: 'obv', before: 'rsi' })
+  eq('pane: drag MACD up one → before RSI', P.reorderTarget(H, 'macd', 0), { uid: 'macd', before: 'rsi' })
+  eq('pane: drop on itself = nothing', P.reorderTarget(H, 'macd', 1), null)
+  eq('pane: a drop past the end clamps to the last pane', P.reorderTarget(H, 'rsi', 9), { uid: 'rsi', before: null })
+  eq('pane: a drop above the top clamps to the first pane', P.reorderTarget(H, 'obv', -3), { uid: 'obv', before: 'rsi' })
+  eq('pane: unknown host = nothing', P.reorderTarget(H, 'x', 0), null)
+  // The arrows.
+  eq('pane: nudge MACD up', P.nudgeTarget(H, 'macd', -1), { uid: 'macd', before: 'rsi' })
+  eq('pane: nudge MACD down', P.nudgeTarget(H, 'macd', 1), { uid: 'macd', before: null })
+  eq('pane: nudge the top pane up = nothing', P.nudgeTarget(H, 'rsi', -1), null)
+  eq('pane: nudge the bottom pane down = nothing', P.nudgeTarget(H, 'obv', 1), null)
+  // Which pane a pointer is over; the drop line.
+  const tops = [400, 501, 602]
+  const hs = [100, 100, 100]
+  eq('pane: pointer in the second pane', P.paneAt(tops, hs, 550), 1)
+  eq('pane: pointer on a divider snaps to the nearest below', P.paneAt(tops, hs, 500.5), 1)
+  eq('pane: pointer above every pane = first', P.paneAt(tops, hs, 10), 0)
+  eq('pane: pointer below every pane = last', P.paneAt(tops, hs, 900), 2)
+  eq('pane: no panes = -1', P.paneAt([], [], 50), -1)
+  eq('pane: dropping lower draws the line under the target', P.dropLineY(tops, hs, 0, 2), 702)
+  eq('pane: dropping higher draws the line over the target', P.dropLineY(tops, hs, 2, 0), 400)
+  eq('pane: dropping in place draws nothing', P.dropLineY(tops, hs, 1, 1), null)
+  // Persisted sizes: junk out, known shapes in.
+  eq('pane sizes: nothing saved', P.sanitizePaneSizes(null), { main: null, panes: {}, collapsed: [] })
+  eq(
+    'pane sizes: a saved record comes back',
+    P.sanitizePaneSizes({ main: 2.4, panes: { iabc: 1.5, 'bad key!': 2, tiny: 0.001, huge: 999, nan: 'x' }, collapsed: ['iabc', 7, 'no spaces here'] }),
+    { main: 2.4, panes: { iabc: 1.5 }, collapsed: ['iabc'] },
+  )
+  eq('pane sizes: a bad main is dropped', P.sanitizePaneSizes({ main: -1 }).main, null)
+  eq(
+    'pane sizes: pruned to the panes that exist',
+    P.prunePaneSizes({ main: 3, panes: { a: 1, b: 2 }, collapsed: ['a', 'b'] }, ['b']),
+    { main: 3, panes: { b: 2 }, collapsed: ['b'] },
+  )
+  eq('pane: a folded pane is the library minimum, 30px', P.COLLAPSED_PX, 30)
+
+  // The store's moveIndicator keeps everything else about the instances.
+  const S = await import(src('features/charts/indicators/store.ts'))
+  let saved = null
+  const st = S.createIndicatorStore({ id: 't-move', max: 10, load: () => null, save: (d) => (saved = d) })
+  st.addIndicator('rsi')
+  st.addIndicator('macd')
+  st.addIndicator('ema')
+  const [rsi, macd, ema] = st.getIndicators().map((i) => i.uid)
+  st.moveIndicator(macd, rsi)
+  eq('store: MACD moved before RSI', st.getIndicators().map((i) => i.type), ['macd', 'rsi', 'ema'])
+  eq('store: the move is persisted in order', saved.map((i) => i.type), ['macd', 'rsi', 'ema'])
+  st.moveIndicator(macd, null)
+  eq('store: MACD moved to the end', st.getIndicators().map((i) => i.type), ['rsi', 'ema', 'macd'])
+  const before = st.getIndicators()
+  st.moveIndicator(ema, macd)
+  ok('store: a no-op move does not commit', st.getIndicators() === before)
+  st.moveIndicator('nope', rsi)
+  ok('store: an unknown uid does not commit', st.getIndicators() === before)
+}
+
 // ---- r3-sync: link groups (features/charts/linkGroupsMath) ----
 {
   const L = await import(src('features/charts/linkGroupsMath.ts'))

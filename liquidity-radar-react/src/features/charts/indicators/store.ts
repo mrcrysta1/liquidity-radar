@@ -24,6 +24,7 @@ import {
 } from './registry.ts'
 import { createsCycle, sourceRef } from './graph.ts'
 import { isMtfKey } from './mtf.ts'
+import { moveBefore } from './paneMath.ts'
 import {
   MAX_SCRIPT,
   PINE_TYPE,
@@ -364,6 +365,9 @@ export interface IndicatorStore {
   resetPineInputs(uid: string): void
   removeIndicator(uid: string): void
   toggleIndicator(uid: string): void
+  /** Reorder: put `uid` in front of `beforeUid` (null = last). The list order
+   *  is the pane order, so this moves an indicator's pane up or down. */
+  moveIndicator(uid: string, beforeUid: string | null): void
   setParam(uid: string, key: string, value: number): void
   /** Sources `inst` may read: price fields, then every value output of the
    *  other instances that would not create a cycle. */
@@ -504,6 +508,12 @@ export function createIndicatorStore(opts: IndicatorStoreOptions): IndicatorStor
     },
     toggleIndicator(uidToToggle) {
       items = items.map((i) => (i.uid === uidToToggle ? { ...i, visible: !i.visible } : i))
+      commit()
+    },
+    moveIndicator(uidToMove, beforeUid) {
+      const next = moveBefore(items, uidToMove, beforeUid)
+      if (next === items) return
+      items = next
       commit()
     },
     setParam(uidToEdit, key, value) {
@@ -656,6 +666,7 @@ export const setPineInput = (u: string, key: string, value: InputValue): void =>
 export const resetPineInputs = (u: string): void => main.resetPineInputs(u)
 export const removeIndicator = (u: string): void => main.removeIndicator(u)
 export const toggleIndicator = (u: string): void => main.toggleIndicator(u)
+export const moveIndicator = (u: string, before: string | null): void => main.moveIndicator(u, before)
 export const setParam = (u: string, key: string, value: number): void =>
   main.setParam(u, key, value)
 export const sourceOptions = (u: string): Array<{ key: string; label: string }> =>
