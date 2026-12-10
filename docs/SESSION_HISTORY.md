@@ -59,6 +59,42 @@ Entry format:
   TradingView; the Volume Profile indicator overlaps the built-in VAH/POC/VAL
   profile on the right edge.
 
+## 2026-12-10 — Ring works with hidden toolbars, coin search from the hub, ring settings, phone landscape
+- Asked: "when tools are hidden, Indicators / Draw / Alert / Style from the
+  ring do nothing; the user should be able to search the coin too; give me
+  a setting for the radial timeframes; the landscape phone view is not
+  good" (same message also ordered pane drag and an indicator review — see
+  their own entries / PRs).
+- Done:
+  - radialMenu.ts: every ring action now brings the full-screen toolbars
+    back first (`withTools`, via the `tools.show` hook) and presses its
+    button on the next frame, so the picker / style menu / draw strip /
+    alerts open visibly while the toolbars were hidden. The hub (coin name)
+    opens the coin search on the main chart; a workspace cell's hub still
+    closes the ring.
+  - Settings → Data sources & appearance → "Chart quick menu" card
+    (components/settings/QuickMenuCard.tsx, features/charts/radialSettings.ts,
+    pure sanitising in radialMenuMath.ts): touch gesture One tap / Double
+    tap / Off, and 2–12 timeframes on the ring picked from the whole
+    catalogue (custom intervals included), kept shortest-first; Reset.
+    Persisted in `lr-radialMenu`; the ring reads it on every open.
+  - Phone on its side (≤1000×500 landscape): the hero is one slim row
+    (61px, was 88–160px), the chart stage is sized from the viewport
+    (companionCharts syncStageHeight: innerHeight − 165, min 200) and the
+    right rail scrolls inside the stage instead of pushing the card under
+    the tab bar: the chart card now fits between the page top and the tab
+    bar (322px of 347px at 844×390). Alerts / Themes modals already capped
+    and scrolled (measured 350px box, body scrolls): no change needed.
+- Status/numbers: engine tests 2338 (+6 settings sanitiser), API 220,
+  components 95; phone drive 15/15 (actions with hidden tools, hub → coin
+  search, double-tap setting, off setting, 4-timeframe ring, settings card
+  save/reset); landscape probes 844×390 and 740×360 (budget, modals, ring
+  inside the host, no errors); lint 0, tsc, build, bundle budgets, smoke,
+  smoke:layout — see the PR.
+- Open: the desktop single click stays with the chart by design. Local
+  `npm run smoke` fails only on api.gold-api.com DNS from this machine; CI
+  smoke is the reference.
+
 ## 2026-12-10 — TradingView indicators get their own sections in the list
 - Asked: "rearrange my new indicators under a section label, like
   'TradingView indicators'".
