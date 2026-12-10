@@ -32,6 +32,18 @@ interface Msg {
 }
 
 /** `store` is the chart the scripts go onto (the main chart by default). */
+/** The example list in sections: built-ins first, then each TradingView group in order of appearance. */
+function groupExamples(list: PineExample[]): Array<[string, PineExample[]]> {
+  const out = new Map<string, PineExample[]>()
+  for (const x of list) {
+    const k = x.group || 'Built-in examples'
+    const arr = out.get(k)
+    if (arr) arr.push(x)
+    else out.set(k, [x])
+  }
+  return [...out.entries()]
+}
+
 export function PinePanel({ store = mainIndicatorStore }: { store?: IndicatorStore } = {}) {
   const { addPineIndicator, getIndicators, indicatorCount, maxIndicators, updatePineScript } = store
   const [code, setCodeState] = useState(() => getDraft().code)
@@ -40,7 +52,7 @@ export function PinePanel({ store = mainIndicatorStore }: { store?: IndicatorSto
   const [uid, setUid] = useState(() => getDraft().uid)
   const [msg, setMsg] = useState<Msg | null>(null)
   // The bundled examples, plus the owner's TradingView ports once their
-  // (large, on-demand) module has loaded.
+  // (large, on-demand) module has loaded. Shown in sections (see groupExamples).
   const [examples, setExamples] = useState<PineExample[]>(PINE_EXAMPLES)
   useEffect(() => {
     let on = true
@@ -230,10 +242,14 @@ export function PinePanel({ store = mainIndicatorStore }: { store?: IndicatorSto
           }}
         >
           <option value="">Examples…</option>
-          {examples.map((x) => (
-            <option key={x.id} value={x.id}>
-              {x.name}
-            </option>
+          {groupExamples(examples).map(([label, list]) => (
+            <optgroup key={label} label={label}>
+              {list.map((x) => (
+                <option key={x.id} value={x.id}>
+                  {x.name}
+                </option>
+              ))}
+            </optgroup>
           ))}
         </select>
         <button
