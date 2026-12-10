@@ -19,7 +19,7 @@
 // An instance's Style tab settings (colour, width, line style and visibility
 // per output, axis precision, guide levels) override its def's look here, and
 // its Visibility tab hides it on charts of an interval group it is off for.
-import { createSeriesMarkers, HistogramSeries, LineSeries } from 'lightweight-charts'
+import { CandlestickSeries, createSeriesMarkers, HistogramSeries, LineSeries } from 'lightweight-charts'
 import type { CandleFlat } from '../../../services/market'
 import type { IndicatorInstance } from './store'
 import {
@@ -434,6 +434,19 @@ export function createIndicatorRenderer(
         lastValueVisible: false,
         title: '',
       }, pane)
+    if (out.kind === 'candles')
+      // Pine plotcandle / plotbar: a candlestick series of the script's own
+      // bars (smoothed Heikin Ashi, renko-like studies) over the price pane.
+      return chart.addSeries(CandlestickSeries, {
+        ...common,
+        upColor: lk.color,
+        downColor: lk.custom ? lk.color : out.colorDown || '#f23645',
+        wickUpColor: lk.color,
+        wickDownColor: lk.custom ? lk.color : out.colorDown || '#f23645',
+        borderVisible: false,
+        lastValueVisible: false,
+        title: '',
+      }, pane)
     if (out.kind === 'dots')
       return chart.addSeries(LineSeries, {
         ...common,
@@ -486,6 +499,8 @@ export function createIndicatorRenderer(
         lineWidth: lk.width,
         lineStyle: lk.lineStyle,
       })
+    else if (kind === 'candles')
+      h.series.applyOptions({ visible: lk.visible, upColor: lk.color, wickUpColor: lk.color })
     else h.series.applyOptions({ visible: lk.visible, color: lk.color })
   }
 
@@ -594,6 +609,24 @@ export function createIndicatorRenderer(
             // Pine fill() coloured per bar.
             const own = lk.custom ? undefined : out.colors?.[i]
             data.push({ time: Math.floor(candles[i].t / 1000), a: va, b: vb, ...(own ? { color: own } : {}) })
+          }
+          pushData(h, data)
+          return
+        }
+        if (out.kind === 'candles') {
+          const oh = out.ohlc || []
+          for (let i = 0; i < candles.length; i++) {
+            const b = oh[i]
+            if (!b || !isFinite(b.o) || !isFinite(b.h) || !isFinite(b.l) || !isFinite(b.c)) continue
+            const own = lk.custom ? undefined : out.colors?.[i]
+            data.push({
+              time: Math.floor(candles[i].t / 1000),
+              open: b.o,
+              high: b.h,
+              low: b.l,
+              close: b.c,
+              ...(own ? { color: own, wickColor: own, borderColor: own } : {}),
+            })
           }
           pushData(h, data)
           return

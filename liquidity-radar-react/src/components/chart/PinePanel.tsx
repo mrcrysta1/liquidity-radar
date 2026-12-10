@@ -4,6 +4,7 @@
 // editor tab.
 import { useEffect, useRef, useState } from 'react'
 import { PINE_EXAMPLES, PINE_TEMPLATE } from '../../features/charts/pine/examples'
+import type { PineExample } from '../../features/charts/pine/examples'
 import {
   checkScript,
   pineStatus,
@@ -38,6 +39,22 @@ export function PinePanel({ store = mainIndicatorStore }: { store?: IndicatorSto
   const [savedId, setSavedId] = useState(() => getDraft().savedId)
   const [uid, setUid] = useState(() => getDraft().uid)
   const [msg, setMsg] = useState<Msg | null>(null)
+  // The bundled examples, plus the owner's TradingView ports once their
+  // (large, on-demand) module has loaded.
+  const [examples, setExamples] = useState<PineExample[]>(PINE_EXAMPLES)
+  useEffect(() => {
+    let on = true
+    import('../../features/charts/pine/tvExamples')
+      .then((m) => {
+        if (on) setExamples([...PINE_EXAMPLES, ...m.TV_EXAMPLES])
+      })
+      .catch(() => {
+        /* the built-in list still works */
+      })
+    return () => {
+      on = false
+    }
+  }, [])
   const [, force] = useState(0)
   const taRef = useRef<HTMLTextAreaElement>(null)
   const gutterRef = useRef<HTMLDivElement>(null)
@@ -208,12 +225,12 @@ export function PinePanel({ store = mainIndicatorStore }: { store?: IndicatorSto
           value=""
           aria-label="Load an example"
           onChange={(e) => {
-            const ex = PINE_EXAMPLES.find((x) => x.id === e.target.value)
+            const ex = examples.find((x) => x.id === e.target.value)
             if (ex) load(ex.script, ex.name, {})
           }}
         >
           <option value="">Examples…</option>
-          {PINE_EXAMPLES.map((x) => (
+          {examples.map((x) => (
             <option key={x.id} value={x.id}>
               {x.name}
             </option>
