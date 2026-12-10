@@ -1,6 +1,6 @@
 // Pure geometry for the chart's radial quick menu (./radialMenu): where the
 // ring sits for a tap at (x, y) inside a host of w × h, how big it is on a
-// small host, and what counts as a double tap. Kept DOM-free for the tests.
+// small host, and what counts as a tap. Kept DOM-free for the tests.
 
 export interface RingLayout {
   /** Ring centre inside the host, clamped so no button leaves it. */
@@ -57,8 +57,13 @@ export interface Tap {
   y: number
 }
 
-/** Two taps close in time and place: a double tap. */
-export function isDoubleTap(prev: Tap | null, next: Tap, maxMs = 320, maxPx = 28): boolean {
-  if (!prev) return false
-  return next.t - prev.t > 0 && next.t - prev.t <= maxMs && Math.hypot(next.x - prev.x, next.y - prev.y) <= maxPx
+/**
+ * A finger that went down and came up in the same place, quickly: a tap.
+ * A pan moves further, a hold (the drawing menu) lasts longer, a pinch has a
+ * second finger (the caller drops those before asking).
+ */
+export function isTap(down: Tap | null, up: Tap, maxMs = 300, maxPx = 10): boolean {
+  if (!down) return false
+  const dt = up.t - down.t
+  return dt >= 0 && dt <= maxMs && Math.hypot(up.x - down.x, up.y - down.y) <= maxPx
 }
