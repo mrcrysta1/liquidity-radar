@@ -5359,6 +5359,26 @@ html[data-palette="glass"] .acct-card{background:linear-gradient(145deg,rgba(255
    the pane's top edge), not in the price pane's legend. */
 #chartWrap .pane-legends{position:absolute;inset:0;pointer-events:none;z-index:5}
 #chartWrap .pane-legend{position:absolute;left:8px;max-width:calc(100% - 90px);background:transparent;border:0;padding:0 4px}
+/* Pane controls: the owner's row carries a grip (drag the pane up or down,
+   mouse or finger), arrows and a fold chevron; a folded pane is 30px tall and
+   shows its owner's row only. The drop line marks where a dragged pane lands. */
+.legend .leg-ind{position:relative}
+.legend .leg-grip{position:relative;display:inline-grid;place-items:center;width:16px;height:20px;padding:0;border:0;border-radius:3px;background:transparent;color:var(--muted);opacity:.55;cursor:grab;touch-action:none;-webkit-user-select:none;user-select:none}
+.legend .leg-ind:hover .leg-grip,.legend .leg-grip:focus-visible{opacity:1;color:var(--txt)}
+.legend .leg-grip::after{content:'';position:absolute;inset:-6px}
+.legend .leg-act button[disabled]{opacity:.35;cursor:default}
+.legend .leg-act button[disabled]:hover{background:transparent;color:var(--muted)}
+#chartWrap .pane-legend.folded .leg-ind:not(.leg-host){display:none}
+#chartWrap .pane-legend.folded .leg-host b{display:none}
+#chartWrap.pane-dragging,#chartWrap.pane-dragging *{cursor:grabbing!important;-webkit-user-select:none;user-select:none}
+#chartWrap .pane-drop{position:absolute;left:0;right:0;height:2px;background:rgb(var(--pRGB));box-shadow:0 0 0 1px rgb(var(--pRGB)/.35);z-index:7;pointer-events:none}
+/* A phone plot: the pane row's five buttons were squeezing "MACD 12/26/9" to
+   "MAC…"; the row may run over the axis and the buttons slim down a little. */
+#chartWrap.cw-narrow .pane-legend{max-width:calc(100% - 56px)}
+/* The rows' -2px margin (OHLC alignment) made the shrink-wrapped pane legend
+   2px too narrow for its own label: "RSI 14" became "RSI …". */
+#chartWrap .pane-legend .leg-ind{margin-left:0}
+#chartWrap.cw-narrow .pane-legend .leg-act button{width:18px}
 
 /* Round 2: the time-zone list scrolls inside its menu (it was cut off at both
    ends), and the settings / shortcut dialogs sit in the middle of the

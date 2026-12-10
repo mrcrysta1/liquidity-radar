@@ -15,13 +15,17 @@ import { storageGet, storageSet } from '../../services/storage'
 import {
   attachIndicatorChart,
   blankIndicators,
+  collapseIndicatorPane,
   indicatorLegend,
+  indicatorPaneCollapsed,
   indicatorPaneCount,
+  indicatorPaneHosts,
   indicatorPaneOf,
   refreshIndicatorColors,
   renderIndicators,
 } from './indicators/render'
-import { onIndicatorsChange, removeIndicator, toggleIndicator } from './indicators/store'
+import { moveIndicator, onIndicatorsChange, removeIndicator, toggleIndicator } from './indicators/store'
+import { dropLineY, nudgeTarget, paneAt, reorderTarget } from './indicators/paneMath'
 import { isReplayOn, onReplayChange, visibleCandles } from './replay'
 import { mountReplayOverlay } from './replayOverlay'
 import {
@@ -584,6 +588,11 @@ export function initChart(): void {
     updateCloseTimer()
   })
   keepMainPane(chart)
+  // A pane divider drag (the library's own) ends with a pointer-up: the pane
+  // legends move to the panes' new top edges without waiting for a tick.
+  const replace = () => setTimeout(placePaneLegends, 0)
+  el.addEventListener('pointerup', replace)
+  el.addEventListener('touchend', replace, { passive: true })
   // Crosshair sync with the layout's other cells (./crosshairSync); a synced
   // crosshair drives the legend too.
   registerCrosshairSync({
@@ -911,16 +920,36 @@ function renderPaneLegends(byPane: Map<number, Parameters<typeof legendRowsHtml>
     box.className = 'pane-legends'
     wrap.appendChild(box)
     wireLegendActions(box)
+    wirePaneDrag(box)
   }
+  // The pane's owner gets the pane controls (move, fold); overlays drawn on
+  // it (an SMA of RSI) list under it with the usual eye and remove.
+  const hosts = indicatorPaneHosts()
   const html = [...byPane.entries()]
-    .map(([pane, rows]) => '<div class="legend pane-legend" data-pane="' + pane + '">' + legendRowsHtml(rows) + '</div>')
+    .map(([pane, rows]) => {
+      const host = rows.find((r) => hosts.indexOf(r.uid) !== -1)?.uid
+      const folded = !!host && indicatorPaneCollapsed(host)
+      return (
+        '<div class="legend pane-legend' +
+        (folded ? ' folded' : '') +
+        '" data-pane="' +
+        pane +
+        '">' +
+        legendRowsHtml(rows, host ? { uid: host, at: hosts.indexOf(host), of: hosts.length, folded } : undefined) +
+        '</div>'
+      )
+    })
     .join('')
-  if (html !== paneLegendHtml) {
+  // Not while a pane row is being dragged: a touch keeps sending its events
+  // to the grip it started on, and a rebuilt legend would detach that grip.
+  if (html !== paneLegendHtml && !paneDragOn) {
     box.innerHTML = html
     paneLegendHtml = html
   }
   placePaneLegends()
 }
+/** A pane row's grip is held (wirePaneDrag). */
+let paneDragOn = false
 /** Keep each pane legend at its pane's top edge (panes are resized by drag). */
 function placePaneLegends(): void {
   const box = $('paneLegends')
@@ -942,13 +971,58 @@ function placePaneLegends(): void {
     if (top != null) el.style.top = top + 4 + 'px'
   })
 }
-function legendRowsHtml(rows: ReturnType<typeof indicatorLegend>): string {
+/** The pane owner's row: a grip to drag the pane, arrows and a fold button. */
+interface PaneHostRow {
+  uid: string
+  /** Its place among the indicator panes, and how many there are. */
+  at: number
+  of: number
+  folded: boolean
+}
+const GRIP =
+  '<svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><path d="M9 5h.01M15 5h.01M9 12h.01M15 12h.01M9 19h.01M15 19h.01" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>'
+const ARROW_UP =
+  '<svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><path d="M12 19V5m-6 6 6-6 6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+const ARROW_DOWN =
+  '<svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><path d="M12 5v14m-6-6 6 6 6-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+const FOLD =
+  '<svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><path d="m6 9 6 6 6-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+const UNFOLD =
+  '<svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><path d="m6 15 6-6 6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+function paneButton(act: string, uid: string, label: string, icon: string, off = false, pressed?: boolean): string {
+  return (
+    '<button type="button" data-act="' +
+    act +
+    '" data-uid="' +
+    uid +
+    '" title="' +
+    label +
+    '" aria-label="' +
+    label +
+    '"' +
+    (off ? ' disabled' : '') +
+    (pressed != null ? ' aria-pressed="' + pressed + '"' : '') +
+    '>' +
+    icon +
+    '</button>'
+  )
+}
+function legendRowsHtml(rows: ReturnType<typeof indicatorLegend>, host?: PaneHostRow): string {
   return rows
     .map(
       (r) =>
         '<div class="leg-ind' +
         (r.hidden ? ' off' : '') +
-        '"><i>' +
+        (host && r.uid === host.uid ? ' leg-host' : '') +
+        '">' +
+        (host && r.uid === host.uid
+          ? '<button type="button" class="leg-grip" data-act="grip" data-uid="' +
+            r.uid +
+            '" title="Drag to move pane" aria-label="Drag to move pane">' +
+            GRIP +
+            '</button>'
+          : '') +
+        '<i>' +
         r.label +
         '</i>' +
         r.parts
@@ -968,7 +1042,20 @@ function legendRowsHtml(rows: ReturnType<typeof indicatorLegend>): string {
               '</b>',
           )
           .join('') +
-        '<span class="leg-act"><button type="button" data-act="eye" data-uid="' +
+        '<span class="leg-act">' +
+        (host && r.uid === host.uid
+          ? paneButton('up', r.uid, 'Move pane up', ARROW_UP, host.at <= 0) +
+            paneButton('down', r.uid, 'Move pane down', ARROW_DOWN, host.at >= host.of - 1) +
+            paneButton(
+              'fold',
+              r.uid,
+              host.folded ? 'Expand pane' : 'Collapse pane',
+              host.folded ? UNFOLD : FOLD,
+              false,
+              host.folded,
+            )
+          : '') +
+        '<button type="button" data-act="eye" data-uid="' +
         r.uid +
         '" title="' +
         (r.hidden ? 'Show' : 'Hide') +
@@ -986,7 +1073,8 @@ function legendRowsHtml(rows: ReturnType<typeof indicatorLegend>): string {
     )
     .join('')
 }
-/** The legend's eye and remove buttons drive the indicator store. */
+/** The legend's eye and remove buttons drive the indicator store; a pane
+ *  row's arrows reorder the panes and its chevron folds the pane. */
 function wireLegendActions(el: HTMLElement | null = $('legendOHLC')): void {
   if (!el) return
   el.addEventListener('click', (e) => {
@@ -994,8 +1082,98 @@ function wireLegendActions(el: HTMLElement | null = $('legendOHLC')): void {
     const uid = btn?.dataset.uid
     if (!btn || !uid) return
     e.stopPropagation()
-    if (btn.dataset.act === 'eye') toggleIndicator(uid)
-    else removeIndicator(uid)
+    const act = btn.dataset.act
+    if (act === 'eye') toggleIndicator(uid)
+    else if (act === 'up' || act === 'down') {
+      const t = nudgeTarget(indicatorPaneHosts(), uid, act === 'up' ? -1 : 1)
+      if (t) moveIndicator(t.uid, t.before)
+    } else if (act === 'fold') {
+      collapseIndicatorPane(uid)
+      updateChartData(false)
+    } else if (act === 'rm') removeIndicator(uid)
+  })
+}
+
+/** Top edge and height (px, from the chart's top) of each indicator pane, in pane order. */
+function paneGeometry(): { tops: number[]; heights: number[] } {
+  const tops: number[] = []
+  const heights: number[] = []
+  if (!chart) return { tops, heights }
+  let edges: Array<{ top: number; h: number }> = []
+  try {
+    let y = 0
+    edges = chart.panes().map((p: Any) => {
+      const h = p.getHeight()
+      const e = { top: y, h }
+      y += h + 1
+      return e
+    })
+  } catch {
+    return { tops, heights }
+  }
+  indicatorPaneHosts().forEach((uid) => {
+    const e = edges[indicatorPaneOf(uid)]
+    tops.push(e ? e.top : 0)
+    heights.push(e ? e.h : 0)
+  })
+  return { tops, heights }
+}
+
+/**
+ * Dragging a pane row's grip (mouse or finger) moves the pane: a line marks
+ * where it will land, and letting go reorders the instances (./paneMath).
+ * The move and release are read on the window: the legend rows are rebuilt
+ * with the live values while the drag is on, so the grip itself may be gone.
+ */
+function wirePaneDrag(box: HTMLElement): void {
+  let drag: { uid: string; pid: number; hosts: string[]; from: number; to: number; line: HTMLElement } | null =
+    null
+  const wrap = $('chartWrap')
+  const move = (e: PointerEvent) => {
+    if (!drag || e.pointerId !== drag.pid) return
+    const el = $('chart')
+    if (!el) return
+    const y = e.clientY - el.getBoundingClientRect().top
+    const g = paneGeometry()
+    drag.to = paneAt(g.tops, g.heights, y)
+    const ly = dropLineY(g.tops, g.heights, drag.from, drag.to)
+    drag.line.style.display = ly == null ? 'none' : ''
+    if (ly != null) drag.line.style.top = ly + 'px'
+  }
+  const end = (e: PointerEvent, apply: boolean) => {
+    if (!drag || e.pointerId !== drag.pid) return
+    const d = drag
+    drag = null
+    paneDragOn = false
+    d.line.remove()
+    wrap?.classList.remove('pane-dragging')
+    window.removeEventListener('pointermove', move)
+    window.removeEventListener('pointerup', up)
+    window.removeEventListener('pointercancel', cancel)
+    const t = apply ? reorderTarget(d.hosts, d.uid, d.to) : null
+    if (t) moveIndicator(t.uid, t.before)
+  }
+  const up = (e: PointerEvent) => end(e, true)
+  const cancel = (e: PointerEvent) => end(e, false)
+  box.addEventListener('pointerdown', (e) => {
+    const grip = (e.target as HTMLElement).closest('.leg-grip') as HTMLElement | null
+    const uid = grip?.dataset.uid
+    if (!grip || !uid || !wrap || drag) return
+    const hosts = indicatorPaneHosts()
+    const from = hosts.indexOf(uid)
+    if (from < 0) return
+    e.preventDefault()
+    e.stopPropagation()
+    const line = document.createElement('div')
+    line.className = 'pane-drop'
+    line.style.display = 'none'
+    wrap.appendChild(line)
+    wrap.classList.add('pane-dragging')
+    drag = { uid, pid: e.pointerId, hosts, from, to: from, line }
+    paneDragOn = true
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', up)
+    window.addEventListener('pointercancel', cancel)
   })
 }
 /**

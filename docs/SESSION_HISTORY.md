@@ -18,6 +18,34 @@ Entry format:
 
 ---
 
+## 2026-12-10 — Indicator panes: drag to reorder, drag to resize, fold
+- Asked: "set the indicators movement like drag up and down and multiple
+  functionalities".
+- Done (indicators/paneMath.ts new, indicators/render.ts, indicators/store.ts,
+  chartRender.ts, index.css; companionCharts.ts / multiCharts.ts pass a sizes
+  key): the owner row of every indicator pane carries a grip — drag it with
+  the mouse or a finger and a line shows where the pane lands; letting go
+  reorders the store (new `moveIndicator(uid, before)`) and the native panes
+  follow (`pane.moveTo`), so pane order = instance order. Up / down arrows do
+  the same one step at a time (disabled at the ends); a chevron folds the pane
+  to a 30px title row (series and guide lines hidden, size remembered) and
+  opens it again. Divider drags (the library's own, price pane ↔ first pane
+  and pane ↔ pane, mouse and touch) now persist: stretch factors saved per
+  chart under `lr-paneSizes` (cells: `lr-paneSizes:<slot>`) on pointer-up and
+  restored when the panes are created. A folded pane keeps its 30px through
+  chart resizes (its own stretch factor is computed; nothing else is touched,
+  so a reload lands on the same layout). The eye / remove buttons, legend
+  fold and the Delta strip at the bottom are unchanged.
+- Status/numbers: engine tests 2369 (paneMath + store move), API, components;
+  browser drive 1440x900 19/19 and 390x844 19/19 (drag reorder with mouse and
+  touch, both dividers with mouse and touch, arrows, fold, reload keeps order
+  / sizes / fold within 6px, eye still removes the pane); lint 0, tsc, build,
+  bundle budgets, smoke.
+- Open: the pane legends only show while the legend is open (existing
+  behaviour); multi-chart cells get persistence but no pane legends/controls
+  (they never had pane legends). The chart's own 30px minimum pane height is
+  what a divider drag stops at.
+
 ## 2026-12-10 — TradingView indicators get their own sections in the list
 - Asked: "rearrange my new indicators under a section label, like
   'TradingView indicators'".

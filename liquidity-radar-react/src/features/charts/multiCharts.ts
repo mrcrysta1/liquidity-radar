@@ -621,7 +621,10 @@ function mcBindIndicators(p: McPanel): void {
   }
   priceLayout(c, 0)
   const store = panelIndicatorStore(slotOf(p))
-  const ind = createIndicatorRenderer(store.getIndicators, { priceLayout })
+  const ind = createIndicatorRenderer(store.getIndicators, {
+    priceLayout,
+    sizesKey: 'lr-paneSizes:' + store.id,
+  })
   ind.attach(c)
   p.ind = ind
   p.indOff = store.subscribe(() => mcDrawIndicators(p))
