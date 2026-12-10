@@ -585,8 +585,12 @@ export function createDrawings(h: Helpers) {
         for (let c = 0; c < t.columns; c++) row.push(t.cells.get(c + ',' + r) ?? null)
         cells.push(row)
       }
-      // Trailing empty rows and columns take no room, as on TradingView.
-      while (cells.length && cells[cells.length - 1].every((x) => !x)) cells.pop()
+      // Rows and columns no cell was ever set in take no room, as on
+      // TradingView (a script that skips its "no data" rows leaves gaps in
+      // its row numbering; they must not render as empty striped rows).
+      const filled = cells.filter((row) => row.some((x) => !!x))
+      cells.length = 0
+      cells.push(...filled)
       let cols = t.columns
       while (cols > 0 && cells.every((row) => !row[cols - 1])) cols--
       if (!cells.length || !cols) continue

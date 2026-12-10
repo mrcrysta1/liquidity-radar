@@ -253,7 +253,7 @@ export const INDICATORS: IndicatorDef[] = [
     name: 'VWAP (anchored)',
     group: 'Moving averages',
     params: [
-      L('anchor', 'Reset: 1 day · 2 week · 3 month', 1, 1, 3),
+      { ...L('anchor', 'Reset', 1, 1, 3), options: ['', 'Daily', 'Weekly', 'Monthly'] },
       M('bands', 'Bands (σ, 0 = off)', 0, 0, 4),
     ],
     outputs: [
@@ -622,8 +622,8 @@ export const INDICATORS: IndicatorDef[] = [
     name: 'Pivot Points',
     group: 'Trend',
     params: [
-      L('kind', 'Type: 1 Trad · 2 Fib · 3 Woodie · 4 Camarilla', 1, 1, 4),
-      L('anchor', 'Period: 1 day · 2 week · 3 month', 1, 1, 3),
+      { ...L('kind', 'Type', 1, 1, 4), options: ['', 'Traditional', 'Fibonacci', 'Woodie', 'Camarilla'] },
+      { ...L('anchor', 'Period', 1, 1, 3), options: ['', 'Daily', 'Weekly', 'Monthly'] },
     ],
     outputs: [
       { key: 'p', label: 'P', color: '#F0A04B', gaps: true, width: 1 },

@@ -1700,6 +1700,7 @@ th_aicorr = input.float(0.6,  "AI/Power Correlation Min",    group=grp_nuc)
 
 grp_layout = "LAYOUT OPTIONS"
 show_ledger = input.bool(true, "Show Ledger", group=grp_layout)
+compact = input.bool(true, "Hide rows without data (feeds this app cannot fetch)", group=grp_layout)
 dash_pos = input.string("Top Right", "Dashboard Position", options=["Top Left", "Top Center", "Top Right", "Middle Left", "Middle Center", "Middle Right", "Bottom Left", "Bottom Center", "Bottom Right"], group=grp_layout)
 ledger_pos = input.string("Middle Left", "Ledger Position", options=["Top Left", "Top Center", "Top Right", "Middle Left", "Middle Center", "Middle Right", "Bottom Left", "Bottom Center", "Bottom Right"], group=grp_layout)
 
@@ -2055,15 +2056,16 @@ var table dash = table.new(f_get_dash_pos(), 5, 40, bgcolor=color.new(c_bg_main,
 
 // Engine change: extra _ok flag -- a row whose feed did not resolve shows "n/a" in a neutral colour.
 f_row(_r, _l, _v, _t, _ok, _method, _upd) =>
-    row_bg = f_zebra(_r)
-    status_bg = not _ok ? color.new(c_text_muted, 85) : _t ? color.new(c_danger, 85) : color.new(c_success, 85)
-    status_text = not _ok ? c_text_muted : _t ? c_danger : c_success
-    status_lbl = not _ok ? "n/a" : _t ? "⚠ RISK" : "✓ OK"
-    table.cell(dash, 0, _r, "   " + _l, text_halign=text.align_left, text_color=c_text_primary, bgcolor=row_bg, text_size=size.normal)
-    table.cell(dash, 1, _r, _ok ? _v : "n/a", text_color=status_text, bgcolor=row_bg, text_size=size.normal)
-    table.cell(dash, 2, _r, status_lbl, bgcolor=status_bg, text_color=status_text, text_size=size.small)
-    table.cell(dash, 3, _r, _method, text_color=c_text_muted, bgcolor=row_bg, text_size=size.small)
-    table.cell(dash, 4, _r, _ok ? _upd : "n/a", text_color=c_text_muted, bgcolor=row_bg, text_size=size.small)
+    if _ok or not compact
+        row_bg = f_zebra(_r)
+        status_bg = not _ok ? color.new(c_text_muted, 85) : _t ? color.new(c_danger, 85) : color.new(c_success, 85)
+        status_text = not _ok ? c_text_muted : _t ? c_danger : c_success
+        status_lbl = not _ok ? "n/a" : _t ? "⚠ RISK" : "✓ OK"
+        table.cell(dash, 0, _r, "   " + _l, text_halign=text.align_left, text_color=c_text_primary, bgcolor=row_bg, text_size=size.normal)
+        table.cell(dash, 1, _r, _ok ? _v : "n/a", text_color=status_text, bgcolor=row_bg, text_size=size.normal)
+        table.cell(dash, 2, _r, status_lbl, bgcolor=status_bg, text_color=status_text, text_size=size.small)
+        table.cell(dash, 3, _r, _method, text_color=c_text_muted, bgcolor=row_bg, text_size=size.small)
+        table.cell(dash, 4, _r, _ok ? _upd : "n/a", text_color=c_text_muted, bgcolor=row_bg, text_size=size.small)
 
 f_section(_r, _l, _score, _icon_tag) =>
     has = not na(_score)
@@ -2151,15 +2153,16 @@ c_accent_us = #00e676
 c_accent_gl = #40c4ff
 // Engine change: extra _ok flag -- an unresolved feed shows "n/a" instead of zeros.
 f_ledger_row(_r, _l, _n, _p, _prec, _is_inverse, _ok, _age) =>
-    delta = _n - _p
-    eff_delta = _is_inverse ? (delta * -1) : delta
-    d_col = not _ok ? c_text_muted : eff_delta > 0 ? c_success : eff_delta < 0 ? c_danger : c_text_muted
-    row_bg = f_zebra(_r)
-    table.cell(tbl, 0, _r, _l, bgcolor=row_bg, text_halign=text.align_left, text_color=c_text_primary, text_size=size.small)
-    table.cell(tbl, 1, _r, _ok ? str.tostring(_n, _prec) : "n/a", bgcolor=row_bg, text_color=c_text_primary, text_size=size.small)
-    table.cell(tbl, 2, _r, _ok ? str.tostring(_p, _prec) : "n/a", bgcolor=row_bg, text_color=c_text_secondary, text_size=size.small)
-    table.cell(tbl, 3, _r, _ok ? (eff_delta > 0 ? "+" : "") + str.tostring(eff_delta, _prec) : "n/a", bgcolor=row_bg, text_color=d_col, text_size=size.small)
-    table.cell(tbl, 4, _r, _ok ? _age : "n/a", bgcolor=row_bg, text_color=c_text_muted, text_size=size.tiny)
+    if _ok or not compact
+        delta = _n - _p
+        eff_delta = _is_inverse ? (delta * -1) : delta
+        d_col = not _ok ? c_text_muted : eff_delta > 0 ? c_success : eff_delta < 0 ? c_danger : c_text_muted
+        row_bg = f_zebra(_r)
+        table.cell(tbl, 0, _r, _l, bgcolor=row_bg, text_halign=text.align_left, text_color=c_text_primary, text_size=size.small)
+        table.cell(tbl, 1, _r, _ok ? str.tostring(_n, _prec) : "n/a", bgcolor=row_bg, text_color=c_text_primary, text_size=size.small)
+        table.cell(tbl, 2, _r, _ok ? str.tostring(_p, _prec) : "n/a", bgcolor=row_bg, text_color=c_text_secondary, text_size=size.small)
+        table.cell(tbl, 3, _r, _ok ? (eff_delta > 0 ? "+" : "") + str.tostring(eff_delta, _prec) : "n/a", bgcolor=row_bg, text_color=d_col, text_size=size.small)
+        table.cell(tbl, 4, _r, _ok ? _age : "n/a", bgcolor=row_bg, text_color=c_text_muted, text_size=size.tiny)
 
 if barstate.islast and show_ledger
     table.cell(tbl, 0, 0, "📈 METRIC", bgcolor=c_header_bg, text_color=c_text_primary, text_size=size.small, text_halign=text.align_left)

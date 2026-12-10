@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react'
-import { storageGet, storageSet } from '../../services/storage'
-
-const KEY = 'lr-legendOpen'
+import { storageSet } from '../../services/storage'
+import { LEGEND_OPEN_KEY as KEY, LEGEND_REVEAL_EVENT as REVEAL, isLegendOpen } from '../../features/charts/legendState'
 
 /**
  * The chart legend (market name, O/H/L/C, change, indicator values) is folded
@@ -10,10 +9,15 @@ const KEY = 'lr-legendOpen'
  * the pane legends inside #chartWrap unless it carries `legend-open`.
  */
 export function LegendToggle() {
-  const [open, setOpen] = useState(() => storageGet<boolean>(KEY, false) === true)
+  const [open, setOpen] = useState(isLegendOpen)
   useEffect(() => {
     document.getElementById('chartWrap')?.classList.toggle('legend-open', open)
   }, [open])
+  useEffect(() => {
+    const on = () => setOpen(true)
+    window.addEventListener(REVEAL, on)
+    return () => window.removeEventListener(REVEAL, on)
+  }, [])
   const label = open ? 'Hide chart details' : 'Show chart details'
   return (
     <button
