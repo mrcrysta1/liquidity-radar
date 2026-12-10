@@ -10,7 +10,8 @@ import type { PineExample } from './examples'
 export const TV_EXAMPLES: PineExample[] = [
   {
     id: 'tv_macd_crystal',
-    name: 'TV · MACD (crystal)',
+    name: 'MACD (crystal)',
+    group: 'TradingView · Favourites',
     script: `//@version=5
 // From your TradingView "My scripts": MACD_customize_crystal (Pine v4), ported to this engine's v5 subset.
 indicator("MACD (crystal)", shorttitle="MACD", overlay=false)
@@ -47,7 +48,8 @@ plot(hist, "Histogram (state)", color=colorHist, style=plot.style_histogram, lin
   },
   {
     id: 'tv_squeeze_momentum',
-    name: 'TV · Squeeze Momentum [LazyBear]',
+    name: 'Squeeze Momentum [LazyBear]',
+    group: 'TradingView · Favourites',
     script: `//@version=5
 // From your TradingView favourites: "Squeeze Momentum Indicator [LazyBear]" (open-source).
 // Ported to this engine's v5 subset; the original's quirk of using the KC multiplier for the
@@ -86,7 +88,8 @@ plot(0, "Squeeze", color=scolor, style=plot.style_cross, linewidth=2)`,
   },
   {
     id: 'tv_atr_trailing_stop',
-    name: 'TV · ATR Trailing Stops (Vervoort)',
+    name: 'ATR Trailing Stops (Vervoort)',
+    group: 'TradingView · Favourites',
     script: `//@version=5
 // From your TradingView favourites: "Average True Range Trailing Stops Strategy, by Sylvain Vervoort"
 // (HPotter, open-source). Ported to this engine's v5 subset.
@@ -110,7 +113,8 @@ plot(stop, "ATR Trailing Stop", color=color.red)`,
   },
   {
     id: 'tv_smoothed_heiken_ashi',
-    name: 'TV · Smoothed Heiken Ashi Candles',
+    name: 'Smoothed Heiken Ashi Candles',
+    group: 'TradingView · Favourites',
     script: `//@version=5
 // From your TradingView favourites: "Smoothed Heiken Ashi Candles v1" (jackvmk, open-source).
 // Ported to this engine's v5 subset.
@@ -140,7 +144,8 @@ plotcandle(o2, h2, l2, c2, title="Heikin smoothed", color=col)`,
   },
   {
     id: 'tv_mamona_bb_ut',
-    name: 'TV · Mamona Candles + BB + UT Bot',
+    name: 'Mamona Candles + BB + UT Bot',
+    group: 'TradingView · My scripts',
     script: `//@version=5
 // From your TradingView "My scripts": "Mamona Candles with Bollinger Bands and UT Bot Alerts".
 // Ported to this engine's v5 subset: plots moved to top level (Pine does not allow them inside
@@ -186,7 +191,8 @@ plotshape(utBear, "UT Bear", style=shape.triangledown, location=location.aboveba
   },
   {
     id: 'tv_mamona_trendlines',
-    name: 'TV · Mamona Candles + BB + UT Bot + Trendlines',
+    name: 'Mamona Candles + BB + UT Bot + Trendlines',
+    group: 'TradingView · My scripts',
     script: `//@version=5
 // From your TradingView "My scripts": "Mamona Candles & Bollinger Bands & UT Bot Alerts & Trendlines with Breaks".
 // Ported to this engine's v5 subset: bare-dot numbers (1. / .1 / 0.) written as 1.0 / 0.1 / 0.0, the two
@@ -632,7 +638,8 @@ alertcondition(dnos > dnos[1], 'Downward Breakout', 'Price broke the up-trendlin
   },
   {
     id: 'tv_tenup_sr',
-    name: 'TV · TenUp Bots S R',
+    name: 'TenUp Bots S R',
+    group: 'TradingView · My scripts',
     script: `//@version=5
 // From your TradingView "My scripts": "TenUp Bots S R" (Pine v3), ported to this engine's v5 subset.
 // Each level is the highest high / lowest low over Sensitivity x N bars, drawn as a horizontal
@@ -717,7 +724,8 @@ level(ta.lowest(low, a*1500), supCol)`,
   },
   {
     id: 'tv_tenup_sr_mas',
-    name: 'TV · TenUp Bots S R + MAs',
+    name: 'TenUp Bots S R + MAs',
+    group: 'TradingView · My scripts',
     script: `//@version=5
 // This Pine Script code is subject to the terms of the Mozilla Public License 2.0 at https://mozilla.org/MPL/2.0/
 // (c) Mr_Crystal
@@ -803,7 +811,8 @@ plot(ta.ema(close, 99), "EMA 99", color=#800000, linewidth=1)`,
   },
   {
     id: 'tv_tenup_sr_dynamic_mas',
-    name: 'TV · TenUp Bots S R with Dynamic MAs',
+    name: 'TenUp Bots S R with Dynamic MAs',
+    group: 'TradingView · My scripts',
     script: `//@version=5
 // This Pine Script code is subject to the terms of the Mozilla Public License 2.0 at https://mozilla.org/MPL/2.0/
 // (c) Mr_Crystal
@@ -918,7 +927,8 @@ level(ta.lowest(low, a*350), supCol)`,
   },
   {
     id: 'tv_smc_ict_killzones',
-    name: 'TV · Smart Money Concepts & ICT Killzones',
+    name: 'Smart Money Concepts & ICT Killzones',
+    group: 'TradingView · My scripts',
     script: `//@version=5
 // Smart Money Concepts & ICT Killzones -- ported from the owner's TradingView
 // script "Advanced SMC & ICT Killzones" (My scripts, Pine v5) to this project's
@@ -1649,7 +1659,8 @@ alertcondition(bearishFVG, "Bearish FVG", "Bearish fair value gap")`,
   },
   {
     id: 'tv_mission_control',
-    name: 'TV · Mission Control Dashboard (SebK85)',
+    name: 'Mission Control Dashboard (SebK85)',
+    group: 'TradingView · My scripts',
     script: `//@version=5
 // Mission Control v127.26 [Flash Crash Protection + Pulse] -- original by SebK85 on TradingView
 // (community open-source script, written for Pine v6). Ported to this engine's Pine v5 subset.

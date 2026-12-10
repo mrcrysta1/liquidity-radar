@@ -7,6 +7,8 @@ export interface PineExample {
   id: string
   name: string
   script: string
+  /** Section label in the example list; built-ins have none. */
+  group?: string
 }
 
 export const PINE_TEMPLATE = `//@version=5

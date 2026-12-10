@@ -18,6 +18,21 @@ Entry format:
 
 ---
 
+## 2026-12-10 — TradingView indicators get their own sections in the list
+- Asked: "rearrange my new indicators under a section label, like
+  'TradingView indicators'".
+- Done: the Pine panel's Examples dropdown is now in three sections
+  (`<optgroup>`): "Built-in examples", "TradingView · Favourites" (MACD
+  crystal, Squeeze Momentum, ATR Trailing Stops, Smoothed Heiken Ashi) and
+  "TradingView · My scripts" (Mamona ×2, TenUp ×3, SMC & ICT Killzones,
+  Mission Control). The "TV · " name prefix is gone since the section
+  carries it; `PineExample.group` is the new optional field
+  (components/chart/PinePanel.tsx groupExamples, pine/tvExamples.ts).
+- Status/numbers: lint 0, tsc, engine 2332 / API 220 / components 95,
+  build + bundle budgets (tvExamples chunk unchanged at ~24 KB gz), smoke;
+  live DOM check shows the three groups with 13 / 4 / 7 entries.
+- Open: none.
+
 ## 2026-12-10 — One tap opens the radial menu; toolbars no longer fight it
 - Asked: "one click un-focuses the chart and two clicks open the circular
   timeframe menu, they conflict; recommend the best gesture so I can have
