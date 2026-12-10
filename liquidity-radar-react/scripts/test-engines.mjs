@@ -1896,6 +1896,42 @@ const bar = (i, h, l, c) => ({ t: i * 60000, o: c, h, l, c, v: 1 })
   const stair = (n) => Array.from({ length: n }, (_, i) => ({ t: i * 60000, o: i + 1, h: i + 2, l: i, c: i + 1, v: 1 }))
   const k = (h, l, c, i = 0) => ({ t: i * 60000, o: c, h, l, c, v: 1 })
 
+  // ZigZag: a leg whose extreme is closer than `depth` to the last pivot must
+  // not freeze the indicator (audit 2026-12-10: an 8% drop over 3 bars then a
+  // 40% rally never confirmed the low, so nothing drew for the rest of the
+  // series and Auto Fib / Patterns / Auto Trendlines died with it).
+  {
+    const bars = []
+    let p = 100
+    const push = (price) => bars.push(k(price * 1.002, price * 0.998, price, bars.length))
+    push(p)
+    for (let i = 0; i < 3; i++) push((p *= 0.973)) // ~8% down in 3 bars
+    for (let i = 0; i < 200; i++) push((p *= 1.00169)) // ~40% up over 200 bars
+    for (let i = 0; i < 20; i++) push((p *= 0.9947)) // ~10% down over 20 bars (bar 223)
+    for (let i = 0; i < 30; i++) push((p *= 1.0026)) // ~8% up over 30 bars
+    // The bar-0 high is the first pivot; the 3-bar low never confirms (too
+    // close), so the high must travel with the rally to its top, and the
+    // pullback low then confirms once the next rally reverses from it.
+    const z = M.zigzag(bars, 5, 10)
+    ok('zigzag: the first pivot is the rally top (bar ~203), not the stale bar-0 high', z.pivots.length >= 2 && z.pivots[0].high && Math.abs(z.pivots[0].i - 203) <= 1)
+    ok('zigzag: the pullback low confirms (bar ~223)', !z.pivots[1].high && Math.abs(z.pivots[1].i - 223) <= 1)
+    ok('zigzag: the live leg runs up to the last bar', z.last != null && z.last.high && z.last.i === bars.length - 1)
+    const z1 = M.zigzag(bars, 1, 5)
+    ok('zigzag 1/5: alive too, last confirmed pivot after bar 200', z1.pivots.length >= 2 && z1.pivots[z1.pivots.length - 1].i > 200)
+    const line = M.zigzagLine(bars, 5, 10)
+    ok('zigzagLine: a point at every pivot and the live extreme', z.pivots.every((q) => line[q.i] === q.price) && line[bars.length - 1] != null)
+    const up = M.zigzag(stair(50), 5, 10)
+    ok('zigzag: a straight staircase confirms nothing, live leg to the last bar', up.pivots.length <= 1 && up.last != null && up.last.i === 49)
+  }
+  // Bollinger Bandwidth is a percent of the basis, as TradingView and the
+  // Radar's Quick Stats show it (it was the bare ratio: "0.02" next to "2.02%").
+  {
+    const alt = Array.from({ length: 10 }, (_, i) => (i % 2 ? 110 : 100))
+    const w = M.bollingerWidth(alt, 2, 2)
+    near('bbw: 100/110 alternating with length 2 = 19.05%', w[9], (20 / 105) * 100, 0.05)
+    ok('bbw: flat series = 0', M.bollingerWidth(Array(10).fill(50), 5, 2)[9] === 0)
+  }
+
   // ADX / DMI. Every bar makes +DM 1 and -DM 0 against a true range of 2,
   // so +DI = 50, -DI = 0, DX = ADX = 100.
   const d = M.dmi(stair(60), 14, 14)

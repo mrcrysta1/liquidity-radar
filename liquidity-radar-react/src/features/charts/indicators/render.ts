@@ -984,12 +984,13 @@ export function createIndicatorRenderer(
           ? ' · ' + mtfLabel(inst.tf)
           : '')
       if (parts.length) out.push({ uid: inst.uid, label, parts })
-      // Drawn without per-bar values (volume profile): listed for its controls.
-      else if (!valueOutputs(def).length && inst.type !== PINE_TYPE)
-        out.push({ uid: inst.uid, label, parts: [] })
       // A Pine script that failed shows as a badge rather than disappearing.
       else if (inst.type === PINE_TYPE && pineStatus(inst).error)
         out.push({ uid: inst.uid, label: def.name + ' ⚠ error', parts: [] })
+      // No value on this bar (volume profile, ZigZag between turns, a
+      // drawings-only Pine script): still listed, for its eye / settings /
+      // remove controls. It used to vanish and read as "not working".
+      else out.push({ uid: inst.uid, label, parts: [] })
     })
     // Hidden ones stay listed, greyed out, so the legend's eye can bring them back.
     getItems().forEach((inst) => {

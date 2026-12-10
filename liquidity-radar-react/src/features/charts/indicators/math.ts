@@ -429,10 +429,11 @@ export function bollingerPctB(v: number[], p = 20, mult = 2): Series {
 }
 
 /** Bollinger Bandwidth: (upper − lower) / basis. */
+/** Bollinger Bandwidth as a percent of the basis ((upper − lower) / mid × 100), as TradingView and the Radar's Quick Stats show it. */
 export function bollingerWidth(v: number[], p = 20, mult = 2): Series {
   const b = bollinger(v, p, mult)
   return b.mid.map((m, i) =>
-    m == null || !m ? null : ((b.upper[i] as number) - (b.lower[i] as number)) / m,
+    m == null || !m ? null : (((b.upper[i] as number) - (b.lower[i] as number)) / m) * 100,
   )
 }
 
@@ -716,15 +717,30 @@ export function zigzag(
       }
       continue
     }
+    // A leg whose extreme sits closer than `depth` bars to the last pivot
+    // cannot confirm. It used to wait for a new extreme that never came and
+    // froze the indicator for the rest of the series (and Auto Fib, Patterns
+    // and Auto Trendlines with it). Instead, when price breaks the last
+    // pivot itself, that pivot moves to the new extreme and the leg starts
+    // over from there.
+    const last = pivots[pivots.length - 1]
     if (dir === 1) {
-      if (c[i].h >= c[hi].h) hi = i
+      if (c[i].l < last.price) {
+        last.i = i
+        last.price = c[i].l
+        hi = i
+      } else if (c[i].h >= c[hi].h) hi = i
       else if (c[i].l <= c[hi].h * (1 - dev) && hi - lastI() >= depth) {
         pivots.push({ i: hi, price: c[hi].h, high: true })
         dir = -1
         lo = i
       }
     } else {
-      if (c[i].l <= c[lo].l) lo = i
+      if (c[i].h > last.price) {
+        last.i = i
+        last.price = c[i].h
+        lo = i
+      } else if (c[i].l <= c[lo].l) lo = i
       else if (c[i].h >= c[lo].l * (1 + dev) && lo - lastI() >= depth) {
         pivots.push({ i: lo, price: c[lo].l, high: false })
         dir = 1
