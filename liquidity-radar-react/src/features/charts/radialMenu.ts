@@ -22,9 +22,10 @@ import { $ } from '../../utils/dom'
 import { getDrawTool } from './drawTools'
 import { getTimeframe, setTimeframe, tfLabel } from './timeframes'
 import { isTap, ringLayout, ringPoint, type Tap } from './radialMenuMath'
+import { getRadialSettings } from './radialSettings'
 
-/** Outer ring on the main chart. */
-const MAIN_TFS = ['1m', '5m', '15m', '30m', '1h', '4h', '1d', '1w']
+// The main chart's outer ring comes from Settings → Chart quick menu
+// (./radialSettings); so does the touch gesture that opens it.
 /** Outer ring on a workspace cell (its <select> carries the same six). */
 const CELL_TFS = ['1m', '5m', '15m', '1h', '4h', '1d']
 
@@ -96,13 +97,27 @@ export interface RadialHooks {
    */
   tapTaken?: (host: HTMLElement, x: number, y: number) => boolean
   /** The phone full-screen toolbars, when they can be shown / hidden from here. */
-  tools?: { available: () => boolean; shown: () => boolean; toggle: () => void }
+  tools?: { available: () => boolean; shown: () => boolean; show: () => void; toggle: () => void }
 }
 
 let hooks: RadialHooks = {}
 
 export function setRadialHooks(h: RadialHooks): void {
   hooks = h
+}
+
+/**
+ * Run something that presses a toolbar button. On a phone in full screen the
+ * toolbars may be hidden (display: none), and a menu opened from a hidden
+ * button is hidden with it: bring them back first, then press on the next
+ * frame once they have laid out.
+ */
+function withTools(fn: () => void): void {
+  const t = hooks.tools
+  if (t && t.available() && !t.shown()) {
+    t.show()
+    requestAnimationFrame(() => requestAnimationFrame(fn))
+  } else fn()
 }
 
 /** Fifth inner-ring item on a phone in full screen: the toolbars. */
@@ -132,7 +147,7 @@ function hostAt(target: EventTarget | null): HostInfo | null {
     return {
       el: wrap,
       kind: 'main',
-      tfs: MAIN_TFS,
+      tfs: getRadialSettings().tfs,
       current: getTimeframe(),
       title: sym.replace(/USDT$/, '') || 'Chart',
       actions: MAIN_ACTIONS,
@@ -293,7 +308,10 @@ function openRadialMenu(info: HostInfo, clientX: number, clientY: number, focus:
     b.addEventListener('click', () => {
       buzz(8)
       closeRadialMenu()
-      a.run(host)
+      // The tools item toggles the toolbars itself; everything else needs
+      // them on screen to show what it opens.
+      if (a.key === 'tools') a.run(host)
+      else withTools(() => a.run(host))
     })
     root.appendChild(b)
     // Caption sits radially outside its button so it never crosses the hub.
@@ -308,16 +326,22 @@ function openRadialMenu(info: HostInfo, clientX: number, clientY: number, focus:
   const hub = document.createElement('button')
   hub.type = 'button'
   hub.className = 'rq-c'
-  hub.setAttribute('aria-label', 'Close quick menu')
+  hub.setAttribute('aria-label', info.kind === 'main' ? 'Change coin' : 'Close quick menu')
+  if (info.kind === 'main') hub.title = 'Change coin'
   hub.style.width = hub.style.height = L.btnIn + 8 * L.scale + 'px'
   hub.innerHTML = '<b></b><small></small>'
   hub.querySelector('b')!.textContent = info.title
   hub.querySelector('small')!.textContent = info.current ? tfLabel(info.current) : ''
   // The ring is centred on the tap, so a fast double tap's second tap lands
-  // exactly here: that one is not a request to close.
+  // exactly here: that one is not a request for anything. Otherwise the hub
+  // (the coin's name) opens the coin search on the main chart; a workspace
+  // cell's hub just closes the ring.
   hub.addEventListener('click', () => {
     if (Date.now() - lastOpenAt < 350) return
     closeRadialMenu()
+    if (info.kind !== 'main') return
+    buzz(8)
+    withTools(() => void click('#radarChartCard .cp-trigger'))
   })
   root.appendChild(hub)
 
@@ -355,6 +379,8 @@ function tryOpen(target: EventTarget | null, x: number, y: number, focus = false
 const downs = new Map<number, Tap>()
 /** A second finger joined (a pinch): nothing in this touch is a tap. */
 let multi = false
+/** The previous completed tap, for the "double tap" gesture setting. */
+let lastTapUp: Tap | null = null
 let wired = false
 
 /** Document-level wiring; safe to call more than once. */
@@ -379,7 +405,20 @@ export function attachRadialMenu(): void {
     if (downs.size === 0) multi = false
     if (e.type !== 'pointerup' || !down || wasMulti) return
     const up: Tap = { t: e.timeStamp, x: e.clientX, y: e.clientY }
-    if (isTap(down, up) && tryOpen(e.target, e.clientX, e.clientY)) e.preventDefault()
+    if (!isTap(down, up)) {
+      lastTapUp = null
+      return
+    }
+    const gesture = getRadialSettings().gesture
+    if (gesture === 'off') return
+    if (gesture === 'double') {
+      // Two taps within 320ms and 28px of each other.
+      const prev = lastTapUp
+      lastTapUp = up
+      if (!prev || up.t - prev.t > 320 || Math.hypot(up.x - prev.x, up.y - prev.y) > 28) return
+      lastTapUp = null
+    }
+    if (tryOpen(e.target, e.clientX, e.clientY)) e.preventDefault()
   }
   document.addEventListener('pointerup', lift, { capture: true, passive: false })
   document.addEventListener('pointercancel', lift, { capture: true, passive: true })

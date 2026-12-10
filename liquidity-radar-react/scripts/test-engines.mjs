@@ -4818,6 +4818,16 @@ if barstate.islast
   ok('radial: 20px of travel is a pan, not a tap', !R.isTap(t0, { t: 1100, x: 120, y: 100 }))
   ok('radial: up before down is never a tap', !R.isTap(t0, { t: 900, x: 100, y: 100 }))
   ok('radial: no pointerdown seen = no tap', !R.isTap(null, t0))
+  // Settings: saved timeframes filtered to known ones, catalogue order, bounds, gesture.
+  const known = ['1s', '1m', '3m', '5m', '15m', '30m', '1h', '4h', '1d', '1w', '1M']
+  const d = R.sanitizeRadialSettings(null, known)
+  ok('radial settings: nothing saved = default ring + one tap', d.tfs.join() === '1m,5m,15m,30m,1h,4h,1d,1w' && d.gesture === 'tap')
+  const s1 = R.sanitizeRadialSettings({ tfs: ['4h', '1m', 'bogus', '1m'], gesture: 'double' }, known)
+  ok('radial settings: unknown dropped, catalogue order, no dups', s1.tfs.join() === '1m,4h' && s1.gesture === 'double')
+  ok('radial settings: fewer than two = default ring', R.sanitizeRadialSettings({ tfs: ['1h'] }, known).tfs.length === 8)
+  ok('radial settings: capped at twelve', R.sanitizeRadialSettings({ tfs: known.concat(['2h', '3h']) }, known.concat(['2h', '3h'])).tfs.length === 12)
+  ok('radial settings: bad gesture = one tap', R.sanitizeRadialSettings({ gesture: 'triple' }, known).gesture === 'tap')
+  ok('radial settings: off is kept', R.sanitizeRadialSettings({ gesture: 'off' }, known).gesture === 'off')
 }
 
 // ---- Indicator pane moves and sizes (features/charts/indicators/paneMath) ----

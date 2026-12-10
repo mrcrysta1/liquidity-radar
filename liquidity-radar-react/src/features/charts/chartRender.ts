@@ -569,6 +569,10 @@ export function initChart(): void {
     tools: {
       available: () => isFullScreen() && !!window.matchMedia?.(FS_PHONE).matches,
       shown: () => !document.documentElement.classList.contains('fs-idle'),
+      show: () => {
+        setFsIdle(false)
+        armFsIdle(FS_SHOWN_MS)
+      },
       toggle: () => {
         if (document.documentElement.classList.contains('fs-idle')) {
           setFsIdle(false)

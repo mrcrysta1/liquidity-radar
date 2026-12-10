@@ -14,6 +14,7 @@ import { Empty } from './common/State'
 import { storageGet, storageSet } from '../services/storage'
 import { isNativeApp } from '../nativeDetect'
 import { AppUpdateCard } from './settings/AppUpdateCard'
+import { QuickMenuCard } from './settings/QuickMenuCard'
 import './SettingsPage.css'
 
 // The Learning library is a large read; it loads only when its tab is opened.
@@ -261,6 +262,8 @@ function SystemSettings() {
           carries both faces.
         </div>
       </div>
+
+      <QuickMenuCard />
     </>
   )
 }

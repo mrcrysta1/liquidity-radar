@@ -51,6 +51,37 @@ export function ringPoint(i: number, n: number, r: number, startDeg = 0): { dx: 
   return { dx: Math.cos(a) * r, dy: Math.sin(a) * r }
 }
 
+// ---- Settings (persisted by ./radialSettings; the pure part lives here) ----
+
+/** How a finger opens the ring. A mouse always double-clicks. */
+export type RadialGesture = 'tap' | 'double' | 'off'
+
+export interface RadialSettings {
+  /** Timeframe ids on the outer ring, in catalogue order (shortest first). */
+  tfs: string[]
+  gesture: RadialGesture
+}
+
+export const RADIAL_DEFAULT_TFS = ['1m', '5m', '15m', '30m', '1h', '4h', '1d', '1w']
+export const RADIAL_MIN_TFS = 2
+export const RADIAL_MAX_TFS = 12
+
+/**
+ * Whatever was saved, made safe: only known timeframes, in the catalogue's
+ * order (`known`, shortest first), between the min and max count, and a
+ * gesture we have. Anything broken falls back to the defaults.
+ */
+export function sanitizeRadialSettings(raw: unknown, known: string[]): RadialSettings {
+  const r = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {}
+  const g = r.gesture
+  const gesture: RadialGesture = g === 'double' || g === 'off' ? g : 'tap'
+  const want = Array.isArray(r.tfs) ? r.tfs.filter((x): x is string => typeof x === 'string') : RADIAL_DEFAULT_TFS
+  let tfs = known.filter((id, i) => want.includes(id) && known.indexOf(id) === i).slice(0, RADIAL_MAX_TFS)
+  if (tfs.length < RADIAL_MIN_TFS) tfs = known.filter((id) => RADIAL_DEFAULT_TFS.includes(id))
+  if (tfs.length < RADIAL_MIN_TFS) tfs = known.slice(0, RADIAL_DEFAULT_TFS.length)
+  return { tfs, gesture }
+}
+
 export interface Tap {
   t: number
   x: number
