@@ -102,7 +102,7 @@ import { attachOrderflow } from './orderflow/orderflow'
 import { onDeltaChange } from '../delta/delta'
 import { onOverlayTogglesChange } from './overlayToggles'
 import { afterChartFit, attachScaleNav, subscribeScaleNav, syncView as syncScaleNavView } from './scaleNav'
-import { attachRadialMenu } from './radialMenu'
+import { attachRadialMenu, setRadialHooks } from './radialMenu'
 import { registerCrosshairSync } from './crosshairSync'
 import { mainLinkKey, registerTimeSync } from './linkGroups'
 import type { TimeSyncHandle } from './linkGroups'
@@ -552,8 +552,30 @@ export function initChart(): void {
   // Price-scale modes, zoom/scroll buttons and the date-range bar (scaleNav).
   attachScaleNav({ chart, el, getSeries: () => candleSeries, onSeriesChange: onPriceSeriesChange })
   followPriceScale(el)
-  // Double-tap / double-click on the plot: the radial quick menu (./radialMenu).
+  // One tap / double-click on the plot: the radial quick menu (./radialMenu).
   attachRadialMenu()
+  setRadialHooks({
+    // A tap on a drawing selects it, and a half-placed shape wants its next point.
+    tapTaken: (host, x, y) => {
+      if (host.id !== 'chartWrap') return false
+      if (chartState.drawBuf.length) return true
+      const r = host.getBoundingClientRect()
+      return drawingAt(x - r.left, y - r.top) >= 0
+    },
+    tools: {
+      available: () => isFullScreen() && !!window.matchMedia?.(FS_PHONE).matches,
+      shown: () => !document.documentElement.classList.contains('fs-idle'),
+      toggle: () => {
+        if (document.documentElement.classList.contains('fs-idle')) {
+          setFsIdle(false)
+          armFsIdle(FS_SHOWN_MS)
+        } else {
+          clearTimeout(fsIdleTimer)
+          setFsIdle(true)
+        }
+      },
+    },
+  })
   // While the cursor is over a bar the legend shows that bar; live ticks must
   // not overwrite it, and leaving the chart hands it back to the live candle.
   chart.subscribeCrosshairMove((param: Any) => {
@@ -1678,16 +1700,17 @@ function exitNativeFs(): void {
 
 // ---- Full screen on a phone: the toolbars step aside ----
 // They took a quarter of a full-screen phone chart. As in TradingView's app,
-// they slide away when left alone; a tap on the chart brings them back and
-// another tap (or a few idle seconds) puts them away again. Never while a
-// menu or dialog from them is open.
+// they slide away when left alone; the radial menu's "Show tools" brings
+// them back (a tap on the plot is the menu's, see ./radialMenu) and using
+// them keeps them up. Never while a menu or dialog from them is open.
 const FS_IDLE_MS = 2500
+/** Longer grace after an explicit "Show tools": reaching a button takes a moment. */
+const FS_SHOWN_MS = 6000
 const FS_PHONE = '(max-width: 900px)'
 const FS_OPEN_POPUPS =
   '.cp-menu, .tf-menu, .ind-menu, .draw-menu, .layout-menu, .style-menu, .rail-menu, .sn-menu, ' +
-  '.dctx-menu, .dp-pop, dialog[open], .modal-overlay.open'
+  '.dctx-menu, .dp-pop, dialog[open], .modal-overlay.open, .rq'
 let fsIdleTimer = 0
-let fsTap: { id: number; x: number; y: number; t: number } | null = null
 
 function setFsIdle(on: boolean): void {
   const root = document.documentElement
@@ -1697,7 +1720,7 @@ function setFsIdle(on: boolean): void {
   window.dispatchEvent(new Event('resize'))
 }
 
-function armFsIdle(): void {
+function armFsIdle(ms = FS_IDLE_MS): void {
   clearTimeout(fsIdleTimer)
   fsIdleTimer = 0
   if (!isFullScreen() || !window.matchMedia?.(FS_PHONE).matches) return
@@ -1706,7 +1729,7 @@ function armFsIdle(): void {
     if (!isFullScreen()) return
     if (document.querySelector(FS_OPEN_POPUPS) || getDrawTool()) armFsIdle()
     else setFsIdle(true)
-  }, FS_IDLE_MS)
+  }, ms)
 }
 
 function watchFsActivity(): void {
@@ -1714,37 +1737,13 @@ function watchFsActivity(): void {
     const el = t instanceof Element ? t : null
     return !!el && !!el.closest('#chartWrap') && !el.closest('button, input, select, textarea, a, [role="button"], .legend')
   }
+  // Using the toolbars keeps them up; the plot itself belongs to the chart
+  // and the radial menu.
   document.addEventListener(
     'pointerdown',
     (e) => {
-      if (!isFullScreen()) return
-      if (onPlot(e.target)) fsTap = { id: e.pointerId, x: e.clientX, y: e.clientY, t: Date.now() }
-      // Using the toolbars keeps them up.
-      else if (!document.documentElement.classList.contains('fs-idle')) armFsIdle()
-    },
-    { capture: true, passive: true },
-  )
-  document.addEventListener(
-    'pointerup',
-    (e) => {
-      const tap = fsTap
-      fsTap = null
-      if (!tap || tap.id !== e.pointerId || !isFullScreen() || !window.matchMedia?.(FS_PHONE).matches) return
-      if (Math.hypot(e.clientX - tap.x, e.clientY - tap.y) > 10 || Date.now() - tap.t > 400) return
-      // Placing a drawing or picking one is not a request for the toolbars.
-      if (getDrawTool() || chartState.drawBuf.length) return
-      const wrap = $('chartWrap')
-      if (wrap) {
-        const r = wrap.getBoundingClientRect()
-        if (drawingAt(e.clientX - r.left, e.clientY - r.top) >= 0) return
-      }
-      if (document.documentElement.classList.contains('fs-idle')) {
-        setFsIdle(false)
-        armFsIdle()
-      } else if (!document.querySelector(FS_OPEN_POPUPS)) {
-        clearTimeout(fsIdleTimer)
-        setFsIdle(true)
-      }
+      if (!isFullScreen() || onPlot(e.target)) return
+      if (!document.documentElement.classList.contains('fs-idle')) armFsIdle()
     },
     { capture: true, passive: true },
   )

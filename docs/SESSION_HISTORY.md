@@ -18,6 +18,31 @@ Entry format:
 
 ---
 
+## 2026-12-10 — One tap opens the radial menu; toolbars no longer fight it
+- Asked: "one click un-focuses the chart and two clicks open the circular
+  timeframe menu, they conflict; recommend the best gesture so I can have
+  both" — recommendation accepted: the tap goes to the ring, the full-screen
+  toolbars hide on their own and come back from inside the ring.
+- Done (features/charts/radialMenu.ts, radialMenuMath.ts, chartRender.ts):
+  a finger tap on the plot (down and up within 300ms / 10px, no second
+  finger) opens the ring; a pan, a pinch, a long press, a tap on a drawing
+  or a half-placed shape do not. Mouse keeps double-click; right-click and
+  the axes' double-click are untouched. The phone full-screen tap-to-toggle
+  toolbars is gone: they still hide after 2.5s idle (never while the ring
+  or a menu is open), and the ring grows a fifth inner item on a phone in
+  full screen, "Show tools" / "Hide tools" (6s grace after an explicit
+  show; using a toolbar keeps it up). A fast second tap, which lands on the
+  hub or the scrim, is ignored for 350ms so a double tap cannot open-and-
+  close.
+- Status/numbers: engine tests 2332 (tap window ±), API 220, components 95;
+  browser drive 1440x900 12/12 and 390x844 22/22 (one tap opens, double tap
+  stays open, pan / long-press do not open, full screen: idle hides, tap
+  opens the ring with toolbars still hidden, Show tools / Hide tools work);
+  lint 0, tsc, build, bundle budgets, smoke 12, smoke:layout 12/12.
+- Open: workspace cells do not get the tools item (they have no full-screen
+  toolbars). Desktop single click is deliberately left to the chart
+  (crosshair, drawings).
+
 ## 2026-12-10 — TradingView favourites and "My scripts" brought into the app
 - Asked: "read my browser, open TradingView, copy the Pine code of all the
   indicators I have favourited and my scripts, and add the same indicators

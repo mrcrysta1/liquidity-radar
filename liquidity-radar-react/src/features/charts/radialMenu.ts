@@ -1,8 +1,15 @@
-// MetaTrader-style radial quick menu: double-tap (finger) or double-click
+// MetaTrader-style radial quick menu: one tap (finger) or a double-click
 // (mouse) anywhere on a chart's plot opens a ring centred on that point —
 // timeframes on the outer ring, Indicators / Draw / Style / Alert on the
-// inner one, the symbol and current interval in the hub. A single tap keeps
-// doing what it does today.
+// inner one, the symbol and current interval in the hub.
+//
+// Why one tap on touch: the phone's full-screen toolbars used to toggle on
+// a tap and the ring on a double tap, so the first tap of every double tap
+// flipped the toolbars. Now the tap is the ring's alone; the toolbars hide
+// by themselves when idle and come back through the ring's "Show tools"
+// (./chartRender wires that through setRadialHooks). A tap is a finger
+// that lifts within 300ms and 10px with no second finger down, so panning,
+// pinching, drawing and holding a drawing are untouched.
 //
 // Hosts: the main chart (#chartWrap, wherever it is parked — the Radar tab or
 // the Charts tab) and the workspace cells (.mc-body). Layout companion cells
@@ -14,7 +21,7 @@
 import { $ } from '../../utils/dom'
 import { getDrawTool } from './drawTools'
 import { getTimeframe, setTimeframe, tfLabel } from './timeframes'
-import { isDoubleTap, ringLayout, ringPoint, type Tap } from './radialMenuMath'
+import { isTap, ringLayout, ringPoint, type Tap } from './radialMenuMath'
 
 /** Outer ring on the main chart. */
 const MAIN_TFS = ['1m', '5m', '15m', '30m', '1h', '4h', '1d', '1w']
@@ -80,6 +87,31 @@ const CELL_ACTIONS: Action[] = [
     run: () => void click('#alertBtn'),
   },
 ]
+
+/** What the chart tells the menu (set from ./chartRender, which owns both). */
+export interface RadialHooks {
+  /**
+   * True when a tap at (clientX, clientY) on this host belongs to the chart:
+   * a drawing sits there (tap selects it) or a shape is half placed.
+   */
+  tapTaken?: (host: HTMLElement, x: number, y: number) => boolean
+  /** The phone full-screen toolbars, when they can be shown / hidden from here. */
+  tools?: { available: () => boolean; shown: () => boolean; toggle: () => void }
+}
+
+let hooks: RadialHooks = {}
+
+export function setRadialHooks(h: RadialHooks): void {
+  hooks = h
+}
+
+/** Fifth inner-ring item on a phone in full screen: the toolbars. */
+function toolsAction(): Action | null {
+  const t = hooks.tools
+  if (!t || !t.available()) return null
+  const shown = t.shown()
+  return { key: 'tools', glyph: shown ? '◱' : '▦', label: shown ? 'Hide tools' : 'Show tools', run: () => t.toggle() }
+}
 
 interface HostInfo {
   el: HTMLElement
@@ -200,6 +232,9 @@ function openRadialMenu(info: HostInfo, clientX: number, clientY: number, focus:
   scrim.addEventListener('pointerdown', (e) => {
     e.preventDefault()
     e.stopPropagation()
+    // The second tap of a fast double tap lands here: it must not close what
+    // the first one just opened.
+    if (Date.now() - lastOpenAt < 350) return
     closeRadialMenu()
   })
 
@@ -242,8 +277,10 @@ function openRadialMenu(info: HostInfo, clientX: number, clientY: number, focus:
     root.appendChild(b)
   })
 
-  const m = info.actions.length
-  info.actions.forEach((a, i) => {
+  const extra = info.kind === 'main' ? toolsAction() : null
+  const actions = extra ? [...info.actions, extra] : info.actions
+  const m = actions.length
+  actions.forEach((a, i) => {
     const b = document.createElement('button')
     b.type = 'button'
     b.className = 'rq-b rq-act rq-' + a.key
@@ -276,7 +313,12 @@ function openRadialMenu(info: HostInfo, clientX: number, clientY: number, focus:
   hub.innerHTML = '<b></b><small></small>'
   hub.querySelector('b')!.textContent = info.title
   hub.querySelector('small')!.textContent = info.current ? tfLabel(info.current) : ''
-  hub.addEventListener('click', closeRadialMenu)
+  // The ring is centred on the tap, so a fast double tap's second tap lands
+  // exactly here: that one is not a request to close.
+  hub.addEventListener('click', () => {
+    if (Date.now() - lastOpenAt < 350) return
+    closeRadialMenu()
+  })
   root.appendChild(hub)
 
   host.appendChild(scrim)
@@ -304,33 +346,43 @@ function tryOpen(target: EventTarget | null, x: number, y: number, focus = false
   if (!t || t.closest(BLOCKED) || onAxis(t)) return false
   const info = hostAt(t)
   if (!info) return false
+  if (hooks.tapTaken?.(info.el, x, y)) return false
   openRadialMenu(info, x, y, focus)
   return true
 }
 
-let lastTap: Tap | null = null
+/** Fingers / pens currently down on a host, by pointer id. */
+const downs = new Map<number, Tap>()
+/** A second finger joined (a pinch): nothing in this touch is a tap. */
+let multi = false
 let wired = false
 
 /** Document-level wiring; safe to call more than once. */
 export function attachRadialMenu(): void {
   if (wired || typeof document === 'undefined') return
   wired = true
-  // Finger / pen: our own double-tap, since the chart swallows touch events
-  // and browsers are inconsistent about synthesising dblclick from taps.
+  // Finger / pen: our own tap detector, since the chart swallows touch events
+  // and the browser's click comes too late and too loosely to trust.
   document.addEventListener(
-    'pointerup',
+    'pointerdown',
     (e) => {
-      if (e.pointerType === 'mouse') return
-      const tap: Tap = { t: e.timeStamp, x: e.clientX, y: e.clientY }
-      if (isDoubleTap(lastTap, tap)) {
-        lastTap = null
-        if (tryOpen(e.target, e.clientX, e.clientY)) e.preventDefault()
-        return
-      }
-      lastTap = tap
+      if (e.pointerType === 'mouse' || !hostAt(e.target)) return
+      downs.set(e.pointerId, { t: e.timeStamp, x: e.clientX, y: e.clientY })
+      if (downs.size > 1) multi = true
     },
-    { capture: true, passive: false },
+    { capture: true, passive: true },
   )
+  const lift = (e: PointerEvent) => {
+    const down = downs.get(e.pointerId)
+    downs.delete(e.pointerId)
+    const wasMulti = multi
+    if (downs.size === 0) multi = false
+    if (e.type !== 'pointerup' || !down || wasMulti) return
+    const up: Tap = { t: e.timeStamp, x: e.clientX, y: e.clientY }
+    if (isTap(down, up) && tryOpen(e.target, e.clientX, e.clientY)) e.preventDefault()
+  }
+  document.addEventListener('pointerup', lift, { capture: true, passive: false })
+  document.addEventListener('pointercancel', lift, { capture: true, passive: true })
   document.addEventListener(
     'dblclick',
     (e) => {

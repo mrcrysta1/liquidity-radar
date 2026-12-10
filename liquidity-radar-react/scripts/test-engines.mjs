@@ -4810,12 +4810,14 @@ if barstate.islast
   ok('radial: item 1 of 4 sits at 3 o’clock', Math.abs(p1.dx - 100) < 1e-9 && Math.abs(p1.dy) < 1e-9)
   const p45 = R.ringPoint(0, 4, 100, 45)
   ok('radial: a start offset rotates the ring', Math.abs(p45.dx - 70.7107) < 1e-3 && Math.abs(p45.dy + 70.7107) < 1e-3)
-  // Double tap: close in time and place; not after the window, not far apart.
+  // A tap: down and up in one place, quickly. Not a hold, not a pan.
   const t0 = { t: 1000, x: 100, y: 100 }
-  ok('radial: two taps 200ms apart = double tap', R.isDoubleTap(t0, { t: 1200, x: 105, y: 102 }))
-  ok('radial: 400ms apart is two single taps', !R.isDoubleTap(t0, { t: 1400, x: 100, y: 100 }))
-  ok('radial: 40px apart is two single taps', !R.isDoubleTap(t0, { t: 1100, x: 140, y: 100 }))
-  ok('radial: nothing before = single tap', !R.isDoubleTap(null, t0))
+  ok('radial: down and up in 150ms / 4px = tap', R.isTap(t0, { t: 1150, x: 103, y: 102 }))
+  ok('radial: lifting after 300ms is a hold, not a tap', !R.isTap(t0, { t: 1400, x: 100, y: 100 }))
+  ok('radial: 300ms exactly still counts', R.isTap(t0, { t: 1300, x: 100, y: 100 }))
+  ok('radial: 20px of travel is a pan, not a tap', !R.isTap(t0, { t: 1100, x: 120, y: 100 }))
+  ok('radial: up before down is never a tap', !R.isTap(t0, { t: 900, x: 100, y: 100 }))
+  ok('radial: no pointerdown seen = no tap', !R.isTap(null, t0))
 }
 
 // ---- r3-sync: link groups (features/charts/linkGroupsMath) ----
