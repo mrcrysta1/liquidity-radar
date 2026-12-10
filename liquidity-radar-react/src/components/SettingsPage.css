@@ -67,3 +67,16 @@ html.lg-printing body::before,html.lg-printing body::after{display:none!importan
 .lg-print ol{list-style:decimal}
 .lg-print li{margin:2px 0}
 }
+
+/* ---- Chart quick menu card (settings/QuickMenuCard) ---- */
+.qm-row{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-top:12px}
+.qm-row b{font-size:12.5px}
+.qm-hint{font-size:11px;color:var(--muted)}
+.qm-seg{display:inline-flex;gap:4px;padding:3px;border:1px solid var(--border);border-radius:10px;background:var(--sunk-1,var(--card))}
+.qm-seg button{padding:5px 11px;border-radius:7px;border:0;background:transparent;color:var(--muted);font:600 12px/1 var(--font,system-ui);cursor:pointer}
+.qm-seg button.on{background:var(--primary);color:var(--on-primary,#fff)}
+.qm-chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.qm-chips .chip{cursor:pointer;font-family:var(--mono)}
+.qm-chips .chip.on{background:var(--primary);color:var(--on-primary,#fff);border-color:transparent}
+.qm-chips .chip:disabled{opacity:.45;cursor:not-allowed}
+.qm-actions{margin-top:10px}
