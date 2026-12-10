@@ -1212,8 +1212,14 @@ export function syncStageHeight(): void {
     return
   }
   const rows = rowCount(layoutSpec(layout))
-  const ch =
-    parseInt(getComputedStyle(document.documentElement).getPropertyValue('--ch'), 10) || 400
+  // A phone on its side: the fixed 280-340px chart ran under the tab bar.
+  // Size it to what is left between the card's header, its range bar and
+  // the tab bar (the page header scrolls away there, index.css), never
+  // under 200px.
+  const sideways = window.matchMedia('(max-width:1000px) and (max-height:500px) and (orientation:landscape)').matches
+  const ch = sideways
+    ? Math.max(200, window.innerHeight - 165)
+    : parseInt(getComputedStyle(document.documentElement).getPropertyValue('--ch'), 10) || 400
   const base = rows > 1 ? Math.max(ch, rows * 175) : ch
   // Stacked on a narrow screen, or with no panel out, the chart keeps its own
   // height; side by side it grows so the panel has somewhere to live.
