@@ -18,6 +18,60 @@ Entry format:
 
 ---
 
+## 2026-12-12 — Built-in indicators computed in a worker
+- Asked: built-in indicators computed in a worker so the chart stays smooth
+  (chart roadmap wave 2, "indicators worker"): every live refresh (~250 ms
+  per chart) recomputed every catalogue indicator over the full history on
+  the main thread and rebuilt every point array, competing with painting on
+  phones.
+- Done (branch perf/indicators-worker):
+  - features/charts/indicators/compute.ts (new, pure): computeBuiltins =
+    the same computeAll + catalogue defs + multi-timeframe framer render.ts
+    ran before (framer moved here; barStepMs moved to ./mtf, re-exported by
+    the store), plus signatures, readsPine and diff/patch helpers.
+  - indicatorsEngine.ts + indicators.worker.ts + indicatorsProtocol.ts (new):
+    the worker keeps each chart's bars, instances and last outputs; a request
+    carries only the bars that changed (one on a live tick) and the answer
+    only the values that changed per output (`from` + tail).
+  - indicatorsClient.ts (new): one shared worker, a channel per renderer;
+    one request in flight per chart, the newest request held and sent when
+    the answer lands (latest wins); answers are matched to draws by
+    per-instance signature and candle shape; no Worker / a failed worker →
+    the page computes exactly as before.
+  - render.ts: catalogue instances come from the channel, Pine scripts stay
+    on the page (and any instance reading a script keeps the whole set on the
+    page); an instance still being computed keeps its series as drawn; a
+    worker output that changed only on the live/new bar is applied with
+    series.update() (unchanged outputs are not touched), otherwise a full
+    setData. The CSV export computes on the page. chartRender draws each
+    answer at once (legend, Delta strip and scale overlays follow).
+    Multi-chart and companion panels use the renderer's own redraw.
+  - Tests: compute.test (worker compute == math functions and == the page
+    compute for every catalogue indicator, chains, MTF; engine patches stay
+    identical through ticks, new bars, edits, history paged in),
+    indicatorsClient.test (protocol, only changed bars sent, latest-wins,
+    fallback), render.test (live ticks reach the series via update() and end
+    identical to a full redraw; an edited instance stays drawn until its
+    answer).
+- Status/numbers (headless Chrome, production builds, Radar with EMA 50, BB,
+  Ichimoku, RSI, MACD; 10 s of live data, then 5 legend-eye toggles of RSI;
+  medians of interleaved rounds; the machine was busy and two probe runs
+  overlapped for part of it, so live-data numbers are noisy):
+  - ×4 CPU (3 rounds each): indicator toggle (click → values back in the
+    legend) 350 → 195 ms; toggle click handler 81 → 25 ms; long-task time
+    during a toggle 484 → 233 ms; longest frame in 10 s 417 → 300 ms; longest
+    long task 321 → 267 ms. fps 8.9 → 8.7, long-task time 4.1 → 4.3 s,
+    script 2.08 → 2.01 s: within noise.
+  - ×1 CPU (2–3 rounds): toggle 63 → 90 ms (one extra round trip; no long
+    task); long tasks in 10 s 2 → 0; fps 15.8 → 11.5 and script 632 → 731 ms
+    are within this machine's run-to-run spread (single rounds ranged 7–18 fps).
+  - Gates: lint 0, tsc, engine 2392, API 220, components 22 files / 180 tests
+    (3 new files, 17 new tests), build, bundle budgets (worker chunk 42 KB raw), smoke,
+    smoke:layout 12/12, smoke:styles (see PR).
+- Open: a phone-hardware measurement (headless ×4 is a stand-in); the
+  volume profile and Pine outputs still rebuild their full point arrays on
+  the page; legend values can blank for one round trip when a new bar opens.
+
 ## 2026-12-11 — First screen: build only what is on it, mount the rest on first open
 - Asked: make the first screen cheaper to build without changing what the
   user sees (chart roadmap wave 1, "first screen"): Shell rendered every tab

@@ -22,6 +22,7 @@ import {
   indicatorPaneCount,
   indicatorPaneHosts,
   indicatorPaneOf,
+  onIndicatorResult,
   refreshIndicatorColors,
   renderIndicators,
 } from './indicators/render'
@@ -654,6 +655,10 @@ export function initChart(): void {
   subscribeChartSettings(applyChartTheme)
   // Pine scripts run in a worker: draw each result as it arrives.
   onPineResult(() => (isReplayOn() ? updateChartData(false) : scheduleIndicatorRefresh()))
+  // So do the built-in indicators (./indicators/indicatorsClient): an answer
+  // is drawn at once, so a toggle or a live bar shows without waiting out
+  // the refresh throttle.
+  onIndicatorResult(() => (isReplayOn() ? updateChartData(false) : drawIndicatorResult()))
   // Pine barcolor(): the candles take the scripts' colours (./pine/barColors).
   onPineBarColors(repaintPriceSeries)
   wireLegendActions()
@@ -1528,6 +1533,24 @@ function scheduleIndicatorRefresh(): void {
       updateCloseTimer()
     })
   }, wait)
+}
+
+/**
+ * Worker-computed indicators landed: draw them, and follow with what hangs
+ * off them — the Delta strip and the scale overlays when a pane came or went,
+ * and the legend (at the crosshair bar when hovering).
+ */
+function drawIndicatorResult(): void {
+  if (!chart) return
+  const panes = indicatorPaneCount()
+  renderIndicators(displayCandles(), true)
+  if (indicatorPaneCount() !== panes) {
+    renderDeltaPane(timeOnlyCandles(), indicatorPaneCount())
+    requestAnimationFrame(syncScaleNavView)
+  }
+  refreshIndicatorLegend()
+  if (hoverTime == null) renderLiveLegend()
+  else hoverLegend(hoverTime)
 }
 
 /**
