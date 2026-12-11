@@ -1646,6 +1646,22 @@ const bar = (i, h, l, c) => ({ t: i * 60000, o: c, h, l, c, v: 1 })
     ok('mux: silent stream is stalled', stall.check(Date.now() + 50))
     eq('mux: the stalled socket is closed, handlers detached', [sw.closed, sw.onclose], [1, null])
     stall.dispose()
+
+    // Back in view: revive() replaces a socket that has been quiet longer than
+    // the given silence, well inside the stall limit; a fresh one is kept.
+    let revDrops = []
+    const rev = new StreamMux({ base: 'wss://test/stream', flushMs: 0, minGapMs: 0, stallMs: () => 45_000, onDrop: (r) => revDrops.push(r) })
+    rev.want({ 'x@ticker': () => {} })
+    const rw = sockets[sockets.length - 1]
+    rw.accept()
+    const t0 = Date.now()
+    ok('mux: revive keeps a socket heard from recently', !rev.revive(6000, t0 + 1000))
+    eq('mux: … and does not close it', rw.closed, 0)
+    ok('mux: revive replaces a socket silent past the limit', rev.revive(6000, t0 + 20_000))
+    eq('mux: the quiet socket is closed, drop reason says why', [rw.closed, revDrops], [1, ['silent on return']])
+    await tick()
+    ok('mux: a new socket is opened at once (backoff reset)', sockets.length > sockets.indexOf(rw) + 1 && sockets[sockets.length - 1] !== rw)
+    rev.dispose()
     mux.dispose()
     const count = sockets.length
     await tick(1300)

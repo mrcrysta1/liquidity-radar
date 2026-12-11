@@ -18,6 +18,36 @@ Entry format:
 
 ---
 
+## 2026-12-11 — Chart stuck on "SYNC" after coming back to it
+- Asked: "if I change the tab and return to the chart, the price and the
+  whole chart are stuck and the countdown shows SYNC".
+- Measured first (headless Chrome, WebSocket hooked in the page, 1m chart,
+  100 s on the News tab, then 100 s with the browser tab hidden): the Binance
+  socket went silent while nobody was looking — kline frames stopped for
+  ~35 s with no close event — and the chart sat on a bar that had already
+  closed, the countdown reading SYNC, until the per-stream stall limits
+  (20 s ticker / 45 s kline) plus the 5 s check replaced the socket and the
+  next frame's gap check refilled the bars (itself rate-limited to once per
+  30 s). On a phone, where the OS drops the socket in the background, that
+  is the normal case on every return.
+- Done (branch fix/stream-resume-sync):
+  - services/streamMux.ts `revive(silenceMs)`: a socket whose every live
+    stream has been silent longer than the given silence is replaced at once
+    (reconnect immediately, no backoff); a pending backoff is skipped.
+  - services/streams.ts `resumeStreams()` (quiet sockets revived after 6 s
+    of silence, then `refillIfStale()`: when the chart's newest bar closed
+    more than 2 s ago, the REST refill runs now — at most every 5 s), called
+    on `visibilitychange` → visible, on window focus, and from engine/app.ts
+    whenever the Radar or Charts tab is opened. Ticker stall limit 20 → 12 s.
+  - Tests: engine +5 (revive keeps a fresh socket, replaces a quiet one,
+    reconnects at once).
+- Status/numbers: same 100 s scenarios, before → after: back from another
+  tab — countdown SYNC on a closed bar, live again only after the next
+  frame (5+ s; up to ~50 s when the socket had died) → countdown 00:51 on
+  the current bar at the moment of return; back from a hidden browser tab —
+  SYNC → 00:50 at once. Engine tests 2388 (+5), API 220, components 103,
+  lint 0, tsc, build, bundle budgets, smoke 12/12, smoke:layout 12/12.
+
 ## 2026-12-11 — Android app: Google sign-in, notifications asked at first launch, one-tap self-update
 - Asked: "enable Google [sign-in] in our app; notifications should work like
   other apps, with the permission asked at install; make a complete advanced

@@ -103,7 +103,11 @@ const SPOT_WS = 'wss://stream.binance.com:9443/ws/'
  * change. The trade tape has no limit: a quiet pair can go minutes without a
  * print.
  */
-const STALL_MS: Record<string, number> = { ticker: 20_000, kline: 45_000, depth: 45_000 }
+const STALL_MS: Record<string, number> = { ticker: 12_000, kline: 45_000, depth: 45_000 }
+/** Back in view: a socket silent for this long is replaced at once (resumeStreams). */
+const RESUME_SILENCE_MS = 6_000
+/** Back in view: the chart's last bar should have closed no longer ago than this. */
+const RESUME_STALE_MS = 2_000
 const stallOf = (stream: string): number =>
   /@ticker$/.test(stream)
     ? STALL_MS.ticker
@@ -169,12 +173,40 @@ function watchStreams(): void {
   watching = true
   const check = () => muxes.forEach((m) => m.check())
   setInterval(check, 5000)
-  // Back from sleep or a hidden tab: check at once instead of up to 5s later.
+  // Back from sleep, a hidden tab or the app's background: a quiet socket is
+  // replaced now and the bars it missed are refilled, instead of the chart
+  // sitting on a closed bar ("SYNC") until the stall limits run out.
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') check()
+    if (document.visibilityState === 'visible') resumeStreams()
   })
+  window.addEventListener('focus', resumeStreams)
   // The network returned: anything missing reconnects now, not on its backoff.
   window.addEventListener('online', () => muxes.forEach((m) => m.wake()))
+}
+
+/**
+ * The user is looking again (tab shown, app resumed, window focused, a chart
+ * tab opened): sockets that went quiet while nobody looked are replaced at
+ * once, a pending reconnect backoff is skipped, and candles the stream missed
+ * are fetched over REST right away rather than on the next frame's gap check.
+ */
+export function resumeStreams(): void {
+  muxes.forEach((m) => {
+    if (!m.check()) m.revive(RESUME_SILENCE_MS)
+  })
+  refillIfStale()
+}
+
+/** The chart's newest bar closed more than RESUME_STALE_MS ago: refill over REST now (at most every 5 s). */
+export function refillIfStale(now = Date.now()): boolean {
+  const cb = lastCb
+  const arr = state.candles
+  if (!cb?.onKlineGap || !arr.length || now - gapRefillAt < 5000) return false
+  const def = tfDef(mdTf(state.tf))
+  if (now - bucketEnd(arr[arr.length - 1].t, def) <= RESUME_STALE_MS) return false
+  gapRefillAt = now
+  cb.onKlineGap()
+  return true
 }
 
 export function connectStreams(cb: StreamsCallbacks): void {

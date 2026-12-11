@@ -32,7 +32,7 @@ import { mdPill, mdToggleDebug } from '../services/market'
 import { storageGet, storageSet } from '../services/storage'
 import { onTimeframeChange, syncChartTitle } from '../features/charts/timeframes'
 import { applyLayout, watchStageHeight } from '../features/charts/companionCharts'
-import { connectStreams, disconnectStreams, onTradePrint } from '../services/streams'
+import { connectStreams, disconnectStreams, onTradePrint, resumeStreams } from '../services/streams'
 import { fetchMarketCaps } from '../services/coingecko'
 import { fetchFuturesSnapshot } from '../services/futures'
 import { poll } from '../services/pollScheduler'
@@ -98,6 +98,10 @@ function syncMLWanted(){
   setMLWanted(tab==='selflearn' || (tab==='radar' && getShowMLPrediction()));
 }
 subscribeActiveTab(syncMLWanted);
+// Back on a chart tab: a socket that went quiet meanwhile is replaced and the
+// missed bars refilled now (services/streams resumeStreams), not up to a
+// minute later when the stall limits run out.
+subscribeActiveTab((tab)=>{ if (tab==='radar' || tab==='multichart') resumeStreams() });
 onOverlayTogglesChange(syncMLWanted);
 
 function runAnalytics(){
