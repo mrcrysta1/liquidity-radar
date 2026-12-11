@@ -60,6 +60,50 @@ Entry format:
   the App Link needs a phone to confirm; no "Copy link" button (scope was the
   URL — the address bar is the link).
 
+## 2026-12-11 — Chart paints instantly on open and on every coin switch (persistent candle store)
+- Asked: "the chart paints instantly on every open, before the network
+  answers". `fetchKlines` drew nothing until the REST load returned (~1–2 s
+  on a good link, far longer on a phone); the only instant path was the
+  30-second snapshot of the one chart on screen, and the in-memory caches
+  do not survive a reload.
+- Done (branch perf/cold-start-candles):
+  - services/candleStore.ts (new): a localStorage store of the last 300
+    bars per `SYMBOL|tf` (bars packed as rows), at most 12 series and
+    800k characters, least-recently-used out first, copies older than
+    7 days ignored and dropped. Written on every successful kline load and
+    every 10 s + on hide/pagehide from the live series (the saver starts in
+    snapshot.startSnapshots). The budget/LRU planning, packing and parsing
+    are pure and unit-tested (candleStore.test.ts, 21 tests).
+  - services/marketData.ts `fetchKlines`: with an empty series (an open, a
+    coin or interval switch) the stored copy of that exact key paints at
+    once, badged "STALE · CACHE" (feed name `saved`, never the offline
+    styling); the REST result then merges over it (`mergeReload` when the
+    fresh window overlaps, a replace when the stored copy ends before it,
+    so no hole in the time axis). Live socket frames push/merge by bar time
+    as before; the first frame after stored bars no longer restarts the
+    load that is about to deliver the fresh bars (same-key refill dedupe
+    while a load is in flight). A failed load keeps the stored bars on
+    screen instead of blanking. Stored bars are never saved back as fresh
+    (`klinesFromStore`); `resetCandles` clears the marker.
+  - services/snapshot.ts: the snapshot keeps prices + fear & greed only;
+    the chart hand-off moved to the store (every series, not just the one
+    chart that was open when the app closed).
+- Status/numbers (headless Chrome, production build on a local static
+  server, 15m BTC/ETH, medians of 3, navigation start → first "C …" in
+  #legendOHLC; switches measured from the setSymbol call): switch back to a
+  coin visited earlier this session 1144 ms → 25 ms; new visit then switch
+  to a coin visited in a previous visit 2565 ms → 18 ms; warm reopen
+  899 ms → 869 ms (the old snapshot already painted that one chart; the
+  ~850 ms is the app's own boot before any chart can draw); cold first
+  visit unchanged (network: 1.6–3.8 s, one 20 s Binance throttle outlier
+  in both before and after). Store after two coins: ~41 kB. Gates: lint 0,
+  tsc, engine 2392, API 220, vitest 128 (+21 new), build, bundle budgets,
+  smoke 12/12, smoke:layout 12/12.
+- Open: the warm-open floor (~850 ms) is bundle load + chart creation, not
+  data — a separate perf task. Stored bars on a resampled interval (2h,
+  3d…) take no live frames until the REST load lands (no base-interval
+  folder yet), exactly as the old snapshot hand-off behaved.
+
 ## 2026-12-11 — Price frozen, chart not moving: REST polling when the socket is blocked
 - Asked: "our sync and drawing problem is not good; the price is held, not
   real time — resolve all the problems".
