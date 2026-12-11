@@ -18,6 +18,52 @@ Entry format:
 
 ---
 
+## 2026-12-12 — Overlay canvases capped at a sane pixel ratio on phones
+- Asked: "overlay canvases capped at a sane pixel ratio on phones so the
+  chart stays fast" (chart roadmap wave 2, DPR cap). Our overlay canvases
+  sized their backing stores at the full devicePixelRatio (3 on the test
+  phone), and the drawings / volume profile / whale layers are cleared and
+  refilled on every pan frame and live bar.
+- Done (branch perf/overlay-dpr-cap):
+  - features/charts/canvasDpr.ts: one helper for the ratio our own canvases
+    draw at. Full DPR on desktop; capped at 2 when the primary pointer is
+    coarse (a phone or tablet, one cached MediaQueryList); lowered (never
+    below 1x) when the backing store would pass a 3840×2160 budget.
+    `fitCanvas(cv, w, h)` sizes the store (rounded, reallocated only on a
+    change) and returns the ratio for setTransform; `canvasRatio(cv)` reads
+    it back. Text, line widths and coordinates stay in CSS pixels, so they
+    scale with the ratio used.
+  - Used by the draw canvas (chartRender resizeDrawCanvas / drawCanvasSize /
+    redrawDrawings), the volume profile, whale bubbles, layout-cell drawings
+    (drawings/overlay), the liquidation heatmap and the Bubbles tab.
+    lightweight-charts' own canvases are not touched. StrategyTester's
+    equity curve (drawn once per result) keeps the full ratio.
+  - canvasDpr.test.ts: 10 tests (desktop 1 / 1.25 / 2 untouched, phone 3 /
+    3.5 / 4 → 2, area budget, 1x floor, fitCanvas sizing + no reallocation).
+  - Not done: the optional lower ratio (1.5) during a gesture — the render
+    loop has no gesture state, and resizing the store at the start and end
+    of each pan would itself clear and reallocate.
+- Status/numbers (headless Chrome, production build, 390×844 at
+  deviceScaleFactor 3 with touch, BTC 15m with volume profile, whale bubbles
+  and 6 drawings; probe `perf/dpr.mjs` in the session scratchpad; owner's
+  Chrome kept the machine busy, so frame numbers are noisy):
+  - Backing store per overlay (352×400 CSS): 1056×1200 (1.27 Mpx) →
+    704×800 (0.56 Mpx), −56 %; three overlays 15.2 → 6.8 MB of pixels.
+  - One clear + fill of the three overlays: 1x 5.1 → 1.7 ms (median of 3
+    interleaved rounds), ×4 CPU 15.8 → 9.5 ms (1 round).
+  - Touch pan (overlays repaint every frame), 1x medians of 3: fps 46 →
+    54.5, long-task time 221 → 110 ms, main thread busy 62 → 58 %.
+    Crosshair sweep and 10 s live: no change beyond noise (crosshair moves
+    do not repaint the overlays; live repaints once per tick). At ×4 the
+    main thread is 96–98 % busy either way (the library's own 3x canvases
+    and the rest of the app), so frame numbers do not separate there.
+  - Gates: lint 0, tsc, engine 2392, API 220, components 173 (+10), build,
+    bundle budgets, smoke, smoke:layout 12/12 (2nd run; 1st failed on a
+    Binance WebSocket console error), smoke:styles (see PR).
+- Open: try the phone cap at 1.5 if pans still drop frames on low-end
+  Android; the remaining phone cost is lightweight-charts' own canvases at
+  full DPR (library-managed, not changed here).
+
 ## 2026-12-12 — Built-in indicators computed in a worker
 - Asked: built-in indicators computed in a worker so the chart stays smooth
   (chart roadmap wave 2, "indicators worker"): every live refresh (~250 ms

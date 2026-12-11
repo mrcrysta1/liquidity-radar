@@ -112,6 +112,7 @@ import { onOverlayTogglesChange } from './overlayToggles'
 import { afterChartFit, attachScaleNav, subscribeScaleNav, syncView as syncScaleNavView } from './scaleNav'
 import { attachRadialMenu, setRadialHooks } from './radialMenu'
 import { registerCrosshairSync } from './crosshairSync'
+import { canvasRatio, fitCanvas } from './canvasDpr'
 import { mainLinkKey, registerTimeSync } from './linkGroups'
 import type { TimeSyncHandle } from './linkGroups'
 
@@ -2401,14 +2402,11 @@ function resizeDrawCanvas(): void {
   const cv = chartState.drawCanvas
   const wrap = $('chartWrap')
   if (!cv || !wrap) return
-  const dpr = window.devicePixelRatio || 1
   // Observed size (./wrapSize), not clientWidth: this runs every redraw.
   const { w, h } = wrapSize()
   if (!w && !h) return
-  if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) {
-    cv.width = Math.round(w * dpr)
-    cv.height = Math.round(h * dpr)
-  }
+  // Capped on phones (./canvasDpr); drawCanvasSize reads the same ratio back.
+  fitCanvas(cv, w, h)
   // Written only on a change: this runs on every redraw (each pan frame, each
   // tick), and an unconditional style write invalidated layout every time, so
   // the next clientWidth read anywhere forced a synchronous reflow.
@@ -2511,8 +2509,9 @@ function plotSpan(cw: number): [number, number] {
 /** Canvas size in CSS pixels. */
 function drawCanvasSize(): [number, number] {
   const cv = chartState.drawCanvas
-  const dpr = window.devicePixelRatio || 1
-  return cv ? [cv.width / dpr, cv.height / dpr] : [0, 0]
+  if (!cv) return [0, 0]
+  const dpr = canvasRatio(cv)
+  return [cv.width / dpr, cv.height / dpr]
 }
 
 /**
@@ -2846,7 +2845,7 @@ function redrawDrawings(includePreview?: Any): void {
   if (!cv || !chart) return
   resizeDrawCanvas()
   const ctx = cv.getContext('2d')
-  const dpr = window.devicePixelRatio || 1
+  const dpr = canvasRatio(cv)
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
   ctx.clearRect(0, 0, cv.width / dpr, cv.height / dpr)
   const cw = cv.width / dpr

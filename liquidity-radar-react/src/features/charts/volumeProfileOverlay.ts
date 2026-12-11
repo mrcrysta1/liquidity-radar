@@ -19,6 +19,7 @@ import {
 import { getShowVolumeProfile, getVolumeProfileSettings } from './overlayToggles'
 import { mainPaneHeight } from './chartPalette'
 import { wrapSize } from './wrapSize'
+import { fitCanvas } from './canvasDpr'
 
 type Any = any
 
@@ -85,19 +86,14 @@ function plotRight(cw: number): number {
 
 let plotLeft = 0
 let plotLeftKey = ''
-function resizeCanvas(): void {
-  if (!canvas) return
-  const dpr = window.devicePixelRatio || 1
-  // Rounded: on a fractional DPR (125%, 150%) w*dpr is never an integer, so
-  // an unrounded compare reallocated the canvas on every single redraw.
-  // Observed wrap size (./wrapSize): the canvas fills the wrap.
+/** Size the backing store; returns the pixel ratio it was sized at. */
+function resizeCanvas(): number {
+  if (!canvas) return 1
+  // Observed wrap size (./wrapSize): the canvas fills the wrap. The ratio is
+  // capped on phones (./canvasDpr); fitCanvas rounds, so a fractional DPR
+  // does not reallocate the canvas on every redraw.
   const size = wrapSize()
-  const w = Math.round(size.w * dpr)
-  const h = Math.round(size.h * dpr)
-  if (canvas.width !== w || canvas.height !== h) {
-    canvas.width = w
-    canvas.height = h
-  }
+  return fitCanvas(canvas, size.w, size.h)
 }
 
 /**
@@ -160,10 +156,9 @@ export function renderVolumeProfile(candles: CandleFlat[]): void {
 
 function paint(candles: CandleFlat[]): void {
   if (!canvas || !chart || !candleSeries) return
-  resizeCanvas()
+  const dpr = resizeCanvas()
   const ctx = canvas.getContext('2d')
   if (!ctx) return
-  const dpr = window.devicePixelRatio || 1
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
   const { w: cvW, h: cvH } = wrapSize()
   ctx.clearRect(0, 0, cvW, cvH)

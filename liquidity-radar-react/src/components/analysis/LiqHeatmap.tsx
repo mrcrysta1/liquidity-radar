@@ -22,6 +22,7 @@ import './LiqHeatmap.css'
 import { instrumentOf } from '../../constants/instruments'
 import { baseOf } from '../../utils/coins'
 import { poll } from '../../services/pollScheduler'
+import { canvasDpr } from '../../features/charts/canvasDpr'
 import {
   getRange,
   getTools,
@@ -256,7 +257,8 @@ export function LiqHeatmap() {
       W = el.clientWidth
       H = el.clientHeight
       if (!W || !H) return
-      dpr = window.devicePixelRatio || 1
+      // Capped on phones (features/charts/canvasDpr): both layers repaint live.
+      dpr = canvasDpr(W, H)
       const bw = Math.round(W * dpr)
       const bh = Math.round(H * dpr)
       if (cv.width !== bw || cv.height !== bh) {

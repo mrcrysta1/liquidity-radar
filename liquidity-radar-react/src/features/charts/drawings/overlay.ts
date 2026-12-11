@@ -11,6 +11,7 @@ import { timeToLogical } from './timeMap'
 import { visibleOnTf } from './visibility'
 import { drawingsForSymbol, subscribeSharedDrawings } from './shared'
 import { mainPaneHeight } from '../chartPalette'
+import { fitCanvas } from '../canvasDpr'
 import { pfmt } from '../../../utils/format'
 import type { CandleFlat } from '../../../services/market'
 
@@ -115,13 +116,10 @@ export function createDrawingOverlay(o: DrawingOverlayOpts): DrawingOverlay {
     if (dead) return
     const ctx = cv.getContext('2d')
     if (!ctx) return
-    const dpr = window.devicePixelRatio || 1
     const w = o.host.clientWidth
     const h = o.host.clientHeight
-    if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) {
-      cv.width = Math.round(w * dpr)
-      cv.height = Math.round(h * dpr)
-    }
+    // Capped on phones (../canvasDpr): this repaints on every pan frame.
+    const dpr = fitCanvas(cv, w, h)
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
     ctx.clearRect(0, 0, w, h)
     const list = drawingsForSymbol(o.sym())
