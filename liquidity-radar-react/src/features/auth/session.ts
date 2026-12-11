@@ -11,6 +11,8 @@ import { apply, collect, K, same, startSyncing, stopSyncing } from './sync'
 import type { Profile } from './sync'
 import { captureProfile, saveProfileEdit } from './profile'
 import type { Profile as UserProfile, ProfileEdit } from './profile'
+import { isNativeApp } from '../../nativeDetect'
+import { NATIVE_AUTH_RETURN, parseNativeAuthReturn } from './nativeReturn'
 
 export interface Account {
   id: string
@@ -234,19 +236,45 @@ export async function signInWithGoogle(): Promise<void> {
   set({ error: '', notice: '' })
   try {
     const c = await getClient()
-    const { error } = await c.auth.signInWithOAuth({
+    // The Android app: Google refuses to sign in inside an embedded web view,
+    // so the round trip runs in the phone's browser and lands on the site's
+    // /auth/native page, which Android hands back to the app (App Link or the
+    // custom scheme); native.ts then calls completeNativeSignIn with the URL.
+    // The PKCE verifier stays in this web view's storage, where the code is
+    // exchanged, so the browser never holds a session.
+    const { data, error } = await c.auth.signInWithOAuth({
       provider: 'google',
       options: {
-        redirectTo: location.origin,
+        redirectTo: isNativeApp ? NATIVE_AUTH_RETURN : location.origin,
+        skipBrowserRedirect: isNativeApp,
         // Only Google's basic scopes (name, email, photo): nothing sensitive,
         // so Google shows no "unverified app" screen. The rest of the profile
         // is entered by the user in the account dialog.
         queryParams: { prompt: 'select_account' },
       },
     })
-    if (error) set({ error: error.message })
+    if (error) return set({ error: error.message })
+    if (isNativeApp && data?.url) {
+      set({ notice: 'Finish signing in with Google in your browser — you will be brought back here.' })
+      // An address off the app's own origin opens in the system browser.
+      window.location.href = data.url
+    }
   } catch (e) {
     set({ error: msg(e) })
+  }
+}
+
+/** The Android app was reopened on the sign-in landing URL: finish the PKCE exchange. */
+export async function completeNativeSignIn(url: string): Promise<void> {
+  const r = parseNativeAuthReturn(url)
+  if (!r) return
+  if ('error' in r) return set({ error: r.error, notice: '' })
+  try {
+    const c = await getClient()
+    const { error } = await c.auth.exchangeCodeForSession(r.code)
+    set({ error: error ? error.message : '', notice: '' })
+  } catch (e) {
+    set({ error: msg(e), notice: '' })
   }
 }
 

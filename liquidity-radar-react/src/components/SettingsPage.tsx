@@ -14,6 +14,7 @@ import { Empty } from './common/State'
 import { storageGet, storageSet } from '../services/storage'
 import { isNativeApp } from '../nativeDetect'
 import { AppUpdateCard } from './settings/AppUpdateCard'
+import { NotificationsCard } from './settings/NotificationsCard'
 import { QuickMenuCard } from './settings/QuickMenuCard'
 import './SettingsPage.css'
 
@@ -290,6 +291,7 @@ export function SettingsPage() {
     <>
       {/* The Android app's updater, above the tabs so a stuck phone finds it at once. */}
       {isNativeApp && <AppUpdateCard />}
+      {isNativeApp && <NotificationsCard />}
       <div className="set-tabs" role="tablist" aria-label="Settings sections">
         <button type="button" role="tab" aria-selected={tab === 'learning'} className={tab === 'learning' ? 'on' : ''} onClick={() => pick('learning')}>
           Learning

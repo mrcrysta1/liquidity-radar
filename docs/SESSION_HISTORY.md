@@ -48,6 +48,52 @@ Entry format:
   SYNC → 00:50 at once. Engine tests 2388 (+5), API 220, components 103,
   lint 0, tsc, build, bundle budgets, smoke 12/12, smoke:layout 12/12.
 
+## 2026-12-11 — Android app: Google sign-in, notifications asked at first launch, one-tap self-update
+- Asked: "enable Google [sign-in] in our app; notifications should work like
+  other apps, with the permission asked at install; make a complete advanced
+  app; auto-update like WhatsApp — I do not want to install every update".
+- Done (branch feature/android-signin-notify-update):
+  - **Google sign-in inside the app.** Google refuses OAuth in embedded web
+    views, so the app now sends the round trip to the phone's browser
+    (`skipBrowserRedirect`, system browser via an off-origin navigation) with
+    `redirectTo` = https://liquidity-radar-seven.vercel.app/auth/native/ — a
+    static landing page (public/auth/native/) that Android hands back to the
+    app as a verified App Link (assetlinks.json already lists the signing
+    key), or that forwards the code over the custom scheme
+    com.liquidityradar.app://auth. native.ts receives the URL (`appUrlOpen` /
+    launch URL) and session.ts `completeNativeSignIn` exchanges the PKCE code
+    for the session in the app's own web view. Pure parser in
+    features/auth/nativeReturn.ts (tests). Manifest gains both intent filters.
+  - **Notifications like other apps.** POST_NOTIFICATIONS / VIBRATE declared;
+    the app asks for the permission 3 s after its first launch (once; the
+    alerts dialog's own button remains), and Settings gains a
+    "Notifications" card (state, Turn on, Android notification settings —
+    the system screen, for when the one-time prompt was refused) via the new
+    native plugin.
+  - **Self-update without a reinstall ritual.** Web builds already applied
+    silently. A new native shell is now downloaded in-app by Android's
+    DownloadManager (status-bar progress, keeps going in the background) and
+    the banner / Settings offer "Install", which opens the package installer
+    on the file — the one tap Android always requires, after a one-time
+    "allow this app to install updates" switch the app opens for the user.
+    Native plugin android/…/AppShellPlugin.java (downloadApk, installApk,
+    canInstall, openInstallSettings, openNotificationSettings,
+    hasDownloadedApk, discardApk); FileProvider path for the download;
+    REQUEST_INSTALL_PACKAGES. Older shells (no plugin) keep the browser link.
+    New phases apk-downloading / apk-ready in appUpdateMath.
+- Status/numbers: tsc, lint 0, engine 2383, API 220, components 107 (+4),
+  build, bundle budgets, smoke 12/12, smoke:layout 12/12. The APK itself is
+  built and launch-checked by the PR's Android workflow (no local JDK here).
+- Open / for the owner:
+  - Supabase → Authentication → URL configuration → Redirect URLs must
+    include `https://liquidity-radar-seven.vercel.app/auth/native/` (or a
+    wildcard on the site) — without it Supabase rejects the native redirect.
+  - This release changes the native shell, so phones on the current APK get
+    the old-style banner once more (browser download, manual install). From
+    this version on, native updates download in-app and install with one tap.
+  - Alerts are still judged inside the running app; a closed app checks
+    nothing (true push needs a server component).
+
 ## 2026-12-11 — Chart performance: fast load, fast clicks, fast price (ML off the main thread)
 - Asked: "price action chart fast loading, fast click response, fast price
   response — enterprise performance".
