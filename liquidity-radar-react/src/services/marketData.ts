@@ -38,6 +38,7 @@ import {
 } from './failover'
 import type { KlineReq } from './failover'
 import type { ChainResult } from './providerChain'
+import { candleStoreGet, candleStorePut } from './candleStore'
 
 export interface MarketHooks {
   onTickers(): void
@@ -368,14 +369,38 @@ export function handOffCandles(sym: string, tf: string, candles: CandleFlat[], f
     : null
 }
 
+// The series (SYMBOL|tf) whose bars on screen are the device's stored copy
+// (services/candleStore), drawn while its live load runs; '' once that load
+// lands or the series is reset. Shown as cached, and never written back to
+// the store as if they were fresh (snapshot.ts's saver asks klinesFromStore).
+let storeShown = ''
+/** True while the main chart shows the stored copy of its series, not a live load. */
+export function klinesFromStore(): boolean {
+  return storeShown !== '' && storeShown === mdSym(state.symbol) + '|' + mdTf(state.tf || DEFAULT_TF)
+}
+
+// The load in flight: a refill asked for the same series while it runs (the
+// live socket's first frame landing after stored bars, a resume) must not
+// supersede the very load that is about to deliver those bars.
+let loading: { key: string; at: number } | null = null
+const LOADING_DEDUPE_MS = 15_000
+
 export async function fetchKlines(sym: string): Promise<void> {
+  const tf = mdTf(state.tf || DEFAULT_TF)
+  const key = mdSym(sym) + '|' + tf
+  if (
+    loading &&
+    loading.key === key &&
+    Date.now() - loading.at < LOADING_DEDUPE_MS &&
+    state.candles.length > 0 &&
+    state.candlesKey === candlesTag(sym, tf)
+  )
+    return
   // A newer request supersedes any pending retry.
   if (klineRetry) {
     clearTimeout(klineRetry)
     klineRetry = null
   }
-  const tf = mdTf(state.tf || DEFAULT_TF)
-  const key = mdSym(sym) + '|' + tf
   const seq = ++klineSeq
   const h = handoff
   handoff = null
@@ -387,6 +412,26 @@ export async function fetchKlines(sym: string): Promise<void> {
     resetHistory()
     hooks!.onKlines()
   }
+  // Nothing on screen yet (an open, a coin or interval switch): the stored
+  // copy of this series — the last ~300 bars from an earlier visit — paints
+  // now, badged as cached; the live load below merges over it. Read by the
+  // exact key, so another coin's bars never appear under this title.
+  if (!state.candles.length) {
+    const stored = candleStoreGet(key)
+    if (stored) {
+      state.candles = stored.bars
+      state.candlesKey = candlesTag(sym, tf)
+      mainFolder.key = key
+      mainFolder.folder = null
+      storeShown = key
+      resetHistory()
+      if (!isInstrument(sym))
+        setKlineFeed(key, { freshness: 'STALE', ts: stored.at, name: 'saved', primary: false })
+      mdDebug.log('klines', 'painting stored ' + key)
+      hooks!.onKlines()
+    }
+  }
+  loading = { key, at: Date.now() }
   try {
     // The visible chart's history jumps the Binance queue; once a newer load
     // supersedes this one, its still-queued pages are dropped unsent (and the
@@ -397,13 +442,18 @@ export async function fetchKlines(sym: string): Promise<void> {
     })
     if (seq !== klineSeq) return
     if (!candles.length) throw new Error('empty')
-    // Same symbol and interval as on screen: merge, keeping paged-in history.
-    const reload = state.candlesKey === candlesTag(sym, tf) && state.candles.length > 0
+    // Same symbol and interval as on screen, and the fresh bars overlap what
+    // is shown: merge, keeping paged-in history. A series that ends before
+    // the fresh window starts (a stored copy from days ago, a long sleep) is
+    // replaced instead — merging would leave a hole in the time axis.
+    const same = state.candlesKey === candlesTag(sym, tf) && state.candles.length > 0
+    const reload = same && state.candles[state.candles.length - 1].t >= candles[0].t
     state.candles = reload ? mergeReload(state.candles, candles, MAX_KEEP) : candles
     state.candlesKey = candlesTag(sym, tf)
     mainFolder.key = key
     mainFolder.folder = folder
     mdStoreCandles(state.symbol, tf, state.candles)
+    if (storeShown === key) storeShown = ''
     if (!reload) resetHistory()
     if (source) setKlineFeed(key, source)
     if (source && (source.freshness === 'STALE' || source.freshness === 'OFFLINE')) {
@@ -415,6 +465,7 @@ export async function fetchKlines(sym: string): Promise<void> {
       return
     }
     mdCachePut(state.symbol, tf, candles)
+    candleStorePut(key, state.candles)
     klineAttempt = 0
     hooks!.onKlines()
     if (source && !source.primary) schedulePrimaryProbe(key)
@@ -422,9 +473,11 @@ export async function fetchKlines(sym: string): Promise<void> {
   } catch (e) {
     if (seq !== klineSeq) return
     console.warn('klines', e)
-    // REST fallback: serve recent cached candles so the chart isn't left blank
+    // REST fallback: recent cached candles — or the stored copy already on
+    // screen — so the chart isn't left blank
+    const shown = state.candlesKey === candlesTag(sym, tf) && state.candles.length ? state.candles : null
     const cached =
-      mdCacheGet(state.symbol, tf) || md.candles[mdSym(state.symbol) + '|' + tf] || null
+      mdCacheGet(state.symbol, tf) || md.candles[mdSym(state.symbol) + '|' + tf] || shown
     if (cached && cached.length) {
       state.candles = cached
       state.candlesKey = candlesTag(state.symbol, tf)
@@ -444,6 +497,9 @@ export async function fetchKlines(sym: string): Promise<void> {
       hooks!.onKlineFail()
     }
     scheduleKlineRetry()
+  } finally {
+    // Only this load's own marker: a newer load for the key owns it now.
+    if (seq === klineSeq && loading && loading.key === key) loading = null
   }
 }
 
@@ -626,4 +682,5 @@ export function resetCandles(): void {
   state.candlesKey = ''
   mainFolder.key = ''
   mainFolder.folder = null
+  storeShown = ''
 }
