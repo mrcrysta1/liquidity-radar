@@ -24,7 +24,7 @@ const WEB_ASSET = /^web-([0-9a-f]{7,40})\.zip$/
 
 /** What the updater last did; persisted so Settings can show it after a restart. */
 export interface UpdateState {
-  phase: 'idle' | 'checking' | 'none' | 'downloading' | 'ready' | 'apk' | 'error'
+  phase: 'idle' | 'checking' | 'none' | 'downloading' | 'ready' | 'apk' | 'apk-downloading' | 'apk-ready' | 'error'
   /** When the last check started (ms). */
   checkedAt: number
   /** The web build running now (commit, 12 hex), '' for an APK built without one. */
@@ -38,6 +38,8 @@ export interface UpdateState {
   readyAt?: number
   appliedAt?: number
   error?: string
+  /** The release build whose APK was downloaded in-app (phase apk-ready). */
+  apkBuild?: number
 }
 
 const short = (v?: string): string => (v ? v.slice(0, 7) : '—')
@@ -55,6 +57,10 @@ export function updateStatusText(s: UpdateState): string {
       return 'Update ' + short(s.latest) + ' downloaded — restart to use it'
     case 'apk':
       return 'A new app version needs a one-time install'
+    case 'apk-downloading':
+      return 'Downloading the new app version…'
+    case 'apk-ready':
+      return 'New app version downloaded — tap Install'
     case 'error':
       return 'Last check failed: ' + (s.error || 'unknown error')
     case 'none':
@@ -83,6 +89,12 @@ export type UpdatePlan =
 const NATIVE_IN_TITLE = /\(native ([0-9a-f]{8})\)/
 const NATIVE_IN_VERSION = /-n([0-9a-f]{8})$/
 const BUILD_IN_TITLE = /\(build (\d+)\)/
+/** The release's build number (its APK versionCode), 0 when the title has none. */
+export const releaseBuild = (rel: Release): number => Number(BUILD_IN_TITLE.exec(rel.name || '')?.[1]) || 0
+/** The release's APK download, if it carries one. */
+export function apkUrl(rel: Release): string | undefined {
+  return (rel.assets || []).find((a) => /\.apk$/i.test(a.name))?.browser_download_url
+}
 
 /** The native fingerprint an APK was built from, or null for older APKs. */
 export const nativeOf = (versionName: string | undefined): string | null =>

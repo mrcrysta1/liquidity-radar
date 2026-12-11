@@ -5,22 +5,45 @@
 // websockets — is already absolute and works as on the website.
 //
 // Also: the Android back button closes what is open (full-screen chart,
-// dialogs, menus) before leaving the app, and the app updates itself: a new
-// web build is downloaded in the background and applied the moment the app
-// goes to the background (or from the "Restart" banner / Settings) — no
-// reinstall. Only a change to the native shell (rare) still needs a new APK,
-// which is then offered. Settings → "App update" shows what the updater did.
-import { Capacitor } from '@capacitor/core'
+// dialogs, menus) before leaving the app; Google sign-in comes back from the
+// system browser through an App Link; notifications are asked for on the
+// first launch like any other app; and the app updates itself: a new web
+// build is downloaded in the background and applied the moment the app goes
+// to the background (or from the "Restart" banner / Settings) — no reinstall.
+// A change to the native shell (rare) is downloaded in-app as well and handed
+// to Android's installer for one tap. Settings → "App update" shows what the
+// updater did.
+import { Capacitor, registerPlugin } from '@capacitor/core'
+import type { PluginListenerHandle } from '@capacitor/core'
 import { App } from '@capacitor/app'
 import { CapacitorUpdater } from '@capgo/capacitor-updater'
-import { latestWebVersion, planUpdate, type Release, type UpdateState } from './services/appUpdateMath'
+import { apkUrl, latestWebVersion, planUpdate, releaseBuild, type Release, type UpdateState } from './services/appUpdateMath'
 import { storageGet, storageSet } from './services/storage'
+import { showToast } from './utils/dom'
+import { isNativeAuthReturn } from './features/auth/nativeReturn'
+import { completeNativeSignIn } from './features/auth/session'
+import { nativeNotifyAllowed, requestNativeNotify } from './features/alerts/nativeNotify'
 
 export const isNativeApp = Capacitor.isNativePlatform()
 
 const API_ORIGIN = 'https://liquidity-radar-seven.vercel.app'
 const RELEASE_API = 'https://api.github.com/repos/mrcrysta1/liquidity-radar/releases/tags/android-latest'
 const APK_URL = 'https://github.com/mrcrysta1/liquidity-radar/releases/download/android-latest/LiquidityRadar.apk'
+
+// ---- the native shell's own plugin (android/.../AppShellPlugin.java) -------
+// Absent in APKs older than the plugin: every call is wrapped, and the old
+// browser-download path remains the fallback.
+interface AppShellPlugin {
+  canInstall(): Promise<{ allowed: boolean }>
+  openInstallSettings(): Promise<void>
+  openNotificationSettings(): Promise<void>
+  hasDownloadedApk(): Promise<{ ready: boolean }>
+  discardApk(): Promise<void>
+  downloadApk(o: { url: string }): Promise<{ id: number }>
+  installApk(): Promise<{ started: boolean; needsPermission?: boolean }>
+  addListener(ev: 'apkDownload', fn: (e: { ok: boolean; reason: number }) => void): Promise<PluginListenerHandle>
+}
+const AppShell = registerPlugin<AppShellPlugin>('AppShell')
 
 /** Relative /api/ URLs point at the live deployment. */
 function routeApiCalls(): void {
@@ -59,6 +82,42 @@ function handleBackButton(): void {
   })
 }
 
+// ---- Google sign-in returning from the system browser ----------------------
+// Android reopens the app on the landing URL (App Link or custom scheme, see
+// the manifest); the one-time code on it is exchanged for the session here.
+function handleAuthReturn(): void {
+  void App.addListener('appUrlOpen', ({ url }) => {
+    if (isNativeAuthReturn(url)) void completeNativeSignIn(url)
+  })
+  // Cold start straight from the link: the URL arrives as the launch URL.
+  void App.getLaunchUrl().then((l) => {
+    if (l?.url && isNativeAuthReturn(l.url)) void completeNativeSignIn(l.url)
+  })
+}
+
+// ---- notifications --------------------------------------------------------
+// Asked for on the first launch, the way other apps do at install, so alerts
+// can ring before the user ever opens the alerts dialog. Android 13+ shows
+// its own prompt once; a refusal is respected (Settings → Notifications has
+// the way back in).
+const NOTIFY_ASKED_KEY = 'lr-notifAsked'
+async function firstRunNotifications(): Promise<void> {
+  if (await nativeNotifyAllowed()) return
+  if (storageGet<boolean>(NOTIFY_ASKED_KEY, false)) return
+  storageSet(NOTIFY_ASKED_KEY, true)
+  await requestNativeNotify()
+}
+
+/** This app's page in Android's notification settings (channels, sound, lock screen). */
+export async function openNotificationSettings(): Promise<boolean> {
+  try {
+    await AppShell.openNotificationSettings()
+    return true
+  } catch {
+    return false
+  }
+}
+
 /** The commit this web build came from (set by the APK workflow). */
 export const WEB_VERSION = (import.meta.env.VITE_WEB_VERSION as string | undefined) || ''
 /** Look again when the app comes back after this long. */
@@ -80,7 +139,9 @@ let state: UpdateState = {
 }
 // A build staged by a previous session either applied (then this build is it)
 // or is still queued natively; either way "ready" is re-derived by a check.
-if (state.phase === 'ready' || state.phase === 'checking' || state.phase === 'downloading') state = { ...state, phase: 'idle' }
+// An APK download in flight when the app was closed is re-derived too.
+if (state.phase === 'ready' || state.phase === 'checking' || state.phase === 'downloading' || state.phase === 'apk-downloading')
+  state = { ...state, phase: 'idle' }
 state = { ...state, webVersion: WEB_VERSION }
 const listeners = new Set<(s: UpdateState) => void>()
 
@@ -122,6 +183,74 @@ export async function applyUpdateNow(): Promise<void> {
   await CapacitorUpdater.set({ id })
 }
 
+// ---- a new APK: downloaded in-app, installed with one tap ------------------
+//
+// Android's DownloadManager fetches the file (progress in the status bar,
+// keeps going in the background); when it lands the banner offers Install,
+// which opens the package installer on it. Android itself requires that tap,
+// and once per phone it asks the user to allow this app to install updates.
+// APKs older than the plugin fall back to the browser download.
+
+let apkListener: PluginListenerHandle | null = null
+let apkDownloading = false
+
+async function startApkDownload(rel: Release): Promise<void> {
+  if (apkDownloading) return
+  const url = apkUrl(rel) || APK_URL
+  const build = releaseBuild(rel)
+  try {
+    // Already here from an earlier check of this same release.
+    if (build && state.apkBuild === build && (await AppShell.hasDownloadedApk()).ready) {
+      setState({ phase: 'apk-ready' })
+      showBanner('apk-ready')
+      return
+    }
+    if (!apkListener) {
+      apkListener = await AppShell.addListener('apkDownload', (e) => {
+        apkDownloading = false
+        if (e.ok) {
+          setState({ phase: 'apk-ready' })
+          showBanner('apk-ready')
+        } else {
+          // Shown in Settings; the browser link stays as the way out.
+          setState({ phase: 'apk', error: 'Download failed (code ' + e.reason + ')' })
+          showBanner('apk')
+        }
+      })
+    }
+    apkDownloading = true
+    setState({ phase: 'apk-downloading', apkBuild: build || undefined, error: undefined })
+    await AppShell.downloadApk({ url })
+  } catch {
+    // No plugin in this shell (older APK) or no download manager: as before.
+    apkDownloading = false
+    setState({ phase: 'apk' })
+    showBanner('apk')
+  }
+}
+
+/**
+ * Hand the downloaded APK to the installer. Returns false when Android first
+ * needs the user to allow installs from this app (its settings screen is
+ * opened); the banner stays, so a second tap finishes the job.
+ */
+export async function installApkNow(): Promise<boolean> {
+  try {
+    const r = await AppShell.installApk()
+    if (r.started) return true
+    if (r.needsPermission) {
+      showToast('Allow Liquidity Radar to install updates, then come back and tap Install')
+      await AppShell.openInstallSettings()
+    }
+    return false
+  } catch {
+    // The file went missing (storage cleared): fetch it again.
+    setState({ phase: 'apk' })
+    window.location.href = APK_URL
+    return false
+  }
+}
+
 export async function checkForUpdate(force = false): Promise<void> {
   if (checking || (!force && Date.now() - lastCheck < RECHECK_MS)) return
   checking = true
@@ -144,10 +273,14 @@ export async function checkForUpdate(force = false): Promise<void> {
       if (inBackground || document.visibilityState === 'hidden') await applyUpdateNow()
       else showBanner('ready')
     } else if (plan.kind === 'apk') {
-      setState({ phase: 'apk' })
-      showBanner('apk')
+      await startApkDownload(rel)
     } else {
       setState({ phase: 'none' })
+      // A leftover download from a release that has since been installed.
+      if (state.apkBuild) {
+        setState({ apkBuild: undefined })
+        AppShell.discardApk().catch(() => {})
+      }
     }
   } catch (e) {
     // Offline, rate-limited or a failed download: shown in Settings, retried in 5 minutes.
@@ -161,23 +294,27 @@ export async function checkForUpdate(force = false): Promise<void> {
 // ---- the banner -----------------------------------------------------------
 //
 // A one-line bar above the tab bar: "Update downloaded — Restart now" (web
-// build) or "A new app version needs a one-time install — Download" (APK).
+// build), "New app version downloaded — Install" (APK fetched in-app) or
+// "A new app version needs a one-time install — Download" (older shells).
 // window.confirm() was used before: a dialog that interrupts whatever the
 // user is doing, and one tap on Cancel hid the update until the next launch.
 
+type BannerKind = 'ready' | 'apk' | 'apk-ready'
 let banner: HTMLElement | null = null
-function showBanner(kind: 'ready' | 'apk'): void {
+function showBanner(kind: BannerKind): void {
   if (banner) banner.remove()
   const el = document.createElement('div')
   el.className = 'upd-banner'
   el.setAttribute('role', 'status')
   const msg = document.createElement('span')
-  msg.textContent = kind === 'ready' ? 'Update downloaded' : 'A new app version needs a one-time install'
+  msg.textContent =
+    kind === 'ready' ? 'Update downloaded' : kind === 'apk-ready' ? 'New app version downloaded' : 'A new app version needs a one-time install'
   const act = document.createElement('button')
   act.type = 'button'
-  act.textContent = kind === 'ready' ? 'Restart now' : 'Download'
+  act.textContent = kind === 'ready' ? 'Restart now' : kind === 'apk-ready' ? 'Install' : 'Download'
   act.onclick = () => {
     if (kind === 'ready') void applyUpdateNow()
+    else if (kind === 'apk-ready') void installApkNow()
     // A link off the app's own origin opens in the system browser.
     else window.location.href = APK_URL
   }
@@ -204,6 +341,7 @@ export function initNativeApp(): void {
   lockViewport()
   routeApiCalls()
   handleBackButton()
+  handleAuthReturn()
   // What the plugin did on its own: a staged build that failed to start was
   // rolled back (updateFailed) — Settings shows it instead of it vanishing.
   void CapacitorUpdater.addListener('updaterEvent', (ev) => {
@@ -216,5 +354,7 @@ export function initNativeApp(): void {
     // Backgrounded with a build staged: apply it now, so it is there on return.
     else if (state.phase === 'ready') void applyUpdateNow()
   })
+  // After the first screen has settled: the notification prompt, then the update check.
+  setTimeout(() => void firstRunNotifications(), 3000)
   setTimeout(() => void checkForUpdate(), 8000)
 }

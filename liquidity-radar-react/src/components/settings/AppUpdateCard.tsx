@@ -27,13 +27,13 @@ export function AppUpdateCard() {
     }
   }, [])
   if (!st) return null
-  const busy = st.phase === 'checking' || st.phase === 'downloading'
+  const busy = st.phase === 'checking' || st.phase === 'downloading' || st.phase === 'apk-downloading'
   return (
     <div className="card upd-card">
       <div className="sec-head">
         <div className="sec-title">App update</div>
-        <span className={'badge ' + (st.phase === 'ready' ? 'b-green' : st.phase === 'error' ? 'b-red' : 'b-cyan')}>
-          {st.phase === 'ready' ? 'READY' : st.phase === 'error' ? 'FAILED' : st.phase === 'apk' ? 'APK' : busy ? 'WORKING' : 'OK'}
+        <span className={'badge ' + (st.phase === 'ready' || st.phase === 'apk-ready' ? 'b-green' : st.phase === 'error' ? 'b-red' : 'b-cyan')}>
+          {st.phase === 'ready' || st.phase === 'apk-ready' ? 'READY' : st.phase === 'error' ? 'FAILED' : st.phase === 'apk' ? 'APK' : busy ? 'WORKING' : 'OK'}
         </span>
       </div>
       <dl className="upd-rows">
@@ -57,10 +57,16 @@ export function AppUpdateCard() {
             Restart into update
           </button>
         )}
+        {st.phase === 'apk-ready' && (
+          <button type="button" className="btn-sm primary" onClick={() => void mod?.installApkNow()}>
+            Install new version
+          </button>
+        )}
       </div>
       <p className="upd-note">
-        Updates download on their own and apply when the app goes to the background or when you tap Restart. The web
-        build changes with every release; only a change to the native shell needs a new APK.
+        Updates download on their own and apply when the app goes to the background or when you tap Restart. The rare
+        new app version is downloaded here too and installed with one tap — Android asks once to allow installs from
+        this app.
       </p>
     </div>
   )
