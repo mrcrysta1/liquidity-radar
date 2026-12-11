@@ -5,12 +5,15 @@
 // in-memory caches in services/market.ts do not survive a reload; the
 // snapshot (services/snapshot.ts) only ever held the one chart on screen.
 //
-// Layout: one localStorage entry per series (`lr-candles-v1:SYMBOL|tf`,
+// Layout: one localStorage entry per series (`lr-candles-v1:SYMBOL|tf`, or
+// `…|tf|perp` for the perpetual,
 // bars packed as [t,o,h,l,c,v,tb?] rows) plus an index entry with each
 // series' write time, last use and size. The index is what the budget and
 // the LRU work on; the planning functions are pure and unit-tested
 // (candleStore.test.ts). The whole store stays well under 1 MB.
 import type { CandleFlat } from './market'
+import { sourceSuffix } from './priceRoute'
+import type { PriceSource } from './priceRoute'
 
 /** Series kept at most; the least recently used go first. */
 export const CANDLE_STORE_MAX_SERIES = 12
@@ -183,9 +186,14 @@ function orphans(index: StoreIndex): string[] {
   return out
 }
 
-/** The series key for a symbol/interval (`BTCUSDT|15m`). */
-export function candleStoreKey(sym: string, tf: string): string {
-  return sym + '|' + tf
+/**
+ * The series key for a symbol/interval and price source: `BTCUSDT|15m` for
+ * spot (the key every stored copy has always had), `BTCUSDT|15m|perp` for the
+ * perpetual (services/priceRoute), so spot and perp bars are never read back
+ * as each other.
+ */
+export function candleStoreKey(sym: string, tf: string, source: PriceSource = 'spot'): string {
+  return sym + '|' + tf + sourceSuffix(source)
 }
 
 /**

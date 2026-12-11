@@ -72,6 +72,53 @@ Entry format:
   volume profile and Pine outputs still rebuild their full point arrays on
   the page; legend values can blank for one round trip when a new bar opens.
 
+## 2026-12-12 — Price source: Spot / Perp, so the chart price matches the market the user trades
+- Asked: "perp vs spot price toggle so the chart price matches the market the
+  user trades" (chart roadmap wave 2). Coins charted Binance SPOT; most users
+  trade the USDⓈ-M perpetual, which sits at a basis to spot ($20–30 on BTC).
+- Done (branch feature/perp-spot-toggle):
+  - Chart settings → Symbol → "Price source: Spot / Perp (USDT perpetual)",
+    default Spot (nothing changes for existing users), saved like the other
+    chart settings (`lr-chartSettings`, account-synced).
+  - services/priceRoute (pure, unit-tested): which market a symbol charts
+    from. Perp only for a coin Binance lists a USDT perpetual for (list from
+    fapi /ticker/price, cached a day in `lr-perp-list`); 1000-unit contracts
+    (PEPE, SHIB…), second intervals, gold/FX/ratios and an unknown list stay
+    on spot silently. services/priceSource holds the setting + list and fires
+    one route change; the engine reloads through the interval-switch path
+    (candles reset, history reloaded, streams reconnected, book refetched).
+  - Perp REST history: new perp chain in services/failover — Binance fapi →
+    Bybit linear → OKX swap → last good copy, own breakers and store. The
+    REST fallback poller (`pollHooks`) and the REST order book follow it.
+  - Perp live streams on the futures host, split as Binance now requires
+    (ticker/aggTrade/kline on `/market`, depth on `/public`) — the same
+    `perpWsFor` as open PR #231, byte-identical so the two merge cleanly;
+    gold's streams use it too. Futures depth frames (`b`/`a`) now pass the
+    frame validator (also identical to #231's hunk).
+  - Spot and perp bars never mix: candle store key `SYM|tf|perp` for perp
+    (spot keys unchanged), feed badge / history / dedupe keys carry the
+    source, perp bars stay out of the SYMBOL|tf memory caches layout cells
+    read, the 20 s spot ticker poll no longer overwrites the perp hero price.
+  - Legend: a small PERP / SPOT tag after "Binance" (none for gold/FX).
+  - Exchange clock untouched: futures shares Binance's clock; the poller still
+    stamps closes with exchangeNow().
+- Status/numbers: headless Chrome on the build, BTCUSDT 15m, Spot → Perp →
+  Spot through the settings dialog: perp phase fetched
+  `fapi…/klines?symbol=BTCUSDT&interval=15m&limit=500` and `fapi…/depth`,
+  opened `fstream…/market/stream` (214 frames in 9 s) and
+  `fstream…/public/stream` (80), unsubscribed spot; the chart's closed bars
+  equal fapi's to the cent (46,493.7 / 46,496.8 / 46,568.1 vs spot 46,513.08
+  / 46,524.95 / 46,592.81); legend PERP; store gained `BTCUSDT|15m|perp`.
+  Back to spot: api/v3 klines + spot SUBSCRIBE, futures UNSUBSCRIBE, tag SPOT.
+  Gates: lint 0, tsc, engine 2392, API 220, components 179 (+16 new), build,
+  bundle budgets, smoke 12/12, smoke:layout 12/12, smoke:styles all pass
+  (0 app errors).
+- Open: layout cells, compare lines, scanner and alerts stay on spot (only
+  the main chart follows the setting); whales tape is spot; PEPE-style
+  1000-unit coins stay spot; where fapi is geo-blocked the list cannot load
+  and coins stay spot. PR #231 still owns the liquidations route and gold's
+  store-key fix.
+
 ## 2026-12-11 — First screen: build only what is on it, mount the rest on first open
 - Asked: make the first screen cheaper to build without changing what the
   user sees (chart roadmap wave 1, "first screen"): Shell rendered every tab

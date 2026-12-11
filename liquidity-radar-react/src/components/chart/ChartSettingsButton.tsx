@@ -1,5 +1,5 @@
 // The gear in the chart's right rail: TradingView's "Chart settings", in its
-// four sections — Symbol (candle colours, last-price line), Status line (what
+// four sections — Symbol (price source, candle colours, last-price line), Status line (what
 // the legend shows), Scales (labels, countdown) and Canvas (background, grid,
 // crosshair, watermark). Saved per browser (features/charts/chartSettings)
 // and applied to the main chart and every layout cell.
@@ -80,7 +80,7 @@ function ColorPair({ label, up, down }: { label: string; up: ColorKey; down: Col
   )
 }
 
-function Choice<K extends 'priceLabels' | 'background' | 'crosshair'>({
+function Choice<K extends 'priceLabels' | 'background' | 'crosshair' | 'priceSource'>({
   k,
   label,
   options,
@@ -112,6 +112,18 @@ function SectionBody({ section }: { section: Section }): ReactNode {
   if (section === 'Symbol')
     return (
       <ul>
+        <Choice
+          k="priceSource"
+          label="Price source"
+          options={[
+            ['spot', 'Spot'],
+            ['perp', 'Perp (USDT perpetual)'],
+          ]}
+        />
+        <li className="cset-note">
+          Perp shows the price of the coin’s Binance perpetual, the market most traders use. Coins without one stay on
+          spot; the legend shows PERP or SPOT.
+        </li>
         <ColorPair label="Body" up="bodyUp" down="bodyDown" />
         <ColorPair label="Borders" up="borderUp" down="borderDown" />
         <ColorPair label="Wick" up="wickUp" down="wickDown" />

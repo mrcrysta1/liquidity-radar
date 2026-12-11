@@ -98,6 +98,7 @@ import { handleAt, hitShape, shiftPoints } from './drawings/edit'
 import { logicalToTime, timeToLogical } from './drawings/timeMap'
 import { cloneDrawing, constrainAngle, fixPositionSides, reorder } from './drawings/ops'
 import { fetchOlderKlines, historyExhausted } from '../../services/marketData'
+import { chartRoute } from '../../services/priceSource'
 import { attachDeltaPane, blankDeltaPane, renderDeltaPane, updateDeltaLast } from './deltaPane'
 import { subscribeSymbol } from '../actions/userActions'
 import { attachWhaleBubbles, renderWhaleBubbles, watchLiveWhales } from './whaleBubbles'
@@ -226,6 +227,21 @@ export function legendSymbol(sym: string): string {
 /** Exchange name in TradingView's legend casing ("Binance", "Yahoo"). */
 export function legendExchange(sym: string): string {
   return venueOf(sym) === 'BINANCE SPOT' ? 'Binance' : 'Yahoo'
+}
+/**
+ * Which market the prices are from (chart setting "Price source"): PERP or
+ * SPOT after the exchange name; nothing for gold, FX or a ratio, which have
+ * feeds of their own.
+ */
+function sourceTagHtml(): string {
+  const tag = chartRoute().tag
+  return tag
+    ? '<b class="leg-src" title="' +
+        (tag === 'PERP' ? 'Prices from the USD\u24c8-M perpetual' : 'Prices from the spot market') +
+        '">' +
+        tag +
+        '</b>'
+    : ''
 }
 /** Last-price label and line in the colour of the last bar's direction. */
 function syncLastPrice(lc: Any): void {
@@ -800,6 +816,7 @@ function renderLoadingLegend(): void {
     tfLabel(getTimeframe()) +
     '<i>·</i>' +
     legendExchange(state.symbol) +
+    sourceTagHtml() +
     '</span><span class="leg-k leg-load">Loading…</span></div>'
   if (legendHtml === html && el.firstChild === legendNode) return
   el.innerHTML = html
@@ -848,6 +865,7 @@ function renderLegend(
     tfLabel(getTimeframe()) +
     '<i>\u00b7</i>' +
     legendExchange(state.symbol) +
+    sourceTagHtml() +
     '</span>' +
     // Age of the last tick (features/charts/freshness), on the symbol row: the
     // O/H/L/C row fills its line at mid widths, so after it the chip wrapped
