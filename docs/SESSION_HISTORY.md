@@ -18,6 +18,70 @@ Entry format:
 
 ---
 
+## 2026-12-11 — First screen: build only what is on it, mount the rest on first open
+- Asked: make the first screen cheaper to build without changing what the
+  user sees (chart roadmap wave 1, "first screen"): Shell rendered every tab
+  section at boot — the Market tables, the News wire, the Radar's side /
+  metrics / lower panels and liquidation table — for a user looking at Home.
+- Measured first (headless Chrome on the production build, 1440×900, census
+  script in the session scratchpad `perf/`, before/after runs interleaved on
+  the same machine): 1,940 elements at the first React commit, of which
+  Radar 671, Home 428, Market 140 (→ 468 once its tables filled), News 32
+  (→ 514 once the wire landed); 3,069 elements after 8 s.
+- Done (branch perf/first-screen):
+  - components/Shell.tsx: the Market body (new components/market/MarketTab)
+    and the News body (new components/news/NewsTab) mount in `WhenTab` on
+    first open; on the Radar tab, RadarSide, RadarMetrics, RadarLower and the
+    Market Flow block (cross-exchange, liquidations) mount in `WhenTab` too.
+    The hero (#heroPrice), the chart card, #symSelect and the ticker stay
+    eager — the engine writes into them at boot.
+  - The engine's renderers tolerate the ids being absent until then:
+    features/snapshots (renderTopCoins / renderFutures, plus
+    `setTopCoinsUpd` which remembers the badge text engine/app.ts used to
+    write directly), features/bubbles (renderMemeUniverse),
+    features/news/newsFeed (every write null-safe; new `mountNewsUI` renders
+    the cached/loaded wire and wires the toolbar when the tab mounts).
+    MarketTab re-runs the three table renderers on mount, so the tab opens
+    with the numbers it would have had.
+  - components/HomeDashboard.tsx: in one column (phones, ≤ 760 px) the six
+    tiles below the first screen (`defer`) render their shell and build their
+    body when they come within a screen of the viewport or at the first idle
+    moment; on wide screens nothing is deferred (the grid is all on screen).
+    No layout is read for this.
+  - index.css: 73 dead rules removed (old forex calendar `.fx-*`, trade
+    ledger `.tl-*`, `.rc-controls`, `.conf-bar`, `.bub-f*`, `.ci-head/.ci-kv`,
+    `.an-sym`, `.nn-btp`, `.rc-sym`, `.tsc-g*`) — proven unused by grepping
+    every class against src/, index.html and public/. 6.0 KB raw, 0.9 KB gz:
+    not enough to move the CSS budget (61 KB gz of 71).
+  - Shell.test: the "engine ids" assertion now covers the ids written at boot;
+    two new tests check that Market / News / the Radar panels mount on first
+    open and keep their ids afterwards.
+- Status/numbers (before → after, medians of interleaved rounds; the owner's
+  Chrome kept the machine at 50–100 % CPU throughout, so timings are noisy —
+  minima in brackets; the element and node counts are exact):
+  - 1440×900, 1x (6 rounds): elements at first commit 1,940 → 1,503 (−23 %),
+    after Radar + first candle 2,442 → 1,928, after 8 s 3,069 → 2,218 (−28 %);
+    CDP nodes 3,248 → 2,617 at boot, 5,199 → 3,588 at 8 s. Radar section
+    671 → 406, Market 140 → 0, News 32 → 0, Home 428 → 428. First candle
+    2,397 → 2,003 ms [1,737 → 1,761], long-task time to the candle
+    1,481 → 1,173 ms [766 → 954], layout 671 → 560 ms, style recalc
+    206 → 199 ms, script 608 → 498 ms.
+  - 1440×900, ×4 CPU (3 rounds): elements 1,876 → 1,438; long tasks to
+    candle + 8 s 15.3 → 12.4 s (81 → 61 tasks); script to candle
+    3.5 → 3.0 s; layout to candle 3.2 → 3.0 s; first candle 11.4 → 11.3 s
+    [10.7 → 9.1 s].
+  - 390×844 phone, ×4 (2 rounds): elements 1,873 → 1,395 (−26 %); Home at
+    first commit 420 → 246 elements (six bodies deferred, filled at ~4.6 s
+    idle); layouts in the first 20 s 147 → 107; style recalc 2.6 → 2.2 s;
+    first candle 11.6 → 11.0 s.
+  - Gates: lint 0, tsc, engine 2392, API 220, components 109 (+2), build,
+    bundle budgets (entry 68/80 KB, css 60/71 KB gz), smoke 12/12,
+    smoke:layout 12/12, smoke:styles (see PR).
+- Open: the palette grid (#palGrid, ~100 elements) and the alerts modal are
+  still built at boot (features/theme renders the grid in applyPalette; its
+  test expects that) — next candidates if the first screen needs more; the
+  Radar hero still re-renders once a second while the tab is open.
+
 ## 2026-12-11 — Exchange clock for bar times, live freshness chip next to the price
 - Asked: the countdown read SYNC (or a wrong time) on a phone whose clock is
   a few seconds off while the data was fine; and show how old the price on

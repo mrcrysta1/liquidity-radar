@@ -6,8 +6,8 @@
 // they cost no extra requests. The few that need data nobody else fetches
 // (market-wide stats, Fear & Greed history, longer BTC ranges) come from
 // features/home/homeData, cached and throttled to how often each changes.
-import { useEffect, useMemo, useState } from 'react'
-import type { ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import type { ReactNode, RefObject } from 'react'
 import { state } from '../services/store'
 import { signalData } from '../features/signals'
 import { bookMetrics, fmtUsd, liquidityScore } from '../features/charts/sidePanels/metrics'
@@ -58,6 +58,63 @@ function Arrow() {
   )
 }
 
+/**
+ * Whether a tile's body is built now, or once the tile is near the viewport.
+ *
+ * The dashboard is the first screen, but on a phone (one column, index.css
+ * `.dash-grid` at 760px) only the first few tiles are on it: the rest start
+ * well below the fold, and each one's body — a table, a chart, a list — was
+ * built before the first paint for nobody. On a wide screen the grid is three
+ * rows and all of it is on the first screen, so nothing is deferred there.
+ * In one column a tile marked `defer` renders its shell (card, header, link —
+ * so the column keeps its shape) and builds its body when it scrolls within a
+ * screen of the viewport, or at the browser's first idle moment after start,
+ * whichever comes first. Nothing is measured: a layout read here would force
+ * the first layout early, which is the cost this is meant to avoid.
+ */
+const ONE_COLUMN = '(max-width:760px)'
+function useNearViewport(ref: RefObject<HTMLElement | null>, defer: boolean): boolean {
+  const [near, setNear] = useState(
+    () =>
+      !defer ||
+      typeof window === 'undefined' ||
+      typeof IntersectionObserver === 'undefined' ||
+      !window.matchMedia ||
+      !window.matchMedia(ONE_COLUMN).matches,
+  )
+  useEffect(() => {
+    if (near) return
+    const el = ref.current
+    if (!el) {
+      setNear(true)
+      return
+    }
+    const w = window as Window & {
+      requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => number
+      cancelIdleCallback?: (id: number) => void
+    }
+    const show = () => setNear(true)
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) show()
+      },
+      { rootMargin: '100% 0px' },
+    )
+    io.observe(el)
+    let idle = 0
+    const t = setTimeout(() => {
+      if (w.requestIdleCallback) idle = w.requestIdleCallback(show, { timeout: 8000 })
+      else show()
+    }, 2500)
+    return () => {
+      io.disconnect()
+      clearTimeout(t)
+      if (idle && w.cancelIdleCallback) w.cancelIdleCallback(idle)
+    }
+  }, [near, ref])
+  return near
+}
+
 /** One dashboard card: an icon, a title, a link through, and its content. */
 function Tile({
   title,
@@ -65,6 +122,7 @@ function Tile({
   tab,
   cta,
   area,
+  defer,
   children,
 }: {
   title: string
@@ -73,10 +131,14 @@ function Tile({
   cta?: string
   /** Grid slot, see .dash-grid in index.css. */
   area: string
+  /** Below the fold in one column: build the body when near (useNearViewport). */
+  defer?: boolean
   children: ReactNode
 }) {
+  const ref = useRef<HTMLElement>(null)
+  const near = useNearViewport(ref, !!defer)
   return (
-    <section className={'card dt dt-' + area} aria-label={title}>
+    <section ref={ref} className={'card dt dt-' + area} aria-label={title}>
       <header className="dt-head">
         <span className="dt-ico">
           {typeof icon === 'string' ? <HomeIcon id={icon as HomeIconId} /> : icon}
@@ -89,7 +151,7 @@ function Tile({
           </button>
         )}
       </header>
-      <div className="dt-body">{children}</div>
+      <div className="dt-body">{near ? children : null}</div>
     </section>
   )
 }
@@ -622,22 +684,24 @@ export function HomeDashboard() {
         <Tile area="movers" title="Biggest Movers" icon="movers" tab="market" cta="Market">
           <MoversTile />
         </Tile>
-        <Tile area="venues" title="Cross-Exchange" icon="venues" tab="radar" cta="Venues">
+        {/* In one column the four tiles above fill the first screen; these
+            start below it and are built as they come near (Tile `defer`). */}
+        <Tile area="venues" title="Cross-Exchange" icon="venues" tab="radar" cta="Venues" defer>
           <VenuesTile />
         </Tile>
-        <Tile area="liqs" title="Liquidations" icon="liqs" tab="analysis" cta="Analysis">
+        <Tile area="liqs" title="Liquidations" icon="liqs" tab="analysis" cta="Analysis" defer>
           <LiquidationsTile now={now} />
         </Tile>
-        <Tile area="sentiment" title="Sentiment" icon="sentiment" tab="radar" cta="Index">
+        <Tile area="sentiment" title="Sentiment" icon="sentiment" tab="radar" cta="Index" defer>
           <SentimentTile />
         </Tile>
-        <Tile area="news" title="Headlines" icon="news" tab="news" cta="News">
+        <Tile area="news" title="Headlines" icon="news" tab="news" cta="News" defer>
           <NewsTile now={now} />
         </Tile>
-        <Tile area="watch" title="Quick Watchlist" icon="star" tab="market" cta="All coins">
+        <Tile area="watch" title="Quick Watchlist" icon="star" tab="market" cta="All coins" defer>
           <WatchlistTile />
         </Tile>
-        <Tile area="overview" title="Market Overview" icon="overview">
+        <Tile area="overview" title="Market Overview" icon="overview" defer>
           <MarketOverviewTile now={now} />
         </Tile>
       </div>

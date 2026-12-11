@@ -21,6 +21,10 @@ export function renderMemeUniverse(): void {
       + '<td><button class="sc-action-btn" data-chart-sym="' + sym + '" style="font-size:var(--text-xs);padding:3px 8px">Chart</button></td>'
       + '</tr>'
   }).filter(Boolean).join('')
-  $('memeBody')!.innerHTML = rows
-  $('memeCount')!.textContent = MEME_UNIVERSE.filter((s) => state.tickers[s]).length + ' MEME COINS'
+  // The Market tab mounts on first open (components/Shell): until then there is
+  // nothing to write into; the tab renders this table again when it mounts.
+  const body = $('memeBody')
+  if (body) body.innerHTML = rows
+  const count = $('memeCount')
+  if (count) count.textContent = MEME_UNIVERSE.filter((s) => state.tickers[s]).length + ' MEME COINS'
 }

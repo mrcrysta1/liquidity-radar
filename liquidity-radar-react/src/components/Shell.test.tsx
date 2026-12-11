@@ -78,7 +78,7 @@ describe('Shell', () => {
     expect(sections.filter((s) => !targets.includes(s))).toEqual([])
   })
 
-  it('exposes the ids the engine writes into', () => {
+  it('exposes the ids the engine writes into at boot', () => {
     render(<Shell />)
     for (const id of [
       'main',
@@ -94,9 +94,6 @@ describe('Shell', () => {
       'chartHostRadar',
       'chartHostCharts',
       'heroPrice',
-      'coinsBody',
-      'futuresBody',
-      'newsList',
       'toast',
       'thModal',
       'palGrid',
@@ -108,6 +105,35 @@ describe('Shell', () => {
     }
     expect(document.getElementById('symSelect')).toHaveAttribute('hidden')
     expect(document.getElementById('statusTxt')).toHaveTextContent('Try')
+  })
+
+  // The Market tables and the News wire are the first screen's largest
+  // subtrees for nobody: they are built when their tab is first opened, and
+  // the engine's renderers tolerate the ids being absent until then.
+  it('builds the Market tables and the News wire on first open, not at boot', () => {
+    render(<Shell />)
+    for (const id of ['coinsBody', 'futuresBody', 'memeBody', 'celebGrid', 'moVol', 'newsList', 'newsSearch', 'trendingList'])
+      expect(document.getElementById(id), id).toBeNull()
+    act(() => switchTab('market'))
+    for (const id of ['coinsBody', 'futuresBody', 'memeBody', 'celebGrid', 'moVol', 'topCoinsUpd'])
+      expect(document.getElementById(id), id).not.toBeNull()
+    act(() => switchTab('news'))
+    for (const id of ['newsList', 'newsSearch', 'newsMore', 'newsSrcClear', 'trendingList', 'breakingBox'])
+      expect(document.getElementById(id), id).not.toBeNull()
+    // Still there after leaving: the engine keeps writing into them.
+    act(() => switchTab('home'))
+    expect(document.getElementById('coinsBody')).not.toBeNull()
+    expect(document.getElementById('newsList')).not.toBeNull()
+  })
+
+  it('builds the Radar panels beside and below the chart on first open', () => {
+    render(<Shell />)
+    const radar = document.getElementById('tab-radar')!
+    expect(radar.querySelector('.rd-hero')).not.toBeNull()
+    expect(radar.querySelector('.rd-side, .rd-metrics, .rd-lower, #advLiqBody')).toBeNull()
+    act(() => switchTab('radar'))
+    for (const sel of ['.rd-side', '.rd-metrics', '.rd-lower', '#advLiqBody', '#advXexBadge'])
+      expect(radar.querySelector(sel), sel).not.toBeNull()
   })
 
   it('switching tabs moves the active class and hops the chart card to the Charts host', () => {
