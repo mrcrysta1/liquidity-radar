@@ -139,6 +139,33 @@ export class StreamMux {
     this.ensure()
   }
 
+  /**
+   * Back in view (tab shown again, app resumed): a socket whose every live
+   * stream has been silent longer than `silenceMs` is replaced now, without
+   * waiting for the per-stream stall limits (20–45 s) and the 5 s check. A
+   * phone's socket is often half-dead after the app sat in the background:
+   * the OS dropped the connection, but no close ever arrived, so the chart
+   * sat on a closed bar ("SYNC") for most of a minute. Returns true when it
+   * reconnected. A pending backoff is skipped instead (see wake()).
+   */
+  revive(silenceMs: number, now = Date.now()): boolean {
+    if (!this.ws && this.retryTimer) {
+      this.wake()
+      return true
+    }
+    if (!this.open || !this.server.size) return false
+    let newest = 0
+    for (const k of this.server) newest = Math.max(newest, this.since.get(k) ?? 0)
+    if (now - newest <= silenceMs) return false
+    this.retire()
+    this.opts.onDrop?.('silent on return')
+    // Not a failing network: reconnect at once, not after a backoff (if the
+    // host really is down, the close that follows starts the backoff afresh).
+    this.attempt = 0
+    this.ensure()
+    return true
+  }
+
   /** Close the socket and forget everything (e.g. the host changes). */
   dispose(): void {
     this.wanted.clear()
