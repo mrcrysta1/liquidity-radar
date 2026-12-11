@@ -23,7 +23,7 @@ import {
   valueOutputs,
 } from './registry.ts'
 import { createsCycle, sourceRef } from './graph.ts'
-import { isMtfKey } from './mtf.ts'
+import { barStepMs, isMtfKey } from './mtf.ts'
 import { moveBefore } from './paneMath.ts'
 import {
   MAX_SCRIPT,
@@ -93,18 +93,8 @@ export function tfGroupFor(stepMs: number): TfGroup {
   return stepMs < 60000 ? 's' : stepMs < 3600000 ? 'm' : 'h'
 }
 
-/**
- * The bar interval of a candle run: the smallest gap among the last few bars,
- * so a weekend or an exchange outage does not read as a longer interval.
- */
-export function barStepMs(c: Array<{ t: number }>): number {
-  let step = Infinity
-  for (let i = Math.max(1, c.length - 6); i < c.length; i++) {
-    const d = c[i].t - c[i - 1].t
-    if (d > 0 && d < step) step = d
-  }
-  return isFinite(step) ? step : 0
-}
+/** The bar interval of a candle run (lives in ./mtf, pure, so the indicator worker can use it). */
+export { barStepMs }
 
 /** Is `inst` set to show on charts of this interval group? */
 export const shownOnTf = (inst: IndicatorInstance, g: TfGroup): boolean =>
