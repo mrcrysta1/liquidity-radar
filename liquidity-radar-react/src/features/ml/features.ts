@@ -6,6 +6,7 @@
 import type { CandleFlat } from '../../services/market'
 import { calcRSI, calcMACD, calcBB, calcATR, emaArr } from '../../utils/indicators.ts'
 import { parseTimeframe } from '../../services/timeframe.ts'
+import { exchangeNow } from '../../services/exchangeClock.ts'
 
 export const FEATURE_NAMES = [
   'ret1',
@@ -118,8 +119,9 @@ export function allSteps(candles: CandleFlat[]): StepData[] {
  * label needs the bar's close), so predicting from a half-built bar — volume a
  * fraction of normal, range unfinished — asked it about a row unlike any it
  * learned from. Candles carry their open time `t`; `tf` is the bar interval.
+ * "Now" is the exchange's clock (services/exchangeClock), not the device's.
  */
-export function closedBars<T extends { t: number }>(candles: T[], tf: string, now = Date.now()): T[] {
+export function closedBars<T extends { t: number }>(candles: T[], tf: string, now = exchangeNow()): T[] {
   const sec = parseTimeframe(tf)
   if (!sec || !candles.length) return candles
   const last = candles[candles.length - 1]

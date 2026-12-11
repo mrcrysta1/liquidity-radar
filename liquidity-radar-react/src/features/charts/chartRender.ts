@@ -52,6 +52,7 @@ import { renkoSeriesOptions } from './series/renko'
 import { subscribeReversalSettings } from './series/reversalSettings'
 import { tfDef } from '../../services/timeframe'
 import { mountCloseTimer, updateCloseTimer } from './closeTimer'
+import { legendChipHtml } from './freshness'
 import { getTimeframe, tfLabel } from './timeframes'
 import { fmtChartDate, isDailyTf } from './timezone'
 import {
@@ -842,7 +843,13 @@ function renderLegend(
     tfLabel(getTimeframe()) +
     '<i>\u00b7</i>' +
     legendExchange(state.symbol) +
-    '</span><span class="leg-ohlc">' +
+    '</span>' +
+    // Age of the last tick (features/charts/freshness), on the symbol row: the
+    // O/H/L/C row fills its line at mid widths, so after it the chip wrapped
+    // to a line of its own. Outside .leg-ohlc, whose nth-child rules in
+    // index.css count its O/H/L/C/Vol children.
+    legendChipHtml() +
+    '<span class="leg-ohlc">' +
     val('O', o) +
     val('H', h) +
     val('L', l) +

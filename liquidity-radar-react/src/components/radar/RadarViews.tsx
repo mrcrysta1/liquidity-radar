@@ -17,6 +17,7 @@ import { cfmt, pfmt } from '../../utils/format'
 import { calcATR, calcBB, calcMACD, calcRSI } from '../../utils/indicators'
 import { useTick } from '../useTick'
 import { synthTicker } from '../../services/synthQuote'
+import { currentChip } from '../../features/charts/freshness'
 import { useFavorites, watchList } from '../../features/favorites/favorites'
 import { AreaChart } from '../home/charts'
 import { HomeIcon } from '../home/icons'
@@ -97,6 +98,9 @@ export function RadarHero() {
   const abs = last && t?.pct != null ? last - last / (1 + t.pct / 100) : null
   const trend = confluenceSummary()
   const up = (t?.pct ?? 0) >= 0
+  // Age of the last tick (features/charts/freshness); its one-second ticker
+  // also writes #heroAge in place, from the same cached value.
+  const chip = currentChip()
   return (
     <section className="card rd-hero" aria-label="Focused market">
       <div className="rd-hero-id">
@@ -124,6 +128,9 @@ export function RadarHero() {
               ({(abs >= 0 ? '+' : '') + (Math.abs(abs) >= 1 ? abs.toFixed(2) : abs.toPrecision(3))})
             </small>
           )}
+        </span>
+        <span id="heroAge" className={chip.cls}>
+          {chip.text}
         </span>
       </div>
       <dl className="rd-hero-stats">

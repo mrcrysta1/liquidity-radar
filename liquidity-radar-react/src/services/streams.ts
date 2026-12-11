@@ -24,6 +24,8 @@ import {
   mdResetTrade,
 } from './market'
 import { bucketEnd, mainFolder, tfDef } from './timeframe'
+import { exchangeNow } from './exchangeClock'
+import { noteTick, resetFreshness } from '../features/charts/freshness'
 import { noteStream } from './dataSources'
 import { StreamMux } from './streamMux'
 import { ingestTrade } from '../features/delta/delta'
@@ -261,8 +263,8 @@ export function resumeStreams(): void {
   syncPolling()
 }
 
-/** The chart's newest bar closed more than RESUME_STALE_MS ago: refill over REST now (at most every 5 s). */
-export function refillIfStale(now = Date.now()): boolean {
+/** The chart's newest bar closed more than RESUME_STALE_MS ago (by the exchange's clock): refill over REST now (at most every 5 s). */
+export function refillIfStale(now = exchangeNow()): boolean {
   const cb = lastCb
   const arr = state.candles
   if (!cb?.onKlineGap || !arr.length || now - gapRefillAt < 5000) return false
@@ -279,6 +281,7 @@ export function connectStreams(cb: StreamsCallbacks): void {
   // be painted onto this one's candle.
   lastTrade = null
   mdResetTrade()
+  resetFreshness()
   lastCb = cb
   watchStreams()
   const myGen = gen
@@ -294,6 +297,7 @@ export function connectStreams(cb: StreamsCallbacks): void {
   // re-polled by services/marketData instead (see SYNTH_POLL_MS).
   const perp = binancePerpOf(state.symbol)
   if ((isInstrument(state.symbol) && !perp) || isSynthetic(state.symbol)) {
+    resetFreshness(false)
     syncCount()
     cb.onStatus()
     return
@@ -349,6 +353,7 @@ export function connectStreams(cb: StreamsCallbacks): void {
       qvol: t.qvol,
       trades: t.trades,
     })
+    noteTick()
     cb.onTickerLive(t)
   }
   make('tk', WS + s + '@ticker', function (d: Any) {
@@ -446,6 +451,7 @@ export function connectStreams(cb: StreamsCallbacks): void {
     // On resampled intervals the folded bucket otherwise rewound every frame.
     c = keepNewerTrade(c, lastTrade, eventTime, bucketEnd(c.t, def))
     const arr = state.candles
+    noteTick()
     if (fromSocket) cb.onKlineLive()
     let pushed = false
     if (arr.length && arr[arr.length - 1].t === c.t) {
@@ -493,7 +499,8 @@ export function connectStreams(cb: StreamsCallbacks): void {
         if (gen !== myGen || !data.length) return
         const b = sb()
         const rows = data.slice(-2).sort((x, y) => x.t - y.t)
-        const now = Date.now()
+        // Closed by the exchange's clock, not the device's.
+        const now = exchangeNow()
         for (const r of rows) applyBase({ ...r, o: r.o + b, h: r.h + b, l: r.l + b, c: r.c + b }, now, bucketEnd(r.t, def) <= now, false)
         const last = rows[rows.length - 1]
         if (mdVal.price(last.c + b)) {
