@@ -1,1 +1,1 @@
-export { fngColor, renderTopCoins, renderFutures } from './snapshots'
+export { fngColor, renderTopCoins, renderFutures, setTopCoinsUpd } from './snapshots'

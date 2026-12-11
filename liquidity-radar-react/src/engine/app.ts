@@ -73,7 +73,7 @@ import { exitReplay } from '../features/charts/replay'
 import { analyzeSigCoin, onSigSearch, startAutoScan, switchSigMode } from '../features/signals'
 import { renderMemeUniverse } from '../features/bubbles'
 import { pushMsg } from '../features/chat/log' // not ../features/chat: keeps the assistant out of the boot bundle
-import { renderTopCoins, renderFutures } from '../features/snapshots'
+import { renderTopCoins, renderFutures, setTopCoinsUpd } from '../features/snapshots'
 import { startConfluence } from '../features/analysis/confluence'
 import { startDivergenceWatch } from '../features/analysis/oiDivergence'
 import { mlOnCandles, setMLWanted } from '../features/ml/store'
@@ -382,10 +382,12 @@ export function initApp(){
   wireMarketHooks({
     onTickers() {
       renderTicker();renderTopCoins();checkAlerts();
-      $('topCoinsUpd').textContent=(tickerFeed.freshness==='LIVE'?'LIVE':tickerFeed.freshness+' · '+tickerFeed.name.toUpperCase())+' · '+new Date().toLocaleTimeString();
+      // The Market tab may not be mounted yet (components/Shell): the badge
+      // text is kept and written when it is.
+      setTopCoinsUpd((tickerFeed.freshness==='LIVE'?'LIVE':tickerFeed.freshness+' · '+tickerFeed.name.toUpperCase())+' · '+new Date().toLocaleTimeString());
     },
     onTickersStale(){
-      $('topCoinsUpd').textContent=tickerFeed.freshness+' · '+new Date(tickerFeed.ts).toLocaleTimeString();
+      setTopCoinsUpd(tickerFeed.freshness+' · '+new Date(tickerFeed.ts).toLocaleTimeString());
     },
     onKlines(){ updateChartData(isNewDataset());runAnalytics();mlOnCandles(state.symbol, state.tf, state.candles);syncAlertLines();syncBotTradeLines(); },
     onKlineCache(){ syncAlertLines();syncBotTradeLines();

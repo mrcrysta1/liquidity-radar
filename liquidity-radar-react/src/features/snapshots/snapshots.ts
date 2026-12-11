@@ -24,8 +24,28 @@ function chgPill(p: number): string {
   return '<span class="cmc-pill ' + cls + '">' + (p > 0 ? '+' : '') + p.toFixed(2) + '%</span>'
 }
 
+// The Market tab is mounted the first time it is opened (components/Shell,
+// WhenTab), so every write below tolerates a missing element: the renders run
+// from the ticker loop all the while, and the tab calls them again on mount.
+const setText = (id: string, text: string): void => {
+  const el = $(id)
+  if (el) el.textContent = text
+}
+const setHtml = (id: string, html: string): void => {
+  const el = $(id)
+  if (el) el.innerHTML = html
+}
+
+let topCoinsNote = ''
+/** The Top Coins badge (feed freshness + time), remembered for a tab mounted later. */
+export function setTopCoinsUpd(text: string): void {
+  topCoinsNote = text
+  setText('topCoinsUpd', text)
+}
+
 export function renderTopCoins(): void {
-  $('coinsBody')!.innerHTML = HOT_LIST.map((k, i) => {
+  if (topCoinsNote) setText('topCoinsUpd', topCoinsNote)
+  setHtml('coinsBody', HOT_LIST.map((k, i) => {
     const c = COINS[k]
     const t = state.tickers[c.sym]
     if (!t) return ''
@@ -40,9 +60,9 @@ export function renderTopCoins(): void {
       + '<td class="vol-dim">' + (mc ? nfmt(mc.circulatingSupply) + ' ' + k : '—') + '</td>'
       + '<td class="vol-dim">' + cfmt(t.qvol) + '</td>'
       + '</tr>'
-  }).join('')
+  }).join(''))
 
-  $('celebGrid')!.innerHTML = CELEBS.map((k) => {
+  setHtml('celebGrid', CELEBS.map((k) => {
     const c = COINS[k]
     const t = state.tickers[c.sym]
     if (!t) return ''
@@ -53,32 +73,33 @@ export function renderTopCoins(): void {
       + '<div class="celeb-pr">$' + pfmt(t.last) + '</div>'
       + '<div class="celeb-mt"><span>' + chgHtml(t.pct) + '</span><span>' + cfmt(t.qvol) + '</span></div>'
       + '</div>'
-  }).join('')
+  }).join(''))
 
   const ts = HOT_LIST.map((k) => state.tickers[COINS[k].sym]).filter((t) => !!t)
   if (ts.length) {
     const vol = ts.reduce((a, t) => a + t.qvol, 0)
     const adv = ts.filter((t) => t.pct > 0).length
     const dec = ts.filter((t) => t.pct < 0).length
-    $('moVol')!.textContent = cfmt(vol)
-    $('moAdv')!.textContent = String(adv)
-    $('moDec')!.textContent = String(dec)
+    setText('moVol', cfmt(vol))
+    setText('moAdv', String(adv))
+    setText('moDec', String(dec))
     const sorted = [...ts].sort((a, b) => b.pct - a.pct)
     const top = sorted[0]
     const bot = sorted[sorted.length - 1]
     const topKey = Object.keys(COINS).find((k) => state.tickers[COINS[k].sym] === top)
     const botKey = Object.keys(COINS).find((k) => state.tickers[COINS[k].sym] === bot)
-    if (!state.fg) $('moFGc')!.innerHTML = topKey ? 'leader <span style="color:var(--green)">' + topKey + ' ' + (top.pct > 0 ? '+' : '') + top.pct.toFixed(1) + '%</span> · laggard <span style="color:var(--red)">' + botKey + ' ' + bot.pct.toFixed(1) + '%</span>' : ''
+    if (!state.fg) setHtml('moFGc', topKey ? 'leader <span style="color:var(--green)">' + topKey + ' ' + (top.pct > 0 ? '+' : '') + top.pct.toFixed(1) + '%</span> · laggard <span style="color:var(--red)">' + botKey + ' ' + bot.pct.toFixed(1) + '%</span>' : '')
   }
-  if (state.fg) {
-    $('moFG')!.textContent = (state.fg as FngData).value
-    $('moFG')!.style.color = fngColor(parseInt((state.fg as FngData).value, 10))
+  const moFG = $('moFG')
+  if (state.fg && moFG) {
+    moFG.textContent = (state.fg as FngData).value
+    moFG.style.color = fngColor(parseInt((state.fg as FngData).value, 10))
     // The caption under the index is its own reading ("Extreme fear"), not
     // the day's leader/laggard, which left the tile blank whenever that pair
     // could not be resolved.
     const fg = state.fg as FngData & { value_classification?: string }
     const cls = fg.value_classification ?? fg.classification
-    if (cls && $('moFGc')) $('moFGc')!.textContent = cls.toLowerCase()
+    if (cls) setText('moFGc', cls.toLowerCase())
   }
 }
 
@@ -93,7 +114,7 @@ function fundingPill(rate: number): string {
 /** Perpetual futures table — mark price, funding rate, 24h change, open
  * interest, for the same HOT_LIST set the spot table already tracks. */
 export function renderFutures(): void {
-  $('futuresBody')!.innerHTML = HOT_LIST.map((k, i) => {
+  setHtml('futuresBody', HOT_LIST.map((k, i) => {
     const c = COINS[k]
     const f = state.futures[k]
     if (!f) return ''
@@ -106,5 +127,5 @@ export function renderFutures(): void {
       + '<td class="vol-dim">' + (f.openInterest != null ? cfmt(f.openInterest * f.markPrice) : '—') + '</td>'
       + '<td class="vol-dim">' + cfmt(f.qvol) + '</td>'
       + '</tr>'
-  }).join('')
+  }).join(''))
 }

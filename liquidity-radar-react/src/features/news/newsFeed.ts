@@ -79,6 +79,23 @@ export function newsLoadPhase(): NewsPhase | 'idle' {
 }
 
 /**
+ * The News tab's markup is mounted the first time the tab opens
+ * (components/Shell, WhenTab), so the renders below write only when their
+ * element exists; this is what the tab calls once it has mounted, to show
+ * whatever the wire holds by then and to wire the toolbar.
+ */
+export function mountNewsUI(): void {
+  const search = $('newsSearch') as HTMLInputElement | null
+  if (search) search.value = newsState.query
+  if (newsCache.news.length) {
+    renderNewsAll()
+    return
+  }
+  if (newsStatus.phase === 'empty' || newsStatus.phase === 'error') renderNewsProblem(newsStatus.phase)
+  else wireNewsUI()
+}
+
+/**
  * Put the lr_news_cache copy on screen before any feed is asked. Safe to
  * call before the News tab exists; only fills in when nothing is shown yet.
  */
@@ -139,8 +156,10 @@ function renderNewsProblem(phase: 'empty' | 'error'): void {
       ? '<div class="fc-note">No stories in the feeds right now. They refresh every five minutes.</div>'
       : '<div class="fc-note">News unavailable — the feeds did not answer. Core radar features remain live via Binance. ' +
         '<button type="button" class="dt-cta" style="display:inline-flex;margin-left:6px" data-news-retry="1">Retry</button></div>'
-  $('newsCount')!.textContent = phase === 'empty' ? '0 STORIES' : 'OFFLINE'
-  $('newsMore')!.style.display = 'none'
+  const cnt = $('newsCount')
+  if (cnt) cnt.textContent = phase === 'empty' ? '0 STORIES' : 'OFFLINE'
+  const more = $('newsMore')
+  if (more) more.style.display = 'none'
   // Trending is ranked from the feed, so it has nothing to wait for either.
   const trend = $('trendingList')
   if (trend)
@@ -291,18 +310,23 @@ function renderNewsMeta(): void {
 function renderNewsList(): void {
   // Nothing loaded yet: leave the loading / unavailable message in place.
   if (!newsCache.news.length) return
+  const listEl = $('newsList')
+  if (!listEl) return
   const list = filteredNews()
   const shown = newsState.shown
-  $('newsCount')!.textContent =
-    (newsState.src || newsState.query ? list.length + ' / ' + newsCache.news.length : list.length) +
-    ' STORIES' +
-    cachedLabel()
+  const cnt = $('newsCount')
+  if (cnt)
+    cnt.textContent =
+      (newsState.src || newsState.query ? list.length + ' / ' + newsCache.news.length : list.length) +
+      ' STORIES' +
+      cachedLabel()
+  const more = $('newsMore')
   if (!list.length) {
-    $('newsList')!.innerHTML = '<div class="fc-note">No stories match this filter.</div>'
-    $('newsMore')!.style.display = 'none'
+    listEl.innerHTML = '<div class="fc-note">No stories match this filter.</div>'
+    if (more) more.style.display = 'none'
     return
   }
-  $('newsList')!.innerHTML = list
+  listEl.innerHTML = list
     .slice(0, shown)
     .map((n) => {
       const sentCls = n.sent === 'pos' ? 'sent-pos' : n.sent === 'neg' ? 'sent-neg' : 'sent-neu'
@@ -347,7 +371,7 @@ function renderNewsList(): void {
       )
     })
     .join('')
-  $('newsMore')!.style.display = list.length > shown ? 'block' : 'none'
+  if (more) more.style.display = list.length > shown ? 'block' : 'none'
 }
 
 /**
@@ -453,7 +477,8 @@ function applyNewsFilter({
 }: { word?: string; src?: string; query?: string; coin?: string } = {}): void {
   if (word) {
     newsState.query = word
-    ;($('newsSearch') as HTMLInputElement).value = word
+    const search = $('newsSearch') as HTMLInputElement | null
+    if (search) search.value = word
   }
   if (src !== undefined) newsState.src = src
   if (coin !== undefined) newsState.coin = coin
@@ -469,9 +494,10 @@ function applyNewsFilter({
   }
   const tags = document.querySelectorAll('.news-src-tag')
   tags.forEach((t) => t.classList.toggle('on', (t as HTMLElement).dataset.src === newsState.src))
-  const clear = $('newsSrcClear')!
-  clear.style.display = newsState.src ? 'inline-flex' : 'none'
-  if (newsState.src) $('newsSrcName')!.textContent = newsState.src
+  const clear = $('newsSrcClear')
+  if (clear) clear.style.display = newsState.src ? 'inline-flex' : 'none'
+  const srcName = $('newsSrcName')
+  if (newsState.src && srcName) srcName.textContent = newsState.src
   document
     .querySelectorAll('.news-coin-chip[data-coin]')
     .forEach((ch) =>
@@ -490,13 +516,18 @@ function wireNewsUI(): void {
       })
     }
   })
-  $('newsSrcClear')!.onclick = () => applyNewsFilter({ src: '' })
-  $('newsMore')!.onclick = () => {
-    newsState.shown += 30
-    renderNewsList()
-  }
-  ;($('newsSearch') as HTMLInputElement).oninput = () =>
-    applyNewsFilter({ query: ($('newsSearch') as HTMLInputElement).value })
+  // The toolbar exists only once the News tab has mounted (mountNewsUI wires
+  // it then); the document-level chip handler below is bound either way.
+  const clear = $('newsSrcClear')
+  if (clear) clear.onclick = () => applyNewsFilter({ src: '' })
+  const more = $('newsMore')
+  if (more)
+    more.onclick = () => {
+      newsState.shown += 30
+      renderNewsList()
+    }
+  const search = $('newsSearch') as HTMLInputElement | null
+  if (search) search.oninput = () => applyNewsFilter({ query: search.value })
   if (!newsCoinClicksBound) {
     newsCoinClicksBound = true
     document.addEventListener('click', (ev) => {
@@ -515,8 +546,8 @@ export async function fetchTrending(): Promise<void> {
   if (newsCache.news.length) {
     renderTrending(newsCache.news)
   } else {
-    $('trendingList')!.innerHTML =
-      '<div class="fc-note">Wait — loading trends with the news feed…</div>'
+    const box = $('trendingList')
+    if (box) box.innerHTML = '<div class="fc-note">Wait — loading trends with the news feed…</div>'
   }
 }
 
@@ -531,8 +562,11 @@ export async function fetchBreaking(): Promise<void> {
     )
     .slice(0, 4)
   if (!breaking.length) return
-  $('breakingBox')!.style.display = 'block'
-  $('breakingList')!.innerHTML = breaking
+  const box = $('breakingBox')
+  const list = $('breakingList')
+  if (!box || !list) return
+  box.style.display = 'block'
+  list.innerHTML = breaking
     .map((n) => {
       return (
         '<div class="bb-item"><span class="bb-live">BREAKING</span><a href="' +
