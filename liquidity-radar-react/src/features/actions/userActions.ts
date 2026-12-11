@@ -75,8 +75,23 @@ export function switchTab(tab: string): void {
   // The price-action chart is shown on both Radar and Charts — move the one
   // card into whichever of them is now visible.
   placeChartForTab(tab)
-  window.scrollTo({ top: 0 })
+  // Only when the page has actually been scrolled: this ran right after every
+  // tab section's class changed, so the scroll (like reading scrollY would)
+  // forced a full synchronous layout of ~5600 nodes — ~70ms a time on a
+  // desktop, three times during startup, far more on a phone — to move
+  // nowhere. The flag comes from the scroll event, which costs nothing.
+  if (pageScrolled) window.scrollTo({ top: 0 })
 }
+
+let pageScrolled = false
+if (typeof window !== 'undefined')
+  window.addEventListener(
+    'scroll',
+    () => {
+      pageScrolled = window.scrollY > 0
+    },
+    { passive: true },
+  )
 
 /**
  * Make `sym` the app's coin. By default this also brings up the Radar tab;

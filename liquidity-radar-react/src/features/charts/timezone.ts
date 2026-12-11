@@ -48,12 +48,18 @@ export const TZ_OPTIONS: TzOption[] = [
 const DAY_MS = 86_400_000
 
 /** The browser's IANA zone ("UTC" when Intl cannot say). */
+// Resolved once: the time axis asks for the zone on every label of every
+// paint, and Intl.DateTimeFormat().resolvedOptions() builds a formatter each
+// time (~60ms of a 7s pan). A browser's zone does not change under a page.
+let browserZoneCache: string | null = null
 export function browserZone(): string {
+  if (browserZoneCache) return browserZoneCache
   try {
-    return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
+    browserZoneCache = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
   } catch {
-    return 'UTC'
+    browserZoneCache = 'UTC'
   }
+  return browserZoneCache
 }
 
 /** True when Intl knows `zone`. */

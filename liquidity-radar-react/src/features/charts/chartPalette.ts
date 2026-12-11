@@ -125,8 +125,15 @@ export function volumeColor(up: boolean): string {
  * A phone-width plot (the ≤640px layout in index.css). The candles there get
  * ~290px, so every pixel the axis and the margins give back is visible.
  */
+// The price formatter asks this for every axis label on every paint, and
+// matchMedia() is not free (it showed as ~120ms of a 7s pan in a profile): one
+// MediaQueryList, read from its `matches` and kept current by its own event.
+let narrowMq: MediaQueryList | null | undefined
 export function narrowPlot(): boolean {
-  return typeof window !== 'undefined' && !!window.matchMedia && window.matchMedia('(max-width:640px)').matches
+  if (narrowMq === undefined) {
+    narrowMq = typeof window !== 'undefined' && !!window.matchMedia ? window.matchMedia('(max-width:640px)') : null
+  }
+  return !!narrowMq && narrowMq.matches
 }
 
 export function tvChartOptions(

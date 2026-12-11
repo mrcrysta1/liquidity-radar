@@ -14,6 +14,7 @@ import { chartSettings } from './chartSettings'
 import { getChartStyle } from './chartStyle'
 import { heikinAshiBar } from './series/heikinAshi'
 import { poll } from '../../services/pollScheduler'
+import { wrapSize } from './wrapSize'
 
 type Any = any
 
@@ -52,7 +53,20 @@ export function mountCloseTimer(chart: Any, series: () => Any): void {
   updateCloseTimer()
 }
 
+// The chart calls this from every crosshair move and every visible-range
+// change — several times per frame while panning — and each call reads layout
+// (clientHeight, scale width) and the chart's options. One pass per frame is
+// all a 1s countdown can show; the one-second tick still lands directly.
+let frame = 0
 export function updateCloseTimer(): void {
+  if (frame) return
+  frame = requestAnimationFrame(() => {
+    frame = 0
+    paintCloseTimer()
+  })
+}
+
+function paintCloseTimer(): void {
   if (!el || !deps) return
   const s = deps.series()
   const raw = state.candles[state.candles.length - 1]
@@ -80,10 +94,10 @@ export function updateCloseTimer(): void {
   } catch (e) {
     /* scale not mounted */
   }
-  const wrap = $('chartWrap')
   // The price pane only: below it sit the indicator panes (v5), and a
   // countdown parked over an RSI pane reads as that pane's value.
-  const paneH = mainPaneHeight(deps.chart, wrap ? wrap.clientHeight : 400)
+  // Observed wrap height (./wrapSize): no layout read per frame.
+  const paneH = mainPaneHeight(deps.chart, wrapSize().h || 400)
   if (y < 0 || y > paneH) {
     el.style.display = 'none'
     return
@@ -111,16 +125,29 @@ export function updateCloseTimer(): void {
 }
 
 let measureCtx: CanvasRenderingContext2D | null = null
+// chart.options() clones the whole options tree; a second is plenty for the
+// font and formatter, which change only with the theme or a settings edit.
+let optsCache: { at: number; fs: number; family: string; fmt: ((p: number) => string) | null } | null = null
+function chartTextOptions(chart: Any): { fs: number; family: string; fmt: ((p: number) => string) | null } {
+  const now = Date.now()
+  if (optsCache && now - optsCache.at < 1000) return optsCache
+  const o = chart.options()
+  optsCache = {
+    at: now,
+    fs: o.layout.fontSize || 12,
+    family: o.layout.fontFamily,
+    fmt: o.localization?.priceFormatter || null,
+  }
+  return optsCache
+}
 /** Width of the series' last-price axis label for `price`, in CSS pixels. */
 function labelWidth(chart: Any, price: number): number {
   try {
-    const o = chart.options()
-    const fs: number = o.layout.fontSize || 12
-    const fmt = o.localization?.priceFormatter
+    const { fs, family, fmt } = chartTextOptions(chart)
     const text: string = fmt ? fmt(price) : String(price)
     if (!measureCtx) measureCtx = document.createElement('canvas').getContext('2d')
     if (!measureCtx) return Infinity
-    measureCtx.font = fs + 'px ' + o.layout.fontFamily
+    measureCtx.font = fs + 'px ' + family
     return Math.ceil(1 + 5 + (fs / 12) * 10 + Math.ceil(measureCtx.measureText(text).width))
   } catch {
     return Infinity

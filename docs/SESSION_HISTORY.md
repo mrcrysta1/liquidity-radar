@@ -18,6 +18,60 @@ Entry format:
 
 ---
 
+## 2026-12-11 — Chart performance: fast load, fast clicks, fast price (ML off the main thread)
+- Asked: "price action chart fast loading, fast click response, fast price
+  response — enterprise performance".
+- Measured first (headless Chrome on the production build, 1440×900, also
+  ×4 CPU throttle ≈ a phone; probe scripts in the session scratchpad
+  `perf/`): streaming with five indicators kept the main thread ~98 % busy
+  (17 fps, 80 long tasks in 10 s); pan/zoom ran at 11 fps; clicks took
+  p50 288 ms to process; at ×4 the first candle took 16.7 s and adding one
+  indicator 4.5–6.3 s. CPU profiles put the blame on:
+  - **The direction model trained on the main thread** (features/ml,
+    TensorFlow CPU backend, two 40-epoch fits) after every timeframe or
+    coin change, because the ML overlay is on by default: ~3.7 s of
+    JavaScript per switch on a desktop, ~15 s on a phone, overlapping every
+    click that followed. It also pulled 510 KB of tfjs into the first load.
+  - Per-frame leaks while panning or ticking: `matchMedia()` for every
+    axis label (chartPalette narrowPlot), `Intl…resolvedOptions()` for every
+    time label (timezone browserZone), the candle countdown recomputed
+    several times a frame with layout reads and a `chart.options()` clone,
+    the drawings/VP/whale layer redrawn synchronously on every range event,
+    and style writes on every redraw (draw canvas size, pane legends) that
+    turned the next layout read into a forced reflow.
+  - Boot: `switchTab` scrolled to top three times, each a forced layout of
+    ~5600 nodes (~70 ms at 1x); the AI assistant chunk (88 KB) downloaded
+    in the same half second as the chart's own code.
+- Done (branch perf/chart-fast-response):
+  - features/ml/ml.worker.ts + mlClient.ts + mlProtocol.ts: the model is
+    trained, kept and queried in a Web Worker; the store (ml/store.ts) holds
+    a `TrainedSummary` (the honest numbers) and the prediction, never a
+    tensor; the signal scanner's neural read (signals/neuralSignal.ts) uses
+    the same client. Falls back to model.ts on the main thread if a worker
+    cannot start. tfjs no longer loads on the main thread at all.
+  - charts/wrapSize.ts: #chartWrap's size from one ResizeObserver, read by
+    the draw canvas, volume-profile overlay, whale bubbles and countdown
+    instead of clientWidth/clientHeight per paint. Draw-canvas and
+    pane-legend styles written only on change. Range changes coalesce into
+    the once-per-frame redraw. Countdown once per frame, options cached 1 s.
+    narrowPlot and browserZone memoised.
+  - userActions.switchTab scrolls only if the page was scrolled (scroll
+    event flag). components/WhenIdle.tsx mounts the AI assistant after the
+    first idle moment.
+- Status/numbers (1x desktop, before → after): live 10 s with five
+  indicators: main-thread busy 9.8 s → 2.4 s, 17 → 59 fps, long tasks
+  80 → 0; pan/zoom 11 → 64 fps, long tasks 71 → 0; add RSI 461 → 148 ms,
+  MACD 623 → 111 ms; coin switch long-task time 2.8 s → 0.8 s; input event
+  duration p50 288 → 48 ms; timeframe switches 0 long tasks (were 2–17).
+  ×4 CPU: first candle 16.7 s → 9.9 s. Tests +11 (mlClient protocol +
+  fallback, wrapSize, WhenIdle): engine 2383, API 220, components 103;
+  lint 0, tsc, build, bundle budgets (new `ml.worker` 151/161 KB gz).
+- Open: boot is now bounded by React + chart library + ~5600 DOM nodes and a
+  335 KB stylesheet (layout ~450 ms at 1x), not by any one function; a
+  smaller first screen (fewer eagerly rendered sections) is the next lever.
+  Headless Chrome has no GPU, so canvas paint time in the probes is
+  inflated; JS self-time and long-task counts are the trustworthy columns.
+
 ## 2026-12-10 — Indicator panes: drag to reorder, drag to resize, fold
 - Asked: "set the indicators movement like drag up and down and multiple
   functionalities".

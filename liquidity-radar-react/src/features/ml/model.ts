@@ -16,6 +16,36 @@ import { ensureCpuBackend } from './tfBackend'
 
 export type { Standardizer }
 
+/**
+ * What the UI needs to know about a trained model: its honest numbers and
+ * provenance, without the tensors. The model itself stays wherever it was
+ * trained (the ML worker, normally — see mlClient.ts), so this is what crosses
+ * the thread boundary and what the store keeps.
+ */
+export interface TrainedSummary {
+  /** Out-of-sample accuracy from the walk-forward holdout — the number to
+   * actually trust, since it's never seen the data it's scored on. */
+  backtestAccuracy: number
+  backtestN: number
+  /** Accuracy of always guessing the holdout's more common direction. The
+   *  model has an edge only to the extent it beats this (see edge.ts). */
+  baselineAccuracy: number
+  /** Holdout Brier score of the model's probabilities (lower is better). */
+  backtestBrier: number | null
+  /** Holdout Brier of the control that always predicts the training window's
+   *  up-rate. The probabilities carry information only if they beat this. */
+  baseRateBrier: number | null
+  trainedAt: number
+  symbol: string
+  tf: string
+  horizon: number
+}
+
+export function summarizeTrained(t: TrainedModel): TrainedSummary {
+  const { backtestAccuracy, backtestN, baselineAccuracy, backtestBrier, baseRateBrier, trainedAt, symbol, tf, horizon } = t
+  return { backtestAccuracy, backtestN, baselineAccuracy, backtestBrier, baseRateBrier, trainedAt, symbol, tf, horizon }
+}
+
 export interface TrainedModel {
   model: tf.LayersModel
   standardizer: Standardizer

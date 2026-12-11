@@ -37,6 +37,11 @@ const BUDGETS = [
   // CPU backend, and features/ml/tf.ts imports only core + layers + cpu. A
   // chunk with this name means the `@tensorflow/tfjs` umbrella crept back in.
   { match: /tfjs-backend-webgl/, kb: 0 },
+  // The direction model's worker (features/ml/ml.worker.ts): TensorFlow core
+  // + layers + CPU backend bundled into one file for its own thread, fetched
+  // only when a prediction is shown. Measured 2026-12-11 (perf/chart-fast-
+  // response) ~146 KB gz + 10 %.
+  { match: /ml\.worker/, kb: 161 },
   // Lazy ML chunks: loaded on demand (core 61, layers 51, cpu backend 33).
   { match: /tfjs-core|tfjs-layers|tfjs/, kb: 67 },
   // Lazy feature chunks, each opened on demand.

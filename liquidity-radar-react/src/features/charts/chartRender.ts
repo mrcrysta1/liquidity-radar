@@ -1,4 +1,5 @@
 import * as LightweightCharts from 'lightweight-charts'
+import { watchWrapSize, wrapSize } from './wrapSize'
 import { createZonedChart } from './zonedTimeScale'
 import { keepMainPane } from './chartPalette'
 import { chartSettings, subscribeChartSettings } from './chartSettings'
@@ -619,8 +620,11 @@ export function initChart(): void {
   })
   // The bar countdown hangs under the last-price label; moving the view moves
   // that label, so the countdown follows at once instead of on its 1s tick.
+  // Once per frame however many range events a pan or zoom produces: the
+  // redraw repaints every drawing, the volume profile and the whale bubbles,
+  // and the library fires several range changes per frame while dragging.
   chart.timeScale().subscribeVisibleTimeRangeChange(function () {
-    redrawDrawings()
+    scheduleDrawRedraw()
     updateCloseTimer()
   })
   // The chart resizes itself; these only need to follow it. One exception:
@@ -969,10 +973,16 @@ function placePaneLegends(): void {
   } catch {
     return
   }
+  // Style writes only on a change: this runs on every redraw, and a write
+  // that changes nothing still invalidates layout for the next read.
   box.querySelectorAll<HTMLElement>('.pane-legend').forEach((el) => {
     const top = tops.at(Number(el.dataset.pane))
-    el.style.display = top == null ? 'none' : ''
-    if (top != null) el.style.top = top + 4 + 'px'
+    const display = top == null ? 'none' : ''
+    if (el.style.display !== display) el.style.display = display
+    if (top != null) {
+      const px = top + 4 + 'px'
+      if (el.style.top !== px) el.style.top = px
+    }
   })
 }
 /** The pane owner's row: a grip to drag the pane, arrows and a fold button. */
@@ -2008,6 +2018,7 @@ function setupDrawLayer(): void {
     wrap.appendChild(cv)
   }
   chartState.drawCanvas = cv
+  watchWrapSize(wrap)
   const overlay = document.createElement('div')
   overlay.id = 'drawHit'
   // touch-action:none: while a tool is armed (the only time this layer is
@@ -2343,14 +2354,20 @@ function resizeDrawCanvas(): void {
   const wrap = $('chartWrap')
   if (!cv || !wrap) return
   const dpr = window.devicePixelRatio || 1
-  const w = wrap.clientWidth
-  const h = wrap.clientHeight
+  // Observed size (./wrapSize), not clientWidth: this runs every redraw.
+  const { w, h } = wrapSize()
+  if (!w && !h) return
   if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) {
     cv.width = Math.round(w * dpr)
     cv.height = Math.round(h * dpr)
   }
-  cv.style.width = w + 'px'
-  cv.style.height = h + 'px'
+  // Written only on a change: this runs on every redraw (each pan frame, each
+  // tick), and an unconditional style write invalidated layout every time, so
+  // the next clientWidth read anywhere forced a synchronous reflow.
+  const ws = w + 'px'
+  const hs = h + 'px'
+  if (cv.style.width !== ws) cv.style.width = ws
+  if (cv.style.height !== hs) cv.style.height = hs
 }
 /**
  * Endpoints of a drawing in canvas pixels, rays already extended. The renderer
