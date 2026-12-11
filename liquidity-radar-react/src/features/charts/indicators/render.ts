@@ -33,18 +33,12 @@ import {
 import { indicatorDef, instanceLabel, sourceSeries, takesMtf, valueOutputs } from './registry'
 import type { IndicatorDef, OutputDef } from './registry'
 import { computeAll } from './graph'
-import type { Computed, Frame } from './graph'
+import type { Computed } from './graph'
 import { cloudView } from './cloud'
 import { vprofileView } from './vprofile'
-import {
-  alignIndex,
-  mtfApplies,
-  mtfBarsNeeded,
-  mtfLabel,
-  mtfStepMs,
-  resampleTo,
-  withForming,
-} from './mtf'
+import { mtfApplies, mtfBarsNeeded, mtfLabel } from './mtf'
+import { htfNeeded, makeFramer, readsPine } from './compute'
+import { openIndicatorChannel } from './indicatorsClient'
 import { mtfCandles, mtfVersion, subscribeMtf } from './mtfFeed'
 import { state } from '../../../services/store'
 import { narrowPlot, volumeColor } from '../chartPalette'
@@ -82,6 +76,22 @@ interface Held {
   updates?: number
   /** The output's own visibility (Style tab), as applyLook last saw it. */
   vis?: boolean
+  /** Worker-computed outputs: the candles last drawn (count, first and last
+   *  open time), whether the last bar had a point, and the channel's answer
+   *  version drawn. Undefined when drawn from a page compute. */
+  drawnN?: number
+  first0?: number
+  last0?: number
+  lastHad?: boolean
+  rev?: number
+}
+
+/** An instance to draw: computed, or (`pending`) still in the worker. */
+type Active = Computed<IndicatorInstance> & {
+  /** Values not ready for these candles yet: keep what is drawn. */
+  pending?: boolean
+  /** Outputs from the worker, whose per-bar changes the channel tracks. */
+  fromWorker?: boolean
 }
 
 /**
@@ -89,7 +99,7 @@ interface Held {
  * MACD or ATR on PEPE printed 0.00 on the axis, labels and legend. Large
  * histograms (volume, OBV) keep the abbreviated volume format.
  */
-function syncPaneFormat(h: Held, data: Any[], fixed?: number): void {
+function syncPaneFormat(h: Held, values: ArrayLike<number | null | undefined>, fixed?: number): void {
   if (h.kind === 'signal' || h.kind === 'cloud') return
   // A precision chosen on the Style tab wins, on any pane.
   if (fixed != null) {
@@ -102,7 +112,10 @@ function syncPaneFormat(h: Held, data: Any[], fixed?: number): void {
   }
   if (h.scaleId === 'right') return
   let max = 0
-  for (const d of data) if (isFinite(d.value)) max = Math.max(max, Math.abs(d.value))
+  for (let i = 0; i < values.length; i++) {
+    const v = values[i] as number
+    if (isFinite(v)) max = Math.max(max, Math.abs(v))
+  }
   if (!max) return
   if (h.kind === 'histogram' && max >= 1000) return
   const pf = max >= 1 ? { type: 'price' as const, precision: 2, minMove: 0.01 } : priceFormatFor(max)
@@ -138,11 +151,16 @@ export interface IndicatorRendererOptions {
   /** localStorage key under which this chart's pane sizes (divider drags,
    *  folded panes) persist. Without one they last for the session. */
   sizesKey?: string
+  /** Worker results landed: redraw (`redraw` renders the last candles
+   *  again, which is the default). */
+  onResult?(redraw: () => void): void
 }
 
 export interface IndicatorRenderer {
   attach(chart: Any): void
-  render(candles: CandleFlat[]): void
+  /** Draw over `candles`. `fromResult`: a redraw for a worker answer, which
+   *  asks the worker for nothing new (the chart's own refresh does). */
+  render(candles: CandleFlat[], fromResult?: boolean): void
   legend(candles: CandleFlat[], at?: number): LegendEntry[]
   refreshColors(): void
   clear(): void
@@ -257,17 +275,29 @@ export function createIndicatorRenderer(
   // crosshair all want the same result over the same candles: compute once.
   // A live tick replaces the last candle object and an indicator edit replaces
   // the item list, so either one misses the cache; a Pine script finishing
-  // its compile clears it.
+  // its compile, or a worker answer landing, clears it.
   let memo: {
     items: IndicatorInstance[]
     candles: CandleFlat[]
     n: number
     last: CandleFlat
     mtf: number
-    out: Array<Computed<IndicatorInstance>>
+    ver: number
+    out: Active[]
   } | null = null
   const offPine = subscribePine(() => (memo = null))
-  function computeActive(candles: CandleFlat[]): Array<Computed<IndicatorInstance>> {
+  /** The candles of the last draw, for a redraw when the worker answers. */
+  let lastCandles: CandleFlat[] = []
+  // Built-in indicators are computed in a worker (./indicatorsClient); this
+  // chart's channel tells it what changed and hands back the outputs.
+  const chan = openIndicatorChannel(() => {
+    memo = null
+    if (!chart) return
+    const redraw = () => renderIndicators(lastCandles, true)
+    if (opts.onResult) opts.onResult(redraw)
+    else redraw()
+  })
+  function computeActive(candles: CandleFlat[]): Active[] {
     const items = getItems()
     const n = candles.length
     const m = memo
@@ -278,54 +308,87 @@ export function createIndicatorRenderer(
       m.candles === candles &&
       m.n === n &&
       m.last === candles[n - 1] &&
-      m.mtf === mtf
+      m.mtf === mtf &&
+      m.ver === chan.version
     )
       return m.out
-    const out = computeAll(
-      items,
-      candles,
-      (inst, c) => (inst.type === PINE_TYPE ? pineLive(inst, c) : indicatorDef(inst.type)),
-      sourceSeries,
-      framer(candles),
-    )
-    memo = { items, candles, n, last: candles[n - 1], mtf, out }
+    const out = computeIn(items, candles)
+    memo = { items, candles, n, last: candles[n - 1], mtf, ver: chan.version, out }
     return out
   }
 
+  /** The def for an instance: Pine scripts are built from their run. */
+  const defOf = (inst: IndicatorInstance, c: CandleFlat[]) =>
+    inst.type === PINE_TYPE ? pineLive(inst, c) : indicatorDef(inst.type)
+  /** Everything computed here, on the page: the path without a worker. */
+  function computeHere(items: IndicatorInstance[], candles: CandleFlat[]): Active[] {
+    return computeAll(items, candles, defOf, sourceSeries, framer(candles))
+  }
+
   /**
-   * Multi-timeframe inputs: the higher-timeframe bars an instance computes
-   * on (fetched, else folded from the chart's), with the forming bar rebuilt
-   * from the chart's live bars, and the map back onto chart bars. One frame
-   * per timeframe and wait setting per redraw.
+   * Catalogue instances from the worker, Pine scripts (whose defs live on the
+   * page) here, in the list's order. A catalogue instance reading a script's
+   * output can only be computed next to it, so such a set stays on the page;
+   * so does everything once the worker is gone.
+   */
+  /** The catalogue instances the worker computes, or null for none (page only). */
+  function workerItems(items: IndicatorInstance[], candles: CandleFlat[]): IndicatorInstance[] | null {
+    if (!candles.length || chan.dead) return null
+    const builtins = items.filter((i) => i.type !== PINE_TYPE)
+    return builtins.length && !readsPine(items) ? builtins : null
+  }
+  function computeIn(items: IndicatorInstance[], candles: CandleFlat[]): Active[] {
+    const builtins = workerItems(items, candles)
+    const view = builtins ? chan.view(builtins, candles) : null
+    if (!view) return computeHere(items, candles)
+    const pines = items.filter((i) => i.type === PINE_TYPE)
+    const pineOut = new Map(
+      (pines.length ? computeHere(pines, candles) : []).map((c) => [c.inst.uid, c] as const),
+    )
+    const out: Active[] = []
+    for (const inst of items) {
+      if (!inst.visible) continue
+      if (inst.type === PINE_TYPE) {
+        const c = pineOut.get(inst.uid)
+        if (c) out.push(c)
+        continue
+      }
+      const def = indicatorDef(inst.type)
+      if (!def) continue
+      const r = view.results.get(inst.uid)
+      if (r) out.push({ inst, def, outputs: r.outputs, host: r.host, fromWorker: true })
+      else if (view.pending.has(inst.uid)) out.push({ inst, def, outputs: {}, host: null, pending: true })
+    }
+    return out
+  }
+
+  /** Fetched higher-timeframe bars the worker's instances compute on. */
+  function htfFor(items: IndicatorInstance[], candles: CandleFlat[]) {
+    const sym = opts.symbol ? opts.symbol() : ''
+    const bars: Record<string, CandleFlat[] | null> = {}
+    let sig = sym + '|' + mtfVersion()
+    for (const tf of htfNeeded(items, candles)) {
+      const b = sym ? mtfCandles(sym, tf, mtfBarsNeeded(candles, tf)) : null
+      bars[tf] = b
+      sig += '|' + tf + ':' + (b ? b.length + ':' + b[0]?.t + ':' + b[b.length - 1]?.t : '-')
+    }
+    return { sig, bars }
+  }
+
+  /**
+   * Multi-timeframe inputs (see ./compute makeFramer): fetched bars for this
+   * chart's symbol, else the chart's own bars folded.
    */
   function framer(candles: CandleFlat[]) {
-    const step = barStepMs(candles)
-    const times = candles.map((c) => c.t)
-    const frames = new Map<string, Frame>()
-    return (inst: IndicatorInstance, def: IndicatorDef): Frame | null => {
-      const tf = inst.tf
-      if (!tf || inst.type === PINE_TYPE || !takesMtf(def) || !mtfApplies(tf, step)) return null
-      const key = tf + (inst.tfWait ? '|w' : '')
-      let f = frames.get(key)
-      if (!f) {
-        const sym = opts.symbol ? opts.symbol() : ''
-        const fetched = sym ? mtfCandles(sym, tf, mtfBarsNeeded(candles, tf)) : null
-        const base = fetched && fetched.length ? fetched : resampleTo(candles, tf)
-        const htf = withForming(base, candles, tf)
-        f = {
-          candles: htf,
-          idx: alignIndex(
-            times,
-            step,
-            htf.map((c) => c.t),
-            mtfStepMs(tf),
-            !!inst.tfWait,
-          ),
-        }
-        frames.set(key, f)
-      }
-      return f
-    }
+    return makeFramer(
+      candles,
+      opts.symbol
+        ? (tf, bars) => {
+            const sym = opts.symbol!()
+            return sym ? mtfCandles(sym, tf, bars) : null
+          }
+        : null,
+    )
   }
 
   const GUIDE_COLOR = 'rgba(148,163,184,.5)'
@@ -678,10 +741,10 @@ export function createIndicatorRenderer(
    * Bring a held series in line with the instance's Style settings. Cheap to
    * call every refresh: it only touches the series when the look changed.
    */
-  function applyLook(h: Held, out: OutputDef, inst: IndicatorInstance, force = false): void {
+  function applyLook(h: Held, out: OutputDef, inst: IndicatorInstance, force = false): boolean {
     const lk = outputLook(inst, out)
     const sig = JSON.stringify(lk)
-    if (!force && h.lookSig === sig) return
+    if (!force && h.lookSig === sig) return false
     h.lookSig = sig
     h.vis = lk.visible
     const vis = lk.visible && !folded(h.scaleId)
@@ -708,6 +771,7 @@ export function createIndicatorRenderer(
     else if (kind === 'candles')
       h.series.applyOptions({ visible: vis, upColor: lk.color, wickUpColor: lk.color })
     else h.series.applyOptions({ visible: vis, color: lk.color })
+    return true
   }
 
   function histColor(
@@ -734,10 +798,10 @@ export function createIndicatorRenderer(
    * still runs every tenth refresh, for outputs that revise earlier bars
    * (pivots, repainting scripts).
    */
-  function pushData(h: Held, data: Any[]): void {
+  function pushData(h: Held, data: Any[], force = false): void {
     const n = data.length
     const first = n ? data[0].time : null
-    if (n && h.n === n && h.first === first && (h.updates ?? 0) < 10) {
+    if (!force && n && h.n === n && h.first === first && (h.updates ?? 0) < 10) {
       h.series.update(data[n - 1])
       h.updates = (h.updates ?? 0) + 1
       return
@@ -748,9 +812,90 @@ export function createIndicatorRenderer(
     h.updates = 0
   }
 
+  const finite = (v: number | null | undefined): v is number => v != null && isFinite(v)
+
+  /**
+   * A worker-computed output whose values changed only from bar `from` on
+   * (one live bar, or a new one): hand the chart those points with update()
+   * instead of rebuilding and re-sending the whole history. True when drawn
+   * (or nothing changed); false when it needs the full path below — a point
+   * that would have to disappear, a gap that recolours the bar before it,
+   * markers, or candles that are not the ones last drawn.
+   */
+  function drawTail(
+    h: Held,
+    def: IndicatorDef,
+    out: OutputDef,
+    inst: IndicatorInstance,
+    outs: Record<string, ArrayLike<number | null>>,
+    candles: CandleFlat[],
+  ): boolean {
+    const n = candles.length
+    if (h.rev == null || h.drawnN == null || !n || n < h.drawnN || h.first0 !== candles[0].t) return false
+    const kind = out.kind || 'line'
+    // The volume profile draws the candles themselves, not computed values.
+    if (kind === 'vprofile' || kind === 'candles') return false
+    const cloud = kind === 'cloud'
+    const keys = cloud ? [out.between?.[0] || '', out.between?.[1] || ''] : [out.key]
+    let from = Infinity
+    for (const k of keys) from = Math.min(from, chan.changedSince(inst.uid, k, h.rev))
+    // Volume bars take their colour from the candle: the live one is redrawn.
+    if (def.id === 'volume') from = Math.min(from, h.drawnN - 1)
+    if (from >= n && h.drawnN === n && h.last0 === candles[n - 1].t) {
+      h.rev = chan.version
+      return true
+    }
+    if (kind === 'signal') return false
+    from = Math.min(from, n)
+    if (from < h.drawnN - 1) return false
+    const a = outs[keys[0]] || []
+    const b = cloud ? outs[keys[1]] || [] : null
+    const has = (i: number) => finite(a[i]) && (!b || finite(b[i]))
+    // update() cannot take a point away again.
+    if (from === h.drawnN - 1 && h.lastHad && !has(from)) return false
+    if (out.gaps) {
+      // A gap turns the point before it transparent (see the full path).
+      if (from === h.drawnN - 1 && !h.lastHad) return false
+      for (let i = from; i < n; i++) if (!has(i)) return false
+    }
+    const lk = outputLook(inst, out)
+    for (let i = from; i < n; i++) {
+      if (!has(i)) continue
+      const time = Math.floor(candles[i].t / 1000)
+      let point: Any
+      if (cloud) {
+        const own = lk.custom ? undefined : out.colors?.[i]
+        point = { time, a: a[i], b: b![i], ...(own ? { color: own } : {}) }
+      } else {
+        point = { time, value: a[i] }
+        const own = out.colors?.[i]
+        if (lk.custom) {
+          if (kind === 'histogram') point.color = lk.color
+        } else if (own) point.color = own
+        else if (kind === 'histogram') point.color = histColor(def, out, a as (number | null)[], i, candles[i])
+      }
+      h.series.update(point)
+    }
+    h.drawnN = n
+    h.last0 = candles[n - 1].t
+    h.lastHad = has(n - 1)
+    h.rev = chan.version
+    // A later page-computed draw must not take the update() shortcut on these counts.
+    h.n = undefined
+    if (!cloud) syncPaneFormat(h, a, inst.precision)
+    return true
+  }
+
   /** Full redraw for the given candles. Cheap enough to run on every data load. */
-  function renderIndicators(candles: CandleFlat[]): void {
+  function renderIndicators(candles: CandleFlat[], fromResult = false): void {
     if (!chart) return
+    lastCandles = candles
+    if (!fromResult) {
+      // Ask the worker for these candles; what it has now is drawn below.
+      const items = getItems()
+      const builtins = workerItems(items, candles)
+      if (builtins) chan.request(builtins, candles, () => htfFor(builtins, candles))
+    }
     const wanted = new Set<string>()
     const panes: string[] = []
 
@@ -758,8 +903,19 @@ export function createIndicatorRenderer(
     // nothing (and their series go), though others may still read them.
     const tf = tfGroupFor(barStepMs(candles))
     const pineShown = new Set<string>()
-    computeActive(candles).forEach(({ inst, def, outputs: outs, host }) => {
+    computeActive(candles).forEach((act) => {
+      const { inst, def, outputs: outs, host } = act
       if (!shownOnTf(inst, tf)) return
+      if (act.pending) {
+        // Still being computed for these candles: its series stay as drawn
+        // (and in their panes) until the answer lands and redraws them.
+        held.forEach((h, key) => {
+          if (!key.startsWith(inst.uid + '.')) return
+          wanted.add(key)
+          if (h.scaleId !== 'right' && panes.indexOf(h.scaleId) === -1) panes.push(h.scaleId)
+        })
+        return
+      }
       const scaleId = scaleOf(host)
       if (scaleId !== 'right' && def.outputs.length && panes.indexOf(scaleId) === -1)
         panes.push(scaleId)
@@ -773,6 +929,7 @@ export function createIndicatorRenderer(
         // A precision taken off again leaves a series rebuilt rather than
         // guessing the format it had before.
         const unfixed = h?.fixedPrec != null && inst.precision == null
+        let restyled = false
         if (!h || h.scaleId !== scaleId || h.kind !== kind || unfixed) {
           if (h) {
             try {
@@ -785,12 +942,28 @@ export function createIndicatorRenderer(
           h.lookSig = JSON.stringify(outputLook(inst, out))
           h.vis = outputLook(inst, out).visible
           held.set(key, h)
-        } else applyLook(h, out, inst)
+        } else restyled = applyLook(h, out, inst)
         const lk = outputLook(inst, out)
         if (!lineHost && kind !== 'signal' && kind !== 'cloud' && kind !== 'vprofile') lineHost = h
         // Pine drawings hang off a plotted series where there is one.
         const plotted = (k: string) => k !== 'signal' && k !== 'cloud' && k !== 'vprofile'
         if (!pineHost.h || (plotted(kind) && !plotted(pineHost.h.kind))) pineHost.h = h
+        // Worker outputs: only what changed since the last draw (restyled
+        // points carry their colour, so a new look redraws them all).
+        if (act.fromWorker && !restyled && drawTail(h, def, out, inst, outs, candles)) return
+        const n = candles.length
+        if (act.fromWorker) {
+          h.drawnN = n
+          h.first0 = candles[0]?.t
+          h.last0 = candles[n - 1]?.t
+          const a = outs[kind === 'cloud' ? out.between?.[0] || '' : out.key] || []
+          const b = kind === 'cloud' ? outs[out.between?.[1] || ''] || [] : null
+          h.lastHad = finite(a[n - 1]) && (!b || finite(b[n - 1]))
+          h.rev = chan.version
+        } else h.rev = undefined
+        // A full draw of worker values sets every point: they may have
+        // changed anywhere (markers keep the old update-the-last-point path).
+        const force = !!act.fromWorker && kind !== 'signal'
         const data: Any[] = []
         if (out.kind === 'vprofile') {
           // The bars themselves: the series bins them as it draws (./vprofile).
@@ -817,7 +990,7 @@ export function createIndicatorRenderer(
             const own = lk.custom ? undefined : out.colors?.[i]
             data.push({ time: Math.floor(candles[i].t / 1000), a: va, b: vb, ...(own ? { color: own } : {}) })
           }
-          pushData(h, data)
+          pushData(h, data, force)
           return
         }
         if (out.kind === 'candles') {
@@ -894,8 +1067,8 @@ export function createIndicatorRenderer(
               size: 1,
             })
           })
-        pushData(h, data)
-        syncPaneFormat(h, data, inst.precision)
+        pushData(h, data, force)
+        syncPaneFormat(h, values, inst.precision)
         // lightweight-charts v5: markers are a plugin on the series.
         if (out.kind === 'signal') {
           // The plugin pads the autoscale by a marker's height plus its text
@@ -1015,7 +1188,9 @@ export function createIndicatorRenderer(
     if (!candles.length) return []
     const tf = tfGroupFor(barStepMs(candles))
     const out: IndicatorColumn[] = []
-    computeActive(candles).forEach(({ inst, def, outputs: outs }) => {
+    // The export wants every value now, not the worker's next answer: an
+    // occasional click, computed here.
+    computeHere(getItems(), candles).forEach(({ inst, def, outputs: outs }) => {
       if (!inst.visible || !shownOnTf(inst, tf)) return
       const name = instanceLabel(def, inst.params)
       valueOutputs(def)
@@ -1035,6 +1210,9 @@ export function createIndicatorRenderer(
         const h = held.get(keyOf(inst, out.key))
         if (!h) return
         applyLook(h, out, inst, true)
+        // Palette colours are baked into some points (volume bars): the
+        // next draw sends every point again.
+        h.rev = undefined
         // Clouds and signal carriers never show a label.
         if (out.kind !== 'cloud' && out.kind !== 'signal')
           h.series.applyOptions({ lastValueVisible: paneLabel(h.scaleId !== 'right', out) })
@@ -1047,6 +1225,7 @@ export function createIndicatorRenderer(
     held.forEach((h) => {
       h.series.setData([])
       h.n = 0
+      h.drawnN = undefined
     })
   }
 
@@ -1072,6 +1251,7 @@ export function createIndicatorRenderer(
     blank: blankIndicators,
     dispose() {
       offPine()
+      chan.dispose()
       memo = null
       clearIndicators()
       if (unlisten) unlisten()
@@ -1100,17 +1280,32 @@ export interface LegendEntry {
 
 // ---------------------------------------------------------------- main chart
 
+/** Called when worker-computed indicators land for the main chart. */
+const resultListeners: Array<() => void> = []
 const main = createIndicatorRenderer(getIndicators, {
   symbol: () => state.symbol,
   pineBarColors: true,
   sizesKey: 'lr-paneSizes',
+  // The chart redraws with its legend and panes (chartRender); until it has
+  // registered, the renderer redraws on its own.
+  onResult: (redraw) => (resultListeners.length ? resultListeners.forEach((fn) => fn()) : redraw()),
 })
+/** The main chart registers its redraw for worker-computed indicators here. */
+export function onIndicatorResult(fn: () => void): () => void {
+  resultListeners.push(fn)
+  return () => {
+    const i = resultListeners.indexOf(fn)
+    if (i !== -1) resultListeners.splice(i, 1)
+  }
+}
 // Higher-timeframe bars landing redraw every chart (each renderer's memo is
 // keyed on the feed's version, so it recomputes).
 subscribeMtf(pokeIndicatorStores)
 export const attachIndicatorChart = (c: Any): void => main.attach(c)
-/** Full redraw for the given candles. Cheap enough to run on every data load. */
-export const renderIndicators = (candles: CandleFlat[]): void => main.render(candles)
+/** Full redraw for the given candles. Cheap enough to run on every data load.
+ *  `fromResult`: redrawing a worker answer (asks the worker for nothing). */
+export const renderIndicators = (candles: CandleFlat[], fromResult = false): void =>
+  main.render(candles, fromResult)
 export const indicatorLegend = (candles: CandleFlat[], at?: number): LegendEntry[] =>
   main.legend(candles, at)
 /** Re-tint every series — called when the palette or light/dark mode changes. */

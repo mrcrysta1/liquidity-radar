@@ -52,6 +52,19 @@ export function mtfBucketStart(t: number, tf: string): number {
   return Math.floor((t - off) / s) * s + off
 }
 
+/**
+ * The bar interval of a candle run: the smallest gap among the last few bars,
+ * so a weekend or an exchange outage does not read as a longer interval.
+ */
+export function barStepMs(c: Array<{ t: number }>): number {
+  let step = Infinity
+  for (let i = Math.max(1, c.length - 6); i < c.length; i++) {
+    const d = c[i].t - c[i - 1].t
+    if (d > 0 && d < step) step = d
+  }
+  return isFinite(step) ? step : 0
+}
+
 /** Does a `tf` input change anything on a chart of bars `chartStep` apart? */
 export function mtfApplies(tf: string | undefined, chartStep: number): boolean {
   return !!tf && mtfStepMs(tf) > chartStep && chartStep > 0
