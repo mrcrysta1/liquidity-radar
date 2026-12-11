@@ -8,6 +8,8 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        // Self-update install + system settings screens (see AppShellPlugin).
+        registerPlugin(AppShellPlugin.class);
         super.onCreate(savedInstanceState);
         EdgeToEdge.enable(this);
         // The WebView scales every font by the phone's font-size setting, which

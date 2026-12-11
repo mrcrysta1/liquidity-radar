@@ -22,6 +22,25 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
 
+            <!-- Google sign-in comes back here. The system browser finishes the
+                 OAuth round trip (Google refuses embedded web views) and is
+                 sent to the site's /auth/native page, which Android hands to
+                 this app as a verified App Link (public/.well-known/assetlinks.json);
+                 the page itself falls back to the custom scheme below when the
+                 link is not verified. src/native.ts reads the code from the URL. -->
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="liquidity-radar-seven.vercel.app" android:pathPrefix="/auth/native" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="@string/custom_url_scheme" android:host="auth" />
+            </intent-filter>
+
         </activity>
 
         <provider
@@ -38,4 +57,9 @@
     <!-- Permissions -->
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Alert notifications (Android 13+ asks the user once; src/native.ts asks on first launch). -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- Self-update: hand a downloaded APK to the package installer (AppShellPlugin). -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 </manifest>
