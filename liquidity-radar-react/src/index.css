@@ -5174,6 +5174,17 @@ html[data-palette="glass"] .acct-card{background:linear-gradient(145deg,rgba(255
 .legend .leg-ohlc{display:inline-flex;flex-wrap:wrap;align-items:baseline;gap:0 4px}
 .legend .leg-k{color:var(--muted)}
 .legend .leg-k:not(:first-child){margin-left:6px}
+/* Age of the last tick next to the price (features/charts/freshness): a muted
+   chip, amber past 5 s, red past 20 s, "· polling" on the REST fallback. Its
+   width is reserved so 0.4 s → 12 s does not nudge the row; .off is a symbol
+   with no live source at all. */
+.price-age{display:inline-block;min-width:3.6em;font-size:11px;line-height:1.3;color:var(--dim);font-variant-numeric:tabular-nums;white-space:nowrap}
+.price-age.warn{color:var(--amber)}
+.price-age.bad{color:var(--red)}
+.price-age.off{display:none}
+.rd-hero-price span.price-age{font-family:var(--mono);font-size:11px;font-weight:600;color:var(--dim)}
+.rd-hero-price span.price-age.warn{color:var(--amber)}
+.rd-hero-price span.price-age.bad{color:var(--red)}
 /* Indicator rows: name, params, values; eye / remove on hover, always on touch */
 .legend .leg-ind{display:inline-flex;align-items:center;gap:6px;font-size:12px;border-radius:3px;padding:0 2px;pointer-events:auto}
 .legend .leg-ind i{color:var(--txt);font-size:12px}
@@ -5196,6 +5207,7 @@ html[data-palette="glass"] .acct-card{background:linear-gradient(145deg,rgba(255
 .chart-layout.multi .cw-narrow .legend .leg-k:nth-child(7){margin-left:0}
 .chart-layout.multi .cw-narrow .whale-legend{display:none}
 .chart-layout.multi .cw-tiny .legend .leg-ohlc,.chart-layout.multi .cw-tiny .legend .leg-ind{display:none}
+.chart-layout.multi .cw-narrow .legend .price-age{display:none}
 /* Companion cells: the same legend a size smaller, on one line */
 .rc-legend{
   background:none;padding:0;border-radius:0;

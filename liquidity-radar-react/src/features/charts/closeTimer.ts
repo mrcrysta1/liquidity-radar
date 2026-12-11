@@ -7,6 +7,7 @@
 import { $ } from '../../utils/dom'
 import { state } from '../../services/store'
 import { bucketEnd, tfDef } from '../../services/timeframe'
+import { exchangeNow } from '../../services/exchangeClock'
 import { getTimeframe } from './timeframes'
 import { isReplayOn } from './replay'
 import { chartPalette, mainPaneHeight } from './chartPalette'
@@ -104,7 +105,9 @@ function paintCloseTimer(): void {
   }
   const maxY = paneH - 20
   const def = tfDef(getTimeframe())
-  const left = bucketEnd(last.t, def) - Date.now()
+  // The exchange's clock: a phone a few seconds off read SYNC or a wrong
+  // countdown while the bars themselves were fine.
+  const left = bucketEnd(last.t, def) - exchangeNow()
 
   el.style.display = 'block'
   // Same colour as the last-price label it hangs under (see tvLastPrice).

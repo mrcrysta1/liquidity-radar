@@ -1,5 +1,6 @@
 import { isInstrument } from '../constants/instruments'
 import { state } from './store'
+import { exchangeNow } from './exchangeClock'
 import { $ } from '../utils/dom'
 import { DEFAULT_TF, isTf, normalizeTf } from './timeframe'
 import { lruSet, lruTouch } from '../utils/lru'
@@ -157,8 +158,8 @@ let lastTradeAt = 0
 export function mdNoteTrade(tradeTimeMs: number): void {
   if (tradeTimeMs > lastTradeAt) lastTradeAt = tradeTimeMs
 }
-/** Milliseconds since that print; Infinity before the first one. */
-export function mdTradeAge(now = Date.now()): number {
+/** Milliseconds since that print, by the exchange's clock; Infinity before the first one. */
+export function mdTradeAge(now = exchangeNow()): number {
   return lastTradeAt ? Math.max(0, now - lastTradeAt) : Infinity
 }
 export function mdResetTrade(): void {

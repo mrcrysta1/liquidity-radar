@@ -8,6 +8,7 @@ import { Suspense, lazy, useEffect, useMemo, useState } from 'react'
 import { ALL_SOURCES, SOURCE_GROUPS, sourceStats, unmatchedHosts } from '../services/dataSources'
 import type { DataSource, Transport } from '../services/dataSources'
 import { cooldownLeft, isRateLimited } from '../api/rateLimit'
+import { clockKnown, clockOffset, offsetLabel } from '../services/exchangeClock'
 import { PALETTES, applyPalette, activePalette } from '../features/theme/theme'
 import { useTick } from './useTick'
 import { Empty } from './common/State'
@@ -121,7 +122,9 @@ function SystemSettings() {
             {live}
             <small style={{ fontSize: '14px', color: 'var(--dim)' }}> / {ALL_SOURCES.length}</small>
           </div>
-          <div className="ms">seen since this page loaded the app</div>
+          <div className="ms">
+            seen since this page loaded the app · exchange clock {offsetLabel(clockOffset(), clockKnown())}
+          </div>
         </div>
         <div className="metric">
           <div className="ml">

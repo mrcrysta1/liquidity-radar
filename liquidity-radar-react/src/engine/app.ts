@@ -37,6 +37,9 @@ import { fetchMarketCaps } from '../services/coingecko'
 import { fetchFuturesSnapshot } from '../services/futures'
 import { poll } from '../services/pollScheduler'
 import { cooldownLeft } from '../api/rateLimit'
+import { jget } from '../api/client'
+import { startExchangeClock } from '../services/exchangeClock'
+import { startFreshnessTicker } from '../features/charts/freshness'
 import { initAdvanced } from '../features/advanced'
 import {
   fetchTickers,
@@ -290,6 +293,11 @@ function init(){
   goldQuotes();
   fetchKlines(state.symbol);
   connectStreams(streamCb);
+  // The exchange's clock (services/exchangeClock): one cheap round trip, so the
+  // countdown and the stale-bar checks stop trusting the device's time. And
+  // the age-of-last-tick chips next to the price (features/charts/freshness).
+  startExchangeClock((url)=>jget(url,{to:5000}));
+  startFreshnessTicker();
   initTheme();
   syncMLWanted();
   wireNewsUI();
