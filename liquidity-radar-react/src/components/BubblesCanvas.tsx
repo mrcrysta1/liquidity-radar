@@ -12,6 +12,7 @@ import { COINS } from '../constants/market'
 import { state } from '../services/store'
 import { setSymbol, switchTab } from '../features/actions/userActions'
 import { useTick } from './useTick'
+import { canvasDpr } from '../features/charts/canvasDpr'
 import { MkIco } from './market/MarketHead'
 import { MK_ICONS } from './market/mkIcons'
 
@@ -163,9 +164,11 @@ export function BubblesCanvas() {
       const rect = container.getBoundingClientRect()
       sizeRef.current = { w: rect.width, h: 560 }
       setStage((p) => (Math.abs(p.w - rect.width) < 1 ? p : { w: rect.width, h: 560 }))
-      const dpr = window.devicePixelRatio || 1
-      canvas.width = rect.width * dpr
-      canvas.height = 560 * dpr
+      // Capped on phones (features/charts/canvasDpr): the simulation repaints
+      // the whole canvas every frame.
+      const dpr = canvasDpr(rect.width, 560)
+      canvas.width = Math.round(rect.width * dpr)
+      canvas.height = Math.round(560 * dpr)
       canvas.style.width = rect.width + 'px'
       canvas.style.height = '560px'
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0)

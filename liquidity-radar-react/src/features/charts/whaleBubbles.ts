@@ -21,6 +21,7 @@ import { getWhaleView, onWhaleFlowChange, syncWhaleSymbol } from '../whales/whal
 import type { WhaleOrder } from '../whales/whaleFlow'
 import { bubbleRadius } from '../whales/whaleMath'
 import { fmtChartDate } from './timezone'
+import { fitCanvas } from './canvasDpr'
 
 
 type Any = any
@@ -70,14 +71,11 @@ function clear(ctx: CanvasRenderingContext2D, cw: number, ch: number): void {
 
 function paint(): void {
   if (!canvas || !chart || !candleSeries) return
-  const dpr = window.devicePixelRatio || 1
   // Observed wrap size (./wrapSize): the canvas fills the wrap, and a
-  // clientWidth read here forced a reflow on every tick.
+  // clientWidth read here forced a reflow on every tick. Ratio capped on
+  // phones (./canvasDpr).
   const { w: cw, h: ch } = wrapSize()
-  if (canvas.width !== Math.round(cw * dpr) || canvas.height !== Math.round(ch * dpr)) {
-    canvas.width = Math.round(cw * dpr)
-    canvas.height = Math.round(ch * dpr)
-  }
+  const dpr = fitCanvas(canvas, cw, ch)
   const ctx = canvas.getContext('2d')
   if (!ctx) return
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
