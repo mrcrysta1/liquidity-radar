@@ -58,7 +58,9 @@ if (!existsSync(DIST)) throw new Error('dist/ not found — run `npm run build` 
 
 const server = http.createServer((req, res) => {
   const pathname = decodeURIComponent((req.url || '/').split('?')[0])
-  const file = resolve(DIST, pathname === '/' ? 'index.html' : pathname.slice(1))
+  // /c/<coin> and /chart/<coin> are the app too (vercel.json rewrites them to index.html).
+  const spa = pathname === '/' || /^\/(c|chart)(\/|$)/.test(pathname)
+  const file = resolve(DIST, spa ? 'index.html' : pathname.slice(1))
   if (!file.startsWith(DIST + '\\') && !file.startsWith(DIST + '/')) {
     res.writeHead(403)
     res.end()
@@ -336,6 +338,10 @@ async function pickCoin(query, sym) {
 async function freshLoad(seed) {
   await page.evaluate((seed) => {
     localStorage.clear()
+    // A fresh visit starts on /: the chart's address (/c/<coin>?tf=…, written
+    // by features/charts/chartRoute while a chart tab is up) would otherwise
+    // outlive the cleared storage and pick the coin on reload.
+    history.replaceState(null, '', '/')
     // The first-visit tour (features/onboarding/tour.ts) covers the toolbar.
     localStorage.setItem('tour:v1', '1')
     for (const [k, v] of Object.entries(seed))
