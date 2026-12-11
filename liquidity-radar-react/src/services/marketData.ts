@@ -17,6 +17,7 @@ import { tradeTape } from './tradeTape'
 import { state } from './store'
 import {
   md,
+  mdCache,
   mdCacheGet,
   mdCachePut,
   mdDebug,
@@ -31,6 +32,7 @@ import { DEFAULT_TF, createFolder, mainFolder, mergeOlderPage, mergeReload, resa
 import type { Folder } from './timeframe'
 import {
   fetchKlinesChain,
+  fetchPerpKlinesChain,
   klineStreamLive,
   setKlineFeed,
   tickerChain,
@@ -38,7 +40,18 @@ import {
 } from './failover'
 import type { KlineReq } from './failover'
 import type { ChainResult } from './providerChain'
-import { candleStoreGet, candleStorePut } from './candleStore'
+import { candleStoreGet, candleStoreKey, candleStorePut } from './candleStore'
+import { chartRoute, routeOf } from './priceSource'
+import type { PriceRoute } from './priceRoute'
+
+/**
+ * The main chart's series key: SYMBOL|tf, plus |perp while it shows the
+ * perpetual (services/priceSource) — every cache, stored copy, dedupe and
+ * retry keyed on it keeps spot and perp bars apart.
+ */
+function seriesKey(sym: string, tf: string, route: PriceRoute = routeOf(sym, tf)): string {
+  return candleStoreKey(String(mdSym(sym)), tf, route.source)
+}
 
 export interface MarketHooks {
   onTickers(): void
@@ -80,7 +93,11 @@ export async function fetchTickers(): Promise<void> {
     // already seconds old must not step its price back (nor drop the 24h
     // `open` the tape recomputes the change from). Merge stats, keep the price.
     const live = mdTradeAge() < 15_000 ? state.symbol : null
+    // On the perpetual (services/priceSource) the focused coin's row is the
+    // perp's own ticker stream; a spot snapshot would step it onto spot.
+    const perpSym = chartRoute().source === 'perp' ? state.symbol : null
     Object.keys(r.data).forEach((sym) => {
+      if (sym === perpSym && state.tickers[sym]) return
       const cur = state.tickers[sym] as (Record<string, number> & { open?: number }) | undefined
       if (sym === live && cur && cur.last > 0) {
         const d = r.data[sym] as unknown as Record<string, number | undefined>
@@ -121,7 +138,14 @@ async function fetchBase(
   need: number,
   before = 0,
   req?: KlineReq,
+  route?: PriceRoute,
 ): Promise<{ rows: CandleFlat[]; source: KlineSource }> {
+  // The main chart on "Price source: Perp": the coin's perpetual, through a
+  // failover chain of its own (services/failover perpKlineChain).
+  if (route?.source === 'perp') {
+    const { data, ...source } = await fetchPerpKlinesChain(route.sym, base, need, before, req)
+    return { rows: data, source }
+  }
   // Metals, energy, FX, indices and equities are priced by Yahoo, not
   // Binance. Dispatching here — the one place candles enter the app — means
   // the chart, the indicators, the ML model and the scanner all work on a
@@ -199,7 +223,9 @@ export async function fetchKlineRows(
   before: number,
 ): Promise<CandleFlat[]> {
   const def = tfDef(tf)
-  const { rows } = await fetchBase(sym, def.base, Math.max(1, bars) * def.factor, before - 1)
+  // Bar replay's sub-bars of the charted coin come from the market it charts.
+  const route = sym === state.symbol ? routeOf(sym, tf) : undefined
+  const { rows } = await fetchBase(sym, def.base, Math.max(1, bars) * def.factor, before - 1, undefined, route)
   return resample(rows, def).filter((r) => r.t < before)
 }
 
@@ -207,9 +233,10 @@ export async function loadCandles(
   sym: string,
   tf: string,
   req?: KlineReq,
+  route?: PriceRoute,
 ): Promise<{ candles: CandleFlat[]; folder: Folder; source: KlineSource }> {
   const def = tfDef(tf)
-  const { rows, source } = await fetchBase(sym, def.base, TARGET_CANDLES * def.factor, 0, req)
+  const { rows, source } = await fetchBase(sym, def.base, TARGET_CANDLES * def.factor, 0, req, route)
   const folder = createFolder(def)
   folder.seed(rows)
   return { candles: resample(rows, def).slice(-MAX_KEEP), folder, source }
@@ -228,7 +255,7 @@ let historyDone = false
 let historyRun = 0
 
 function historyIdent(): string {
-  return mdSym(state.symbol) + '|' + mdTf(state.tf || DEFAULT_TF)
+  return seriesKey(state.symbol, mdTf(state.tf || DEFAULT_TF))
 }
 /** True when there is nothing more to fetch for the current symbol/interval. */
 export function historyExhausted(): boolean {
@@ -272,6 +299,7 @@ export async function fetchOlderKlines(): Promise<number> {
       // The user is dragging this chart back: ahead of background work, and
       // dropped unsent if the symbol/interval changes first.
       { priority: 'high', isStale: () => ident !== historyIdent() },
+      routeOf(state.symbol, tf),
     )
     // Symbol/interval changed mid-flight, or the candles were reloaded (a reset)
     // and this page no longer abuts the oldest one held.
@@ -329,7 +357,7 @@ function schedulePrimaryProbe(key: string): void {
     // Only while the chart is otherwise frozen: with the live stream ticking
     // the chart is current, and a reload would reset the user's viewport.
     const tf = mdTf(state.tf || DEFAULT_TF)
-    if (mdSym(state.symbol) + '|' + tf !== key) return
+    if (seriesKey(state.symbol, tf) !== key) return
     if (klineStreamLive()) schedulePrimaryProbe(key)
     else fetchKlines(state.symbol)
   }, PRIMARY_PROBE_MS)
@@ -347,7 +375,7 @@ function scheduleSynthPoll(key: string): void {
   klineRetry = setTimeout(() => {
     klineRetry = null
     const tf = mdTf(state.tf || DEFAULT_TF)
-    if (mdSym(state.symbol) + '|' + tf !== key) return
+    if (seriesKey(state.symbol, tf) !== key) return
     // A hidden tab has nobody watching; check again later instead.
     if (typeof document !== 'undefined' && document.hidden) scheduleSynthPoll(key)
     else fetchKlines(state.symbol)
@@ -376,7 +404,7 @@ export function handOffCandles(sym: string, tf: string, candles: CandleFlat[], f
 let storeShown = ''
 /** True while the main chart shows the stored copy of its series, not a live load. */
 export function klinesFromStore(): boolean {
-  return storeShown !== '' && storeShown === mdSym(state.symbol) + '|' + mdTf(state.tf || DEFAULT_TF)
+  return storeShown !== '' && storeShown === seriesKey(state.symbol, mdTf(state.tf || DEFAULT_TF))
 }
 
 // The load in flight: a refill asked for the same series while it runs (the
@@ -387,7 +415,10 @@ const LOADING_DEDUPE_MS = 15_000
 
 export async function fetchKlines(sym: string): Promise<void> {
   const tf = mdTf(state.tf || DEFAULT_TF)
-  const key = mdSym(sym) + '|' + tf
+  // Spot or the perpetual (services/priceSource), fixed for this load.
+  const route = routeOf(sym, tf)
+  const perp = route.source === 'perp'
+  const key = seriesKey(sym, tf, route)
   if (
     loading &&
     loading.key === key &&
@@ -436,10 +467,15 @@ export async function fetchKlines(sym: string): Promise<void> {
     // The visible chart's history jumps the Binance queue; once a newer load
     // supersedes this one, its still-queued pages are dropped unsent (and the
     // StaleRequestError lands in the seq check below).
-    const { candles, folder, source } = await loadCandles(sym, tf, {
-      priority: 'high',
-      isStale: () => seq !== klineSeq,
-    })
+    const { candles, folder, source } = await loadCandles(
+      sym,
+      tf,
+      {
+        priority: 'high',
+        isStale: () => seq !== klineSeq,
+      },
+      route,
+    )
     if (seq !== klineSeq) return
     if (!candles.length) throw new Error('empty')
     // Same symbol and interval as on screen, and the fresh bars overlap what
@@ -464,7 +500,9 @@ export async function fetchKlines(sym: string): Promise<void> {
       scheduleKlineRetry()
       return
     }
-    mdCachePut(state.symbol, tf, candles)
+    // The short-lived cache is keyed SYMBOL|tf and read by layout cells,
+    // which stream spot: perp bars stay out of it.
+    if (!perp) mdCachePut(state.symbol, tf, candles)
     candleStorePut(key, state.candles)
     klineAttempt = 0
     hooks!.onKlines()
@@ -476,8 +514,11 @@ export async function fetchKlines(sym: string): Promise<void> {
     // REST fallback: recent cached candles — or the stored copy already on
     // screen — so the chart isn't left blank
     const shown = state.candlesKey === candlesTag(sym, tf) && state.candles.length ? state.candles : null
-    const cached =
-      mdCacheGet(state.symbol, tf) || md.candles[mdSym(state.symbol) + '|' + tf] || shown
+    // The in-memory copies are keyed SYMBOL|tf whatever the source, so on
+    // the perpetual only the bars already on screen (this load's own) count.
+    const cached = perp
+      ? shown
+      : mdCacheGet(state.symbol, tf) || md.candles[mdSym(state.symbol) + '|' + tf] || shown
     if (cached && cached.length) {
       state.candles = cached
       state.candlesKey = candlesTag(state.symbol, tf)
@@ -516,15 +557,25 @@ export async function fetchOB(): Promise<void> {
   }
   // Scoped to the symbol asked for: a late book for the previous coin must
   // not land in this coin's slot (or under its md.ob key).
+  // On the perpetual (services/priceSource) the book is the perp's, as its
+  // depth stream is; fapi serves 20 levels, not 15 (the ladder shows 15).
+  const route = chartRoute()
   await symbolScoped(
     () => state.symbol,
     (sym) =>
-      jget('https://api.binance.com/api/v3/depth?symbol=' + mdSym(sym) + '&limit=15') as Promise<{
+      jget(
+        route.source === 'perp'
+          ? 'https://fapi.binance.com/fapi/v1/depth?symbol=' + route.sym + '&limit=20'
+          : 'https://api.binance.com/api/v3/depth?symbol=' + mdSym(sym) + '&limit=15',
+      ) as Promise<{
         bids: Array<Array<string | number>>
         asks: Array<Array<string | number>>
       }>,
     (d, sym) => {
-      const ob = { bids: d.bids.map((b) => [+b[0], +b[1]]), asks: d.asks.map((a) => [+a[0], +a[1]]) }
+      const ob = {
+        bids: d.bids.slice(0, 15).map((b) => [+b[0], +b[1]]),
+        asks: d.asks.slice(0, 15).map((a) => [+a[0], +a[1]]),
+      }
       if (!mdStoreOB(sym, ob)) return
       state.ob = ob
     },
@@ -683,4 +734,15 @@ export function resetCandles(): void {
   mainFolder.key = ''
   mainFolder.folder = null
   storeShown = ''
+}
+
+/**
+ * The price source changed (services/priceSource): drop the charted coin's
+ * in-memory series, which are keyed SYMBOL|tf whatever their source, so no
+ * fallback path can serve the other market's bars under this one.
+ */
+export function forgetSeries(sym: string): void {
+  const prefix = String(mdSym(sym)) + '|'
+  for (const k of Object.keys(md.candles)) if (k.startsWith(prefix)) delete md.candles[k]
+  for (const k of Object.keys(mdCache.data)) if (k.startsWith(prefix)) delete mdCache.data[k]
 }

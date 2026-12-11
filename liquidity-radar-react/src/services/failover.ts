@@ -20,6 +20,8 @@ import { $ } from '../utils/dom'
 import { BASE_MS, DEFAULT_TF, resample } from './timeframe'
 import { KlineHub } from './streamMux'
 import { poll } from './pollScheduler'
+import { chartRoute } from './priceSource'
+import { sourceSuffix } from './priceRoute'
 import {
   ProviderChain,
   createPacer,
@@ -164,21 +166,25 @@ function fromRows(rows: unknown): CandleFlat[] {
     .reverse()
 }
 
+/** `category`: 'spot' for the spot pair, 'linear' for its USDT perpetual (same symbol). */
 function bybitKlines(
   sym: string,
   base: string,
   need: number,
   before: number,
+  category: 'spot' | 'linear' = 'spot',
 ): Promise<CandleFlat[] | null> {
   const iv = BYBIT_IV[base]
   if (!iv)
     return (
-      viaSupported(base, BYBIT_IV, need, (sub, n) => bybitKlines(sym, sub, n, before)) ||
+      viaSupported(base, BYBIT_IV, need, (sub, n) => bybitKlines(sym, sub, n, before, category)) ||
       Promise.resolve(null)
     )
   return pageKlines(need, before, 1000, MAX_PAGES, async (limit, endTime) => {
     const r = (await jget(
-      'https://api.bybit.com/v5/market/kline?category=spot&symbol=' +
+      'https://api.bybit.com/v5/market/kline?category=' +
+        category +
+        '&symbol=' +
         mdSym(sym) +
         '&interval=' +
         iv +
@@ -195,16 +201,18 @@ function okxInst(sym: string): string {
   return String(mdSym(sym)).replace(/USDT$/, '') + '-USDT'
 }
 
+/** `swap`: the USDT perpetual (BTC-USDT-SWAP, priced per coin like spot) instead of the spot pair. */
 function okxKlines(
   sym: string,
   base: string,
   need: number,
   before: number,
+  swap = false,
 ): Promise<CandleFlat[] | null> {
   const bar = OKX_BAR[base]
   if (!bar)
     return (
-      viaSupported(base, OKX_BAR, need, (sub, n) => okxKlines(sym, sub, n, before)) ||
+      viaSupported(base, OKX_BAR, need, (sub, n) => okxKlines(sym, sub, n, before, swap)) ||
       Promise.resolve(null)
     )
   // /candles holds the latest 1440 bars at 300 a page; older history lives
@@ -217,6 +225,7 @@ function okxKlines(
         (deep ? 'history-candles' : 'candles') +
         '?instId=' +
         okxInst(sym) +
+        (swap ? '-SWAP' : '') +
         '&bar=' +
         bar +
         '&limit=' +
@@ -302,8 +311,9 @@ function klineStore(): ChainStore<CandleFlat[]> {
 export const klineChain = new ProviderChain<[string, string, number, number, KlineReq?], CandleFlat[]>(
   [
     { id: 'binance', name: 'Binance', fn: binanceKlines },
-    { id: 'bybit', name: 'Bybit', fn: bybitKlines },
-    { id: 'okx', name: 'OKX', fn: okxKlines },
+    // Four arguments only: the fifth (request options) is Binance's alone.
+    { id: 'bybit', name: 'Bybit', fn: (sym, base, need, before) => bybitKlines(sym, base, need, before) },
+    { id: 'okx', name: 'OKX', fn: (sym, base, need, before) => okxKlines(sym, base, need, before) },
   ],
   // The request options say how to wait, not what to fetch: keep them out of
   // the last-good key (klineStore reads its fourth element).
@@ -323,6 +333,47 @@ export function fetchKlinesChain(
   req?: KlineReq,
 ): Promise<ChainResult<CandleFlat[]>> {
   return klineChain.get(String(mdSym(sym)), base, need, before, req)
+}
+
+// ---- Perpetual candle history ------------------------------------------
+// The main chart on "Price source: Perp" (services/priceSource): the coin's
+// USDⓈ-M perpetual from Binance futures, then the same contract on Bybit
+// (linear) and OKX (swap), then a last good copy. A chain of its own, so its
+// breakers and last-good copies never stand in for spot's (nor spot's for it).
+const FAPI_KLINE_URL = 'https://fapi.binance.com/fapi/v1/klines'
+
+function binancePerpKlines(sym: string, base: string, need: number, before: number, req?: KlineReq) {
+  // fapi pages 1500 rows at a time (spot: 1000).
+  return pageKlines(need, before, 1500, MAX_PAGES, async (limit, endTime) => {
+    const url =
+      FAPI_KLINE_URL + '?symbol=' + sym + '&interval=' + base + '&limit=' + limit + (endTime ? '&endTime=' + endTime : '')
+    const rows = (await jget(url, req)) as unknown[]
+    return rows.map(mdFromK).filter((c): c is CandleFlat => !!c)
+  })
+}
+
+/** Perpetual candle history: Binance futures → Bybit linear → OKX swap → last good copy. */
+export const perpKlineChain = new ProviderChain<[string, string, number, number, KlineReq?], CandleFlat[]>(
+  [
+    { id: 'binance', name: 'Binance', fn: binancePerpKlines },
+    { id: 'bybit', name: 'Bybit', fn: (sym, base, need, before) => bybitKlines(sym, base, need, before, 'linear') },
+    { id: 'okx', name: 'OKX', fn: (sym, base, need, before) => okxKlines(sym, base, need, before, true) },
+  ],
+  { store: memoryStore<CandleFlat[]>(32), keyOf: (args) => JSON.stringify(args.slice(0, 4)) },
+)
+
+/**
+ * Base-interval candles of USDⓈ-M perpetual `perpSym` (BTCUSDT) via the perp
+ * chain. Same contract as fetchKlinesChain.
+ */
+export function fetchPerpKlinesChain(
+  perpSym: string,
+  base: string,
+  need: number,
+  before = 0,
+  req?: KlineReq,
+): Promise<ChainResult<CandleFlat[]>> {
+  return perpKlineChain.get(perpSym, base, need, before, req)
 }
 
 // ---- Feature kline rows ------------------------------------------------
@@ -517,10 +568,11 @@ let lastPaint = ''
 let ticking = false
 
 function currentKey(): string {
-  return mdSym(state.symbol) + '|' + mdTf(state.tf || DEFAULT_TF)
+  // Keyed by price source too (services/priceRoute): a spot load's feed is not the perp chart's.
+  return mdSym(state.symbol) + '|' + mdTf(state.tf || DEFAULT_TF) + sourceSuffix(chartRoute().source)
 }
 
-/** Record where the main chart's candles for `key` (SYMBOL|tf) came from. */
+/** Record where the main chart's candles for `key` (SYMBOL|tf, plus |perp on the perpetual) came from. */
 export function setKlineFeed(
   key: string,
   r: { freshness: Freshness; ts: number; name: string; primary: boolean; error?: string },

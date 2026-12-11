@@ -50,8 +50,10 @@ import {
   fetchFG,
   fetchWhales,
   resetCandles,
+  forgetSeries,
   wireMarketHooks,
 } from '../services/marketData'
+import { onPriceRouteChange, startPriceSource } from '../services/priceSource'
 import { noteKlineLive, renderKlineBadge, tickerFeed } from '../services/failover'
 import {
   initChart,
@@ -248,6 +250,20 @@ onTimeframeChange(()=>{
   updateChartData(true); // …nor stay on the chart while the new ones load
   fetchKlines(state.symbol);
   connectStreams(streamCb); // restart live kline stream at the new, consistent interval
+});
+// Chart setting "Price source" (services/priceSource): spot ↔ the coin's
+// perpetual. The interval switch's path, so the other market's bars are never
+// drawn, merged or stored under this one's; the order book follows too.
+startPriceSource();
+onPriceRouteChange(()=>{
+  exitReplay();
+  forgetSeries(state.symbol);
+  resetCandles();
+  updateChartData(true);
+  fetchKlines(state.symbol);
+  connectStreams(streamCb);
+  state.ob={bids:[],asks:[]};
+  void fetchOB();
 });
 
 function init(){

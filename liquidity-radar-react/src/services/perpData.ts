@@ -11,7 +11,18 @@ import type { CandleFlat } from './market'
 import { pageKlines } from './failover'
 
 const HOSTS = ['https://fapi.binance.com', 'https://testnet.binancefuture.com']
-export const PERP_WS = 'wss://fstream.binance.com/ws/'
+/**
+ * Binance split the USD-M socket routes in late 2026: ticker, kline, aggTrade,
+ * markPrice and forceOrder arrive only on /market, depth and bookTicker on
+ * /public. The old /ws path still opens and acknowledges SUBSCRIBE but never
+ * sends a market frame (issue #200). Both bases end in /ws/ so stream names
+ * append as before and the mux turns them into /stream bases.
+ */
+export const PERP_WS_MARKET = 'wss://fstream.binance.com/market/ws/'
+export const PERP_WS_PUBLIC = 'wss://fstream.binance.com/public/ws/'
+/** The futures socket base that carries `stream` (e.g. "xauusdt@depth20@100ms"). */
+export const perpWsFor = (stream: string): string =>
+  /@(depth|bookTicker)/.test(stream) ? PERP_WS_PUBLIC : PERP_WS_MARKET
 
 async function get(path: string): Promise<unknown> {
   let err: unknown
