@@ -7,6 +7,8 @@ export type CrosshairStyle = 'dashed' | 'dotted' | 'solid'
 export type CanvasBackground = 'theme' | 'solid' | 'gradient'
 /** Price-axis labels: pushed apart so they never overlap, or at their exact price. */
 export type PriceLabelMode = 'aligned' | 'exact'
+/** Where the main chart's prices come from: Binance spot or the coin's perpetual (services/priceRoute). */
+export type PriceSourceSetting = 'spot' | 'perp'
 
 export interface ChartSettings {
   // Symbol — '' keeps the palette's colour.
@@ -16,6 +18,8 @@ export interface ChartSettings {
   borderDown: string
   wickUp: string
   wickDown: string
+  /** Spot, or the USDⓈ-M perpetual most users trade (coins without one stay on spot). */
+  priceSource: PriceSourceSetting
   priceLine: boolean
   /** MetaTrader's Bid / Ask lines from the order book. */
   askBid: boolean
@@ -51,6 +55,7 @@ export const DEFAULT_SETTINGS: ChartSettings = {
   borderDown: '',
   wickUp: '',
   wickDown: '',
+  priceSource: 'spot',
   priceLine: true,
   askBid: true,
   legendOhlc: true,
@@ -75,6 +80,7 @@ export const DEFAULT_SETTINGS: ChartSettings = {
 
 const ENUMS: Partial<Record<keyof ChartSettings, readonly string[]>> = {
   priceLabels: ['aligned', 'exact'],
+  priceSource: ['spot', 'perp'],
   background: ['theme', 'solid', 'gradient'],
   crosshair: ['dashed', 'dotted', 'solid'],
 }

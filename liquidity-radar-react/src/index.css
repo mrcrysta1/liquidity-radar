@@ -5068,6 +5068,8 @@ html[data-palette="glass"] .acct-card{background:linear-gradient(145deg,rgba(255
 .legend .leg-main{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 12px}
 .legend .leg-sym{color:var(--txt);font-size:14px}
 .legend .leg-sym i{font-style:normal;color:var(--muted);margin:0 6px}
+/* PERP / SPOT: which market the prices are from (chart setting "Price source") */
+.legend .leg-src{margin-left:6px;padding:0 4px;border:1px solid var(--border);border-radius:3px;color:var(--muted);font-size:10px;letter-spacing:.04em;vertical-align:1px}
 .legend .leg-ohlc{display:inline-flex;flex-wrap:wrap;align-items:baseline;gap:0 4px}
 .legend .leg-k{color:var(--muted)}
 .legend .leg-k:not(:first-child){margin-left:6px}
