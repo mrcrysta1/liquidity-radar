@@ -180,6 +180,9 @@ header.top{
 @keyframes dotRing{0%{transform:scale(1);opacity:1}70%,100%{transform:scale(2.75);opacity:0}}
 .status-pill.off{color:var(--red);border-color:rgb(var(--rRGB)/.4);background:rgb(var(--rRGB)/.07)}
 .status-pill.off .dot{background:var(--red)}
+/* No socket on this network, but REST polling keeps the chart moving (services/streams). */
+.status-pill.poll{color:var(--amber);border-color:rgba(255,193,7,.4);background:rgba(255,193,7,.07)}
+.status-pill.poll .dot{background:var(--amber)}
 
 .tickerbar{border-bottom:1px solid var(--border);background:var(--sunk-2);overflow:hidden;position:relative}
 .tickerbar::before,.tickerbar::after{content:'';position:absolute;top:0;bottom:0;width:64px;z-index:2;pointer-events:none}

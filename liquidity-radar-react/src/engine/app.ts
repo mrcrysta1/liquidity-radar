@@ -114,11 +114,15 @@ function runAnalytics(){
 function setWsStatus(){
   // primary status derived from live stream count (unchanged behavior)
   const ok=state.wsOpen>0;
+  // No socket but REST polling keeps the chart moving (services/streams):
+  // shown as "Poll", not as an outage.
+  const polling=!ok&&state.wsPolling;
   const pill=$('statusPill');
-  pill.classList.toggle('off',!ok);
-  $('statusTxt').textContent=ok?'Live':'Try';
+  pill.classList.toggle('off',!ok&&!polling);
+  pill.classList.toggle('poll',polling);
+  $('statusTxt').textContent=ok?'Live':polling?'Poll':'Try';
   // The stream count still matters when diagnosing, so keep it on hover.
-  pill.title=ok?(state.wsOpen+' live stream'+(state.wsOpen===1?'':'s')):'No live streams';
+  pill.title=ok?(state.wsOpen+' live stream'+(state.wsOpen===1?'':'s')):polling?'Live stream unavailable on this network — polling the exchange every 2.5 s':'No live streams';
   // secondary: refresh health monitor + pill (non-disruptive augmentation)
   try{mdPill()}catch(e){softFail('mdPill',e)}
 }
@@ -158,6 +162,9 @@ const streamCb={
   onAnalytics:runAnalytics,
   // The socket came back after missing bars: reload the series to fill them.
   onKlineGap:()=>fetchKlines(state.symbol),
+  // The socket is blocked and REST polling is moving the chart: the order
+  // book (otherwise a depth stream) follows over REST every other poll.
+  onPoll:(function(){let n=0;return function(){ if(++n%2===0) void fetchOB() }})(),
 };
 
 // Gold refreshes every 5s. Rebuilding the whole ticker tape for it re-created

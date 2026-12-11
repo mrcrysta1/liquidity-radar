@@ -1,6 +1,8 @@
 // Live market streams (WebSocket). Faithful extraction of the stream-render
 // block previously living in the engine; DOM updates are delegated to an
 // injected callback set so this module stays free of UI concerns.
+import type { CandleFlat } from './market'
+import { fetchKlinesChain } from './failover'
 import { state } from './store'
 import { binancePerpOf, isInstrument } from '../constants/instruments'
 import { isSynthetic } from './syntheticSymbol'
@@ -40,6 +42,8 @@ export interface StreamsCallbacks {
   onAnalytics(): void
   /** Live bars skipped one or more intervals (the socket dropped): reload them. */
   onKlineGap?(): void
+  /** One REST poll cycle ran because the socket is blocked (services/streams syncPolling). */
+  onPoll?(): void
   /** Ticker-strip coins (not the focused one) whose price just moved on the tape. */
   onStripLive?(syms: string[]): void
 }
@@ -48,6 +52,60 @@ export interface StreamsCallbacks {
 // turn into a request storm.
 const GAP_REFILL_MS = 30000
 let gapRefillAt = 0
+
+// ---- REST fallback while the socket delivers nothing ----------------------
+// Some networks block or throttle exchange WebSockets outright (mobile
+// carriers, office proxies): the socket never opens, or opens and goes quiet,
+// and the only movement left was the 20 s ticker poll — the price looked
+// frozen and the chart never advanced. When the charted symbol's kline stream
+// has been silent this long, its last bars are fetched over REST (with the
+// usual Binance → Bybit → OKX failover) every POLL_MS and applied exactly as a
+// socket frame would be, until frames flow again.
+const POLL_AFTER_MS = 8_000
+const POLL_MS = 2_500
+let pollTimer: ReturnType<typeof setInterval> | null = null
+let pollBusy = false
+/** Set by connectStreams for the current symbol: how quiet the main kline stream is, and one REST poll. */
+let pollHooks: { silence: () => number; poll: () => Promise<void> } | null = null
+
+function setPolling(on: boolean): void {
+  if (state.wsPolling === on) return
+  state.wsPolling = on
+  md.conn.ws.polling = on
+  lastCb?.onStatus()
+}
+function stopPolling(): void {
+  if (pollTimer) clearInterval(pollTimer)
+  pollTimer = null
+  setPolling(false)
+}
+/** Start polling if the socket has been quiet; stop once frames flow again. */
+export function syncPolling(): void {
+  const h = pollHooks
+  if (!h) {
+    stopPolling()
+    return
+  }
+  if (h.silence() <= POLL_AFTER_MS) {
+    if (pollTimer) stopPolling()
+    return
+  }
+  if (pollTimer) return
+  const tick = (): void => {
+    if (pollHooks !== h || h.silence() <= POLL_AFTER_MS) {
+      stopPolling()
+      return
+    }
+    if (pollBusy) return
+    pollBusy = true
+    h.poll().finally(() => {
+      pollBusy = false
+    })
+  }
+  pollTimer = setInterval(tick, POLL_MS)
+  setPolling(true)
+  tick()
+}
 
 // The trade tape can run to hundreds of prints a second; paints are coalesced
 // onto an animation frame so a busy market cannot outrun the renderer.
@@ -159,6 +217,8 @@ function syncCount(): void {
 /** Stop every stream now, e.g. the moment the symbol changes. The socket stays up for the next one. */
 export function disconnectStreams(cb?: StreamsCallbacks): void {
   gen++
+  pollHooks = null
+  stopPolling()
   muxes.forEach((m) => m.want({}))
   syncCount()
   if (tradeFrame) unraf(tradeFrame)
@@ -171,7 +231,10 @@ let watching = false
 function watchStreams(): void {
   if (watching || typeof window === 'undefined') return
   watching = true
-  const check = () => muxes.forEach((m) => m.check())
+  const check = () => {
+    muxes.forEach((m) => m.check())
+    syncPolling()
+  }
   setInterval(check, 5000)
   // Back from sleep, a hidden tab or the app's background: a quiet socket is
   // replaced now and the bars it missed are refilled, instead of the chart
@@ -195,6 +258,7 @@ export function resumeStreams(): void {
     if (!m.check()) m.revive(RESUME_SILENCE_MS)
   })
   refillIfStale()
+  syncPolling()
 }
 
 /** The chart's newest bar closed more than RESUME_STALE_MS ago: refill over REST now (at most every 5 s). */
@@ -369,10 +433,9 @@ export function connectStreams(cb: StreamsCallbacks): void {
   // Resampled intervals stream their base interval and fold each tick into the
   // bucket still forming, so the last candle stays live rather than appearing
   // only once the bucket closes. Native intervals (factor 1) are unchanged.
-  make('kl', WS + s + '@kline_' + def.base, function (d: Any) {
-    const k = d.k
-    const b = sb()
-    const base = { t: k.t, o: +k.o + b, h: +k.h + b, l: +k.l + b, c: +k.c + b, v: +k.v, tb: +k.V }
+  // One base-interval bar (a socket frame or a REST poll row) folded into
+  // the chart's series. `eventTime` is when the source produced it.
+  const applyBase = function (base: CandleFlat, eventTime: number, closed: boolean, fromSocket: boolean): void {
     if (!mdVal.candle(base)) return
     const folder = mainFolder.key === bufKey ? mainFolder.folder : null
     let c = def.factor > 1 ? (folder ? folder.push(base) : null) : base
@@ -381,9 +444,9 @@ export function connectStreams(cb: StreamsCallbacks): void {
     // come every second or two, trades far more often): keep that trade's
     // price rather than let the live candle step back until the next print.
     // On resampled intervals the folded bucket otherwise rewound every frame.
-    c = keepNewerTrade(c, lastTrade, +d.E, bucketEnd(c.t, def))
+    c = keepNewerTrade(c, lastTrade, eventTime, bucketEnd(c.t, def))
     const arr = state.candles
-    cb.onKlineLive()
+    if (fromSocket) cb.onKlineLive()
     let pushed = false
     if (arr.length && arr[arr.length - 1].t === c.t) {
       arr[arr.length - 1] = c
@@ -409,8 +472,42 @@ export function connectStreams(cb: StreamsCallbacks): void {
     else mdPatchLastCandle(state.symbol, tf, c)
     cb.onChartLast(c)
     state.klineTick++
-    if (state.klineTick % 8 === 0 || k.x) cb.onAnalytics()
+    if (state.klineTick % 8 === 0 || closed) cb.onAnalytics()
+  }
+  const klineKey = s + '@kline_' + def.base
+  make('kl', WS + klineKey, function (d: Any) {
+    const k = d.k
+    const b = sb()
+    applyBase({ t: k.t, o: +k.o + b, h: +k.h + b, l: +k.l + b, c: +k.c + b, v: +k.v, tb: +k.V }, +d.E, !!k.x, true)
   })
+  // REST stand-in for the kline stream while the socket is blocked or quiet
+  // (see syncPolling): the last two base bars, applied like frames, and the
+  // ticker moved to the newest close so the hero and strip follow too.
+  const restSym = perp ?? mdSym(state.symbol) ?? ''
+  pollHooks = {
+    silence: () => muxFor(WS).ageOf(klineKey),
+    poll: async () => {
+      if (!restSym) return
+      try {
+        const { data } = await fetchKlinesChain(restSym, def.base, 2, 0, { priority: 'high', isStale: () => gen !== myGen })
+        if (gen !== myGen || !data.length) return
+        const b = sb()
+        const rows = data.slice(-2).sort((x, y) => x.t - y.t)
+        const now = Date.now()
+        for (const r of rows) applyBase({ ...r, o: r.o + b, h: r.h + b, l: r.l + b, c: r.c + b }, now, bucketEnd(r.t, def) <= now, false)
+        const last = rows[rows.length - 1]
+        if (mdVal.price(last.c + b)) {
+          const t = ticker()
+          t.last = last.c + b
+          if (t.open > 0) t.pct = ((t.last - t.open) / t.open) * 100
+          publishTicker(t)
+        }
+        cb.onPoll?.()
+      } catch (e) {
+        mdDebug.log('poll', 'klines', e)
+      }
+    },
+  }
   // Binance's partial-depth streams exist for 5, 10 and 20 levels only. The
   // "@depth15" this used to request is accepted and then never sends a frame,
   // so the live book was never live: it froze at the one REST snapshot and

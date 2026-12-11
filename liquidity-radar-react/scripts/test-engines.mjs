@@ -1662,6 +1662,21 @@ const bar = (i, h, l, c) => ({ t: i * 60000, o: c, h, l, c, v: 1 })
     await tick()
     ok('mux: a new socket is opened at once (backoff reset)', sockets.length > sockets.indexOf(rw) + 1 && sockets[sockets.length - 1] !== rw)
     rev.dispose()
+
+    // ageOf: how long a live stream has been silent (the REST fallback poller
+    // in services/streams starts when the charted kline stream goes quiet).
+    const age = new StreamMux({ base: 'wss://test/stream', flushMs: 0, minGapMs: 0 })
+    let agePayload = null
+    age.want({ 'x@kline_1m': (d) => (agePayload = d) })
+    eq('mux: ageOf is Infinity before the socket opens', age.ageOf('x@kline_1m'), Infinity)
+    const aw = sockets[sockets.length - 1]
+    aw.accept()
+    const ta = Date.now()
+    ok('mux: ageOf counts from the subscription once open', age.ageOf('x@kline_1m', ta + 3000) >= 3000 && age.ageOf('x@kline_1m', ta + 3000) < 4000)
+    aw.push('x@kline_1m', { k: 1 })
+    ok('mux: a message resets the age', age.ageOf('x@kline_1m') < 1000 && agePayload?.k === 1, { age: age.ageOf('x@kline_1m'), payload: agePayload })
+    eq('mux: ageOf is Infinity for a stream not subscribed', age.ageOf('y@kline_1m'), Infinity)
+    age.dispose()
     mux.dispose()
     const count = sockets.length
     await tick(1300)

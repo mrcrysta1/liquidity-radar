@@ -131,6 +131,13 @@ export class StreamMux {
     return false
   }
 
+  /** Milliseconds since `stream` last delivered a message; Infinity while it is not live. */
+  ageOf(stream: string, now = Date.now()): number {
+    if (!this.open || !this.server.has(stream)) return Infinity
+    const t = this.since.get(stream)
+    return t == null ? Infinity : now - t
+  }
+
   /** The network came back: skip the remaining backoff. */
   wake(): void {
     if (this.ws || !this.retryTimer) return
