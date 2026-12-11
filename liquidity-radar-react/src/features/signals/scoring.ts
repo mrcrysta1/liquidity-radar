@@ -4,6 +4,7 @@
 // scanner learn a weight per indicator from graded outcomes.
 import { aiComposite, calcRSI, forecastFrom, macdSeries } from '../../utils/indicators.ts'
 import { pfmt } from '../../utils/format.ts'
+import { exchangeNow } from '../../services/exchangeClock.ts'
 
 export const TF_MINUTES: Record<string, number> = { '1h': 60, '4h': 240, '1d': 1440 }
 
@@ -26,9 +27,10 @@ export interface CandleRow {
 /**
  * Binance returns the still-forming candle last. Scoring it mixes a partial
  * bar into indicators built from closed ones (its volume always reads as
- * "falling"), so it is dropped. Candles carry their open time `t`.
+ * "falling"), so it is dropped. Candles carry their open time `t`; "now" is
+ * the exchange's clock (services/exchangeClock), not the device's.
  */
-export function closedOnly<T extends { t: number }>(candles: T[], tfKey: string, now = Date.now()): T[] {
+export function closedOnly<T extends { t: number }>(candles: T[], tfKey: string, now = exchangeNow()): T[] {
   const mins = TF_MINUTES[tfKey]
   if (!mins || !candles.length) return candles
   const last = candles[candles.length - 1]

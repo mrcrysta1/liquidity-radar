@@ -18,6 +18,41 @@ Entry format:
 
 ---
 
+## 2026-12-11 — Exchange clock for bar times, live freshness chip next to the price
+- Asked: the countdown read SYNC (or a wrong time) on a phone whose clock is
+  a few seconds off while the data was fine; and show how old the price on
+  screen is, next to the price.
+- Done (branch fix/clock-skew-freshness):
+  - services/exchangeClock.ts: one round trip to Binance /api/v3/time at
+    boot (through the rate-limited `jget`), `offset = serverTime − (t0 +
+    rtt/2)`, re-checked every 15 min and on return to the tab; `exchangeNow()`
+    (= Date.now() + offset, 0 until known) and `clockOffset()`. An answer
+    more than an hour off is ignored and a failed request keeps the previous
+    offset. Used by the candle countdown (closeTimer), `refillIfStale` and
+    the REST-poll "closed" flag (streams), `closedBars` (ml/features),
+    `closedOnly` (signals/scoring) and `mdTradeAge` (market). Settings →
+    Data sources' "Answering" tile prints the offset.
+  - features/charts/freshness.ts: `noteTick()` on every ticker frame, trade
+    print, kline frame and REST-poll row (streams.ts publishTicker /
+    applyBase); a one-second pollScheduler tick paints the age of the last
+    tick as a muted chip in the chart legend (#legAge, on the symbol row —
+    after the O/H/L/C row it wrapped to a line of its own at mid widths) and
+    on the Radar hero (#heroAge, next to the change): "0.4 s", "2.5 s ·
+    polling" while
+    `state.wsPolling`, amber past 5 s, red past 20 s, width reserved
+    (index.css .price-age), hidden in the multi-chart narrow/tiny cells and
+    for symbols with no live source (Yahoo instruments, ratios).
+- Status/numbers (headless Chrome on the production build, 1m chart):
+  live chip 7/7 samples sub-second; with Date.now stubbed 20 s fast the
+  countdown read SYNC in 0/27 samples once the offset was known, versus
+  9/27 with the /time request blocked (device clock alone). Legend on a
+  360 px phone still two lines with the chip. Lint 0, tsc, engine tests
+  2392, API 220, vitest 130 (+23 new), build, bundle budgets, smoke 12/12,
+  smoke:layout 12/12.
+- Open: the offset is measured against Binance only (Bybit/OKX failover
+  bars use the same clock to within a second). The ML worker's own
+  `closedBars` calls run with offset 0 (the worker never receives it).
+
 ## 2026-12-11 — Open the price-action chart from a URL (/c/BTC?tf=15m)
 - Asked: open the Radar chart directly from a shareable address — `/c/BTC`,
   `/c/BTCUSDT`, `/c/ETH?tf=15m` (also `/chart/…`) — keep the address bar in
