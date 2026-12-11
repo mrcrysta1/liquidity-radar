@@ -93,21 +93,21 @@ export async function trainOneNeural(
     // buildDataset windows these down, so 60 bars would leave far fewer than
     // the 60 samples trainModel needs and it would simply return null.
     if (!candles || candles.length < MIN_BARS) return null
-    // Imported here, not at module scope: this drags in TensorFlow.js, and a
-    // static import would put it in the initial bundle for every visitor.
-    const { trainModel, predict, disposeModel } = await import('../ml/model')
+    // Imported here, not at module scope, and trained in the ML worker
+    // (ml/mlClient): a background read must not take frames from the chart.
+    const ml = await import('../ml/mlClient')
     // Half the ML panel's budget: this is a background read for one of
     // nineteen markets, not the thing the user is looking at.
-    const trained = await trainModel(pick.sym, '1h', candles, 3, 18)
+    const trained = await ml.train(pick.sym, '1h', candles, 3, 18)
     if (!trained) return null
     try {
-      const p = predict(trained, candles)
+      const p = await ml.predict(trained, candles)
       if (p) {
         reads.set(pick.sym, {
           pUp: p.direction === 'up' ? p.confidence : 1 - p.confidence,
-          accuracy: trained.backtestAccuracy,
-          n: trained.backtestN,
-          baseline: trained.baselineAccuracy,
+          accuracy: trained.summary.backtestAccuracy,
+          n: trained.summary.backtestN,
+          baseline: trained.summary.baselineAccuracy,
           at: Date.now(),
         })
       }
@@ -115,7 +115,7 @@ export async function trainOneNeural(
       // The number is all that is wanted. Keeping the model would mean
       // nineteen live tf.LayersModels, which a garbage collector will not
       // reclaim on its own.
-      disposeModel(trained)
+      ml.dispose(trained)
     }
     return pick.sym
   } catch {

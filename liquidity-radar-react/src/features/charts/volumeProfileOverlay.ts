@@ -18,6 +18,7 @@ import {
 } from './volumeProfile'
 import { getShowVolumeProfile, getVolumeProfileSettings } from './overlayToggles'
 import { mainPaneHeight } from './chartPalette'
+import { wrapSize } from './wrapSize'
 
 type Any = any
 
@@ -64,8 +65,16 @@ export function attachVolumeProfile(c: Any, series: Any, wrap: HTMLElement): voi
  */
 function plotRight(cw: number): number {
   try {
-    const el: HTMLElement | undefined = chart.chartElement?.()
-    const left = el ? el.getBoundingClientRect().left - canvas!.getBoundingClientRect().left : 0
+    // The chart element's offset inside the wrap moves only with a layout
+    // change; measured once per wrap size rather than on every paint (two
+    // getBoundingClientRect calls per frame forced a reflow each).
+    const { w, h } = wrapSize()
+    if (plotLeftKey !== w + 'x' + h) {
+      const el: HTMLElement | undefined = chart.chartElement?.()
+      plotLeft = el ? el.getBoundingClientRect().left - canvas!.getBoundingClientRect().left : 0
+      plotLeftKey = w + 'x' + h
+    }
+    const left = plotLeft
     const leftW = Number(chart.priceScale('left').width()) || 0
     return plotRightEdge(left, leftW, Number(chart.timeScale().width()) || 0, cw)
   } catch (e) {
@@ -74,13 +83,17 @@ function plotRight(cw: number): number {
   }
 }
 
+let plotLeft = 0
+let plotLeftKey = ''
 function resizeCanvas(): void {
   if (!canvas) return
   const dpr = window.devicePixelRatio || 1
   // Rounded: on a fractional DPR (125%, 150%) w*dpr is never an integer, so
   // an unrounded compare reallocated the canvas on every single redraw.
-  const w = Math.round(canvas.clientWidth * dpr)
-  const h = Math.round(canvas.clientHeight * dpr)
+  // Observed wrap size (./wrapSize): the canvas fills the wrap.
+  const size = wrapSize()
+  const w = Math.round(size.w * dpr)
+  const h = Math.round(size.h * dpr)
   if (canvas.width !== w || canvas.height !== h) {
     canvas.width = w
     canvas.height = h
@@ -152,16 +165,18 @@ function paint(candles: CandleFlat[]): void {
   if (!ctx) return
   const dpr = window.devicePixelRatio || 1
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
-  ctx.clearRect(0, 0, canvas.clientWidth, canvas.clientHeight)
+  const { w: cvW, h: cvH } = wrapSize()
+  ctx.clearRect(0, 0, cvW, cvH)
   if (!getShowVolumeProfile()) return
+  if (!cvW || !cvH) return
 
   const { rows, valueArea, split, mode } = getVolumeProfileSettings()
   const vp = profileFor(candles, rows, valueArea, mode)
   if (!vp) return
   // Everything below is laid out against the plot area, not the canvas: `cw`
   // is where the price axis starts, and nothing is painted past it.
-  const cw = plotRight(canvas.clientWidth)
-  const ch = mainPaneHeight(chart, canvas.clientHeight)
+  const cw = plotRight(cvW)
+  const ch = mainPaneHeight(chart, cvH)
   if (cw < 1) return
   // A phone plot (~290px) gave the longest bar 46px, a sixth of the candles'
   // room; there it stays a thinner strip.

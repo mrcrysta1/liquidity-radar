@@ -133,6 +133,7 @@ const AiAnalysis = lazyTabPart('analysis', () => loadAnalysisViews().then((m) =>
 import { ClockChip } from './home/ClockChip'
 import { HeaderSearch } from './search/HeaderSearch'
 import { WhenTab } from './WhenTab'
+import { WhenIdle } from './WhenIdle'
 const loadSettings = () => import('./SettingsPage')
 const loadScreener = () => import('./screener/Screener')
 const loadCalendar = () => import('./news/EconomicCalendar')
@@ -488,7 +489,7 @@ export function Shell() {
       
       <div className="toast" id="toast"></div>
 
-      <Guard name="Radar AI"><Suspense fallback={null}><AiAssistant /></Suspense></Guard>
+      <Guard name="Radar AI"><WhenIdle><Suspense fallback={null}><AiAssistant /></Suspense></WhenIdle></Guard>
       <Guard name="Tour"><Suspense fallback={null}><OnboardingTour /></Suspense></Guard>
       
       <AlertsModal />

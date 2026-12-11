@@ -1,21 +1,23 @@
 // Orchestrates the direction model: trains it for the active symbol +
-// timeframe, holds the one live model, and disposes the previous one before
-// replacing it — a tf.LayersModel is GPU/WASM-backed memory that a garbage
+// timeframe, holds the one live model's handle, and disposes the previous one
+// before replacing it — a tf.LayersModel is backend memory that a garbage
 // collector won't reclaim on its own.
 //
-// model.ts (and the multi-hundred-KB TensorFlow.js it pulls in) is imported
-// dynamically, not statically, even though this store itself is reached from
-// the eager bundle (via userActions.ts, for the resetML() call on every
-// symbol switch) — a static import here would drag tfjs into the initial
-// page load for every visitor, whether or not they ever open the ML panel.
+// Training and prediction run in the ML worker (mlClient.ts), so neither
+// TensorFlow.js nor a training batch ever lands on the main thread: a
+// timeframe or coin change used to cost ~3.7s of main-thread work here (×4 on
+// a phone) on top of the chart's own redraw. The store keeps only the model's
+// summary numbers and the prediction; the tensors stay in the worker.
 import type { CandleFlat } from '../../services/market'
-import type { Prediction, TrainedModel } from './model'
+import type { Prediction, TrainedSummary } from './model'
+import * as ml from './mlClient'
 
 export type MLStatus = 'idle' | 'training' | 'ready' | 'insufficient-data' | 'error'
 
 interface MLState {
   status: MLStatus
-  trained: TrainedModel | null
+  /** The honest holdout numbers of the live model; null until one is ready. */
+  trained: TrainedSummary | null
   prediction: Prediction | null
   symbol: string
   tf: string
@@ -23,6 +25,8 @@ interface MLState {
 }
 
 let state: MLState = { status: 'idle', trained: null, prediction: null, symbol: '', tf: '' }
+/** The live model inside the worker (mlClient handle), if any. */
+let live: ml.TrainedHandle | null = null
 
 type Listener = () => void
 const listeners: Listener[] = []
@@ -45,25 +49,30 @@ let trainToken = 0
 
 export async function trainForSymbol(symbol: string, tf: string, candles: CandleFlat[]): Promise<void> {
   const token = ++trainToken
-  const { disposeModel, predict, trainModel } = await import('./model')
-  disposeModel(state.trained)
+  ml.dispose(live)
+  live = null
   state = { status: 'training', trained: null, prediction: null, symbol, tf }
   emit()
   try {
-    const trained = await trainModel(symbol, tf, candles)
+    const handle = await ml.train(symbol, tf, candles)
     if (token !== trainToken) {
       // A newer request superseded this one — don't leak the model, and
       // don't clobber whatever the newer request already set.
-      disposeModel(trained)
+      ml.dispose(handle)
       return
     }
-    if (!trained) {
+    if (!handle) {
       state = { status: 'insufficient-data', trained: null, prediction: null, symbol, tf }
       emit()
       return
     }
-    const prediction = predict(trained, candles)
-    state = { status: 'ready', trained, prediction, symbol, tf }
+    const prediction = await ml.predict(handle, candles)
+    if (token !== trainToken) {
+      ml.dispose(handle)
+      return
+    }
+    live = handle
+    state = { status: 'ready', trained: handle.summary, prediction, symbol, tf }
     emit()
   } catch (e) {
     if (token !== trainToken) return
@@ -81,13 +90,14 @@ export async function trainForSymbol(symbol: string, tf: string, candles: Candle
 
 // --- when training is allowed to run ---------------------------------
 //
-// trainModel fits two 40-epoch networks, which is tens of seconds of WebGL
-// work on a phone. This used to be kicked off from the first kline load
-// regardless of what the user was looking at, so a page opened on the
-// Dashboard sat at ~7fps for its first minute and barely scrolled. Nothing
-// trains now until something that actually displays a prediction is on
-// screen; engine/app.ts owns that call because it can see both the active
-// tab and the overlay toggles without this module importing either.
+// trainModel fits two 40-epoch networks. This used to be kicked off from the
+// first kline load regardless of what the user was looking at, so a page
+// opened on the Dashboard sat at ~7fps for its first minute and barely
+// scrolled. Nothing trains until something that actually displays a
+// prediction is on screen; engine/app.ts owns that call because it can see
+// both the active tab and the overlay toggles without this module importing
+// either. (The work itself is in a worker now, so it costs frames only on a
+// single-core device; the gate still saves the battery and the bytes.)
 
 let wanted = false
 let latest: { symbol: string; tf: string; candles: CandleFlat[] } | null = null
@@ -113,7 +123,7 @@ function runForLatest(now = false): void {
   const { symbol, tf, candles } = latest
   const same = state.symbol === symbol && state.tf === tf
   // Already training this pair, or already gave a verdict on it — either way
-  // retraining from scratch would just burn the main thread again.
+  // retraining from scratch would just burn the worker again.
   if (same && (state.status === 'training' || state.status === 'insufficient-data' || state.status === 'error')) return
   if (same && state.status === 'ready') {
     void refreshPrediction(candles)
@@ -144,22 +154,26 @@ function scheduleTrain(): void {
 
 /** Re-run the live prediction against fresh candles without retraining —
  * cheap, so it's fine to call on every new candle close. */
+let predictPending = false
 export async function refreshPrediction(candles: CandleFlat[]): Promise<void> {
-  if (!state.trained) return
-  const { predict } = await import('./model')
-  const prediction = predict(state.trained, candles)
-  state = { ...state, prediction }
-  emit()
+  const handle = live
+  if (!handle || predictPending) return
+  predictPending = true
+  try {
+    const prediction = await ml.predict(handle, candles)
+    // The model may have been replaced while the worker answered.
+    if (live !== handle) return
+    state = { ...state, prediction }
+    emit()
+  } finally {
+    predictPending = false
+  }
 }
 
 export async function resetML(): Promise<void> {
   trainToken++
-  // Nothing to dispose (and no reason to pull in tfjs) if training never
-  // actually ran for the symbol being left.
-  if (state.trained) {
-    const { disposeModel } = await import('./model')
-    disposeModel(state.trained)
-  }
+  ml.dispose(live)
+  live = null
   state = { status: 'idle', trained: null, prediction: null, symbol: '', tf: '' }
   emit()
 }

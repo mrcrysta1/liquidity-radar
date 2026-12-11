@@ -14,6 +14,7 @@ import { state } from '../../services/store'
 import { cfmt, pfmt } from '../../utils/format'
 import { getShowWhaleBubbles } from './overlayToggles'
 import { mainPaneHeight } from './chartPalette'
+import { wrapSize } from './wrapSize'
 // Range bars share the chart's time axis, so bubbles place against what is drawn.
 import { displayCandles } from './series/rangeView'
 import { getWhaleView, onWhaleFlowChange, syncWhaleSymbol } from '../whales/whaleFlow'
@@ -70,8 +71,9 @@ function clear(ctx: CanvasRenderingContext2D, cw: number, ch: number): void {
 function paint(): void {
   if (!canvas || !chart || !candleSeries) return
   const dpr = window.devicePixelRatio || 1
-  const cw = canvas.clientWidth
-  const ch = canvas.clientHeight
+  // Observed wrap size (./wrapSize): the canvas fills the wrap, and a
+  // clientWidth read here forced a reflow on every tick.
+  const { w: cw, h: ch } = wrapSize()
   if (canvas.width !== Math.round(cw * dpr) || canvas.height !== Math.round(ch * dpr)) {
     canvas.width = Math.round(cw * dpr)
     canvas.height = Math.round(ch * dpr)
@@ -86,7 +88,7 @@ function paint(): void {
   if (!getShowWhaleBubbles()) return
   // Chart on a tab nobody has open (e.g. the Home screen at startup): fetch
   // nothing yet. Opening it resizes the chart, which repaints through here.
-  if (!canvas.offsetParent) return
+  if (!cw || !ch) return
   // The book follows the chart's symbol; the backfill reaches back to its
   // first candle. Nothing is fetched while the bubbles are switched off.
   syncWhaleSymbol(state.symbol, candles[0].t)
@@ -254,7 +256,7 @@ function onHover(param: Any): void {
     time +
     ' · Binance spot</small>'
   tip.style.display = 'flex'
-  const wrapW = canvas?.clientWidth || 0
+  const wrapW = wrapSize().w || 0
   const left = hit.x + hit.r + 8
   tip.style.left = (left + 200 > wrapW ? Math.max(4, hit.x - hit.r - 208) : left) + 'px'
   tip.style.top = Math.max(4, hit.y - 24) + 'px'
