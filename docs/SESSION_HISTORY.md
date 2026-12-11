@@ -18,6 +18,48 @@ Entry format:
 
 ---
 
+## 2026-12-11 — Open the price-action chart from a URL (/c/BTC?tf=15m)
+- Asked: open the Radar chart directly from a shareable address — `/c/BTC`,
+  `/c/BTCUSDT`, `/c/ETH?tf=15m` (also `/chart/…`) — keep the address bar in
+  sync, and have the Android app open the same links.
+- Done (branch feature/chart-url-slug):
+  - features/charts/chartUrl.ts (pure, 10 vitest cases): `parseChartUrl` →
+    `{ symbol?, tf? } | null` against the COINS catalogue + Yahoo instruments
+    and the timeframe catalogue (`1M` month vs `1m` minute kept apart); an
+    unknown coin or interval is simply left out — the app keeps its current
+    one, no error. `chartUrlFor(symbol, tf)` → `/c/<BASE>?tf=<id>`; a coin
+    outside the catalogue (not readable back) gets `/`.
+  - features/charts/chartRoute.ts: `bootChartRoute()` runs in main.tsx before
+    the shell mounts (same pattern as the popout), so the engine's first kline
+    load is already the right pair; `afterEngineBoot()` (App.tsx) switches to
+    the Radar tab, then follows symbol / interval / tab changes with
+    `history.replaceState` — `/c/<BASE>?tf=<id>` while Radar or Charts is up,
+    `/` when the user leaves. A non-chart address (`/`, `/#track-record`) is
+    never rewritten; no history entries are added. `openChartUrl(url)` is the
+    same routine for a URL handed in from outside.
+  - native.ts: the `appUrlOpen` / launch-URL listener now hands a non-auth
+    URL to `openChartUrl`; AndroidManifest gets a verified App Link filter
+    for `/c/` and `/chart/` (the `/auth/native` one is untouched).
+  - vercel.json: rewrites `/c/*` and `/chart/*` → `/index.html` (headers,
+    CSP and functions unchanged). public/sw.js already serves navigations
+    network-first with the cached shell only when offline — no change.
+  - Smoke harness (scripts/smoke*.mjs): the static servers serve index.html
+    for `/c/*` and `/chart/*` like Vercel does — a reload on a chart address
+    used to 404 and fail every later layout scenario; smoke-layout's
+    `freshLoad` resets the address to `/` with the storage it clears, so a
+    "fresh visit" no longer inherits the previous scenario's coin.
+- Status/numbers: headless Chrome on `vite preview`: `/c/ETH?tf=15m` → Radar
+  tab active, hero ETH/USDT, `15m` button active, candles loaded, address
+  kept; picker → SOL → `/c/SOL?tf=15m`; `1h` → `/c/SOL?tf=1h`; News tab →
+  `/`; back to Radar → `/c/SOL?tf=1h`; history.length 2; `/` still boots on
+  Home with the address untouched; `/#track-record` still opens Self
+  Learning; `/chart/NOPE?tf=1d` → Radar on the current coin at 1d. Lint 0,
+  tsc, engines 2392, API 220, vitest 117 (+10), build, bundle budgets,
+  smoke, smoke:layout — see the PR.
+- Open: the Android filter is compiled by the PR's CI only (no JDK here) and
+  the App Link needs a phone to confirm; no "Copy link" button (scope was the
+  URL — the address bar is the link).
+
 ## 2026-12-11 — Chart paints instantly on open and on every coin switch (persistent candle store)
 - Asked: "the chart paints instantly on every open, before the network
   answers". `fetchKlines` drew nothing until the REST load returned (~1–2 s

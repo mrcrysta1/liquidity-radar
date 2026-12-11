@@ -2,11 +2,14 @@ import { createRoot } from 'react-dom/client'
 import './index.css'
 import App from './App.tsx'
 import { bootPopout } from './features/charts/popout'
+import { bootChartRoute } from './features/charts/chartRoute'
 import { isNativeApp } from './nativeDetect'
 
 function boot(): void {
   // A `?popout=1` window is the chart alone (features/charts/popout).
   bootPopout()
+  // /c/<coin>?tf=<interval> opens the chart on that pair (features/charts/chartRoute).
+  bootChartRoute()
 
   // NOTE: StrictMode deliberately omitted — it double-runs effects in dev and
   // would open duplicate WebSocket streams and duplicate chart instances.

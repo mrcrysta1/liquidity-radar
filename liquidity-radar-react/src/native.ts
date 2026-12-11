@@ -22,6 +22,7 @@ import { storageGet, storageSet } from './services/storage'
 import { showToast } from './utils/dom'
 import { isNativeAuthReturn } from './features/auth/nativeReturn'
 import { completeNativeSignIn } from './features/auth/session'
+import { openChartUrl } from './features/charts/chartRoute'
 import { nativeNotifyAllowed, requestNativeNotify } from './features/alerts/nativeNotify'
 
 export const isNativeApp = Capacitor.isNativePlatform()
@@ -85,13 +86,17 @@ function handleBackButton(): void {
 // ---- Google sign-in returning from the system browser ----------------------
 // Android reopens the app on the landing URL (App Link or custom scheme, see
 // the manifest); the one-time code on it is exchanged for the session here.
+// A chart link (/c/<coin>?tf=…, also an App Link) opens the chart on that
+// pair, the same way the website reads it off its address.
 function handleAuthReturn(): void {
-  void App.addListener('appUrlOpen', ({ url }) => {
+  const open = (url: string): void => {
     if (isNativeAuthReturn(url)) void completeNativeSignIn(url)
-  })
+    else openChartUrl(url)
+  }
+  void App.addListener('appUrlOpen', ({ url }) => open(url))
   // Cold start straight from the link: the URL arrives as the launch URL.
   void App.getLaunchUrl().then((l) => {
-    if (l?.url && isNativeAuthReturn(l.url)) void completeNativeSignIn(l.url)
+    if (l?.url) open(l.url)
   })
 }
 
