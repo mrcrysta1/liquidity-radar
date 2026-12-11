@@ -18,6 +18,44 @@ Entry format:
 
 ---
 
+## 2026-12-11 — Price frozen, chart not moving: REST polling when the socket is blocked
+- Asked: "our sync and drawing problem is not good; the price is held, not
+  real time — resolve all the problems".
+- Measured first, on the live site (headless Chrome, 1m chart, 40 s):
+  with a working socket the hero price moved every ~0.6 s and the chart
+  got a kline frame every ~2 s. With the exchange WebSockets blocked (what a
+  restrictive mobile carrier or office proxy does; `window.WebSocket`
+  stubbed to fail for binance/bybit/okx) the price moved only every 20 s
+  (the REST ticker poll) and the chart's live bar never advanced — the
+  "held" price and stuck chart exactly as reported. There was no fallback:
+  the socket was the only live source.
+- Done (branch fix/rest-fallback-polling):
+  - services/streams.ts: while the charted symbol's kline stream has been
+    silent for 8 s (never opened, blocked, or quiet), `syncPolling` fetches
+    the last two base bars every 2.5 s over REST (`fetchKlinesChain`, so
+    Binance → Bybit → OKX failover applies) and feeds them through the same
+    `applyBase` path a socket frame uses — chart, legend, countdown, hero
+    and strip all move; the order book follows over REST every other poll
+    (engine/app.ts `onPoll`). Polling stops by itself once frames flow.
+    The kline handler was refactored into `applyBase` for this.
+  - services/streamMux.ts `ageOf(stream)`: silence of one stream.
+  - Status pill: "Poll" (amber) instead of "Try" while polling, in both
+    writers (engine/app.ts setWsStatus and market.ts mdPill); the health
+    monitor no longer counts the socket's silence as a stale feed while the
+    poller runs (`md.conn.ws.polling`, `state.wsPolling`).
+- Status/numbers: sockets blocked, before → after: hero price change every
+  20 s → every 2.5 s (max gap 5.8 s), chart's live bar never advanced →
+  advances every 2.5 s, pill "Try" → "Poll". Healthy socket: unchanged
+  (price every ~0.2–0.6 s, no polling, pill "Live"). Engine tests 2392
+  (+4 ageOf), API 220, components 107, lint 0, tsc, build, bundle budgets,
+  smoke 12/12, smoke:layout 12/12.
+- Open / for the owner: the phone must install the new APK once (the
+  2026-12-11 Android round changed the native shell, so the old shell takes
+  no web updates — it still runs the code from before the SYNC and polling
+  fixes). After that install, updates arrive on their own again. Drawings
+  are repainted from the same redraw path as the candles, so a chart that
+  moves again also keeps its drawings in place.
+
 ## 2026-12-11 — Chart stuck on "SYNC" after coming back to it
 - Asked: "if I change the tab and return to the chart, the price and the
   whole chart are stuck and the countdown shows SYNC".

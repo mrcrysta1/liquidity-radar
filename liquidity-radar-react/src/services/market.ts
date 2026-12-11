@@ -131,7 +131,7 @@ export interface MdStore {
   oi: Record<string, unknown>
   lastUpdate: MdLastUpdate
   conn: {
-    ws: { up: boolean; reconnects: number; streams: number; age: number }
+    ws: { up: boolean; reconnects: number; streams: number; age: number; /** No socket: REST polling keeps the chart moving (services/streams). */ polling: boolean }
     rest: { ok: boolean; errors: number; lastOk: number }
   }
   series: { symbol: string; tf: string }
@@ -146,7 +146,7 @@ export const md: MdStore = {
   oi: {},
   lastUpdate: { tickers: 0, candles: 0, ob: 0, fr: 0, oi: 0, whales: 0, fg: 0 },
   conn: {
-    ws: { up: false, reconnects: 0, streams: 0, age: 0 },
+    ws: { up: false, reconnects: 0, streams: 0, age: 0, polling: false },
     rest: { ok: true, errors: 0, lastOk: 0 },
   },
   series: { symbol: '', tf: '' },
@@ -312,9 +312,14 @@ export function mdHearbeat(kind: 'ws' | 'rest'): void {
 export function mdRefreshHealth(): MdHealth {
   const now = Date.now()
   mdHealth.staleWarn.length = 0
-  if (md.conn.ws.streams > 0 && now - mdHealth.lastWsMsg > 12000)
-    mdHealth.staleWarn.push('WS stalled')
-  if (mdHealth.lastWsMsg === 0) mdHealth.staleWarn.push('no live stream')
+  // While the REST poller stands in for a blocked socket (services/streams),
+  // the socket's silence is expected, not a stale feed; the per-kind ages
+  // below still catch data that really stops.
+  if (!md.conn.ws.polling) {
+    if (md.conn.ws.streams > 0 && now - mdHealth.lastWsMsg > 12000)
+      mdHealth.staleWarn.push('WS stalled')
+    if (mdHealth.lastWsMsg === 0) mdHealth.staleWarn.push('no live stream')
+  }
   Object.keys(mdStale).forEach(function (k) {
     const a = mdDataAge(k as keyof MdLastUpdate)
     if (a != null && a > mdStale[k as keyof typeof mdStale])
@@ -343,11 +348,16 @@ export function mdPill(): void {
   const h = mdRefreshHealth()
   const live = md.conn.ws.streams > 0
   const stale = h.staleWarn.length > 0
-  const down = !live || stale
+  // No socket on this network, but the REST poller is moving the chart: not an outage.
+  const polling = !live && md.conn.ws.polling
+  const down = (!live && !polling) || stale
   pill.classList.toggle('off', down)
-  // The pill says only Live/Try; the detail lives in the tooltip.
-  txt.textContent = down ? 'Try' : 'Live'
-  pill.title = !live
+  pill.classList.toggle('poll', polling && !stale)
+  // The pill says only Live/Poll/Try; the detail lives in the tooltip.
+  txt.textContent = down ? 'Try' : polling ? 'Poll' : 'Live'
+  pill.title = polling && !stale
+    ? 'Live stream unavailable on this network — polling the exchange every 2.5 s'
+    : !live
     ? 'No live streams'
     : stale
       ? 'Stale feed: ' + h.staleWarn.join(', ')

@@ -23,6 +23,8 @@ export interface AppState {
   fg: unknown
   whales: unknown[]
   wsOpen: number
+  /** No usable socket: the charted symbol is being polled over REST (services/streams). */
+  wsPolling: boolean
   klineTick: number
   ctxCache: Record<string, unknown>
   mem: { lastCoin: string | null; topics: unknown[] }
@@ -53,6 +55,7 @@ export const state: AppState = {
   fg: null,
   whales: [],
   wsOpen: 0,
+  wsPolling: false,
   klineTick: 0,
   ctxCache: {},
   mem: { lastCoin: null, topics: [] },
