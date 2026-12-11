@@ -4,6 +4,10 @@
     "api/chat.mjs": { "includeFiles": "api/_knowledge.json" },
     "api/discord.mjs": { "includeFiles": "api/_knowledge.json" }
   },
+  "rewrites": [
+    { "source": "/c/:path*", "destination": "/index.html" },
+    { "source": "/chart/:path*", "destination": "/index.html" }
+  ],
   "headers": [
     {
       "source": "/(.*)",

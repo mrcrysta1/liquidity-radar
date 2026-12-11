@@ -34,6 +34,15 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="https" android:host="liquidity-radar-seven.vercel.app" android:pathPrefix="/auth/native" />
             </intent-filter>
+            <!-- A shared chart link (/c/BTC?tf=15m, /chart/…) opens in the app on
+                 that coin and interval; src/native.ts reads it (features/charts/chartUrl). -->
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="liquidity-radar-seven.vercel.app" android:pathPrefix="/c/" />
+                <data android:scheme="https" android:host="liquidity-radar-seven.vercel.app" android:pathPrefix="/chart/" />
+            </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />

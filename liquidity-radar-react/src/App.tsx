@@ -2,6 +2,7 @@ import { useEffect } from 'react'
 import { Shell } from './components/Shell'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { afterEngineBoot } from './features/charts/popout'
+import { afterEngineBoot as afterEngineBootRoute } from './features/charts/chartRoute'
 
 // Root component. The app shell began as a port of the original single-file app
 // (see src/components/Shell.tsx). The engine (src/engine) expects the full DOM
@@ -13,6 +14,7 @@ export default function App() {
     import('./engine/app').then(({ initApp }) => {
       initApp()
       afterEngineBoot()
+      afterEngineBootRoute()
     })
   }, [])
 
