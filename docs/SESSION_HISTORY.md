@@ -18,6 +18,41 @@ Entry format:
 
 ---
 
+## 2026-12-12 — Real-time accuracy + chart speed roadmap delivered (session summary)
+- Asked: "strategy for fast response and real-time chart accuracy, and show the
+  chart from a URL slug; tell me how many things we need to improve", then
+  "yes go ahead, use your multi agents", later "continue" and "save the chat
+  history".
+- Done: an 8-item roadmap, built by parallel agents in two waves, each PR
+  refreshed onto master before the next merge (the only conflicts were this
+  file, resolved keep-both):
+  - Wave 1: #248 persistent candle store (instant paint on a seen coin),
+    #249 chart URL slug `/c/BTC?tf=15m` + Android App Link, #250 exchange
+    clock + freshness chip, #251 first screen only at boot.
+  - Wave 2: #252 Spot / Perp price source, #254 built-in indicators in a Web
+    Worker, #253 overlay canvases capped at 2x on phones.
+  - Earlier the same day: #244 perf round, #245 Android sign-in / notifications
+    / self-update, #246 SYNC on return, #247 REST polling fallback.
+- Status/numbers: all seven roadmap PRs merged (master 7783473), every gate
+  green on the merged code (lint, tsc, engine 2392, API 220, components 206,
+  build, bundle budgets, smoke 12/12, layout 12/12). Per-PR numbers are in the
+  entries below. smoke:styles flakes 2 of 207 zoom-out timing cells on master
+  too (machine load, not a regression). Nothing measured on a real phone.
+- Open:
+  - Background push alerts (roadmap item 4) not started: needs the owner's
+    hosting choice (suggested: Supabase scheduled function + Firebase Cloud
+    Messaging; the owner creates the Firebase project and adds its key).
+  - Owner: add `https://liquidity-radar-seven.vercel.app/auth/native/` to the
+    Supabase Auth redirect URLs; install the new APK once (the old shell takes
+    no web updates).
+  - #231 (futures stream routes) still open and conflicting; #252 copied its
+    perp `/market` vs `/public` split, keep #252's streams.ts when refreshing
+    it. #231 still owns the liquidations route and gold's store-key fix.
+  - Follow-ups noted by agents: perp setting covers only the main chart;
+    1000-unit contracts (PEPE, SHIB) stay on spot; palette grid and alerts
+    modal still built at boot; legend indicator values can blank for one
+    worker round trip when a new bar opens.
+
 ## 2026-12-12 — Overlay canvases capped at a sane pixel ratio on phones
 - Asked: "overlay canvases capped at a sane pixel ratio on phones so the
   chart stays fast" (chart roadmap wave 2, DPR cap). Our overlay canvases
