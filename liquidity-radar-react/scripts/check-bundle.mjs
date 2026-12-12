@@ -50,11 +50,13 @@ const BUDGETS = [
   { match: /^store-/, kb: 49 },
   { match: /AiAssistant/, kb: 41 },
   { match: /BubblesCanvas/, kb: 33 },
-  // The Pine Script worker (its own thread, fetched when a script runs).
-  { match: /pine\.worker/, kb: 28 },
-  // The owner's TradingView ports (eleven Pine sources, ~24 KB gz): fetched
-  // only when the Pine panel's example list mounts, never on first load.
-  { match: /tvExamples/, kb: 27 },
+  // The Pine Script worker (its own thread, fetched when a script runs). It sat
+  // at 28 KB; the v6 value casts (color(na), string(x)…) tipped it to 29.
+  { match: /pine\.worker/, kb: 29 },
+  // The owner's TradingView ports (twelve Pine sources, ~33 KB gz; the Candle
+  // King toolkit alone is ~9 KB): fetched only when the Pine panel's example
+  // list mounts, never on first load.
+  { match: /tvExamples/, kb: 36 },
   // Everything else (largest: NeuralDashboard 13, chart render 13, engine app 12).
   { match: /.*/, kb: 16 },
 ]

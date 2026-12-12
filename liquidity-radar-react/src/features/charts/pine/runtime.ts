@@ -548,6 +548,8 @@ const OTHER_FNS = [
   'int',
   'float',
   'bool',
+  'color',
+  'string',
   'math.sum',
   'strategy.entry',
   'strategy.order',
@@ -2156,6 +2158,11 @@ export function runPine(
     if (f === 'int') return Math.trunc(an(0))
     if (f === 'float') return an(0)
     if (f === 'bool') return truthy(a(0))
+    // Type casts that only retag a value: `color(na)`, `string(x)`, `box(na)`…
+    if (f === 'color' || f === 'string' || f === 'line' || f === 'label' || f === 'box' || f === 'table') {
+      const v = a(0)
+      return isNa(v) ? NA : f === 'string' ? String(v) : v
+    }
     if (f === 'math.sum') return T.sum(cs(node.id), an(0), an(1))
     if (f.startsWith('math.')) {
       const g = M[f.slice(5)]

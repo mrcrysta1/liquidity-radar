@@ -2203,4 +2203,624 @@ if barstate.islast and show_ledger
 
 alertcondition(pulse_crash, "Pulse Crash", "Liquidity Pulse dropping fast")`,
   },
+  {
+    id: 'tv_candleking_mmc',
+    name: 'Candle King MMC Toolkit (unofficial)',
+    group: 'TradingView · My scripts',
+    // Added verbatim from CandleKing/indicator/candleking_mmc_toolkit.pine (Pine v6), no edits.
+    script: `// This Pine Script® code is subject to the terms of the Mozilla Public License 2.0 at https://mozilla.org/MPL/2.0/
+// Candle King MMC Toolkit (unofficial)
+// Built from "Candle King — Complete Trading Academy" (a book compiled from the public videos of @candleking19).
+// It is NOT made, endorsed or checked by the channel's creator. Where the creator gave no numeric rule
+// (wick ratios, zone width, how many bars, etc.) the value is an input you can tune, and the tooltip says so.
+// Educational tool only. It does not predict prices and is not financial advice.
+
+//@version=6
+indicator("Candle King MMC Toolkit (unofficial)", shorttitle = "CK-MMC", overlay = true,
+     max_boxes_count = 500, max_lines_count = 500, max_labels_count = 500)
+
+// ─────────────────────────────────────────────────────────────────────────────── Inputs
+const string G1 = "1 · Structure (swings, BOS / CHoCH)"
+pivLen     = input.int(5, "Swing pivot length (bars each side)", minval = 2, maxval = 50, group = G1,
+     tooltip = "How many bars on each side make a swing high/low. Not specified by the creator; tune it.")
+showStruct = input.bool(true, "Show BOS / CHoCH", group = G1,
+     tooltip = "Body close beyond the last swing. Trend-continuing break = BOS, trend-flipping break = CHoCH (SMC sense).")
+htfTf      = input.timeframe("240", "Higher-timeframe bias", group = G1,
+     tooltip = "The creator uses higher timeframes for direction and lower ones (5m minimum) for entry.")
+
+const string G2 = "2 · Measured supply / demand (reversal areas)"
+showProj   = input.bool(true, "Show measured projections", group = G2)
+refMode    = input.string("Previous same-direction leg", "Reference move to copy",
+     options = ["Previous same-direction leg", "Last opposite leg (mirror)"], group = G2,
+     tooltip = "The creator copies a measured supply/demand forward but gives no single rule for which move to copy. Pick one.")
+useBodies  = input.bool(true, "Measure body to body", group = G2, tooltip = "The creator measures legs body to body.")
+zoneAtr    = input.float(0.25, "Reversal-area half-height (× ATR)", minval = 0.0, step = 0.05, group = G2,
+     tooltip = "The creator draws a small box, not a line, but gives no width. Approximation.")
+burstPct   = input.float(0.25, "Volume-burst depth beyond 100% (× leg)", minval = 0.0, step = 0.05, group = G2,
+     tooltip = "Extra stretch beyond the reversal area where price may overshoot. The creator gives no fixed size. 0 hides it.")
+showHalf   = input.bool(true, "Show 50% (half) area", group = G2)
+showDouble = input.bool(true, "Show 200% (double) area", group = G2)
+projBars   = input.int(60, "Extend zones forward (bars)", minval = 10, maxval = 400, group = G2)
+maxProj    = input.int(3, "Keep last N projections", minval = 1, maxval = 20, group = G2)
+
+const string G3 = "3 · Candles and engulfing modules"
+naming     = input.string("Creator (by colour)", "Candle naming", options = ["Creator (by colour)", "Textbook (by trend)"], group = G3,
+     tooltip = "Creator: green lower-wick = hammer, red = hanging man; green upper-wick = inverted hammer, red = shooting star. Textbook: named by prior trend.")
+wickMult   = input.float(2.0, "Long wick ≥ × body", minval = 1.0, step = 0.1, group = G3, tooltip = "Not specified by the creator.")
+oppWick    = input.float(0.25, "Opposite wick ≤ × range", minval = 0.0, maxval = 1.0, step = 0.05, group = G3, tooltip = "Not specified by the creator.")
+dojiPct    = input.float(0.08, "Doji: body ≤ × range", minval = 0.0, maxval = 0.5, step = 0.01, group = G3)
+spinPct    = input.float(0.30, "Spinning top: body ≤ × range", minval = 0.05, maxval = 0.6, step = 0.01, group = G3)
+maruPct    = input.float(0.55, "Second candle: body ≥ × range", minval = 0.3, maxval = 1.0, step = 0.05, group = G3,
+     tooltip = "Creator: the engulfing candle's body must be larger than its wicks; burned (wick-heavy) candles are rejected. This sets how strong.")
+engulfRef  = input.string("First candle's high / low", "Second candle must close beyond", options = ["First candle's high / low", "First candle's body"], group = G3,
+     tooltip = "The creator says the second candle 'closes above' the first but does not define the exact reference.")
+shapeFirst = input.bool(true, "First candle must be a named shape", group = G3,
+     tooltip = "Creator names every module by its first candle (hammer, hanging man, inverted hammer, shooting star, doji, spinning top). Untick to allow any candle.")
+requireZone = input.bool(true, "Only show modules at a zone", group = G3,
+     tooltip = "The creator wants patterns ON a pre-drawn zone (reversal area, half/double, IFC gap). Untick to see every module.")
+showSingles = input.bool(false, "Label single reversal candles at zones", group = G3)
+
+const string G4 = "4 · Liquidity, after effect, IFC, FMFR"
+showSweep  = input.bool(true, "Liquidity sweeps", group = G4)
+sweepShape = input.bool(true, "Sweep needs a rejection-shaped candle", group = G4,
+     tooltip = "Creator: hammer/hanging man at lows, shooting star/inverted hammer at highs.")
+showAE     = input.bool(true, "After effect (re-entry after a failed module)", group = G4)
+aeWindow   = input.int(20, "After effect: max bars after failure", minval = 2, maxval = 200, group = G4, tooltip = "Not specified by the creator.")
+aeProx     = input.float(1.0, "After effect: max distance from failed low/high (× ATR)", minval = 0.0, step = 0.1, group = G4, tooltip = "The creator says 'on the same extended zone'. Approximation.")
+showIFC    = input.bool(true, "IFC + its gap (FVG) and gapism", group = G4)
+ifcLook    = input.int(20, "IFC: biggest body / structure lookback (bars)", minval = 5, maxval = 200, group = G4, tooltip = "Not specified by the creator.")
+showFM     = input.bool(true, "FMFR (first move fake, then reversal)", group = G4)
+fmMin      = input.int(10, "FMFR: bars stuck between high and low", minval = 3, maxval = 200, group = G4, tooltip = "Not specified by the creator.")
+fmWin      = input.int(10, "FMFR: bars allowed for the reversal", minval = 2, maxval = 100, group = G4, tooltip = "Not specified by the creator.")
+
+const string G5 = "5 · Entry helper (shifted limit)"
+showEntry  = input.bool(true, "Draw 50–60% shifted-limit band, SL and targets on the latest module", group = G5,
+     tooltip = "Creator: place a limit order in the 50–60% band of the two-candle pattern on 5m or higher, stop at the pattern's extreme; he prefers 1:2–1:3.")
+bandLo     = input.float(0.50, "Band from (retrace %)", minval = 0.0, maxval = 1.0, step = 0.05, group = G5)
+bandHi     = input.float(0.60, "Band to (retrace %)", minval = 0.0, maxval = 1.0, step = 0.05, group = G5)
+rr1        = input.float(2.0, "Target 1 (R)", minval = 0.5, step = 0.5, group = G5)
+rr2        = input.float(3.0, "Target 2 (R)", minval = 0.5, step = 0.5, group = G5)
+
+const string G6 = "6 · Dashboard and performance"
+calcBars   = input.int(1500, "Analyse only the last N bars", minval = 200, maxval = 20000, group = G6,
+     tooltip = "Keeps the script inside TradingView's calculation-time limit. Raise it on paid plans.")
+showTable  = input.bool(true, "Show dashboard", group = G6)
+tablePos   = input.string("Top right", "Position", options = ["Top right", "Bottom right", "Top left", "Bottom left"], group = G6)
+
+// ─────────────────────────────────────────────────────────────────────────────── Colours
+colDemand = #26a69a
+colSupply = #ef5350
+colPos    = #00bcd4   // positive engulfing (creator)
+colBullE  = #4caf50   // bullish engulfing (creator's red-first family)
+colNeg    = #ff9800   // negative engulfing (creator)
+colBearE  = #e91e63   // bearish engulfing (creator's green-first family)
+colAE     = #ab47bc
+colIFC    = #2962ff
+colGap    = #fbc02d
+
+// ─────────────────────────────────────────────────────────────────────────────── Candle anatomy
+atr   = ta.atr(14)
+rng   = high - low
+body  = math.abs(close - open)
+upW   = high - math.max(open, close)
+loW   = math.min(open, close) - low
+isGreen = close > open
+isRed   = close < open
+isDoji  = rng > 0 and body <= dojiPct * rng
+isSpin  = rng > 0 and not isDoji and body <= spinPct * rng and upW >= body and loW >= body
+neutral = isDoji or isSpin
+lowerWickShape = rng > 0 and not isDoji and loW >= wickMult * body and upW <= oppWick * rng
+upperWickShape = rng > 0 and not isDoji and upW >= wickMult * body and loW <= oppWick * rng
+strong  = rng > 0 and body > upW and body > loW and body >= maruPct * rng
+
+bool inWin = last_bar_index - bar_index <= calcBars
+hiBody = ta.highest(body, ifcLook)
+hiHigh = ta.highest(high, ifcLook)
+loLow  = ta.lowest(low, ifcLook)
+
+// ─────────────────────────────────────────────────────────────────────────────── Zone registry
+var array<float> zTop = array.new<float>()
+var array<float> zBot = array.new<float>()
+var array<int>   zDir = array.new<int>()     // +1 demand (expect up), -1 supply (expect down)
+var array<int>   zExp = array.new<int>()
+var array<box>   projBoxes = array.new<box>()
+var array<line>  projLines = array.new<line>()
+
+f_addZone(float top, float bot, int dir, int expBar) =>
+    array.push(zTop, top)
+    array.push(zBot, bot)
+    array.push(zDir, dir)
+    array.push(zExp, expBar)
+    if array.size(zTop) > 120
+        array.shift(zTop)
+        array.shift(zBot)
+        array.shift(zDir)
+        array.shift(zExp)
+    true
+
+f_pruneZones() =>
+    int n = array.size(zTop)
+    if n > 0
+        for i = n - 1 to 0
+            if bar_index > array.get(zExp, i)
+                array.remove(zTop, i)
+                array.remove(zBot, i)
+                array.remove(zDir, i)
+                array.remove(zExp, i)
+    true
+
+f_inZone(int dir, float hi, float lo) =>
+    bool hit = false
+    int n = array.size(zTop)
+    if n > 0
+        for i = 0 to n - 1
+            if array.get(zDir, i) == dir and bar_index <= array.get(zExp, i) and lo <= array.get(zTop, i) and hi >= array.get(zBot, i)
+                hit := true
+                break
+    hit
+
+// Copy a measured leg forward from startP. dir = +1 projects up (supply zones), -1 projects down (demand zones).
+f_project(int startBar, float startP, float len, int dir) =>
+    int right = bar_index + projBars
+    float w = nz(atr) * zoneAtr
+    color zc = dir > 0 ? colSupply : colDemand
+    int zd = dir > 0 ? -1 : 1
+    float full = startP + dir * len
+    box bFull = box.new(startBar, full + w, right, full - w, border_color = zc, bgcolor = color.new(zc, 75),
+         text = "Reversal area 100%", text_size = size.tiny, text_color = zc, text_halign = text.align_right)
+    f_addZone(full + w, full - w, zd, right)
+    box bBurst = na
+    if burstPct > 0
+        float bEnd = full + dir * (burstPct * len)
+        bBurst := box.new(startBar, math.max(full + dir * w, bEnd), right, math.min(full + dir * w, bEnd), border_color = color.new(zc, 50),
+             bgcolor = color.new(zc, 92), border_style = line.style_dotted, text = "Volume burst (approx.)", text_size = size.tiny,
+             text_color = color.new(zc, 30), text_halign = text.align_right)
+    box bHalf = na
+    if showHalf
+        float half = startP + dir * 0.5 * len
+        bHalf := box.new(startBar, half + w * 0.5, right, half - w * 0.5, border_color = color.new(zc, 40), bgcolor = color.new(zc, 88),
+             text = "50% half", text_size = size.tiny, text_color = color.new(zc, 20), text_halign = text.align_right)
+        f_addZone(half + w * 0.5, half - w * 0.5, zd, right)
+    box bDouble = na
+    if showDouble
+        float dbl = startP + dir * 2.0 * len
+        bDouble := box.new(startBar, dbl + w, right, dbl - w, border_color = zc, bgcolor = color.new(zc, 82), border_style = line.style_dashed,
+             text = "Double 200%", text_size = size.tiny, text_color = zc, text_halign = text.align_right)
+        f_addZone(dbl + w, dbl - w, zd, right)
+    array.push(projBoxes, bFull)
+    array.push(projBoxes, bBurst)
+    array.push(projBoxes, bHalf)
+    array.push(projBoxes, bDouble)
+    array.push(projLines, line.new(startBar, startP, right, startP, color = color.new(color.gray, 40), style = line.style_dotted))
+    while array.size(projBoxes) > maxProj * 4
+        box.delete(array.shift(projBoxes))
+    while array.size(projLines) > maxProj
+        line.delete(array.shift(projLines))
+    true
+
+// ─────────────────────────────────────────────────────────────────────────────── Swings, legs, structure
+ph = ta.pivothigh(high, pivLen, pivLen)
+pl = ta.pivotlow(low, pivLen, pivLen)
+phMeasure = useBodies ? math.max(open[pivLen], close[pivLen]) : high[pivLen]
+plMeasure = useBodies ? math.min(open[pivLen], close[pivLen]) : low[pivLen]
+
+var float lastPH = na
+var int   lastPHBar = na
+var float lastPHm = na
+var bool  phBroken = true
+var bool  phSwept = true
+var float lastPL = na
+var int   lastPLBar = na
+var float lastPLm = na
+var bool  plBroken = true
+var bool  plSwept = true
+var float upLen = na
+var float dnLen = na
+var int   trend = 0
+
+if not na(ph)
+    if not na(lastPLm) and lastPLBar < bar_index - pivLen
+        upLen := phMeasure - lastPLm
+    lastPH := ph
+    lastPHBar := bar_index - pivLen
+    lastPHm := phMeasure
+    phBroken := false
+    phSwept := false
+    if showProj and inWin
+        float ref = refMode == "Previous same-direction leg" ? dnLen : upLen
+        if not na(ref) and ref > 0
+            f_project(lastPHBar, phMeasure, ref, -1)
+
+if not na(pl)
+    if not na(lastPHm) and lastPHBar < bar_index - pivLen
+        dnLen := lastPHm - plMeasure
+    lastPL := pl
+    lastPLBar := bar_index - pivLen
+    lastPLm := plMeasure
+    plBroken := false
+    plSwept := false
+    if showProj and inWin
+        float ref = refMode == "Previous same-direction leg" ? upLen : dnLen
+        if not na(ref) and ref > 0
+            f_project(lastPLBar, plMeasure, ref, 1)
+
+int prevTrend = trend
+bool bosBull   = false
+bool chochBull = false
+bool bosBear   = false
+bool chochBear = false
+if not phBroken and not na(lastPH) and close > lastPH
+    phBroken := true
+    chochBull := prevTrend < 0
+    bosBull := not chochBull
+    trend := 1
+    if showStruct and inWin
+        line.new(lastPHBar, lastPH, bar_index, lastPH, color = colDemand, style = line.style_dashed)
+        label.new(math.round((lastPHBar + bar_index) / 2), lastPH, chochBull ? "CHoCH" : "BOS", style = label.style_label_down,
+             color = color(na), textcolor = colDemand, size = size.tiny)
+if not plBroken and not na(lastPL) and close < lastPL
+    plBroken := true
+    chochBear := prevTrend > 0
+    bosBear := not chochBear
+    trend := -1
+    if showStruct and inWin
+        line.new(lastPLBar, lastPL, bar_index, lastPL, color = colSupply, style = line.style_dashed)
+        label.new(math.round((lastPLBar + bar_index) / 2), lastPL, chochBear ? "CHoCH" : "BOS", style = label.style_label_up,
+             color = color(na), textcolor = colSupply, size = size.tiny)
+
+// Higher-timeframe structure bias (non-repainting: previous closed HTF bar)
+f_trend(int len) =>
+    var float hp = na
+    var float lp = na
+    var int t = 0
+    float p1 = ta.pivothigh(high, len, len)
+    float p2 = ta.pivotlow(low, len, len)
+    if not na(p1)
+        hp := p1
+    if not na(p2)
+        lp := p2
+    if not na(hp) and close > hp
+        t := 1
+        hp := na
+    if not na(lp) and close < lp
+        t := -1
+        lp := na
+    t
+htfTrend = request.security(syminfo.tickerid, htfTf, f_trend(pivLen)[1], lookahead = barmerge.lookahead_on)
+
+// ─────────────────────────────────────────────────────────────────────────────── Candle names
+f_name(bool lws, bool uws, bool g, bool r, bool dj, bool sp, int tr) =>
+    bool creator = naming == "Creator (by colour)"
+    string n = g ? "Green candle" : "Red candle"
+    if lws
+        n := creator ? (g ? "Hammer" : r ? "Hanging man" : "Hammer shape") : (tr <= 0 ? "Hammer" : "Hanging man")
+    else if uws
+        n := creator ? (g ? "Inverted hammer" : r ? "Shooting star" : "Inverted shape") : (tr <= 0 ? "Inverted hammer" : "Shooting star")
+    else if dj
+        n := "Doji"
+    else if sp
+        n := "Spinning top"
+    n
+
+firstName = f_name(lowerWickShape[1], upperWickShape[1], isGreen[1], isRed[1], isDoji[1], isSpin[1], trend[1])
+thisName  = f_name(lowerWickShape, upperWickShape, isGreen, isRed, isDoji, isSpin, trend)
+
+// ─────────────────────────────────────────────────────────────────────────────── Engulfing modules (creator's 4 families)
+float bullRef = engulfRef == "First candle's high / low" ? high[1] : math.max(open[1], close[1])
+float bearRef = engulfRef == "First candle's high / low" ? low[1] : math.min(open[1], close[1])
+bool bullSecondAny = isGreen and strong and close > bullRef
+bool bearSecondAny = isRed and strong and close < bearRef
+bool firstNeutral = neutral[1]
+bool firstShaped = not shapeFirst or lowerWickShape[1] or upperWickShape[1] or neutral[1]
+bool bullSecond = bullSecondAny and firstShaped
+bool bearSecond = bearSecondAny and firstShaped
+bool posEngRaw  = bullSecond and (isGreen[1] or firstNeutral)          // green/neutral first + green second
+bool bullEngRaw = bullSecond and isRed[1] and not firstNeutral          // red first + green second
+bool negEngRaw  = bearSecond and (isRed[1] or firstNeutral)            // red/neutral first + red second
+bool bearEngRaw = bearSecond and isGreen[1] and not firstNeutral        // green first + red second
+
+float modHi = math.max(high, high[1])
+float modLo = math.min(low, low[1])
+if inWin and bar_index % 20 == 0
+    f_pruneZones()
+bool bullAtZone = false
+bool bearAtZone = false
+if requireZone and inWin and (posEngRaw or bullEngRaw)
+    bullAtZone := f_inZone(1, modHi, modLo)
+if requireZone and inWin and (negEngRaw or bearEngRaw)
+    bearAtZone := f_inZone(-1, modHi, modLo)
+bool posEng  = inWin and posEngRaw and (not requireZone or bullAtZone)
+bool bullEng = inWin and bullEngRaw and (not requireZone or bullAtZone)
+bool negEng  = inWin and negEngRaw and (not requireZone or bearAtZone)
+bool bearEng = inWin and bearEngRaw and (not requireZone or bearAtZone)
+
+var string lastPattern = "—"
+
+// ─────────────────────────────────────────────────────────────────────────────── After effect
+var float bModLow = na
+var bool  bFailed = false
+var int   bFailBar = na
+var float sModHigh = na
+var bool  sFailed = false
+var int   sFailBar = na
+
+bool aeBull = inWin and showAE and bFailed and bar_index - bFailBar <= aeWindow and lowerWickShape[1] and bullSecond and low[1] <= bModLow + aeProx * nz(atr)
+bool aeBear = inWin and showAE and sFailed and bar_index - sFailBar <= aeWindow and upperWickShape[1] and bearSecond and high[1] >= sModHigh - aeProx * nz(atr)
+
+if not bFailed and not na(bModLow) and low < bModLow and not (posEngRaw or bullEngRaw)
+    bFailed := true
+    bFailBar := bar_index
+if bFailed and bar_index - bFailBar > aeWindow
+    bFailed := false
+    bModLow := na
+if posEngRaw or bullEngRaw
+    bModLow := modLo
+    bFailed := false
+
+if not sFailed and not na(sModHigh) and high > sModHigh and not (negEngRaw or bearEngRaw)
+    sFailed := true
+    sFailBar := bar_index
+if sFailed and bar_index - sFailBar > aeWindow
+    sFailed := false
+    sModHigh := na
+if negEngRaw or bearEngRaw
+    sModHigh := modHi
+    sFailed := false
+
+// ─────────────────────────────────────────────────────────────────────────────── Module labels
+f_modLabel(bool bull, string family, color c) =>
+    string txt = firstName + "\\n" + family
+    label.new(bar_index, bull ? low : high, txt, yloc = bull ? yloc.belowbar : yloc.abovebar,
+         style = bull ? label.style_label_up : label.style_label_down, color = color.new(c, 15), textcolor = color.white, size = size.small,
+         tooltip = "Creator's engulfing family is decided by the FIRST candle's colour. Wait for the close; confirm the zone yourself.")
+    true
+
+if aeBull
+    label.new(bar_index, low, "After effect ▲\\n" + firstName, yloc = yloc.belowbar, style = label.style_label_up,
+         color = color.new(colAE, 10), textcolor = color.white, size = size.small,
+         tooltip = "Earlier bullish module failed (its low broke); a new lower-wick candle + strong green candle formed near it.")
+    lastPattern := "After effect ▲"
+else if posEng
+    f_modLabel(true, "Positive engulfing", colPos)
+    lastPattern := firstName + " positive engulfing"
+else if bullEng
+    f_modLabel(true, "Bullish engulfing", colBullE)
+    lastPattern := firstName + " bullish engulfing"
+
+if aeBear
+    label.new(bar_index, high, "After effect ▼\\n" + firstName, yloc = yloc.abovebar, style = label.style_label_down,
+         color = color.new(colAE, 10), textcolor = color.white, size = size.small,
+         tooltip = "Earlier bearish module failed (its high broke); a new upper-wick candle + strong red candle formed near it.")
+    lastPattern := "After effect ▼"
+else if negEng
+    f_modLabel(false, "Negative engulfing", colNeg)
+    lastPattern := firstName + " negative engulfing"
+else if bearEng
+    f_modLabel(false, "Bearish engulfing", colBearE)
+    lastPattern := firstName + " bearish engulfing"
+
+if aeBull
+    bFailed := false
+if aeBear
+    sFailed := false
+
+if showSingles and inWin and (lowerWickShape or upperWickShape or isDoji) and (f_inZone(1, high, low) or f_inZone(-1, high, low))
+    label.new(bar_index, high, thisName, yloc = yloc.abovebar, style = label.style_none, textcolor = color.gray, size = size.tiny)
+
+// ─────────────────────────────────────────────────────────────────────────────── Entry helper (shifted limit)
+var box   eBand = na
+var line  eSL = na
+var line  eT1 = na
+var line  eT2 = na
+var label eLbl = na
+bool bullEntry = aeBull or posEng or bullEng
+bool bearEntry = aeBear or negEng or bearEng
+if showEntry and (bullEntry or bearEntry)
+    box.delete(eBand)
+    line.delete(eSL)
+    line.delete(eT1)
+    line.delete(eT2)
+    label.delete(eLbl)
+    float R = modHi - modLo
+    int x2 = bar_index + 20
+    if bullEntry
+        float bTop = modHi - bandLo * R
+        float bBot = modHi - bandHi * R
+        float mid = (bTop + bBot) / 2
+        float risk = mid - modLo
+        eBand := box.new(bar_index - 1, bTop, x2, bBot, border_color = colDemand, bgcolor = color.new(colDemand, 80), text = "50–60% limit band", text_size = size.tiny, text_color = colDemand)
+        eSL := line.new(bar_index - 1, modLo, x2, modLo, color = colSupply, width = 2)
+        eT1 := line.new(bar_index - 1, mid + rr1 * risk, x2, mid + rr1 * risk, color = colDemand, style = line.style_dashed)
+        eT2 := line.new(bar_index - 1, mid + rr2 * risk, x2, mid + rr2 * risk, color = colDemand, style = line.style_dotted)
+        eLbl := label.new(x2, modLo, "SL (pattern low)  ·  T " + str.tostring(rr1) + "R / " + str.tostring(rr2) + "R", style = label.style_label_left, color = color(na), textcolor = color.gray, size = size.tiny)
+    else
+        float bBot = modLo + bandLo * R
+        float bTop = modLo + bandHi * R
+        float mid = (bTop + bBot) / 2
+        float risk = modHi - mid
+        eBand := box.new(bar_index - 1, bTop, x2, bBot, border_color = colSupply, bgcolor = color.new(colSupply, 80), text = "50–60% limit band", text_size = size.tiny, text_color = colSupply)
+        eSL := line.new(bar_index - 1, modHi, x2, modHi, color = colSupply, width = 2)
+        eT1 := line.new(bar_index - 1, mid - rr1 * risk, x2, mid - rr1 * risk, color = colDemand, style = line.style_dashed)
+        eT2 := line.new(bar_index - 1, mid - rr2 * risk, x2, mid - rr2 * risk, color = colDemand, style = line.style_dotted)
+        eLbl := label.new(x2, modHi, "SL (pattern high)  ·  T " + str.tostring(rr1) + "R / " + str.tostring(rr2) + "R", style = label.style_label_left, color = color(na), textcolor = color.gray, size = size.tiny)
+
+// ─────────────────────────────────────────────────────────────────────────────── Liquidity sweeps
+bool sweepLow  = false
+bool sweepHigh = false
+var string lastSweep = "—"
+if showSweep and inWin and not na(lastPL) and not plSwept and bar_index > lastPLBar + pivLen
+    bool oneBar = low < lastPL and close > lastPL and (not sweepShape or lowerWickShape)
+    bool twoBar = low[1] < lastPL and close[1] < lastPL and close > lastPL and isGreen and (not sweepShape or lowerWickShape[1])
+    if oneBar or twoBar
+        sweepLow := true
+        plSwept := true
+        label.new(bar_index, low, "Sweep", yloc = yloc.belowbar, style = label.style_triangleup, color = colDemand, textcolor = colDemand, size = size.tiny)
+        line.new(lastPLBar, lastPL, bar_index, lastPL, color = color.new(colDemand, 30), style = line.style_dotted)
+        lastSweep := "Low swept ▲"
+    else if close[1] < lastPL and close < lastPL
+        plSwept := true   // bodies keep closing below: continuation, not a sweep
+if showSweep and inWin and not na(lastPH) and not phSwept and bar_index > lastPHBar + pivLen
+    bool oneBar = high > lastPH and close < lastPH and (not sweepShape or upperWickShape)
+    bool twoBar = high[1] > lastPH and close[1] > lastPH and close < lastPH and isRed and (not sweepShape or upperWickShape[1])
+    if oneBar or twoBar
+        sweepHigh := true
+        phSwept := true
+        label.new(bar_index, high, "Sweep", yloc = yloc.abovebar, style = label.style_triangledown, color = colSupply, textcolor = colSupply, size = size.tiny)
+        line.new(lastPHBar, lastPH, bar_index, lastPH, color = color.new(colSupply, 30), style = line.style_dotted)
+        lastSweep := "High swept ▼"
+    else if close[1] > lastPH and close > lastPH
+        phSwept := true
+
+// ─────────────────────────────────────────────────────────────────────────────── IFC, its gap and gapism
+var array<box> ifcBoxes = array.new<box>()
+var array<int> ifcDirs  = array.new<int>()
+var array<int> ifcState = array.new<int>()   // 0 fresh gap, 1 touched once (leftover = gapism)
+bool ifcBull = showIFC and inWin and isGreen[1] and body[1] >= nz(hiBody[2]) and body[1] > body[2] and body[1] > body and close[1] > nz(hiHigh[2])
+bool ifcBear = showIFC and inWin and isRed[1] and body[1] >= nz(hiBody[2]) and body[1] > body[2] and body[1] > body and close[1] < nz(loLow[2], low[2])
+if ifcBull
+    label.new(bar_index - 1, low[1], "IFC", yloc = yloc.belowbar, style = label.style_label_up, color = color.new(colIFC, 20), textcolor = color.white, size = size.tiny,
+         tooltip = "Biggest candle of the lookback that broke the prior high, with smaller candles either side.")
+    if low > high[2]
+        array.push(ifcBoxes, box.new(bar_index - 2, low, bar_index + 1, high[2], border_color = colIFC, bgcolor = color.new(colIFC, 80), text = "IFC gap", text_size = size.tiny, text_color = colIFC))
+        array.push(ifcDirs, 1)
+        array.push(ifcState, 0)
+        f_addZone(low, high[2], 1, bar_index + projBars * 2)
+if ifcBear
+    label.new(bar_index - 1, high[1], "IFC", yloc = yloc.abovebar, style = label.style_label_down, color = color.new(colIFC, 20), textcolor = color.white, size = size.tiny,
+         tooltip = "Biggest candle of the lookback that broke the prior low, with smaller candles either side.")
+    if high < low[2]
+        array.push(ifcBoxes, box.new(bar_index - 2, low[2], bar_index + 1, high, border_color = colIFC, bgcolor = color.new(colIFC, 80), text = "IFC gap", text_size = size.tiny, text_color = colIFC))
+        array.push(ifcDirs, -1)
+        array.push(ifcState, 0)
+        f_addZone(low[2], high, -1, bar_index + projBars * 2)
+
+int nIfc = array.size(ifcBoxes)
+if nIfc > 0 and not (ifcBull or ifcBear)
+    for i = nIfc - 1 to 0
+        box bx = array.get(ifcBoxes, i)
+        float top = box.get_top(bx)
+        float bot = box.get_bottom(bx)
+        int d = array.get(ifcDirs, i)
+        bool filled = d == 1 ? low <= bot : high >= top
+        bool touched = d == 1 ? low < top : high > bot
+        if filled
+            box.set_right(bx, bar_index)
+            box.set_bgcolor(bx, color.new(color.gray, 88))
+            box.set_border_color(bx, color.new(color.gray, 60))
+            array.remove(ifcBoxes, i)
+            array.remove(ifcDirs, i)
+            array.remove(ifcState, i)
+        else if touched
+            if d == 1
+                box.set_top(bx, low)
+            else
+                box.set_bottom(bx, high)
+            box.set_bgcolor(bx, color.new(colGap, 75))
+            box.set_border_color(bx, colGap)
+            box.set_text(bx, "Gapism (unfilled)")
+            box.set_text_color(bx, colGap)
+            box.set_right(bx, bar_index + 1)
+            array.set(ifcState, i, 1)
+        else
+            box.set_right(bx, bar_index + 1)
+while array.size(ifcBoxes) > 40
+    array.shift(ifcBoxes)
+    array.shift(ifcDirs)
+    array.shift(ifcState)
+
+// ─────────────────────────────────────────────────────────────────────────────── FMFR (first move fake, then reversal)
+var int   fmState = 0       // 0 idle, 1 stuck, 2 first move up, -2 first move down
+var float fmHi = na
+var float fmLo = na
+var int   fmBar = na
+var int   lastOutBar = 0
+var box   fmBox = na
+bool fmUp = false
+bool fmDown = false
+bool frBull = false
+bool frBear = false
+if not na(lastPH) and not na(lastPL) and (close > lastPH or close < lastPL)
+    lastOutBar := bar_index
+bool stuck = not na(lastPH) and not na(lastPL) and lastPH > lastPL and bar_index - math.max(lastPHBar, lastPLBar, lastOutBar) >= fmMin
+if showFM and inWin
+    if fmState == 0 and stuck
+        fmState := 1
+        fmHi := lastPH
+        fmLo := lastPL
+        fmBox := box.new(math.min(lastPHBar, lastPLBar), fmHi, bar_index, fmLo, border_color = color.new(color.gray, 40), bgcolor = color.new(color.gray, 92),
+             text = "Stuck: dual direction", text_size = size.tiny, text_color = color.gray, text_valign = text.align_top)
+    else if fmState == 1
+        box.set_right(fmBox, bar_index)
+        if close > fmHi
+            fmState := 2
+            fmBar := bar_index
+            fmUp := true
+            label.new(bar_index, high, "FM? (first move up)", yloc = yloc.abovebar, style = label.style_none, textcolor = color.gray, size = size.tiny)
+        else if close < fmLo
+            fmState := -2
+            fmBar := bar_index
+            fmDown := true
+            label.new(bar_index, low, "FM? (first move down)", yloc = yloc.belowbar, style = label.style_none, textcolor = color.gray, size = size.tiny)
+    else if fmState == 2
+        if close < fmHi
+            frBear := true
+            fmState := 0
+            label.new(bar_index, high, "FMFR ▼", yloc = yloc.abovebar, style = label.style_label_down, color = color.new(color.gray, 10), textcolor = color.white, size = size.tiny,
+                 tooltip = "First move up failed back into the range. Creator still wants a confirming pattern and trend agreement.")
+        else if bar_index - fmBar > fmWin
+            fmState := 0
+    else if fmState == -2
+        if close > fmLo
+            frBull := true
+            fmState := 0
+            label.new(bar_index, low, "FMFR ▲", yloc = yloc.belowbar, style = label.style_label_up, color = color.new(color.gray, 10), textcolor = color.white, size = size.tiny,
+                 tooltip = "First move down failed back into the range. Creator still wants a confirming pattern and trend agreement.")
+        else if bar_index - fmBar > fmWin
+            fmState := 0
+
+// ─────────────────────────────────────────────────────────────────────────────── Dashboard
+f_dir(int t) => t > 0 ? "Up ▲" : t < 0 ? "Down ▼" : "Undecided"
+f_dirCol(int t) => t > 0 ? colDemand : t < 0 ? colSupply : color.gray
+pos = switch tablePos
+    "Top right"    => position.top_right
+    "Bottom right" => position.bottom_right
+    "Top left"     => position.top_left
+    => position.bottom_left
+var table dash = table.new(pos, 2, 8, bgcolor = color.new(#131722, 10), border_color = color.new(color.gray, 70), border_width = 1)
+if showTable and barstate.islast
+    string zoneTxt = f_inZone(1, high, low) ? "In demand zone" : f_inZone(-1, high, low) ? "In supply zone" : "Between zones"
+    string tfOk = timeframe.in_seconds() < 300 ? "Below 5m: creator avoids entries" : "OK (5m or higher)"
+    table.cell(dash, 0, 0, "Candle King MMC Toolkit", text_color = color.white, text_size = size.small)
+    table.cell(dash, 1, 0, "unofficial", text_color = color.gray, text_size = size.tiny)
+    table.cell(dash, 0, 1, "Chart structure", text_color = color.silver, text_size = size.small)
+    table.cell(dash, 1, 1, f_dir(trend), text_color = f_dirCol(trend), text_size = size.small)
+    table.cell(dash, 0, 2, "HTF (" + htfTf + ") bias", text_color = color.silver, text_size = size.small)
+    table.cell(dash, 1, 2, f_dir(htfTrend), text_color = f_dirCol(htfTrend), text_size = size.small)
+    table.cell(dash, 0, 3, "Price location", text_color = color.silver, text_size = size.small)
+    table.cell(dash, 1, 3, zoneTxt, text_color = color.white, text_size = size.small)
+    table.cell(dash, 0, 4, "Last module", text_color = color.silver, text_size = size.small)
+    table.cell(dash, 1, 4, lastPattern, text_color = color.white, text_size = size.small)
+    table.cell(dash, 0, 5, "Last sweep", text_color = color.silver, text_size = size.small)
+    table.cell(dash, 1, 5, lastSweep, text_color = color.white, text_size = size.small)
+    table.cell(dash, 0, 6, "Entry timeframe", text_color = color.silver, text_size = size.small)
+    table.cell(dash, 1, 6, tfOk, text_color = color.white, text_size = size.small)
+    table.cell(dash, 0, 7, "Education only — not financial advice", text_color = color.gray, text_size = size.tiny)
+    table.merge_cells(dash, 0, 7, 1, 7)
+
+// ─────────────────────────────────────────────────────────────────────────────── Alerts
+alertcondition(posEng,   "Positive engulfing",  "CK-MMC: positive engulfing on {{ticker}} {{interval}}")
+alertcondition(bullEng,  "Bullish engulfing",   "CK-MMC: bullish engulfing on {{ticker}} {{interval}}")
+alertcondition(negEng,   "Negative engulfing",  "CK-MMC: negative engulfing on {{ticker}} {{interval}}")
+alertcondition(bearEng,  "Bearish engulfing",   "CK-MMC: bearish engulfing on {{ticker}} {{interval}}")
+alertcondition(aeBull,   "After effect (bullish)", "CK-MMC: bullish after effect on {{ticker}} {{interval}}")
+alertcondition(aeBear,   "After effect (bearish)", "CK-MMC: bearish after effect on {{ticker}} {{interval}}")
+alertcondition(sweepLow,  "Liquidity sweep of a low",  "CK-MMC: low swept on {{ticker}} {{interval}}")
+alertcondition(sweepHigh, "Liquidity sweep of a high", "CK-MMC: high swept on {{ticker}} {{interval}}")
+alertcondition(bosBull or bosBear, "BOS", "CK-MMC: break of structure on {{ticker}} {{interval}}")
+alertcondition(chochBull or chochBear, "CHoCH", "CK-MMC: change of character on {{ticker}} {{interval}}")
+alertcondition(ifcBull or ifcBear, "IFC", "CK-MMC: IFC formed on {{ticker}} {{interval}}")
+alertcondition(frBull or frBear, "FMFR reversal", "CK-MMC: first move failed back into the range on {{ticker}} {{interval}}")
+alertcondition(posEng or bullEng or aeBull, "Any bullish module", "CK-MMC: bullish module on {{ticker}} {{interval}}")
+alertcondition(negEng or bearEng or aeBear, "Any bearish module", "CK-MMC: bearish module on {{ticker}} {{interval}}")`,
+  },
 ]
