@@ -18,6 +18,24 @@ Entry format:
 
 ---
 
+## 2026-12-12 — Candle King MMC Toolkit added to the chart, unchanged
+- Asked: "add this indicator (CandleKing/indicator/candleking_mmc_toolkit.pine)
+  same as it is, no code change."
+- Done: the script is a new Pine example, "Candle King MMC Toolkit (unofficial)",
+  under Indicators → Pine scripts → Examples → TradingView · My scripts. Its
+  text was checked byte-for-byte against the file (CRLF → LF only).
+  The engine needed one addition for it: Pine v6 value casts (`color(na)`,
+  `string(x)`, `line(na)`, `label(na)`, `box(na)`, `table(na)`), with a test.
+- Status/numbers: runs with no warnings. Real BTCUSDT 15m, 1,000 bars: ~0.45 s
+  on the desktop, drawing 61 lines, 55 boxes, 179 labels and its info table
+  (BOS/CHoCH, engulfing, FMFR, candle names, measured zones). The 160-bar
+  quick check takes 150 ms of its 600 ms limit; live runs get 4 s in the Pine
+  worker and shrink the bar window themselves if a phone is slower. Bundle:
+  the on-demand TradingView chunk grew to 33 KB gz (budget 27 → 36) and the
+  Pine worker to 29 KB (budget 28 → 29).
+- Open: not checked on a phone. The script's `alertcondition`s are carried
+  like every other Pine example's.
+
 ## 2026-12-12 — Real-time accuracy + chart speed roadmap delivered (session summary)
 - Asked: "strategy for fast response and real-time chart accuracy, and show the
   chart from a URL slug; tell me how many things we need to improve", then

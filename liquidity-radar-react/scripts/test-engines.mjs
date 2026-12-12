@@ -2292,6 +2292,11 @@ plotchar(bar_index == 5, "c", "x", location.abovebar)`, c)
   eq('pine: a bad fill() warns; label.new now draws', [r6.warnings, r6.drawings.labels.length], [['fill'], 50])
   const r7 = runPine('indicator("wrap")\nx = close +\n     open\nplot(x)', c)
   near('pine: continuation after a trailing operator', last(r7.plots[0].values), last(c).c + last(c).o, 1e-9)
+  const r8 = runPine(`indicator("cast")
+k = color(na)
+s = string("a")
+plot(na(k) and s == "a" ? 1 : 0)`, c)
+  eq('pine: color(na) / string() casts retag the value', last(r8.plots[0].values), 1)
 
   // Every built-in example (ported library tests) compiles and plots.
   const long = mk(400)
