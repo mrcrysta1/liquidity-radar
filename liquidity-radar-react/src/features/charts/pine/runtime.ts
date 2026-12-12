@@ -75,6 +75,8 @@ export interface PineInput {
   max?: number
   step?: number
   options?: string[]
+  /** The input's group= (shown as a section heading in the settings). */
+  group?: string
 }
 export interface PineResult {
   title: string
@@ -664,6 +666,8 @@ export function runPine(
   // Created by strategy() on the first bar (the cast keeps TS from narrowing it to null).
   let broker = null as Broker | null
   const inputKeys = new Map<string, PineInput>()
+  /** input.*() results by call node (see invoke): inputs do not change during a run. */
+  const inputMemo = new Map<number, Val>()
   let inputOrdinal = 0
   const fns = new Map<string, FnRef>()
   const types = new Map<string, FnParam[]>()
@@ -1922,6 +1926,7 @@ export function runPine(
           max: named.maxval != null ? num(named.maxval) : undefined,
           step: named.step != null ? num(named.step) : undefined,
           options: Array.isArray(named.options) ? (named.options as Val[]).map(String) : undefined,
+          group: named.group != null && !isNa(named.group) ? String(named.group) : undefined,
         }
         inputKeys.set(key, inp)
       }
@@ -2495,6 +2500,11 @@ export function runPine(
   }
   /** Run built-in `f` for call node `e`, with `recv` (a method's receiver) first. */
   function invoke(e: Extract<Expr, { k: 'call' }>, f: string, recv: Val | typeof UNHANDLED): Val {
+    // input.int/float/bool/string/color/…: constant for the whole run, so a call site is
+    // evaluated once (scripts with many settings paid for every input on every bar).
+    // input() and input.source() can return a series (close), so they always run.
+    const memoInput = recv === UNHANDLED && f.startsWith('input.') && f !== 'input.source'
+    if (memoInput && inputMemo.has(e.id)) return inputMemo.get(e.id)!
     const args = e.args.map(evalExpr)
     if (recv !== UNHANDLED) args.unshift(recv)
     const named: Record<string, Val> = {}
@@ -2525,6 +2535,7 @@ export function runPine(
         e.col,
       )
     }
+    if (memoInput) inputMemo.set(e.id, r)
     return r
   }
   function callUser(fn: FnRef, node: Extract<Expr, { k: 'call' }>, pre: Val[] = []): Val {

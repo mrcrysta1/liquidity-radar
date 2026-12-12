@@ -4869,6 +4869,10 @@ html[data-palette="glass"] .acct-card{background:linear-gradient(145deg,rgba(255
 .ind-settings .pine-span{grid-column:1/-1}
 .ind-settings .pine-check{flex-direction:row;align-items:center;gap:6px}
 .ind-settings .pine-check input{width:auto}
+.ind-settings .pine-group{
+  text-align:left;margin-top:4px;padding:5px 2px 3px;border:0;border-bottom:1px solid var(--border);
+  background:none;color:var(--primary);font-size:var(--text-xs);font-weight:600;cursor:pointer;
+}
 .ind-settings .pine-msg{font-size:var(--text-xs)}
 [data-theme="light"] .pine-editor,[data-theme="light"] .pine-examples{background:var(--card);border-color:var(--border)}
 

@@ -25,8 +25,9 @@ import type { InputValue, PineInput, PineResult, PineShape, StrategyReport } fro
 import { onSecurityData, requestSecurity, securityData } from './securityFeed.ts'
 
 export const PINE_TYPE = 'pine'
-/** Longest script kept (characters) — it is persisted with the chart. */
-export const MAX_SCRIPT = 32000
+/** Longest script kept (characters) — it is persisted with the chart. 48000 since the
+ *  Mamona script (all modules, ~34 KB) outgrew 32000; alerts/rules.ts keeps the same cap. */
+export const MAX_SCRIPT = 48000
 
 export interface PineInstance {
   uid: string
@@ -232,9 +233,14 @@ function build(inst: PineInstance, r: PineResult, candles: CandleFlat[], ms?: nu
   }
   // A script that only draws (bgcolor, labels, lines, boxes, tables) still
   // needs a series for its drawings to hang off (./overlay): an invisible
-  // carrier — the closes on the price pane, a flat line in a pane.
+  // carrier — the closes on the price pane, a flat line in a pane. Also when
+  // every plot is na (a script whose plotting parts are switched off): an
+  // empty series draws nothing hung off it either.
   const draws = r.drawings
-  if (!outputs.length && (r.bgcolors || draws)) {
+  const valued = (v: ArrayLike<unknown>) => Array.prototype.some.call(v, (x) => typeof x === 'number' && isFinite(x))
+  const plotsEmpty =
+    !r.plots.some((p) => valued(p.values)) && !r.candles?.some((p) => p.values.some((v) => v && isFinite(v.c)))
+  if ((!outputs.length || (plotsEmpty && !shapes.length)) && (r.bgcolors || draws)) {
     const ys = draws
       ? [...draws.labels.map((l) => l.y), ...draws.lines.flatMap((l) => [l.y1, l.y2]), ...draws.boxes.flatMap((b) => [b.top, b.bottom])]
       : []

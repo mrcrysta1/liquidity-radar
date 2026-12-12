@@ -18,6 +18,35 @@ Entry format:
 
 ---
 
+## 2026-12-13 — Mamona indicator: per-module switches + timeframes, SMC and ICT Killzones
+- Asked: "improve our Mamona candle indicator (candle analysis, Bollinger, UT
+  Bot alert, trend lines): in its settings an option to enable or disable each
+  one, so I can turn off my Mamona candles and keep only the Bollinger Band;
+  and which timeframe each is shown on (e.g. 1 minute, or trend lines on 1
+  day), dynamically. Also Smart Money Concepts, and ICT Killzones in this
+  indicator" (the message was cut off after that).
+- Done: the "Mamona Candles + BB + UT Bot + Trendlines" example (same id, so
+  saved copies keep working) is now "... + Trendlines + SMC" with six settings
+  groups: Mamona candles, Bollinger Bands, UT Bot alerts, Trend lines, Smart
+  Money Concepts, ICT Killzones. Each group has an on/off switch and "show on"
+  (All / Intraday / Up to / From one timeframe / Only these, e.g.
+  1m,15m,1h,4h,1D). A hidden module draws nothing. SMC = internal + swing
+  BOS/CHoCH, HH/HL/LH/LL labels, order blocks, FVGs (rules from the SMC
+  example), with BOS/CHoCH/FVG alerts. Killzones = Asia, London open, NY AM,
+  NY PM (+ optional London close) session boxes in New York time with US
+  daylight saving, editable times and colours, intraday only by default.
+  The candle pattern maths was factored (identical results on 5254 test
+  shapes) so the script fits. App changes: settings show group= headings
+  that fold; inputs evaluated once per run (faster scripts); a script whose
+  plots are all switched off still shows its boxes/lines; stored-script cap
+  32000 -> 48000 chars (the script is ~34K and was being cut).
+- Status/numbers: engine tests 2444, API 220, components 206, lint, tsc,
+  build, bundle budgets, smoke 12/12, layout 12/12. 1000 bars, everything on:
+  ~400 ms (the old script ~300 ms before the input memo, ~225 ms after).
+  Checked in a desktop browser (toggles, killzones only, SMC without BB);
+  not checked on a phone.
+- Open: the owner's message was cut off; ask what came after "ICT Killzones".
+
 ## 2026-12-12 — Candle King MMC Toolkit added to the chart, unchanged
 - Asked: "add this indicator (CandleKing/indicator/candleking_mmc_toolkit.pine)
   same as it is, no code change."

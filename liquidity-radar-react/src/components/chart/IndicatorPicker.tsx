@@ -10,7 +10,7 @@
 // source), Style (per-output colour / width / line style / visibility,
 // precision, levels) and Visibility (interval groups). Templates save and
 // re-apply a whole set; the star on a catalogue row makes it a favourite.
-import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Fragment, lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { CSSProperties } from 'react'
 import { revealLegend } from '../../features/charts/legendState'
 import { createPortal } from 'react-dom'
@@ -161,6 +161,44 @@ function PineInputField({
       {field}
     </label>
   )
+}
+
+/** A script's inputs; group= starts a heading that folds its section (long scripts on a phone). */
+function PineInputList({
+  store,
+  inst,
+  inputs,
+}: {
+  store: IndicatorStore
+  inst: IndicatorInstance
+  inputs: PineInput[]
+}) {
+  const [folded, setFolded] = useState<ReadonlySet<string>>(() => new Set())
+  const toggle = (g: string) =>
+    setFolded((s) => {
+      const next = new Set(s)
+      if (!next.delete(g)) next.add(g)
+      return next
+    })
+  return inputs.map((input, i) => {
+    const g = input.group
+    const heading = g && g !== inputs[i - 1]?.group
+    return (
+      <Fragment key={input.key}>
+        {heading && (
+          <button
+            type="button"
+            className="pine-span pine-group"
+            aria-expanded={!folded.has(g)}
+            onClick={() => toggle(g)}
+          >
+            {folded.has(g) ? '▸' : '▾'} {g}
+          </button>
+        )}
+        {!(g && folded.has(g)) && <PineInputField store={store} inst={inst} input={input} />}
+      </Fragment>
+    )
+  })
 }
 
 /** `#rrggbb` for a colour input; rgba()/#rgb read, anything else grey. */
@@ -703,9 +741,7 @@ export function IndicatorPicker({
                   {isEditing && settingsTab === 'inputs' && pine && (
                     <div className="ind-settings">
                       {pine.error && <div className="pine-msg err pine-span">{pine.error}</div>}
-                      {pine.inputs.map((input) => (
-                        <PineInputField key={input.key} store={store} inst={inst} input={input} />
-                      ))}
+                      <PineInputList store={store} inst={inst} inputs={pine.inputs} />
                       {!pine.inputs.length && !pine.error && (
                         <div className="ind-empty pine-span">This script has no inputs.</div>
                       )}

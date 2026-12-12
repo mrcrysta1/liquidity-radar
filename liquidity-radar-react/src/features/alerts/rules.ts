@@ -219,7 +219,8 @@ function normalizeInds(raw: unknown): IndSnap[] {
       params: x.params && typeof x.params === 'object' ? (x.params as Record<string, number>) : {},
       source: typeof x.source === 'string' ? x.source : 'close',
       visible: true,
-      script: typeof x.script === 'string' ? x.script.slice(0, 32000) : undefined,
+      // 48000 = MAX_SCRIPT in charts/pine/indicator.ts (not imported: this file runs bare under Node).
+      script: typeof x.script === 'string' ? x.script.slice(0, 48000) : undefined,
       title: typeof x.title === 'string' ? x.title.slice(0, 80) : undefined,
       pineInputs:
         x.pineInputs && typeof x.pineInputs === 'object'
