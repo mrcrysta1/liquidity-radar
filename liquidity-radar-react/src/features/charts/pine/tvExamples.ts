@@ -191,282 +191,214 @@ plotshape(utBear, "UT Bear", style=shape.triangledown, location=location.aboveba
   },
   {
     id: 'tv_mamona_trendlines',
-    name: 'Mamona Candles + BB + UT Bot + Trendlines',
+    name: 'Mamona Candles + BB + UT Bot + Trendlines + SMC',
     group: 'TradingView · My scripts',
     script: `//@version=5
-// From your TradingView "My scripts": "Mamona Candles & Bollinger Bands & UT Bot Alerts & Trendlines with Breaks".
-// Ported to this engine's v5 subset: bare-dot numbers (1. / .1 / 0.) written as 1.0 / 0.1 / 0.0, the two
-// untitled inputs given titles, and the trendline pivot-bar gap done with a na value instead of a na colour.
-indicator("Mamona Candles & Bollinger Bands & UT Bot Alerts & Trendlines with Breaks", overlay = true)
+// Your TradingView script "Mamona Candles & Bollinger Bands & UT Bot Alerts & Trendlines with Breaks" plus
+// Smart Money Concepts and ICT Killzones. Each module has its own settings group: an on/off switch and "show on"
+// timeframes (All, Intraday, Up to / From one timeframe, or Only these, e.g. 1m,15m,1h,4h,1D).
+indicator("Mamona Candles + BB + UT Bot + Trendlines + SMC", "Mamona", overlay = true, max_labels_count = 500, max_lines_count = 500, max_boxes_count = 500)
 
-// Candle Patterns
+string G_MC = "Mamona candles"
+string G_BB = "Bollinger Bands"
+string G_UT = "UT Bot alerts"
+string G_TL = "Trend lines"
+string G_SMC = "Smart Money Concepts"
+string G_KZ = "ICT Killzones"
 
-data1 = (close[1] > open[1] and math.abs(close[1] - open[1]) / (high[1] - low[1]) >= 0.7 and close < open and math.abs(close - open) / (high - low) >= 0.7 and open >= close[1] and close > open[1] and close < ((open[1] + close[1]) / 2))
-plotshape(data1, title = "Dark Cloud Cover", text = 'DarkCloudCover', color = color.red, style = shape.arrowdown, location = location.abovebar)
+mcOn = input.bool(true, "Show Mamona candles", group = G_MC)
+mcMode = input.string("All", "Mamona candles: show on", options = ["All", "Intraday", "Up to", "From", "Only these"], group = G_MC)
+mcTf = input.string("1h", "Mamona candles: up to / from", options = ["1m", "3m", "5m", "15m", "30m", "1h", "2h", "4h", "1D", "1W"], group = G_MC)
+mcList = input.string("1m,5m,15m,1h,4h,1D", "Mamona candles: only these", group = G_MC)
 
-data2 = (math.abs(close - open) / (high - low) < 0.1 and (high - math.max(close, open)) > (3 * math.abs(close - open)) and (math.min(close, open) - low) > (3 * math.abs(close - open)))
-plotshape(data2, title = "Doji", text = 'Doji', color = color.white, style = shape.circle, location = location.belowbar)
+bbOn = input.bool(true, "Show Bollinger Bands", group = G_BB)
+bbMode = input.string("All", "Bollinger Bands: show on", options = ["All", "Intraday", "Up to", "From", "Only these"], group = G_BB)
+bbTf = input.string("1h", "Bollinger Bands: up to / from", options = ["1m", "3m", "5m", "15m", "30m", "1h", "2h", "4h", "1D", "1W"], group = G_BB)
+bbList = input.string("1m,5m,15m,1h,4h,1D", "Bollinger Bands: only these", group = G_BB)
+length = input.int(20, "Length", minval=1, group = G_BB)
+maType = input.string("SMA", "Basis MA Type", options = ["SMA", "EMA", "SMMA (RMA)", "WMA", "VWMA"], group = G_BB)
+src = input.source(close, "Source", group = G_BB)
+mult = input.float(2.0, minval=0.001, maxval=50, title="StdDev", group = G_BB)
+offset = input.int(0, "Offset", minval = -500, maxval = 500, display = display.data_window, group = G_BB)
 
-data3 = (close[1] > open[1] and math.abs(close[1] - open[1]) / (high[1] - low[1]) >= 0.7 and math.abs(close - open) / (high - low) < 0.1 and close[1] < close and close[1] < open and (high - math.max(close, open)) > (3 * math.abs(close - open)) and (math.min(close, open) - low) > (3 * math.abs(close - open)))
-plotshape(data3, title = "Doji Star", text = 'DojiStar', color = color.red, style = shape.arrowdown, location = location.abovebar)
+utOn = input.bool(true, "Show UT Bot alerts", group = G_UT)
+utMode = input.string("All", "UT Bot: show on", options = ["All", "Intraday", "Up to", "From", "Only these"], group = G_UT)
+utTf = input.string("1h", "UT Bot: up to / from", options = ["1m", "3m", "5m", "15m", "30m", "1h", "2h", "4h", "1D", "1W"], group = G_UT)
+utList = input.string("1m,5m,15m,1h,4h,1D", "UT Bot: only these", group = G_UT)
+utBars = input.bool(true, "UT Bot: colour candles", group = G_UT)
+a = input(1, title="Key Value. 'This changes the sensitivity'", group = G_UT)
+c = input(10, title="ATR Period", group = G_UT)
+h = input(false, title="Signals from Heikin Ashi Candles", group = G_UT)
 
-data4 = (math.abs(close - open) / (high - low) < 0.1 and (math.min(close, open) - low) > (3 * math.abs(close - open)) and (high - math.max(close, open)) < math.abs(close - open))
-plotshape(data4, title = "Dragonfly Doji", text = 'DragonflyDoji', color = color.green, style = shape.arrowup, location = location.belowbar)
+tlOn = input.bool(true, "Show trend lines", group = G_TL)
+tlMode = input.string("All", "Trend lines: show on", options = ["All", "Intraday", "Up to", "From", "Only these"], group = G_TL)
+tlTf = input.string("1h", "Trend lines: up to / from", options = ["1m", "3m", "5m", "15m", "30m", "1h", "2h", "4h", "1D", "1W"], group = G_TL)
+tlList = input.string("1m,5m,15m,1h,4h,1D", "Trend lines: only these", group = G_TL)
+lengths = input.int(14, 'Swing Detection Lookback', group = G_TL)
+mults = input.float(1.0, 'Slope', minval = 0, step = 0.1, group = G_TL)
+calcMethod = input.string('Atr', 'Slope Calculation Method', options = ['Atr','Stdev','Linreg'], group = G_TL)
+backpaint = input(true, 'Backpaint', tooltip = 'Backpainting offset displayed elements in the past. Disable backpainting to see real time information returned by the indicator.', group = G_TL)
+upCss = input.color(color.teal, 'Up Trendline Color', group = G_TL)
+dnCss = input.color(color.red, 'Down Trendline Color', group = G_TL)
+showExt = input(true, 'Show Extended Lines', group = G_TL)
 
-data5 = (close[2] > open[2] and 
-          math.abs(close[2] - open[2]) / (high[2] - low[2]) >= 0.7 and 
-          (math.abs(close[1] - open[1]) / (high[1] - low[1]) < 0.3) and 
-          (math.abs(close[1] - open[1]) / (high[1] - low[1]) >= 0.1) and 
-          close < open and 
-          math.abs(close - open) / (high - low) >= 0.7 and 
-          close[2] < close[1] and 
-          close[2] < open[1] and 
-          close[1] > open and 
-          open[1] > open and 
-          close < close[2])
-plotshape(data5, title = "Evening Star", text = 'EveningStar', color = color.red, style = shape.arrowdown, location = location.abovebar)
+smcOn = input.bool(true, "Show Smart Money Concepts", group = G_SMC)
+smcMode = input.string("All", "SMC: show on", options = ["All", "Intraday", "Up to", "From", "Only these"], group = G_SMC)
+smcTf = input.string("1h", "SMC: up to / from", options = ["1m", "3m", "5m", "15m", "30m", "1h", "2h", "4h", "1D", "1W"], group = G_SMC)
+smcList = input.string("1m,5m,15m,1h,4h,1D", "SMC: only these", group = G_SMC)
+smcInternal = input.bool(true, "SMC: internal structure (BOS / CHoCH)", group = G_SMC)
+smcIntLen = input.int(3, "SMC: internal pivot length", minval = 1, maxval = 20, group = G_SMC)
+smcSwing = input.bool(true, "SMC: swing structure (BOS / CHoCH)", group = G_SMC)
+smcSwLen = input.int(20, "SMC: swing pivot length", minval = 2, maxval = 100, group = G_SMC)
+smcSwLabels = input.bool(true, "SMC: HH / HL / LH / LL labels", group = G_SMC)
+smcConfirm = input.bool(true, "SMC: confirm on bar close", group = G_SMC)
+smcOB = input.bool(true, "SMC: swing order blocks", group = G_SMC)
+smcMaxOB = input.int(5, "SMC: order blocks per side", minval = 1, maxval = 50, group = G_SMC)
+smcOBLook = input.int(12, "SMC: order block search length", minval = 2, maxval = 50, group = G_SMC)
+smcOBMit = input.string("Wick", "SMC: order block mitigation", options = ["Wick", "Close"], group = G_SMC)
+smcBullOBCol = input.color(color.new(#1848CC, 82), "SMC: bullish OB colour", group = G_SMC)
+smcBearOBCol = input.color(color.new(#B22833, 82), "SMC: bearish OB colour", group = G_SMC)
+smcFVG = input.bool(true, "SMC: fair value gaps", group = G_SMC)
+smcMaxFVG = input.int(10, "SMC: maximum FVGs", minval = 1, maxval = 100, group = G_SMC)
+smcFVGExt = input.int(30, "SMC: FVG extension bars", minval = 1, maxval = 500, group = G_SMC)
+smcFVGRemove = input.bool(true, "SMC: remove filled FVGs", group = G_SMC)
+smcBullFVGCol = input.color(color.new(#00FF68, 78), "SMC: bullish FVG colour", group = G_SMC)
+smcBearFVGCol = input.color(color.new(#FF0008, 78), "SMC: bearish FVG colour", group = G_SMC)
 
-data6 = (close[2] > open[2] and math.abs(close[2] - open[2]) / (high[2] - low[2]) >= 0.7 and math.abs(close[1] - open[1]) / (high[1] - low[1]) < 0.1 and close < open and math.abs(close - open) / (high - low) >= 0.7 and close[2] < close[1] and close[2] < open[1] and close[1] > open and open[1] > open and close < close[2] and (high[1] - math.max(close[1], open[1])) > (3 * math.abs(close[1] - open[1])) and (math.min(close[1], open[1]) - low[1]) > (3 * math.abs(close[1] - open[1])))
-plotshape(data6, title = "Evening Star Doji", text = 'EveningStarDoji', color = color.red, style = shape.arrowdown, location = location.abovebar)
+kzOn = input.bool(true, "Show ICT Killzones", group = G_KZ)
+kzMode = input.string("Intraday", "Killzones: show on", options = ["All", "Intraday", "Up to", "From", "Only these"], group = G_KZ)
+kzTf = input.string("1h", "Killzones: up to / from", options = ["1m", "3m", "5m", "15m", "30m", "1h", "2h", "4h", "1D", "1W"], group = G_KZ)
+kzList = input.string("1m,5m,15m,1h", "Killzones: only these", group = G_KZ)
+kzTz = input.string("New York (auto DST)", "Killzones: timezone", options = ["New York (auto DST)", "UTC"], group = G_KZ)
+kzText = input.bool(true, "Killzones: show names", group = G_KZ)
+kzKeep = input.int(5, "Killzones: sessions kept per zone", minval = 1, maxval = 50, group = G_KZ)
+kzAsiaOn = input.bool(true, "Asia", group = G_KZ)
+kzAsiaSess = input.session("2000-0000", "Asia session", group = G_KZ)
+kzAsiaCol = input.color(color.blue, "Asia colour", group = G_KZ)
+kzLonOn = input.bool(true, "London open", group = G_KZ)
+kzLonSess = input.session("0200-0500", "London open session", group = G_KZ)
+kzLonCol = input.color(color.red, "London open colour", group = G_KZ)
+kzAmOn = input.bool(true, "New York AM", group = G_KZ)
+kzAmSess = input.session("0930-1100", "New York AM session", group = G_KZ)
+kzAmCol = input.color(#089981, "New York AM colour", group = G_KZ)
+kzPmOn = input.bool(true, "New York PM", group = G_KZ)
+kzPmSess = input.session("1330-1600", "New York PM session", group = G_KZ)
+kzPmCol = input.color(color.purple, "New York PM colour", group = G_KZ)
+kzLcOn = input.bool(false, "London close", group = G_KZ)
+kzLcSess = input.session("1000-1200", "London close session", group = G_KZ)
+kzLcCol = input.color(color.orange, "London close colour", group = G_KZ)
 
-data7 = (math.abs(close - open) / (high - low) < 0.1 and (high - math.max(close, open)) > (3 * math.abs(close - open)) and (math.min(close, open) - low) <= math.abs(close - open))
-plotshape(data7, title = "Gravestone Doji", text = 'GravestoneDoji', color = color.red, style = shape.arrowdown, location = location.abovebar)
+// ---- Timeframe filter
+// "1m" / "15m" are minutes ("1M" stays a month), "1h" / "4h" hours, "1D" / "1W"; Pine's "60" or "D" work too.
+f_tfSeconds(string s) =>
+    string t = str.trim(s)
+    if str.endswith(t, "m")
+        t := str.substring(t, 0, str.length(t) - 1)
+    timeframe.in_seconds(t)
 
-data8 = (close < open and 
-          (math.abs(close - open) / (high - low) < 0.3) and 
-          (math.abs(close - open) / (high - low) >= 0.1) and 
-          (math.min(close, open) - low) >= (2 * math.abs(close - open)) and 
-          (high - math.max(close, open)) > (0.25 * math.abs(close - open)))
-plotshape(data8, title = "Hanging Man Red", text = 'HangingMan', color = color.red, style = shape.arrowdown, location = location.abovebar)
+// Worked out once (var): true when a module is switched on and the chart's timeframe passes its "show on" filter.
+f_shownOn(bool enabled, string mode, string tf, string list) =>
+    bool ok = enabled
+    float cur = timeframe.in_seconds()
+    if ok and mode == "Intraday"
+        ok := timeframe.isintraday
+    else if ok and mode != "All" and not na(cur)
+        if mode == "Up to"
+            ok := cur <= f_tfSeconds(tf)
+        else if mode == "From"
+            ok := cur >= f_tfSeconds(tf)
+        else
+            bool hit = false
+            for item in str.split(list, ",")
+                if f_tfSeconds(item) == cur
+                    hit := true
+            ok := hit
+    ok
 
-data9 = (close > open and 
-          (math.abs(close - open) / (high - low) < 0.3) and 
-          (math.abs(close - open) / (high - low) >= 0.1) and 
-          (math.min(close, open) - low) >= (2 * math.abs(close - open)) and 
-          (high - math.max(close, open)) > (0.25 * math.abs(close - open)))
-plotshape(data9, title = "Hanging Man Green", text = 'HangingMan', color = color.green, style = shape.arrowdown, location = location.abovebar)
+var bool mcShow = f_shownOn(mcOn, mcMode, mcTf, mcList)
+var bool bbShow = f_shownOn(bbOn, bbMode, bbTf, bbList)
+var bool utShow = f_shownOn(utOn, utMode, utTf, utList)
+var bool tlShow = f_shownOn(tlOn, tlMode, tlTf, tlList)
+var bool smcShow = f_shownOn(smcOn, smcMode, smcTf, smcList)
+var bool kzShow = f_shownOn(kzOn, kzMode, kzTf, kzList)
 
-data10 = (close[2] < open[2] and 
-           math.abs(close[2] - open[2]) / (high[2] - low[2]) >= 0.7 and 
-           (math.abs(close[1] - open[1]) / (high[1] - low[1]) < 0.3) and 
-           (math.abs(close[1] - open[1]) / (high[1] - low[1]) >= 0.1) and 
-           close > open and 
-           math.abs(close - open) / (high - low) >= 0.7 and 
-           close[2] > close[1] and 
-           close[2] > open[1] and 
-           close[1] < open and 
-           open[1] < open and 
-           close > close[2])
-plotshape(data10, title = "Morning Star", text = 'MorningStar', color = color.green, style = shape.arrowup, location = location.belowbar)
+// ---- Mamona candles (candle patterns)
 
-data11 = (close[2] < open[2] and math.abs(close[2] - open[2]) / (high[2] - low[2]) >= 0.7 and math.abs(close[1] - open[1]) / (high[1] - low[1]) < 0.1 and close > open and math.abs(close - open) / (high - low) >= 0.7 and close[2] > close[1] and close[2] > open[1] and close[1] < open and open[1] < open and close > close[2] and (high[1] - math.max(close[1], open[1])) > (3 * math.abs(close[1] - open[1])) and (math.min(close[1], open[1]) - low[1]) > (3 * math.abs(close[1] - open[1])))
-plotshape(data11, title = "Morning Star Doji", text = 'MorningStarDoji', color = color.green, style = shape.arrowup, location = location.belowbar)
+// The original pattern rules, with the repeated candle maths named once:
+// cb = body, cr = body / range, cu = upper wick, cw = lower wick (cr[1] = previous candle's, and so on).
+cb = math.abs(close - open)
+cr = cb / (high - low)
+cu = high - math.max(close, open)
+cw = math.min(close, open) - low
 
-data12 = (close[1] < open[1] and math.abs(close[1] - open[1]) / (high[1] - low[1]) >= 0.7 and close > open and math.abs(close - open) / (high - low) >= 0.7 and open <= close[1] and close < open[1] and close < ((open[1] + close[1]) / 2))
-plotshape(data12, title = "Piercing Pattern", text = 'PiercingPattern', color = color.green, style = shape.arrowup, location = location.belowbar)
+data1 = close[1] > open[1] and cr[1] >= 0.7 and close < open and cr >= 0.7 and open >= close[1] and close > open[1] and close < ((open[1] + close[1]) / 2)
+plotshape(mcShow and data1, "Dark Cloud Cover", shape.arrowdown, location.abovebar, color.red, text = 'DarkCloudCover')
+data2 = cr < 0.1 and cu > 3 * cb and cw > 3 * cb
+plotshape(mcShow and data2, "Doji", shape.circle, location.belowbar, color.white, text = 'Doji')
+data3 = close[1] > open[1] and cr[1] >= 0.7 and cr < 0.1 and close[1] < close and close[1] < open and cu > 3 * cb and cw > 3 * cb
+plotshape(mcShow and data3, "Doji Star", shape.arrowdown, location.abovebar, color.red, text = 'DojiStar')
+data4 = cr < 0.1 and cw > 3 * cb and cu < cb
+plotshape(mcShow and data4, "Dragonfly Doji", shape.arrowup, location.belowbar, color.green, text = 'DragonflyDoji')
+data5 = close[2] > open[2] and cr[2] >= 0.7 and cr[1] < 0.3 and cr[1] >= 0.1 and close < open and cr >= 0.7 and close[2] < close[1] and close[2] < open[1] and close[1] > open and open[1] > open and close < close[2]
+plotshape(mcShow and data5, "Evening Star", shape.arrowdown, location.abovebar, color.red, text = 'EveningStar')
+data6 = close[2] > open[2] and cr[2] >= 0.7 and cr[1] < 0.1 and close < open and cr >= 0.7 and close[2] < close[1] and close[2] < open[1] and close[1] > open and open[1] > open and close < close[2] and cu[1] > 3 * cb[1] and cw[1] > 3 * cb[1]
+plotshape(mcShow and data6, "Evening Star Doji", shape.arrowdown, location.abovebar, color.red, text = 'EveningStarDoji')
+data7 = cr < 0.1 and cu > 3 * cb and cw <= cb
+plotshape(mcShow and data7, "Gravestone Doji", shape.arrowdown, location.abovebar, color.red, text = 'GravestoneDoji')
+data8 = close < open and cr < 0.3 and cr >= 0.1 and cw >= 2 * cb and cu > 0.25 * cb
+plotshape(mcShow and data8, "Hanging Man Red", shape.arrowdown, location.abovebar, color.red, text = 'HangingMan')
+data9 = close > open and cr < 0.3 and cr >= 0.1 and cw >= 2 * cb and cu > 0.25 * cb
+plotshape(mcShow and data9, "Hanging Man Green", shape.arrowdown, location.abovebar, color.green, text = 'HangingMan')
+data10 = close[2] < open[2] and cr[2] >= 0.7 and cr[1] < 0.3 and cr[1] >= 0.1 and close > open and cr >= 0.7 and close[2] > close[1] and close[2] > open[1] and close[1] < open and open[1] < open and close > close[2]
+plotshape(mcShow and data10, "Morning Star", shape.arrowup, location.belowbar, color.green, text = 'MorningStar')
+data11 = close[2] < open[2] and cr[2] >= 0.7 and cr[1] < 0.1 and close > open and cr >= 0.7 and close[2] > close[1] and close[2] > open[1] and close[1] < open and open[1] < open and close > close[2] and cu[1] > 3 * cb[1] and cw[1] > 3 * cb[1]
+plotshape(mcShow and data11, "Morning Star Doji", shape.arrowup, location.belowbar, color.green, text = 'MorningStarDoji')
+data12 = close[1] < open[1] and cr[1] >= 0.7 and close > open and cr >= 0.7 and open <= close[1] and close < open[1] and close < ((open[1] + close[1]) / 2)
+plotshape(mcShow and data12, "Piercing Pattern", shape.arrowup, location.belowbar, color.green, text = 'PiercingPattern')
+data13 = close[1] < open[1] and cr[1] >= 0.7 and cr < 0.3 and cr >= 0.1 and close[1] > close and close[1] > open
+plotshape(mcShow and data13, "Raindrop", shape.arrowup, location.belowbar, color.green, text = 'Raindrop')
+data14 = close[1] < open[1] and cr[1] >= 0.7 and cr < 0.1 and close[1] > close and close[1] > open and cu > 3 * cb and cw > 3 * cb
+plotshape(mcShow and data14, "Raindrop Doji", shape.arrowup, location.belowbar, color.green, text = 'RaindropDoji')
+data15 = close < open and cr < 0.3 and cr >= 0.1 and cu >= 2 * cb and cw <= 0.25 * cb
+plotshape(mcShow and data15, "Inverted Hammer color.Red", shape.arrowup, location.belowbar, color.green, text = 'InvertedHammer')
+data16 = close > open and cr < 0.3 and cr >= 0.1 and cu >= 2 * cb and cw <= 0.25 * cb
+plotshape(mcShow and data16, "Inverted Hammer color.Green", shape.arrowup, location.belowbar, color.green, text = 'InvertedHammer')
+data17 = close[1] > open[1] and cr[1] >= 0.7 and cr < 0.3 and cr >= 0.1 and close[1] < close and close[1] < open
+plotshape(mcShow and data17, "Star", shape.arrowdown, location.abovebar, color.red, text = 'Star')
+data18 = close[1] > open[1] and cr[1] >= 0.7 and close < open and cr >= 0.7 and open >= close[1] and close < close[1] and close >= ((open[1] + close[1]) / 2)
+plotshape(mcShow and data18, "Bearish Thrusting", shape.arrowdown, location.abovebar, color.red, text = 'BearishThrusting')
+data19 = close[1] < open[1] and cr[1] >= 0.7 and close > open and cr >= 0.7 and open <= close[1] and close > close[1] and close <= ((open[1] + close[1]) / 2)
+plotshape(mcShow and data19, "Bullish Thrusting Pattern", shape.arrowup, location.belowbar, color.green, text = 'BullishThrusting')
+data20 = close[1] < open[1] and cr[1] >= 0.7 and close < open and cr < 0.3 and cr >= 0.1 and math.abs(low / low[1] - 1) < 0.05 and cb < 2 * cw
+plotshape(mcShow and data20, "Tweezers Bottom", shape.arrowup, location.belowbar, color.green, text = 'TweezersBottom')
+data21 = close[1] > open[1] and cr[1] >= 0.7 and close > open and cr < 0.3 and cr >= 0.1 and math.abs(high / high[1] - 1) < 0.05 and cb[1] < 2 * cu[1]
+plotshape(mcShow and data21, "Tweezers Top", shape.arrowdown, location.abovebar, color.red, text = 'TweezersTop')
+data22 = close[3] < open[3] and cr[3] >= 0.7 and close[2] > open[2] and cr[2] < 0.3 and cr[2] >= 0.1 and close[1] > open[1] and cr[1] < 0.3 and cr[1] >= 0.1 and close > open and cr >= 0.7 and close[2] > close[1] and close[1] > close[3] and open[2] < close[3] and open[1] < close[3] and close > ((open[3] + close[3]) / 2)
+plotshape(mcShow and data22, "Tower Bottom", shape.arrowup, location.belowbar, color.green, text = 'TowerBottom')
+data23 = close[3] > open[3] and cr[3] >= 0.7 and close[2] < open[2] and cr[2] < 0.3 and cr[2] >= 0.1 and close[1] < open[1] and cr[1] < 0.3 and cr[1] >= 0.1 and close < open and cr >= 0.7 and close[2] < close[1] and close[1] < close[3] and open[2] > close[3] and open[1] > close[3] and close < ((open[3] + close[3]) / 2)
+plotshape(mcShow and data23, "Tower Top", shape.arrowdown, location.abovebar, color.red, text = 'TowerTop')
+data24 = close[1] < open[1] and cr[1] < 0.7 and cr[1] >= 0.3 and close > open and cr < 0.7 and cr >= 0.3 and close <= close[1] and close > low[1]
+plotshape(mcShow and data24, "Bullish In Neck", shape.arrowup, location.belowbar, color.green, text = 'BullishInNeck')
+data25 = close[1] > open[1] and cr[1] < 0.7 and cr[1] >= 0.3 and close < open and cr < 0.7 and cr >= 0.3 and close >= close[1] and close < high[1]
+plotshape(mcShow and data25, "Bearish In Neck", shape.arrowdown, location.abovebar, color.red, text = 'BearishInNeck')
+data26 = close[1] > open[1] and cr[1] < 0.7 and cr[1] >= 0.3 and close < open and cr < 0.7 and cr >= 0.3 and open <= open[1] and open > low[1]
+plotshape(mcShow and data26, "Bullish Separating Lines", shape.arrowup, location.belowbar, color.green, text = 'BullishSeparatingLines')
+data27 = close[1] < open[1] and cr[1] < 0.7 and cr[1] >= 0.3 and close > open and cr < 0.7 and cr >= 0.3 and open >= open[1] and open < high[1]
+plotshape(mcShow and data27, "Bearish Separating Lines", shape.arrowdown, location.abovebar, color.red, text = 'BearishSeparatingLines')
+data28 = close[1] < open[1] and cr[1] >= 0.7 and cr < 0.3 and cr >= 0.1 and high < open[1] and low > close[1]
+plotshape(mcShow and data28, "Bullish Harami", shape.arrowup, location.belowbar, color.green, text = 'BullishHarami')
+data29 = close[1] > open[1] and cr[1] >= 0.7 and cr < 0.3 and cr >= 0.1 and high < close[1] and low > open[1]
+plotshape(mcShow and data29, "Bearish Harami", shape.arrowdown, location.abovebar, color.red, text = 'BearishHarami')
+data30 = close[1] < open[1] and cr[1] < 0.3 and cr[1] >= 0.1 and close > open and cr >= 0.7 and high[1] < close and low[1] > open
+plotshape(mcShow and data30, "Bullish Engulfing", shape.arrowup, location.belowbar, color.green, text = 'BullishEngulfing')
+data31 = close[1] > open[1] and cr[1] < 0.3 and cr[1] >= 0.1 and close < open and cr >= 0.7 and high[1] < open and low[1] > close
+plotshape(mcShow and data31, "Bearish Engulfing", shape.arrowdown, location.abovebar, color.red, text = 'BearishEngulfing')
+data32 = cr[1] < 0.1 and close > open and cr >= 0.7 and high[1] < close and low[1] > open and cu[1] > 3 * cb[1] and cw[1] <= cb[1]
+plotshape(mcShow and data32, "Doji Bullish Engulfing", shape.arrowup, location.belowbar, color.green, text = 'DojiBullishEngulfing')
+data33 = cr[1] < 0.1 and close < open and cr >= 0.7 and high[1] < open and low[1] > close and cu[1] > 3 * cb[1] and cw[1] <= cb[1]
+plotshape(mcShow and data33, "Doji Bearish Engulfing", shape.arrowdown, location.abovebar, color.red, text = 'DojiBearishEngulfing')
 
-data13 = (close[1] < open[1] and 
-           math.abs(close[1] - open[1]) / (high[1] - low[1]) >= 0.7 and 
-           (math.abs(close - open) / (high - low) < 0.3) and 
-           (math.abs(close - open) / (high - low) >= 0.1) and 
-           close[1] > close and 
-           close[1] > open)
-plotshape(data13, title = "Raindrop", text = 'Raindrop', color = color.green, style = shape.arrowup, location = location.belowbar)
-
-data14 = (close[1] < open[1] and math.abs(close[1] - open[1]) / (high[1] - low[1]) >= 0.7 and math.abs(close - open) / (high - low) < 0.1 and close[1] > close and close[1] > open and (high - math.max(close, open)) > (3 * math.abs(close - open)) and (math.min(close, open) - low) > (3 * math.abs(close - open)))
-plotshape(data14, title = "Raindrop Doji", text = 'RaindropDoji',color=color.green, style=shape.arrowup,location=location.belowbar)
-
-data15 = (close < open and 
-           (math.abs(close - open) / (high - low) < 0.3) and 
-           (math.abs(close - open) / (high - low) >= 0.1) and 
-           (high - math.max(close, open)) >= (2 * math.abs(close - open)) and 
-           (math.min(close, open) - low) <= (0.25 * math.abs(close - open)))
-plotshape(data15,title="Inverted Hammer color.Red",text='InvertedHammer',color=color.green, style=shape.arrowup,location=location.belowbar)
-
-data16 = (close > open and 
-           (math.abs(close - open) / (high - low) < 0.3) and 
-           (math.abs(close - open) / (high - low) >= 0.1) and 
-           (high - math.max(close, open)) >= (2 * math.abs(close - open)) and 
-           (math.min(close, open) - low) <= (0.25 * math.abs(close - open)))
-plotshape(data16,title="Inverted Hammer color.Green",text='InvertedHammer',color=color.green, style=shape.arrowup,location=location.belowbar)
-
-data17 = (close[1] > open[1] and 
-           math.abs(close[1] - open[1]) / (high[1] - low[1]) >= 0.7 and 
-           (math.abs(close - open) / (high - low) < 0.3) and 
-           (math.abs(close - open) / (high - low) >= 0.1) and 
-           close[1] < close and 
-           close[1] < open)
-plotshape(data17,title="Star",text='Star',color=color.red, style=shape.arrowdown,location=location.abovebar)
-
-data18=(close[1]>open[1] and math.abs(close[1]-open[1])/(high[1]-low[1])>=0.7 and close<open and math.abs(close-open)/(high-low)>=0.7 and open>=close[1] and close<close[1] and close>=((open[1]+close[1])/2))
-plotshape(data18,title="Bearish Thrusting",text='BearishThrusting',color=color.red, style=shape.arrowdown,location=location.abovebar)
-
-data19=(close[1]<open[1] and math.abs(close[1]-open[1])/(high[1]-low[1])>=0.7 and close>open and math.abs(close-open)/(high-low)>=0.7 and open<=close[1] and close>close[1] and close<=((open[1]+close[1])/2))
-plotshape(data19,title="Bullish Thrusting Pattern",text='BullishThrusting',color=color.green, style=shape.arrowup,location=location.belowbar)
-
-data20 = (close[1] < open[1] and 
-           math.abs(close[1] - open[1]) / (high[1] - low[1]) >= 0.7 and 
-           close < open and 
-           (math.abs(close - open) / (high - low) < 0.3) and 
-           (math.abs(close - open) / (high - low) >= 0.1) and 
-           math.abs(low / low[1] - 1) < 0.05 and 
-           math.abs(close - open) < (2 * (math.min(close, open) - low)))
-plotshape(data20,title="Tweezers Bottom",text='TweezersBottom',color=color.green, style=shape.arrowup,location=location.belowbar)
-
-// Data21: Tweezers Top
-data21 = (close[1] > open[1] and 
-           math.abs(close[1] - open[1]) / (high[1] - low[1]) >= 0.7 and 
-           close > open and 
-           (math.abs(close - open) / (high - low) < 0.3) and 
-           (math.abs(close - open) / (high - low) >= 0.1) and 
-           math.abs(high / high[1] - 1) < 0.05 and 
-           math.abs(close[1] - open[1]) < (2 * (high[1] - math.max(close[1], open[1]))))
-plotshape(data21, title="Tweezers Top", text='TweezersTop', color=color.red, style=shape.arrowdown, location=location.abovebar)
-
-// Data22: Tower Bottom
-data22 = (close[3] < open[3] and 
-           math.abs(close[3] - open[3]) / (high[3] - low[3]) >= 0.7 and 
-           close[2] > open[2] and 
-           (math.abs(close[2] - open[2]) / (high[2] - low[2]) < 0.3) and 
-           (math.abs(close[2] - open[2]) / (high[2] - low[2]) >= 0.1) and 
-           close[1] > open[1] and 
-           (math.abs(close[1] - open[1]) / (high[1] - low[1]) < 0.3) and 
-           (math.abs(close[1] - open[1]) / (high[1] - low[1]) >= 0.1) and 
-           close > open and 
-           (math.abs(close - open) / (high - low) >= 0.7) and 
-           close[2] > close[1] and 
-           close[1] > close[3] and 
-           open[2] < close[3] and 
-           open[1] < close[3] and 
-           close > ((open[3] + close[3]) / 2))
-plotshape(data22, title="Tower Bottom", text='TowerBottom', color=color.green, style=shape.arrowup, location=location.belowbar)
-
-// Data23: Tower Top
-data23 = (close[3] > open[3] and 
-           math.abs(close[3] - open[3]) / (high[3] - low[3]) >= 0.7 and 
-           close[2] < open[2] and 
-           (math.abs(close[2] - open[2]) / (high[2] - low[2]) < 0.3) and 
-           (math.abs(close[2] - open[2]) / (high[2] - low[2]) >= 0.1) and 
-           close[1] < open[1] and 
-           (math.abs(close[1] - open[1]) / (high[1] - low[1]) < 0.3) and 
-           (math.abs(close[1] - open[1]) / (high[1] - low[1]) >= 0.1) and 
-           close < open and 
-           (math.abs(close - open) / (high - low) >= 0.7) and 
-           close[2] < close[1] and 
-           close[1] < close[3] and 
-           open[2] > close[3] and 
-           open[1] > close[3] and 
-           close < ((open[3] + close[3]) / 2))
-plotshape(data23, title="Tower Top", text='TowerTop', color=color.red, style=shape.arrowdown, location=location.abovebar)
-
-// Data24: Bullish In Neck
-data24 = (close[1] < open[1] and 
-           (math.abs(close[1] - open[1]) / (high[1] - low[1]) < 0.7) and 
-           (math.abs(close[1] - open[1]) / (high[1] - low[1]) >= 0.3) and 
-           close > open and 
-           (math.abs(close - open) / (high - low) < 0.7) and 
-           (math.abs(close - open) / (high - low) >= 0.3) and 
-           close <= close[1] and 
-           close > low[1])
-plotshape(data24, title="Bullish In Neck", text='BullishInNeck', color=color.green, style=shape.arrowup, location=location.belowbar)
-
-// Data25: Bearish In Neck
-data25 = (close[1] > open[1] and 
-           (math.abs(close[1] - open[1]) / (high[1] - low[1]) < 0.7) and 
-           (math.abs(close[1] - open[1]) / (high[1] - low[1]) >= 0.3) and 
-           close < open and 
-           (math.abs(close - open) / (high - low) < 0.7) and 
-           (math.abs(close - open) / (high - low) >= 0.3) and 
-           close >= close[1] and 
-           close < high[1])
-plotshape(data25, title="Bearish In Neck", text='BearishInNeck', color=color.red, style=shape.arrowdown, location=location.abovebar)
-
-// Data26: Bullish Separating Lines
-data26 = (close[1] > open[1] and 
-           (math.abs(close[1] - open[1]) / (high[1] - low[1]) < 0.7) and 
-           (math.abs(close[1] - open[1]) / (high[1] - low[1]) >= 0.3) and 
-           close < open and 
-           (math.abs(close - open) / (high - low) < 0.7) and 
-           (math.abs(close - open) / (high - low) >= 0.3) and 
-           open <= open[1] and 
-           open > low[1])
-plotshape(data26, title="Bullish Separating Lines", text='BullishSeparatingLines', color=color.green, style=shape.arrowup, location=location.belowbar)
-
-// Data27: Bearish Separating Lines
-data27 = (close[1] < open[1] and 
-           (math.abs(close[1] - open[1]) / (high[1] - low[1]) < 0.7) and 
-           (math.abs(close[1] - open[1]) / (high[1] - low[1]) >= 0.3) and 
-           close > open and 
-           (math.abs(close - open) / (high - low) < 0.7) and 
-           (math.abs(close - open) / (high - low) >= 0.3) and 
-           open >= open[1] and 
-           open < high[1])
-plotshape(data27, title="Bearish Separating Lines", text='BearishSeparatingLines', color=color.red, style=shape.arrowdown, location=location.abovebar)
-
-// Data28: Bullish Harami
-data28 = (close[1] < open[1] and 
-           math.abs(close[1] - open[1]) / (high[1] - low[1]) >= 0.7 and 
-           (math.abs(close - open) / (high - low) < 0.3) and 
-           (math.abs(close - open) / (high - low) >= 0.1) and 
-           high < open[1] and 
-           low > close[1])
-plotshape(data28, title="Bullish Harami", text='BullishHarami', color=color.green, style=shape.arrowup, location=location.belowbar)
-
-// Data29: Bearish Harami
-data29 = (close[1] > open[1] and 
-           math.abs(close[1] - open[1]) / (high[1] - low[1]) >= 0.7 and 
-           (math.abs(close - open) / (high - low) < 0.3) and 
-           (math.abs(close - open) / (high - low) >= 0.1) and 
-           high < close[1] and 
-           low > open[1])
-plotshape(data29, title="Bearish Harami", text='BearishHarami', color=color.red, style=shape.arrowdown, location=location.abovebar)
-
-// Data30: Bullish Engulfing
-data30 = (close[1] < open[1] and 
-           (math.abs(close[1] - open[1]) / (high[1] - low[1]) < 0.3) and 
-           (math.abs(close[1] - open[1]) / (high[1] - low[1]) >= 0.1) and 
-           close > open and 
-           (math.abs(close - open) / (high - low) >= 0.7) and 
-           high[1] < close and 
-           low[1] > open)
-plotshape(data30, title="Bullish Engulfing", text='BullishEngulfing', color=color.green, style=shape.arrowup, location=location.belowbar)
-
-// Data31: Bearish Engulfing
-data31 = (close[1] > open[1] and 
-           (math.abs(close[1] - open[1]) / (high[1] - low[1]) < 0.3) and 
-           (math.abs(close[1] - open[1]) / (high[1] - low[1]) >= 0.1) and 
-           close < open and 
-           (math.abs(close - open) / (high - low) >= 0.7) and 
-           high[1] < open and 
-           low[1] > close)
-plotshape(data31, title="Bearish Engulfing", text='BearishEngulfing', color=color.red, style=shape.arrowdown, location=location.abovebar)
-
-// Data32: Doji Bullish Engulfing
-data32 = (math.abs(close[1] - open[1]) / (high[1] - low[1]) < 0.1 and 
-           close > open and 
-           (math.abs(close - open) / (high - low) >= 0.7) and 
-           high[1] < close and 
-           low[1] > open and 
-           (high[1] - math.max(close[1], open[1])) > (3 * math.abs(close[1] - open[1])) and 
-           (math.min(close[1], open[1]) - low[1]) <= math.abs(close[1] - open[1]))
-plotshape(data32, title="Doji Bullish Engulfing", text='DojiBullishEngulfing', color=color.green, style=shape.arrowup, location=location.belowbar)
-
-// Data33: Doji Bearish Engulfing
-data33 = (math.abs(close[1] - open[1]) / (high[1] - low[1]) < 0.1 and 
-           close < open and 
-           (math.abs(close - open) / (high - low) >= 0.7) and 
-           high[1] < open and 
-           low[1] > close and 
-           (high[1] - math.max(close[1], open[1])) > (3 * math.abs(close[1] - open[1])) and 
-           (math.min(close[1], open[1]) - low[1]) <= math.abs(close[1] - open[1]))
-plotshape(data33, title="Doji Bearish Engulfing", text='DojiBearishEngulfing', color=color.red, style=shape.arrowdown, location=location.abovebar)
-
-
-
-length = input.int(20, "Length", minval=1)  // engine: untitled inputs need a title here
-maType = input.string("SMA", "Basis MA Type", options = ["SMA", "EMA", "SMMA (RMA)", "WMA", "VWMA"])
-src = input(close, title="Source")
-mult = input.float(2.0, minval=0.001, maxval=50, title="StdDev")
+// ---- Bollinger Bands
 
 ma(source, length, _type) =>
     switch _type
@@ -480,32 +412,23 @@ basis = ma(src, length, maType)
 dev = mult * ta.stdev(src, length)
 upper = basis + dev
 lower = basis - dev
-offset = input.int(0, "Offset", minval = -500, maxval = 500, display = display.data_window)
-plot(basis, "Basis", color=#2962FF, offset = offset)
-p1 = plot(upper, "Upper", color=#F23645, offset = offset)
-p2 = plot(lower, "Lower", color=#089981, offset = offset)
+plot(bbShow ? basis : na, "Basis", color=#2962FF, offset = offset)
+p1 = plot(bbShow ? upper : na, "Upper", color=#F23645, offset = offset)
+p2 = plot(bbShow ? lower : na, "Lower", color=#089981, offset = offset)
 fill(p1, p2, title = "Background", color=color.rgb(33, 150, 243, 95))
 
-// Inputs
-a = input(1, title="Key Value. 'This changes the sensitivity'")
-c = input(10, title="ATR Period")
-h = input(false, title="Signals from Heikin Ashi Candles")
+// ---- UT Bot alerts
 
-// Calculate Heikin Ashi values if needed
-var float haOpen = na
 var float haClose = na
 haClose := (open + high + low + close) / 4
-haOpen := na(haOpen[1]) ? (open + close) / 2 : (haOpen[1] + haClose[1]) / 2
-haHigh = math.max(high, math.max(haOpen, haClose))
-haLow = math.min(low, math.min(haOpen, haClose))
 
 xATR = ta.atr(c)
 nLoss = a * xATR
 
-srch = h ? haClose : close  // Use Heikin Ashi close if selected
+srch = h ? haClose : close
 
 var float xATRTrailingStop = na
-if na(xATRTrailingStop[1])  // Initialize on first run
+if na(xATRTrailingStop[1])
     xATRTrailingStop := srch
 
 if srch > xATRTrailingStop[1] and srch[1] > xATRTrailingStop[1]
@@ -517,22 +440,15 @@ else if srch > xATRTrailingStop[1]
 else
     xATRTrailingStop := srch + nLoss
 
-var int pos = 0   
-pos := srch[1] < xATRTrailingStop[1] and srch > xATRTrailingStop[1] ? 1 :
-       srch[1] > xATRTrailingStop[1] and srch < xATRTrailingStop[1] ? -1 : 
-       pos[1]  // Keep the previous position if neither condition is met
-
-xcolor = pos == -1 ? color.red : pos == 1 ? color.green : color.blue 
-
 ema = ta.ema(srch, 1)
 above = ta.crossover(ema, xATRTrailingStop)
 below = ta.crossover(xATRTrailingStop, ema)
 
-buy = srch > xATRTrailingStop and above 
-sell = srch < xATRTrailingStop and below
+buy = utShow and srch > xATRTrailingStop and above
+sell = utShow and srch < xATRTrailingStop and below
 
-barbuy = srch > xATRTrailingStop 
-barsell = srch < xATRTrailingStop 
+barbuy = utShow and utBars and srch > xATRTrailingStop
+barsell = utShow and utBars and srch < xATRTrailingStop
 
 plotshape(buy, title="Buy", text='Buy', style=shape.labelup, location=location.belowbar, color=color.green, textcolor=color.white, size=size.tiny)
 plotshape(sell, title="Sell", text='Sell', style=shape.labeldown, location=location.abovebar, color=color.red, textcolor=color.white, size=size.tiny)
@@ -540,30 +456,16 @@ plotshape(sell, title="Sell", text='Sell', style=shape.labeldown, location=locat
 barcolor(barbuy ? color.green : na)
 barcolor(barsell ? color.red : na)
 
-// Alert conditions
 alertcondition(buy, title="UT Long", message="UT Long")
 alertcondition(sell, title="UT Short", message="UT Short")
-//--------------------------------------------------------------------
 
-lengths = input.int(14, 'Swing Detection Lookback')
-mults = input.float(1.0, 'Slope', minval = 0, step = 0.1)
-calcMethod = input.string('Atr', 'Slope Calculation Method', options = ['Atr','Stdev','Linreg'])
-backpaint = input(true, 'Backpaint', tooltip = 'Backpainting offset displayed elements in the past. Disable backpainting to see real time information returned by the indicator.')
+// ---- Trend lines with breaks
 
-//Style
-upCss = input.color(color.teal, 'Up Trendline Color', group = 'Style')
-dnCss = input.color(color.red, 'Down Trendline Color', group = 'Style')
-showExt = input(true, 'Show Extended Lines')
-
-//-----------------------------------------------------------------------------}
-//Calculations
-//-----------------------------------------------------------------------------{
 var uppers = 0.0
 var lowers = 0.0
 var slope_phs = 0.0
 var slope_pls = 0.0
 
-// Changed variable name from 'offset' to 'backpaintOffset'
 var backpaintOffset = backpaint ? lengths : 0
 
 n = bar_index
@@ -572,13 +474,11 @@ srcs = close
 ph = ta.pivothigh(lengths, lengths)
 pl = ta.pivotlow(lengths, lengths)
 
-//Slope Calculation Method
 slope = switch calcMethod
     'Atr'    => ta.atr(lengths) / lengths * mults
     'Stdev'  => ta.stdev(srcs,lengths) / lengths * mults
     'Linreg' => math.abs(ta.sma(srcs * n, lengths) - ta.sma(srcs, lengths) * ta.sma(n, lengths)) / ta.variance(n, lengths) / 2 * mults
 
-//Get slopes and calculate trendlines
 slope_phs := ph ? slope : slope_phs
 slope_pls := pl ? slope : slope_pls
 
@@ -590,29 +490,36 @@ var dnos = 0
 upos := ph ? 0 : close > uppers - slope_phs * lengths ? 1 : upos
 dnos := pl ? 0 : close < lowers + slope_pls * lengths ? 1 : dnos
 
-//-----------------------------------------------------------------------------}
-//Extended Lines
-//-----------------------------------------------------------------------------{
-var uptl  = line.new(na,na,na,na, color = upCss, style = line.style_dashed, extend = extend.right)
-var dntl  = line.new(na,na,na,na, color = dnCss, style = line.style_dashed, extend = extend.right)
+// Created on the first pivot, so a hidden module leaves no line behind.
+var line uptl = na
+var line dntl = na
 
-if ph and showExt
-    uptl.set_xy1(n-backpaintOffset, backpaint ? ph : uppers - slope_phs * lengths)
-    uptl.set_xy2(n-backpaintOffset+1, backpaint ? ph - slope : uppers - slope_phs * (lengths+1))
+if ph and showExt and tlShow
+    float uy1 = backpaint ? ph : uppers - slope_phs * lengths
+    float uy2 = backpaint ? ph - slope : uppers - slope_phs * (lengths+1)
+    if na(uptl)
+        uptl := line.new(n-backpaintOffset, uy1, n-backpaintOffset+1, uy2, color = upCss, style = line.style_dashed, extend = extend.right)
+    else
+        uptl.set_xy1(n-backpaintOffset, uy1)
+        uptl.set_xy2(n-backpaintOffset+1, uy2)
 
-if pl and showExt
-    dntl.set_xy1(n-backpaintOffset, backpaint ? pl : lowers + slope_pls * lengths)
-    dntl.set_xy2(n-backpaintOffset+1, backpaint ? pl + slope : lowers + slope_pls * (lengths+1))
+if pl and showExt and tlShow
+    float dy1 = backpaint ? pl : lowers + slope_pls * lengths
+    float dy2 = backpaint ? pl + slope : lowers + slope_pls * (lengths+1)
+    if na(dntl)
+        dntl := line.new(n-backpaintOffset, dy1, n-backpaintOffset+1, dy2, color = dnCss, style = line.style_dashed, extend = extend.right)
+    else
+        dntl.set_xy1(n-backpaintOffset, dy1)
+        dntl.set_xy2(n-backpaintOffset+1, dy2)
 
-//-----------------------------------------------------------------------------}
-//Plots
-//-----------------------------------------------------------------------------{
-// engine: a per-bar na colour is not supported, so the pivot bar is skipped via a na value instead
-plot(ph ? na : backpaint ? uppers : uppers - slope_phs * lengths, 'Uppers', color = upCss, offset = -backpaintOffset)
-plot(pl ? na : backpaint ? lowers : lowers + slope_pls * lengths, 'Lowers', color = dnCss, offset = -backpaintOffset)
+// engine: no per-bar na colour, so the pivot bar is skipped with a na value
+plot(not tlShow or ph ? na : backpaint ? uppers : uppers - slope_phs * lengths, 'Uppers', color = upCss, offset = -backpaintOffset)
+plot(not tlShow or pl ? na : backpaint ? lowers : lowers + slope_pls * lengths, 'Lowers', color = dnCss, offset = -backpaintOffset)
 
-//Breakouts
-plotshape(upos > upos[1] ? low : na, "Uppers Break"
+upBreak = tlShow and upos > upos[1]
+dnBreak = tlShow and dnos > dnos[1]
+
+plotshape(upBreak ? low : na, "Uppers Break"
   , shape.labelup
   , location.absolute
   , upCss
@@ -620,7 +527,7 @@ plotshape(upos > upos[1] ? low : na, "Uppers Break"
   , textcolor = color.white
   , size = size.tiny)
 
-plotshape(dnos > dnos[1] ? high : na, "Lowers Break"
+plotshape(dnBreak ? high : na, "Lowers Break"
   , shape.labeldown
   , location.absolute
   , dnCss
@@ -628,13 +535,276 @@ plotshape(dnos > dnos[1] ? high : na, "Lowers Break"
   , textcolor = color.white
   , size = size.tiny)
 
-//-----------------------------------------------------------------------------}
-//Alerts
-//-----------------------------------------------------------------------------{
-alertcondition(upos > upos[1], 'Upward Breakout', 'Price broke the down-trendline upward')
-alertcondition(dnos > dnos[1], 'Downward Breakout', 'Price broke the up-trendline downward')
+alertcondition(upBreak, 'Upward Breakout', 'Price broke the down-trendline upward')
+alertcondition(dnBreak, 'Downward Breakout', 'Price broke the up-trendline downward')
 
-//-----------------------------------------------------------------------------}`,
+// ---- Smart Money Concepts (rules from the "Smart Money Concepts & ICT Killzones" example)
+
+int BULLISH = 1
+int BEARISH = -1
+color SMC_BULL = #089981
+color SMC_BEAR = #F23645
+
+type OrderBlock
+    box zone
+    float top
+    float bottom
+
+type FairValueGap
+    box zone
+    float top
+    float bottom
+
+var array<OrderBlock> bullOBs = array.new<OrderBlock>()
+var array<OrderBlock> bearOBs = array.new<OrderBlock>()
+var array<FairValueGap> bullFVGs = array.new<FairValueGap>()
+var array<FairValueGap> bearFVGs = array.new<FairValueGap>()
+
+var int intTrend = 0
+var int swTrend = 0
+var float intHigh = na
+var float intLow = na
+var int intHighBar = na
+var int intLowBar = na
+var bool intHighBroken = false
+var bool intLowBroken = false
+var float swHigh = na
+var float swLow = na
+var int swHighBar = na
+var int swLowBar = na
+var bool swHighBroken = false
+var bool swLowBroken = false
+var float prevSwHigh = na
+var float prevSwLow = na
+
+f_smcStructure(int pivotBar, float price, string txt, color col, bool bullish, bool internal) =>
+    line.new(pivotBar, price, bar_index, price, xloc = xloc.bar_index, color = col, style = internal ? line.style_dashed : line.style_solid, width = internal ? 1 : 2)
+    label.new(math.floor((pivotBar + bar_index) / 2), price, txt, xloc = xloc.bar_index, color = color.new(color.white, 100), textcolor = col, style = bullish ? label.style_label_down : label.style_label_up, size = internal ? size.tiny : size.small)
+
+f_smcSwingLabel(int pivotBar, float price, string txt, bool bullish) =>
+    label.new(pivotBar, price, txt, xloc = xloc.bar_index, color = color.new(color.white, 100), textcolor = bullish ? SMC_BULL : SMC_BEAR, style = bullish ? label.style_label_up : label.style_label_down, size = size.tiny)
+
+f_smcAddOB(array<OrderBlock> blocks, float top, float bottom, color col) =>
+    if not na(top) and not na(bottom) and top > bottom
+        box zone = box.new(left = bar_index, top = top, right = bar_index + 1, bottom = bottom, xloc = xloc.bar_index, bgcolor = col, border_color = color.new(col, 0), extend = extend.right)
+        blocks.unshift(OrderBlock.new(zone, top, bottom))
+        while blocks.size() > smcMaxOB
+            OrderBlock old = blocks.pop()
+            box.delete(old.zone)
+
+f_smcFindOB(bool bullish, int len) =>
+    float resultTop = na
+    float resultBottom = na
+    bool found = false
+    for i = 1 to len
+        if not found and (bullish ? close[i] < open[i] : close[i] > open[i])
+            resultTop := high[i]
+            resultBottom := low[i]
+            found := true
+    [resultTop, resultBottom]
+
+f_smcUpdateOBs(array<OrderBlock> blocks, bool bullish) =>
+    int index = blocks.size() - 1
+    while index >= 0
+        OrderBlock ob = blocks.get(index)
+        float price = smcOBMit == "Close" ? close : bullish ? low : high
+        if bullish ? price < ob.bottom : price > ob.top
+            box.delete(ob.zone)
+            blocks.remove(index)
+        index -= 1
+
+f_smcAddFVG(array<FairValueGap> gaps, float top, float bottom, color col) =>
+    if not na(top) and not na(bottom) and top > bottom
+        box zone = box.new(left = bar_index - 2, top = top, right = bar_index + smcFVGExt, bottom = bottom, xloc = xloc.bar_index, bgcolor = col, border_color = color.new(col, 0))
+        gaps.unshift(FairValueGap.new(zone, top, bottom))
+        while gaps.size() > smcMaxFVG
+            FairValueGap old = gaps.pop()
+            box.delete(old.zone)
+
+f_smcUpdateFVGs(array<FairValueGap> gaps, bool bullish) =>
+    int index = gaps.size() - 1
+    while index >= 0
+        FairValueGap gap = gaps.get(index)
+        if (bullish ? low <= gap.bottom : high >= gap.top) and smcFVGRemove
+            box.delete(gap.zone)
+            gaps.remove(index)
+        else
+            box.set_right(gap.zone, bar_index + smcFVGExt)
+        index -= 1
+
+float intPH = ta.pivothigh(high, smcIntLen, smcIntLen)
+float intPL = ta.pivotlow(low, smcIntLen, smcIntLen)
+float swPH = ta.pivothigh(high, smcSwLen, smcSwLen)
+float swPL = ta.pivotlow(low, smcSwLen, smcSwLen)
+
+if not na(intPH)
+    intHigh := intPH
+    intHighBar := bar_index - smcIntLen
+    intHighBroken := false
+
+if not na(intPL)
+    intLow := intPL
+    intLowBar := bar_index - smcIntLen
+    intLowBroken := false
+
+if not na(swPH)
+    prevSwHigh := swHigh
+    swHigh := swPH
+    swHighBar := bar_index - smcSwLen
+    swHighBroken := false
+    if smcShow and smcSwing and smcSwLabels and not na(prevSwHigh)
+        f_smcSwingLabel(swHighBar, swHigh, swHigh > prevSwHigh ? "HH" : "LH", false)
+
+if not na(swPL)
+    prevSwLow := swLow
+    swLow := swPL
+    swLowBar := bar_index - smcSwLen
+    swLowBroken := false
+    if smcShow and smcSwing and smcSwLabels and not na(prevSwLow)
+        f_smcSwingLabel(swLowBar, swLow, swLow > prevSwLow ? "HL" : "LL", true)
+
+bool smcConfirmed = smcConfirm ? barstate.isconfirmed : true
+
+bool intBullBreak = smcShow and smcInternal and smcConfirmed and not na(intHigh) and close > intHigh and not intHighBroken
+bool intBearBreak = smcShow and smcInternal and smcConfirmed and not na(intLow) and close < intLow and not intLowBroken
+bool intBullCHoCH = intBullBreak and intTrend == BEARISH
+bool intBullBOS = intBullBreak and intTrend != BEARISH
+bool intBearCHoCH = intBearBreak and intTrend == BULLISH
+bool intBearBOS = intBearBreak and intTrend != BULLISH
+
+if intBullBreak
+    intHighBroken := true
+    intTrend := BULLISH
+    f_smcStructure(intHighBar, intHigh, intBullCHoCH ? "CHoCH" : "BOS", SMC_BULL, true, true)
+
+if intBearBreak
+    intLowBroken := true
+    intTrend := BEARISH
+    f_smcStructure(intLowBar, intLow, intBearCHoCH ? "CHoCH" : "BOS", SMC_BEAR, false, true)
+
+bool swBullBreak = smcShow and smcSwing and smcConfirmed and not na(swHigh) and close > swHigh and not swHighBroken
+bool swBearBreak = smcShow and smcSwing and smcConfirmed and not na(swLow) and close < swLow and not swLowBroken
+bool swBullCHoCH = swBullBreak and swTrend == BEARISH
+bool swBullBOS = swBullBreak and swTrend != BEARISH
+bool swBearCHoCH = swBearBreak and swTrend == BULLISH
+bool swBearBOS = swBearBreak and swTrend != BULLISH
+
+if swBullBreak
+    swHighBroken := true
+    swTrend := BULLISH
+    f_smcStructure(swHighBar, swHigh, swBullCHoCH ? "CHoCH" : "BOS", SMC_BULL, true, false)
+    if smcOB
+        [obTop, obBottom] = f_smcFindOB(true, smcOBLook)
+        f_smcAddOB(bullOBs, obTop, obBottom, smcBullOBCol)
+
+if swBearBreak
+    swLowBroken := true
+    swTrend := BEARISH
+    f_smcStructure(swLowBar, swLow, swBearCHoCH ? "CHoCH" : "BOS", SMC_BEAR, false, false)
+    if smcOB
+        [obTop, obBottom] = f_smcFindOB(false, smcOBLook)
+        f_smcAddOB(bearOBs, obTop, obBottom, smcBearOBCol)
+
+f_smcUpdateOBs(bullOBs, true)
+f_smcUpdateOBs(bearOBs, false)
+
+bool bullFVG = smcShow and smcFVG and smcConfirmed and low > high[2] and close[1] > open[1]
+bool bearFVG = smcShow and smcFVG and smcConfirmed and high < low[2] and close[1] < open[1]
+
+if bullFVG
+    f_smcAddFVG(bullFVGs, low, high[2], smcBullFVGCol)
+
+if bearFVG
+    f_smcAddFVG(bearFVGs, low[2], high, smcBearFVGCol)
+
+f_smcUpdateFVGs(bullFVGs, true)
+f_smcUpdateFVGs(bearFVGs, false)
+
+alertcondition(intBullBOS or swBullBOS, "SMC Bullish BOS", "Bullish break of structure")
+alertcondition(intBullCHoCH or swBullCHoCH, "SMC Bullish CHoCH", "Bullish change of character")
+alertcondition(intBearBOS or swBearBOS, "SMC Bearish BOS", "Bearish break of structure")
+alertcondition(intBearCHoCH or swBearCHoCH, "SMC Bearish CHoCH", "Bearish change of character")
+alertcondition(bullFVG, "SMC Bullish FVG", "Bullish fair value gap")
+alertcondition(bearFVG, "SMC Bearish FVG", "Bearish fair value gap")
+
+// ---- ICT Killzones (session boxes from the session's high to low)
+
+type Killzone
+    string title
+    box activeBox
+    float hi
+    float lo
+    array<box> history
+
+var Killzone kzAsia = Killzone.new("Asia", na, na, na, array.new_box())
+var Killzone kzLon = Killzone.new("London open", na, na, na, array.new_box())
+var Killzone kzAm = Killzone.new("NY AM", na, na, na, array.new_box())
+var Killzone kzPm = Killzone.new("NY PM", na, na, na, array.new_box())
+var Killzone kzLc = Killzone.new("London close", na, na, na, array.new_box())
+
+// New York UTC offset (minutes): daylight saving from the 2nd Sunday of March 07:00 UTC to the 1st Sunday of November 06:00 UTC.
+f_nyOffset() =>
+    int sunday = dayofmonth - (dayofweek - 1)
+    bool dst = month > 3 and month < 11
+    if month == 3
+        dst := dayofweek == 1 and dayofmonth >= 8 and dayofmonth <= 14 ? hour >= 7 : sunday >= 8
+    if month == 11
+        dst := dayofweek == 1 and dayofmonth <= 7 ? hour < 6 : sunday < 1
+    dst ? -240 : -300
+
+f_sessMinutes(string hhmm) =>
+    str.tonumber(str.substring(hhmm, 0, 2)) * 60 + str.tonumber(str.substring(hhmm, 2, 4))
+
+// Sessions are "HHMM-HHMM" in the chosen timezone, read once (var); overnight ones wrap past midnight.
+f_sessStart(string sess) =>
+    f_sessMinutes(str.substring(sess, 0, 4))
+
+f_sessEnd(string sess) =>
+    f_sessMinutes(str.substring(sess, 5, 9))
+
+f_inSess(float startMin, float endMin, float localMin) =>
+    startMin < endMin ? localMin >= startMin and localMin < endMin : startMin == endMin ? true : localMin >= startMin or localMin < endMin
+
+f_killzone(Killzone kz, bool active, bool wasActive, color col) =>
+    if active and not wasActive
+        kz.hi := high
+        kz.lo := low
+        kz.activeBox := box.new(left = bar_index, top = high, right = bar_index, bottom = low, xloc = xloc.bar_index, bgcolor = color.new(col, 85), border_color = color.new(col, 40), text = kzText ? kz.title : "", text_color = color.new(col, 0))
+    else if active and not na(kz.activeBox)
+        kz.hi := math.max(kz.hi, high)
+        kz.lo := math.min(kz.lo, low)
+        box.set_right(kz.activeBox, bar_index)
+        box.set_top(kz.activeBox, kz.hi)
+        box.set_bottom(kz.activeBox, kz.lo)
+    if not active and wasActive and not na(kz.activeBox)
+        kz.history.unshift(kz.activeBox)
+        kz.activeBox := na
+        while kz.history.size() > kzKeep
+            box.delete(kz.history.pop())
+
+float kzMin = kzShow ? ((hour * 60 + minute + (kzTz == "UTC" ? 0 : f_nyOffset())) % 1440 + 1440) % 1440 : 0
+
+var float kzAsiaS = f_sessStart(kzAsiaSess)
+var float kzAsiaE = f_sessEnd(kzAsiaSess)
+bool kzAsiaAct = kzShow and kzAsiaOn and f_inSess(kzAsiaS, kzAsiaE, kzMin)
+var float kzLonS = f_sessStart(kzLonSess)
+var float kzLonE = f_sessEnd(kzLonSess)
+bool kzLonAct = kzShow and kzLonOn and f_inSess(kzLonS, kzLonE, kzMin)
+var float kzAmS = f_sessStart(kzAmSess)
+var float kzAmE = f_sessEnd(kzAmSess)
+bool kzAmAct = kzShow and kzAmOn and f_inSess(kzAmS, kzAmE, kzMin)
+var float kzPmS = f_sessStart(kzPmSess)
+var float kzPmE = f_sessEnd(kzPmSess)
+bool kzPmAct = kzShow and kzPmOn and f_inSess(kzPmS, kzPmE, kzMin)
+var float kzLcS = f_sessStart(kzLcSess)
+var float kzLcE = f_sessEnd(kzLcSess)
+bool kzLcAct = kzShow and kzLcOn and f_inSess(kzLcS, kzLcE, kzMin)
+
+f_killzone(kzAsia, kzAsiaAct, kzAsiaAct[1], kzAsiaCol)
+f_killzone(kzLon, kzLonAct, kzLonAct[1], kzLonCol)
+f_killzone(kzAm, kzAmAct, kzAmAct[1], kzAmCol)
+f_killzone(kzPm, kzPmAct, kzPmAct[1], kzPmCol)
+f_killzone(kzLc, kzLcAct, kzLcAct[1], kzLcCol)`,
   },
   {
     id: 'tv_tenup_sr',

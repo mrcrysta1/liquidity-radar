@@ -126,6 +126,16 @@ function syncPaneFormat(h: Held, values: ArrayLike<number | null | undefined>, f
 
 const LINE_STYLE = { solid: 0, dotted: 1, dashed: 2 } as const
 
+/** Whether an output's values hold a number anywhere (scanned from the newest). */
+function holdsValue(v: ArrayLike<number | null> | undefined): boolean {
+  if (!v) return false
+  for (let i = v.length - 1; i >= 0; i--) {
+    const x = v[i]
+    if (x != null && isFinite(x)) return true
+  }
+  return false
+}
+
 /** How one output draws: its def's look with the instance's overrides. */
 export function outputLook(inst: IndicatorInstance, out: OutputDef) {
   const st = inst.styles?.[out.key] || {}
@@ -920,7 +930,7 @@ export function createIndicatorRenderer(
       if (scaleId !== 'right' && def.outputs.length && panes.indexOf(scaleId) === -1)
         panes.push(scaleId)
       let lineHost: Held | null = null
-      const pineHost: { h: Held | null } = { h: null }
+      const pineHost: { h: Held | null; rank: number } = { h: null, rank: -1 }
       def.outputs.forEach((out) => {
         const key = keyOf(inst, out.key)
         wanted.add(key)
@@ -945,9 +955,17 @@ export function createIndicatorRenderer(
         } else restyled = applyLook(h, out, inst)
         const lk = outputLook(inst, out)
         if (!lineHost && kind !== 'signal' && kind !== 'cloud' && kind !== 'vprofile') lineHost = h
-        // Pine drawings hang off a plotted series where there is one.
+        // Pine drawings hang off a plotted series where there is one, and one
+        // holding values: a series of only na draws nothing hung off it (a
+        // plot switched off by the script's settings).
         const plotted = (k: string) => k !== 'signal' && k !== 'cloud' && k !== 'vprofile'
-        if (!pineHost.h || (plotted(kind) && !plotted(pineHost.h.kind))) pineHost.h = h
+        if (inst.type === PINE_TYPE) {
+          const rank = (plotted(kind) ? 1 : 0) + (holdsValue(outs[out.key]) ? 2 : 0)
+          if (!pineHost.h || rank > pineHost.rank) {
+            pineHost.h = h
+            pineHost.rank = rank
+          }
+        }
         // Worker outputs: only what changed since the last draw (restyled
         // points carry their colour, so a new look redraws them all).
         if (act.fromWorker && !restyled && drawTail(h, def, out, inst, outs, candles)) return

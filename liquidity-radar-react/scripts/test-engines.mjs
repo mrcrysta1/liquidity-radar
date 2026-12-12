@@ -2309,7 +2309,94 @@ plot(na(k) and s == "a" ? 1 : 0)`, c)
     const candles = !!r && !!r.candles?.some((p) => p.values.slice(-50).some((v) => v && Number.isFinite(v.c)))
     const draws = !!r && !!r.drawings && (r.drawings.lines.length + r.drawings.boxes.length + r.drawings.labels.length + (r.drawings.tables?.length || 0)) > 0
     ok('pine example plots finite values: ' + ex.name, finitePlot || candles || draws)
+    // A longer script is cut when it is stored with the chart (and would no longer parse).
+    ok('pine example fits the stored-script cap: ' + ex.name, ex.script.length <= P.MAX_SCRIPT, ex.script.length)
   })
+  // input.*() is evaluated once per call site; input() / input.source() stay per-bar series.
+  {
+    const memo = runPine('indicator("m")\nn = input.int(5, "N", group = "G1")\ns = input(close, "S")\nk = input.source(open, "K")\nplot(n)\nplot(s)\nplot(k)', long, { N: 7 })
+    eq('pine: input.int stays its value on every bar', [...new Set(memo.plots[0].values)], [7])
+    eq('pine: input(close) is still the per-bar close', memo.plots[1].values.slice(-3), long.slice(-3).map((k) => k.c))
+    eq('pine: input.source(open) is still the per-bar open', memo.plots[2].values.slice(-3), long.slice(-3).map((k) => k.o))
+    eq('pine: input group= is reported', memo.inputs.map((i) => i.group), ['G1', undefined, undefined])
+  }
+  // Mamona (owner's script): each module has an on/off switch and a "show on" timeframe filter.
+  {
+    const mam = TV_EXAMPLES.find((x) => x.id === 'tv_mamona_trendlines').script
+    const OFF = {
+      'Show Mamona candles': false,
+      'Show Bollinger Bands': false,
+      'Show UT Bot alerts': false,
+      'Show trend lines': false,
+      'Show Smart Money Concepts': false,
+      'Show ICT Killzones': false,
+    }
+    const runM = (ov, period = '15') => runPine(mam, long, ov, { period })
+    const drawn = (r) => r.drawings ? r.drawings.lines.length + r.drawings.boxes.length + r.drawings.labels.length : 0
+    const livePlots = (r) => r.plots.filter((p) => p.values.some((v) => v != null)).map((p) => p.title)
+    const painted = (r) => (r.barcolors || []).filter(Boolean).length
+    const firing = (r) => (r.alertconditions || []).filter((a) => a.values.some(Boolean)).map((a) => a.title)
+    const all = runM({})
+    ok('mamona: every module draws by default', livePlots(all).length === 5 && all.shapes.length > 0 && painted(all) > 0 && drawn(all) > 0, livePlots(all))
+    eq('mamona: inputs carry their settings group', [...new Set(all.inputs.map((i) => i.group))], ['Mamona candles', 'Bollinger Bands', 'UT Bot alerts', 'Trend lines', 'Smart Money Concepts', 'ICT Killzones'])
+    ok('mamona: SMC BOS alert fires', firing(all).includes('SMC Bullish BOS'), firing(all))
+    const none = runM(OFF)
+    eq('mamona: every module off draws nothing', [livePlots(none), none.shapes.length, painted(none), drawn(none), firing(none)], [[], 0, 0, 0, []])
+    const bb = runM({ ...OFF, 'Show Bollinger Bands': true })
+    eq('mamona: Bollinger only -> BB plots, no candle marks / colours / drawings', [livePlots(bb), bb.shapes.length, painted(bb), drawn(bb)], [['Basis', 'Upper', 'Lower'], 0, 0, 0])
+    const noCandles = runM({ 'Show Mamona candles': false })
+    ok('mamona: candles off removes only the pattern marks', noCandles.shapes.length < all.shapes.length && livePlots(noCandles).length === 5 && painted(noCandles) === painted(all))
+    const tlOnly = { ...OFF, 'Show trend lines': true, 'Trend lines: show on': 'Only these' }
+    const tlD = runM({ ...tlOnly, 'Trend lines: only these': '1D' })
+    eq('mamona: trend lines limited to 1D draw nothing on 15m', [livePlots(tlD), tlD.shapes.length, drawn(tlD)], [[], 0, 0])
+    const tl15 = runM({ ...tlOnly, 'Trend lines: only these': '5m, 15m' })
+    ok('mamona: trend lines listed for 15m draw on 15m', livePlots(tl15).length === 2 && drawn(tl15) > 0, livePlots(tl15))
+    const upTo = (tf, period) => livePlots(runM({ ...OFF, 'Show Bollinger Bands': true, 'Bollinger Bands: show on': 'Up to', 'Bollinger Bands: up to / from': tf }, period)).length
+    eq('mamona: "Up to 1h" shows on 15m / 1h, hides on 4h', [upTo('1h', '15'), upTo('1h', '60'), upTo('1h', '240')], [3, 3, 0])
+    const from = livePlots(runM({ ...OFF, 'Show Bollinger Bands': true, 'Bollinger Bands: show on': 'From', 'Bollinger Bands: up to / from': '4h' }, '15')).length
+    eq('mamona: "From 4h" hides on 15m', from, 0)
+    // Only killzones on: every plot is na, so the chart gets the invisible carrier the boxes hang off.
+    const kzDef = P.pineLive({ uid: 'mam-kz', type: 'pine', script: mam, pineInputs: { ...OFF, 'Show ICT Killzones': true } }, long)
+    ok('mamona: drawings-only settings still get a carrier series', kzDef.outputs.some((o) => o.key === 'draw'), kzDef.outputs.map((o) => o.key))
+    const bbDef = P.pineLive({ uid: 'mam-bb', type: 'pine', script: mam, pineInputs: { ...OFF, 'Show Bollinger Bands': true, 'Show ICT Killzones': true } }, long)
+    ok('mamona: no carrier while a plot has values', !bbDef.outputs.some((o) => o.key === 'draw'))
+    const kzD = runM({ ...OFF, 'Show ICT Killzones': true }, 'D')
+    eq('mamona: killzones default to intraday only (nothing on 1D)', drawn(kzD), 0)
+    // Killzone boxes cover only bars inside their session, in New York time (EST in Nov 2023: UTC-5).
+    const tIdx = new Map(long.map((k, i) => [k.t, i]))
+    const L = (b) => tIdx.get(b.t1)
+    const R = (b) => tIdx.get(b.t2)
+    const nyMin = (t) => (((new Date(t).getUTCHours() * 60 + new Date(t).getUTCMinutes() - 300) % 1440) + 1440) % 1440
+    const kzRun = (zone, session) => {
+      const ov = { ...OFF, 'Show ICT Killzones': true, Asia: false, 'London open': false, 'New York AM': false, 'New York PM': false, 'London close': false, [zone]: true }
+      if (session) ov[zone + ' session'] = session
+      return runM(ov)
+    }
+    const checkZone = (zone, a0, a1) => {
+      const r = kzRun(zone)
+      const inS = (i) => { const m = nyMin(long[i].t); return a0 < a1 ? m >= a0 && m < a1 : m >= a0 || m < a1 }
+      const boxes = r.drawings?.boxes || []
+      const inside = boxes.every((b) => { for (let i = L(b); i <= R(b); i++) if (!inS(i)) return false; return true })
+      const starts = boxes.every((b) => L(b) === 0 || !inS(L(b) - 1))
+      ok(`mamona: ${zone} boxes sit inside ${a0}-${a1} NY minutes only`, boxes.length > 0 && inside && starts, boxes.map((b) => [L(b), R(b)]))
+      return boxes
+    }
+    checkZone('London open', 120, 300)
+    checkZone('New York AM', 570, 660)
+    checkZone('Asia', 1200, 0)
+    const amBox = kzRun('New York AM').drawings.boxes[0]
+    eq('mamona: killzone box spans the session high / low', [amBox.top, amBox.bottom], [Math.max(...long.slice(L(amBox), R(amBox) + 1).map((k) => k.h)), Math.min(...long.slice(L(amBox), R(amBox) + 1).map((k) => k.l))])
+    const moved = kzRun('New York AM', '1000-1200').drawings.boxes
+    ok('mamona: an edited session time moves the boxes', moved.length > 0 && moved.every((b) => nyMin(long[L(b)].t) >= 600 && nyMin(long[R(b)].t) < 720))
+    // US daylight saving: 2024-03-10 (second Sunday) 07:00 UTC flips New York from UTC-5 to UTC-4.
+    const dstBars = Array.from({ length: 96 * 4 }, (_, i) => {
+      const t = Date.UTC(2024, 2, 8) + i * 900_000
+      const o = 100 + Math.sin(i / 5)
+      return { t, o, h: o + 1, l: o - 1, c: o + 0.2, v: 1 }
+    })
+    const am = runPine(mam, dstBars, { ...OFF, 'Show ICT Killzones': true, Asia: false, 'London open': false, 'New York PM': false }, { period: '15' })
+    eq('mamona: NY AM killzone follows daylight saving (14:30 UTC in EST, 13:30 UTC in EDT)', am.drawings.boxes.map((b) => new Date(b.t1).toISOString().slice(5, 16)), ['03-08T14:30', '03-09T14:30', '03-10T13:30', '03-11T13:30'])
+  }
   const ichi = runPine(PINE_EXAMPLES.find((x) => x.id === 'ex_ichimoku').script, long)
   const dc = M.donchian(long, 9)
   near('pine: Ichimoku conversion line = Donchian mid', last(ichi.plots[0].values), last(dc.mid), 1e-9)
