@@ -32,8 +32,8 @@ import {
 } from './store'
 import { indicatorDef, instanceLabel, sourceSeries, takesMtf, valueOutputs } from './registry'
 import type { IndicatorDef, OutputDef } from './registry'
-import { computeAll } from './graph'
-import type { Computed } from './graph'
+import { computeAll, resolvePlacements } from './graph'
+import type { Computed, PlaceEntry, Placed } from './graph'
 import { cloudView } from './cloud'
 import { vprofileView } from './vprofile'
 import { mtfApplies, mtfBarsNeeded, mtfLabel } from './mtf'
@@ -47,15 +47,28 @@ import { PINE_TYPE, pineLive, pineStatus, subscribePine } from '../pine/indicato
 import { createPineDrawings } from '../pine/overlay'
 import { priceFormatFor } from '../../../utils/format'
 import { storageGet, storageSet } from '../../../services/storage'
-import { COLLAPSED_PX, prunePaneSizes, sanitizePaneSizes } from './paneMath'
-import type { PaneSizes } from './paneMath'
+import {
+  COLLAPSED_PX,
+  MIN_PANE_PX,
+  clampMinHeights,
+  maximizedFactors,
+  nextPaneScale,
+  restoredFactors,
+  prunePaneSizes,
+  sanitizePaneSizes,
+} from './paneMath'
+import type { PaneMenuAction, PaneScale, PaneSizes, ScaleModeId } from './paneMath'
 
 type Any = any
 
 interface Held {
   series: Any
   outputKey: string
+  /** The pane: 'right' = the price pane, 'ind_<host uid>' = an indicator pane. */
   scaleId: string
+  /** The price scale in that pane: 'right', or 'ov_<uid>' for an instance
+   *  moved into another pane (./graph resolvePlacements). */
+  ps: string
   kind: string
   /** Price lines (Pine hline) on this series, and what they were built from. */
   lines?: Any[]
@@ -110,7 +123,7 @@ function syncPaneFormat(h: Held, values: ArrayLike<number | null | undefined>, f
     })
     return
   }
-  if (h.scaleId === 'right') return
+  if (onPrice(h)) return
   let max = 0
   for (let i = 0; i < values.length; i++) {
     const v = values[i] as number
@@ -125,6 +138,9 @@ function syncPaneFormat(h: Held, values: ArrayLike<number | null | undefined>, f
 }
 
 const LINE_STYLE = { solid: 0, dotted: 1, dashed: 2 } as const
+
+/** A series on the candles' own price scale (a price overlay). */
+const onPrice = (h: Held): boolean => h.scaleId === 'right' && h.ps === 'right'
 
 /** Whether an output's values hold a number anywhere (scanned from the newest). */
 function holdsValue(v: ArrayLike<number | null> | undefined): boolean {
@@ -187,6 +203,21 @@ export interface IndicatorRenderer {
   /** Fold a pane to its title row, or open it again; `on` forces a state. */
   collapsePane(uid: string, on?: boolean): void
   isCollapsed(uid: string): boolean
+  /** Give one pane (by host uid) the whole chart, or (null) put every pane
+   *  back at the size it had. Not persisted; survives a symbol change. */
+  maximizePane(uid: string | null): void
+  /** The maximized pane's host uid, or null. */
+  maximizedPane(): string | null
+  /** Every instance as ./graph resolvePlacements sees it (for the pane menu). */
+  placementEntries(): PlaceEntry[]
+  /** One pane's scale as it is now (the pane menu's checkmarks). */
+  paneScale(uid: string): { auto: boolean; mode: ScaleModeId; invert: boolean }
+  /** Apply a Scale item of the pane menu to a pane, and persist it. */
+  applyScaleAction(uid: string, act: PaneMenuAction): void
+  /** One pane back to the default height (and unfolded). */
+  resetPaneHeight(uid: string): void
+  /** Every pane back to the default heights: unfolded, not maximized. */
+  resetPaneLayout(): void
 }
 
 export interface IndicatorColumn {
@@ -215,6 +246,23 @@ export function createIndicatorRenderer(
   /** Undone when the chart goes (dispose): the pointer-up listener and the
    *  resize watcher that keep folded panes at their title-row height. */
   let unlisten: (() => void) | null = null
+  /** The pane given the whole chart (maximizePane), by host uid. Kept across
+   *  attach (a new chart for another symbol keeps it maximized). */
+  let maxHost: string | null = null
+  /** The factors every pane had before it was maximized, by native pane. */
+  let maxSaved: Map<Any, number> | null = null
+  /** Native panes whose scale settings have been applied (a recreated pane
+   *  starts on the library's defaults again). */
+  const scaledPanes = new Map<string, Any>()
+  /** Every pane's factor when the press now on the chart began. */
+  let factorsAtDown: number[] | null = null
+  function liveFactors(): number[] | null {
+    try {
+      return chart ? chart.panes().map((p: Any) => p.getStretchFactor()) : null
+    } catch (e) {
+      return null
+    }
+  }
 
   /** How many indicator panes currently occupy the bottom of the chart — used
    * by the Delta pane to stack under them instead of overlapping. */
@@ -228,7 +276,9 @@ export function createIndicatorRenderer(
     held.clear()
     paneOrder = []
     sizedPanes.clear()
+    scaledPanes.clear()
     mainFactor = null
+    maxSaved = null
     if (unlisten) unlisten()
     unlisten = watchSizes(c)
   }
@@ -241,24 +291,41 @@ export function createIndicatorRenderer(
    */
   function watchSizes(c: Any): (() => void) | null {
     if (typeof window === 'undefined') return null
-    const onUp = () => setTimeout(snapshotSizes, 0)
-    window.addEventListener('pointerup', onUp, true)
-    window.addEventListener('touchend', onUp, true)
-    let ro: ResizeObserver | null = null
     let el: HTMLElement | null
     try {
       el = c.chartElement?.() ?? null
     } catch (e) {
       el = null
     }
+    // Only a press that started on this chart can have dragged one of its
+    // dividers: a click anywhere else on the page used to read (and write)
+    // every chart's sizes.
+    let pressed = false
+    const onDown = (e: Event) => {
+      const t = e.target as Node | null
+      pressed = !!el && !!t && el.contains(t)
+      factorsAtDown = pressed ? liveFactors() : null
+    }
+    const onUp = () => {
+      if (!pressed) return
+      pressed = false
+      setTimeout(snapshotSizes, 0)
+    }
+    window.addEventListener('pointerdown', onDown, true)
+    window.addEventListener('touchstart', onDown, { capture: true, passive: true })
+    window.addEventListener('pointerup', onUp, true)
+    window.addEventListener('touchend', onUp, true)
+    let ro: ResizeObserver | null = null
     if (el && typeof ResizeObserver !== 'undefined') {
       ro = new ResizeObserver(() => {
         // After the library has laid the panes out for the new size.
-        if (sizes.collapsed.length) requestAnimationFrame(foldCollapsed)
+        if (sizes.collapsed.length && !maxHost) requestAnimationFrame(foldCollapsed)
       })
       ro.observe(el)
     }
     return () => {
+      window.removeEventListener('pointerdown', onDown, true)
+      window.removeEventListener('touchstart', onDown, true)
       window.removeEventListener('pointerup', onUp, true)
       window.removeEventListener('touchend', onUp, true)
       ro?.disconnect()
@@ -417,7 +484,7 @@ export function createIndicatorRenderer(
     const levels = inst.levels ?? def.guides
     // Guides mark levels on the indicator's own scale; on the price pane they
     // would be meaningless prices.
-    if (!levels || h.scaleId === 'right') return []
+    if (!levels || onPrice(h)) return []
     return levels.map((price) => ({ price, color: GUIDE_COLOR, title: '', style: 'dashed' as const }))
   }
   function syncPriceLines(h: Held, def: IndicatorDef, inst: IndicatorInstance): void {
@@ -449,8 +516,7 @@ export function createIndicatorRenderer(
     // Price lines do not count towards autoscale: an RSI holding 40–60 left
     // its 30/70 guides off screen. Stretch the pane's range over them.
     // Never on the price pane: a Pine hline(0) there would squash the candles.
-    const levels =
-      h.scaleId === 'right' ? [] : want.map((x) => x.price).filter((x) => isFinite(x))
+    const levels = onPrice(h) ? [] : want.map((x) => x.price).filter((x) => isFinite(x))
     h.series.applyOptions({
       autoscaleInfoProvider: levels.length
         ? (base: () => Any) => {
@@ -492,7 +558,7 @@ export function createIndicatorRenderer(
     // over these defaults, so the chart comes back as it was left.
     try {
       const main = chart.panes()[0]
-      const want = sizes.main ?? (n <= 1 ? 2.4 : 1.5 * n)
+      const want = sizes.main ?? defaultMain(n)
       if (main && (mainFactor == null || Math.abs(main.getStretchFactor() - mainFactor) < 1e-6)) {
         main.setStretchFactor(want)
         mainFactor = want
@@ -541,7 +607,8 @@ export function createIndicatorRenderer(
     } catch (e) {
       return
     }
-    if (total < COLLAPSED_PX * 3) return
+    // A maximized pane owns the layout until it is restored.
+    if (total < COLLAPSED_PX * 3 || maxHost) return
     for (const id of paneOrder) {
       if (!folded(id)) continue
       const pane = nativePane(id)
@@ -587,6 +654,7 @@ export function createIndicatorRenderer(
   }
 
   function collapsePane(uid: string, on?: boolean): void {
+    if (maxHost) maximizePane(null)
     const was = isCollapsed(uid)
     const next = on ?? !was
     if (next === was) return
@@ -624,8 +692,10 @@ export function createIndicatorRenderer(
    * (the price pane growing when a second pane arrives) keep applying.
    */
   function snapshotSizes(): void {
-    if (!chart) return
+    // While maximized the factors are ours (HIDDEN_FACTOR), not a drag.
+    if (!chart || maxHost) return
     const moved = (a: number, b: number) => Math.abs(a - b) > 1e-6
+    enforceMinHeights()
     try {
       const main = chart.panes()[0]
       const next: PaneSizes = { ...sizes, panes: { ...sizes.panes } }
@@ -649,7 +719,45 @@ export function createIndicatorRenderer(
     const sig = JSON.stringify(sizes)
     if (sig === sizesSig) return
     sizesSig = sig
-    if (opts.sizesKey) storageSet(opts.sizesKey, prunePaneSizes(sizes, paneHosts()))
+    // Pruned to the instances still in the store, not to the panes drawn now:
+    // an indicator hidden with its eye (or on this interval) keeps its size.
+    if (opts.sizesKey)
+      storageSet(
+        opts.sizesKey,
+        prunePaneSizes(
+          sizes,
+          getItems().map((i) => i.uid),
+        ),
+      )
+  }
+
+  /**
+   * After a divider drag: no open pane under MIN_PANE_PX (the library lets
+   * one go to 30px, where an oscillator is a flat line). The height comes
+   * from the tallest panes.
+   */
+  function enforceMinHeights(): void {
+    // Only after a divider was dragged: a tap or a pan changes no factor.
+    const was = factorsAtDown
+    factorsAtDown = null
+    const now = liveFactors()
+    if (!was || !now || (was.length === now.length && was.every((f, i) => Math.abs(f - now[i]) < 1e-9))) return
+    try {
+      const panes = chart.panes()
+      const heights = panes.map((p: Any) => p.getHeight())
+      const factors = panes.map((p: Any) => p.getStretchFactor())
+      const exempt = panes.map((p: Any) => {
+        for (const id of paneOrder) if (folded(id) && nativePane(id) === p) return true
+        return false
+      })
+      const next = clampMinHeights(heights, factors, MIN_PANE_PX, exempt)
+      if (!next) return
+      panes.forEach((p: Any, i: number) => {
+        if (Math.abs(p.getStretchFactor() - next[i]) > 1e-9) p.setStretchFactor(next[i])
+      })
+    } catch (e) {
+      /* panes changed under us */
+    }
   }
 
   /**
@@ -670,13 +778,28 @@ export function createIndicatorRenderer(
     return chart.addPane().paneIndex()
   }
 
-  function makeSeries(out: OutputDef, scaleId: string, inst: IndicatorInstance): Any {
+  /**
+   * A series for one output in pane `scaleId`, on price scale `ps`: 'right'
+   * (the pane's axis), or an instance's own overlay scale when it was moved
+   * into a pane that is not its own (an RSI on the candles keeps 0–100).
+   */
+  function makeSeries(out: OutputDef, scaleId: string, inst: IndicatorInstance, ps = 'right'): Any {
+    const s = makeSeriesOn(out, scaleId, inst, ps)
+    if (ps !== 'right')
+      try {
+        s.priceScale().applyOptions({ scaleMargins: { top: 0.12, bottom: 0.08 } })
+      } catch (e) {
+        /* not mounted yet */
+      }
+    return s
+  }
+  function makeSeriesOn(out: OutputDef, scaleId: string, inst: IndicatorInstance, ps: string): Any {
     const inPane = scaleId !== 'right'
     // In its own pane an indicator uses that pane's right scale, with an axis.
     const pane = inPane ? paneIndexFor(scaleId) : 0
     const lk = outputLook(inst, out)
     const common = {
-      priceScaleId: 'right',
+      priceScaleId: ps,
       // Auto Fib's levels name themselves on the price axis, as TradingView's.
       lastValueVisible: paneLabel(inPane, out),
       priceLineVisible: false,
@@ -913,9 +1036,14 @@ export function createIndicatorRenderer(
     // nothing (and their series go), though others may still read them.
     const tf = tfGroupFor(barStepMs(candles))
     const pineShown = new Set<string>()
-    computeActive(candles).forEach((act) => {
-      const { inst, def, outputs: outs, host } = act
-      if (!shownOnTf(inst, tf)) return
+    const acts = computeActive(candles).filter((a) => shownOnTf(a.inst, tf))
+    // The pane menu's "Move to" (./graph resolvePlacements) over the def's pane.
+    const placed = placeAll(acts)
+    acts.forEach((act) => {
+      const { inst, def, outputs: outs } = act
+      const pl = placed.get(inst.uid)
+      const host = pl ? pl.host : act.host
+      const ps = pl ? pl.scale : 'right'
       if (act.pending) {
         // Still being computed for these candles: its series stay as drawn
         // (and in their panes) until the answer lands and redraws them.
@@ -940,7 +1068,7 @@ export function createIndicatorRenderer(
         // guessing the format it had before.
         const unfixed = h?.fixedPrec != null && inst.precision == null
         let restyled = false
-        if (!h || h.scaleId !== scaleId || h.kind !== kind || unfixed) {
+        if (!h || h.scaleId !== scaleId || h.ps !== ps || h.kind !== kind || unfixed) {
           if (h) {
             try {
               chart.removeSeries(h.series)
@@ -948,7 +1076,7 @@ export function createIndicatorRenderer(
               /* already gone */
             }
           }
-          h = { series: makeSeries(out, scaleId, inst), outputKey: out.key, scaleId, kind }
+          h = { series: makeSeries(out, scaleId, inst, ps), outputKey: out.key, scaleId, ps, kind }
           h.lookSig = JSON.stringify(outputLook(inst, out))
           h.vis = outputLook(inst, out).visible
           held.set(key, h)
@@ -1131,6 +1259,185 @@ export function createIndicatorRenderer(
     // A folded pane that the chart's own layout has moved off 30px (a
     // divider drag next to it, a resize) is folded again; a no-op otherwise.
     if (sizes.collapsed.length) foldCollapsed()
+    applyScales()
+    if (maxHost) {
+      // The maximized pane went (removed, hidden, moved into another pane):
+      // everything comes back. Not while answers are pending: its series
+      // are then still drawn as they were.
+      const gone = !getItems().some((i) => i.uid === maxHost) || !paneOrder.includes(scaleOf(maxHost))
+      if (gone && !acts.some((a) => a.pending)) maximizePane(null)
+      else applyMax()
+    }
+  }
+
+  /**
+   * Per-pane scale settings (the pane menu's Scale items) onto the panes'
+   * own axes. Mode and invert are kept in line on every draw; auto-scale is
+   * set only when a pane is (re)created or the menu changes it, since a drag
+   * of the axis switches it off and that must stick.
+   */
+  function applyScales(): void {
+    for (const id of paneOrder) {
+      const want = sizes.scales[hostOf(id)]
+      const pane = nativePane(id)
+      if (!pane) continue
+      const fresh = scaledPanes.get(id) !== pane
+      if (!fresh && !want) continue
+      try {
+        const scale = pane.priceScale('right')
+        const o = scale.options()
+        const patch: Record<string, unknown> = {}
+        const mode = want?.mode ?? 0
+        if (o.mode !== mode) patch.mode = mode
+        if (!!o.invertScale !== !!want?.invert) patch.invertScale = !!want?.invert
+        if (fresh && want?.manual) patch.autoScale = false
+        if (Object.keys(patch).length) scale.applyOptions(patch)
+        scaledPanes.set(id, pane)
+      } catch (e) {
+        /* pane not mounted yet */
+      }
+    }
+  }
+
+  function paneScale(uid: string): { auto: boolean; mode: ScaleModeId; invert: boolean } {
+    const want: PaneScale = sizes.scales[uid] || {}
+    const pane = nativePane(scaleOf(uid))
+    try {
+      if (pane) {
+        const o = pane.priceScale('right').options()
+        return { auto: o.autoScale !== false, mode: (o.mode ?? 0) as ScaleModeId, invert: !!o.invertScale }
+      }
+    } catch (e) {
+      /* fall back to what is saved */
+    }
+    return { auto: !want.manual, mode: want.mode ?? 0, invert: !!want.invert }
+  }
+
+  function applyScaleAction(uid: string, act: PaneMenuAction): void {
+    const id = scaleOf(uid)
+    const pane = nativePane(id)
+    const next = nextPaneScale(sizes.scales[uid], act, paneScale(uid).auto)
+    const scales = { ...sizes.scales }
+    if (next) scales[uid] = next
+    else delete scales[uid]
+    sizes = { ...sizes, scales }
+    try {
+      if (pane) {
+        pane.priceScale('right').applyOptions({
+          mode: next?.mode ?? 0,
+          invertScale: !!next?.invert,
+          ...(act === 'scale-auto' ? { autoScale: !next?.manual } : {}),
+        })
+        scaledPanes.set(id, pane)
+      }
+    } catch (e) {
+      /* pane gone */
+    }
+    saveSizes()
+  }
+
+  /**
+   * Maximized: the pane gets the whole chart and every other pane (the price
+   * pane too) shrinks to the library's 2px floor. lightweight-charts 5.2 has
+   * no pane.setVisible (5.4+); where it exists the others are hidden instead.
+   * Each pane's factor is saved the first time it is seen, so a restore puts
+   * back exactly what was there, including panes added meanwhile.
+   */
+  function applyMax(): void {
+    if (!chart || !maxHost) return
+    const target = nativePane(scaleOf(maxHost))
+    if (!target) return
+    try {
+      const panes: Any[] = chart.panes()
+      if (!maxSaved) maxSaved = new Map()
+      for (const p of panes) if (!maxSaved.has(p)) maxSaved.set(p, p.getStretchFactor())
+      const wants = maximizedFactors(panes.length, panes.indexOf(target))
+      panes.forEach((p, i) => {
+        const want = wants[i]
+        if (typeof p.setVisible === 'function') p.setVisible(p === target)
+        else if (Math.abs(p.getStretchFactor() - want) > want * 1e-6) p.setStretchFactor(want)
+      })
+    } catch (e) {
+      /* pane gone between frames */
+    }
+  }
+
+  function maximizePane(uid: string | null): void {
+    if (uid === maxHost) return
+    if (maxHost) {
+      const saved = maxSaved
+      maxHost = null
+      maxSaved = null
+      try {
+        const panes: Any[] = chart ? chart.panes() : []
+        const back = restoredFactors(
+          panes.map((p) => p.getStretchFactor()),
+          panes.map((p) => saved?.get(p)),
+        )
+        panes.forEach((p, i) => {
+          if (typeof p.setVisible === 'function') p.setVisible(true)
+          else p.setStretchFactor(back[i])
+        })
+      } catch (e) {
+        /* chart gone */
+      }
+      if (sizes.collapsed.length) foldCollapsed()
+    }
+    if (uid && paneOrder.includes(scaleOf(uid))) {
+      maxHost = uid
+      applyMax()
+    }
+  }
+
+  /** The price pane's default factor for `n` indicator panes (layoutScales). */
+  const defaultMain = (n: number) => (n <= 1 ? 2.4 : 1.5 * n)
+
+  function resetPaneHeight(uid: string): void {
+    maximizePane(null)
+    if (isCollapsed(uid)) collapsePane(uid, false)
+    const panes = { ...sizes.panes }
+    delete panes[uid]
+    sizes = { ...sizes, panes }
+    try {
+      nativePane(scaleOf(uid))?.setStretchFactor(1)
+    } catch (e) {
+      /* pane gone */
+    }
+    saveSizes()
+  }
+
+  function resetPaneLayout(): void {
+    maximizePane(null)
+    for (const uid of sizes.collapsed.slice()) collapsePane(uid, false)
+    sizes = { ...sizes, main: null, panes: {}, collapsed: [] }
+    try {
+      const want = defaultMain(paneOrder.length)
+      const main = chart?.panes()[0]
+      if (main) {
+        main.setStretchFactor(want)
+        mainFactor = want
+      }
+      for (const id of paneOrder) nativePane(id)?.setStretchFactor(1)
+    } catch (e) {
+      /* chart not mounted */
+    }
+    saveSizes()
+  }
+
+  /** Every instance of this chart as the placement resolver sees it; `acts`
+   *  lends the defs already built (Pine scripts' come from their run). */
+  function placementEntries(acts?: Active[]): PlaceEntry[] {
+    const defs = new Map<string, IndicatorDef>()
+    acts?.forEach((a) => defs.set(a.inst.uid, a.def))
+    const out: PlaceEntry[] = []
+    for (const inst of getItems()) {
+      const def = defs.get(inst.uid) || instanceDef(inst)
+      if (def) out.push({ uid: inst.uid, def, source: inst.source, pane: inst.pane })
+    }
+    return out
+  }
+  function placeAll(acts: Active[]): Map<string, Placed> {
+    return resolvePlacements(placementEntries(acts), new Set(acts.map((a) => a.inst.uid)))
   }
 
   function paneOf(uid: string): number {
@@ -1281,6 +1588,13 @@ export function createIndicatorRenderer(
     paneHosts,
     collapsePane,
     isCollapsed,
+    maximizePane,
+    maximizedPane: () => maxHost,
+    placementEntries: () => placementEntries(),
+    paneScale,
+    applyScaleAction,
+    resetPaneHeight,
+    resetPaneLayout,
   }
 }
 
@@ -1341,3 +1655,12 @@ export const indicatorPaneHosts = (): string[] => main.paneHosts()
 /** Fold a main-chart pane to its title row, or open it again. */
 export const collapseIndicatorPane = (uid: string, on?: boolean): void => main.collapsePane(uid, on)
 export const indicatorPaneCollapsed = (uid: string): boolean => main.isCollapsed(uid)
+/** Give a main-chart pane the whole chart; null restores every pane. */
+export const maximizeIndicatorPane = (uid: string | null): void => main.maximizePane(uid)
+export const indicatorPaneMaximized = (): string | null => main.maximizedPane()
+export const indicatorPlacementEntries = (): PlaceEntry[] => main.placementEntries()
+export const indicatorPaneScale = (uid: string) => main.paneScale(uid)
+export const applyIndicatorScaleAction = (uid: string, act: PaneMenuAction): void =>
+  main.applyScaleAction(uid, act)
+export const resetIndicatorPaneHeight = (uid: string): void => main.resetPaneHeight(uid)
+export const resetIndicatorPaneLayout = (): void => main.resetPaneLayout()

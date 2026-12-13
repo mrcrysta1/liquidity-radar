@@ -153,7 +153,9 @@ export function tvChartOptions(
       fontSize: chartFontSize(),
       fontFamily: TV_FONT,
       // v5's pane divider defaults to #E0E3EB: a bright line on the dark theme.
-      panes: { separatorColor: p.border, separatorHoverColor: 'rgba(178,181,189,0.2)' },
+      // Hovering a divider lights it in the theme's accent, so the drag
+      // target is obvious (the library's default grey barely showed).
+      panes: { separatorColor: p.border, separatorHoverColor: withAlpha(cssVar('primary', '#2962FF'), 0.45) },
     },
     grid: {
       vertLines: { color: p.grid, ...st.grid.vertLines },

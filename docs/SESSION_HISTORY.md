@@ -53,6 +53,49 @@ Entry format:
   (not changed). The Platt calibration is fitted on the evaluation model's
   holdout and applied to the live model retrained on all data.
 
+## 2026-12-13 — Pro chart panes (maximize, pane menu, move/merge, per-pane scales)
+- Asked: "improve our chart panes, search the internet deeply, make them work
+  like a pro / premium / advanced version".
+- Done (builds on #258, branch feature/pro-panes), modelled on TradingView
+  Supercharts, NinjaTrader and thinkorswim panes:
+  - Maximize / restore a pane: a corners button on the pane owner's legend row,
+    double-click (or double-tap) its name, Esc restores. The other panes and the
+    price pane shrink to the library's 2px floor (lightweight-charts 5.2 has no
+    pane.setVisible; it is used when present) and come back at their exact
+    factors. Not saved across reloads; kept across symbol / interval switches.
+  - Pane menu (⋯ on every legend row, right-click or long-press on a row):
+    Move to (Pane above / Pane below / New pane above / New pane below / Main
+    chart), Scale (Auto, Logarithmic, Percentage, Indexed to 100, Invert),
+    Maximize, Collapse, Reset pane height, Reset pane layout, Settings…,
+    Remove. A popover inside the chart, arrow keys / Enter / Esc, scrolls on a
+    phone. Moves are a per-instance `pane` placement in the indicator store
+    ('main' | 'new' | { with }), resolved in indicators/graph.ts; an RSI moved
+    onto the candles or into another pane keeps its own scale, and an SMA of
+    RSI follows it. Old saved sets load unchanged.
+  - Per-pane scale settings persist in lr-paneSizes (`scales`).
+  - Reset pane layout also in the toolbar's Panes menu; 40px minimum pane
+    after a divider drag; divider hover in the theme accent and a bigger
+    divider hit area on touch screens.
+  - Keyboard: the grip takes focus, ArrowUp/ArrowDown move the pane,
+    Enter/Space opens the menu; Esc cancels a grip drag.
+  - Fixes: a hidden indicator's pane height / fold was pruned from storage
+    (now kept while it is in the store); the size snapshot ran on any click on
+    the page (now only presses that started on the chart); the 1px divider is
+    one constant.
+- Status/numbers: headless Chrome against the built app, RSI + MACD added from
+  the Indicators picker: 26/26 checks (maximize by button, double-click, Esc
+  restores exact heights; RSI into the MACD pane, onto the main chart, back to
+  its own pane; percent / invert / log stored and shown; grip keys; hidden
+  MACD's fold survives a reload; placements and scales survive a reload; Panes
+  menu reset). Phone viewport (390px): the menu fits inside the chart and
+  scrolls. Gates: engine 2511, API 220, components 213, smoke 12/12, layout
+  12/12 (final run; two earlier runs failed only scenario 8 on a Binance
+  WebSocket handshake error, and passed with SMOKE_NO_BINANCE_WS=1). render
+  chunk budget raised to 18 KB (16.4 KB gz).
+- Open: merge #258 first. Long-press and double-tap not tried on a real phone.
+  Layout cells / grid panels share the renderer (placements and scales work
+  there) but have no pane menu or maximize button.
+
 ## 2026-12-13 — Candle King MMC Toolkit updated to the owner's new version (v2)
 - Asked: "take the indicator copied last time, update it again from that file,
   add it to our project, and run the project locally."
