@@ -11,7 +11,12 @@ export interface SupaCfg {
 }
 
 export function supaFrom(env: Record<string, string | undefined>): SupaCfg | null {
-  const url = String(env.SUPABASE_URL || env.VITE_WHALE_DB_URL || '').trim().replace(/\/+$/, '')
+  // The project URL, with or without the /rest/v1 suffix the dashboard's Data
+  // API screen shows (requests add /rest/v1 themselves).
+  const url = String(env.SUPABASE_URL || env.VITE_WHALE_DB_URL || '')
+    .trim()
+    .replace(/\/+$/, '')
+    .replace(/\/rest\/v1$/, '')
   const key = String(env.SUPABASE_SERVICE_ROLE_KEY || '').trim()
   return url && key ? { url, key } : null
 }

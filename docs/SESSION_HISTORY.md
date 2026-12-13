@@ -29,7 +29,11 @@ Entry format:
   `…USDT` keys, so every gold (XAUUSD) ticker/book frame was refused and the
   feed read "stale". It now also accepts app instruments. market.test.ts
   from #231 (fails before, passes after).
-- Open: close #231 once this merges.
+- Then: #271 merged, #231 closed. Owner added SUPABASE_URL +
+  SUPABASE_SERVICE_ROLE_KEY and ran sql/014; the first push-alerts run failed
+  with PGRST125 because the pasted URL ended in /rest/v1 (the dashboard's Data
+  API screen) and the worker appended it again. supaFrom now strips it (test
+  added; worker tests 299 pass).
 
 ## 2026-12-13 — Spot vs perp CVD + developing POC
 - Asked: order-flow leftovers, CoinGlass style: spot CVD and perp CVD side by

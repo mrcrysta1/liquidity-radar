@@ -10,6 +10,7 @@ import type { AlertRule, AlertState, Candle, Quote } from '../src/push/engine.ts
 import { Fcm, classify, makeJwt, serviceAccountFrom } from '../src/push/fcm.ts'
 import type { FcmMessage, SendResult } from '../src/push/fcm.ts'
 import { ALERT_CHANNEL, newMemory, runPass } from '../src/push/run.ts'
+import { supaFrom } from '../src/push/store.ts'
 import type { Deps } from '../src/push/run.ts'
 
 const T0 = Date.UTC(2026, 11, 13, 12, 0)
@@ -311,4 +312,12 @@ test('migration 014 runs (twice) on Postgres with a stand-in auth schema', async
   const rows = await pg.query<{ user_id: string }>('select user_id from push_devices')
   assert.deepEqual(rows.rows.map((x) => x.user_id), [u2], 'the token moved to whoever signed in last')
   await assert.rejects(pg.exec(`select set_config('request.jwt.claim.sub', '', false); select register_push_device('${tok}');`), /sign in first/)
+})
+
+test('supaFrom accepts the project URL with or without /rest/v1', () => {
+  const key = 'k'
+  for (const u of ['https://abc.supabase.co', 'https://abc.supabase.co/', 'https://abc.supabase.co/rest/v1', 'https://abc.supabase.co/rest/v1/']) {
+    assert.equal(supaFrom({ SUPABASE_URL: u, SUPABASE_SERVICE_ROLE_KEY: key })?.url, 'https://abc.supabase.co')
+  }
+  assert.equal(supaFrom({ SUPABASE_URL: 'https://abc.supabase.co' }), null)
 })
