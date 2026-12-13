@@ -40,6 +40,65 @@ Entry format:
 - Open: HVN/LVN markers not built; the perp line needs a Binance USDT
   perpetual (otherwise a note, spot only); seconds intervals show spot only.
 
+## 2026-12-13 — Liquidations overlay, whale thresholds, ML no-edge
+- Asked: liquidations on the main chart behind the candles (longs vs shorts
+  coloured, sized by USD, with a toggle); whale bubbles that do not crowd
+  ETH/SOL (data-driven threshold, BTC unchanged); hide "P(UP)" / the
+  percentage on the ML card when the model reports No edge.
+- Done (feature/liq-whale-ml, PR pending):
+  - Liquidations layer (Panes & overlays → Liquidations, on by default):
+    diamonds in a series primitive with zOrder bottom (like the whale
+    bubbles), red = longs liquidated, green = shorts, four USD tiers scaled
+    to the coin (BTC $10K/$100K/$1M), crowded bars merged with exact totals,
+    hover tooltip, panel with "since", long/short totals and tier toggles.
+    Fed by the app's one `!forceOrder@arr` socket, now on the /market route
+    (the old /ws path opens but sends nothing — probed: /market 5 frames a
+    minute, /ws 0). 6 h per-symbol buffer, survives a quick reload.
+  - Whale default threshold for non-BTC coins: top 0.5% of the coin's own
+    taker orders, rounded to $10K/$25K/$50K…, never under ETH $25K, large
+    caps (SOL, XRP, BNB…) $15K, others $10K. BTC keeps its 24h-volume default.
+  - ML card: No-edge state shows "—" and "NO EDGE" instead of a P(UP) number.
+- Status/numbers: lint, tsc, tests (engine 2564, API 231, components 312),
+  build, bundle check, smoke 12/12 and smoke:layout 12/12 pass.
+  companionCharts budget 86 → 90 KB gz (measured 85 on master, 88 with this).
+  Headless check: injected BTC liquidations drew 8 markers / 12 events,
+  exact USD total; live BTC had none in a 2-minute window.
+- Open: Binance pushes at most one liquidation per symbol per second and has
+  no public history, so the layer starts empty and totals are a lower bound.
+
+## 2026-12-13 — Phone push alerts
+- Asked: real phone push notifications for the Android app when the user's
+  alerts fire while the app is closed (Firebase project liquidity-radar-push
+  already set up).
+- Done (PR on feature/push-alerts, not merged):
+  - Server: `radar-worker/src/push.ts` + `src/push/*` judge each signed-in
+    user's synced alerts (`user_settings` → `lr_alerts_v1`, the account sync
+    already saves them, so no second copy of the rules) with the app's own
+    rule code against Binance, and send FCM HTTP v1 pushes (service account
+    from `FCM_SERVICE_ACCOUNT_B64`/`_JSON`, JWT signed with node:crypto, no
+    SDK). Dead tokens (UNREGISTERED) deleted; first sight never fires;
+    crossings/edges fire once; cooldowns and "once" rules honoured.
+    Migration `sql/014_push_alerts.sql`: `push_devices` (FCM token per
+    user/device, RLS own-rows), `push_alert_state` (dedupe/cooldown memory),
+    `push_meta` (heartbeat), `register_push_device()` RPC.
+  - `.github/workflows/push-alerts.yml`: one pass every 5 min; green skip
+    with a notice when secrets are missing.
+  - App: `@capacitor/push-notifications`; registers after the existing
+    first-launch notification prompt (and from Settings → Notifications),
+    saves the token for the signed-in user, removes it on sign-out; tapping
+    a push opens that market. Only in APKs built with Firebase
+    (`VITE_PUSH_ENABLED=1`); website unchanged (code tree-shaken out).
+  - APK workflow writes `android/app/google-services.json` from
+    `GOOGLE_SERVICES_JSON_B64` when set; `google-services.json` gitignored.
+- Status/numbers: worker tests 298/298 (push 16), lint clean, tsc clean,
+  components 295/295, build ok, smoke 12/12.
+- Open (owner): add GitHub secrets `SUPABASE_URL` and
+  `SUPABASE_SERVICE_ROLE_KEY`; run `radar-worker/sql/014_push_alerts.sql` in
+  the Supabase SQL editor; after merge install the new APK once by hand
+  (native shell changed), open it signed in and allow notifications.
+  Watchlist and chart-condition alerts still ring only while the app runs;
+  gold (perpetual-only) cannot be judged from GitHub's US runners.
+
 ## 2026-12-13 — Session summary: indicators, pro panes, CoinGlass-level order flow, Android sign-in fixed
 - Asked (in order): add the Candle King indicator unchanged, then its v2;
   improve the Mamona indicator (per-module switches and timeframes, SMC, ICT

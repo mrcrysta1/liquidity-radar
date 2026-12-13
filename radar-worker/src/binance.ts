@@ -3,7 +3,8 @@
 // hosts; api.binance.com stays as the fallback.
 import type { Agg } from './tape.ts'
 
-const REST = ['https://data-api.binance.vision', 'https://api.binance.com']
+export const SPOT_REST = ['https://data-api.binance.vision', 'https://api.binance.com']
+const REST = SPOT_REST
 export const STREAM = 'wss://data-stream.binance.vision/ws/'
 
 async function getJson(path: string, attempts = 5): Promise<unknown> {

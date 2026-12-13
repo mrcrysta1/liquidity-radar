@@ -4,6 +4,10 @@
 .env
 .env.*
 !.env.example
+# Firebase config + service-account keys: written in CI from secrets only.
+google-services.json
+*firebase-adminsdk*.json
+fcm-service-account*.json
 
 # local archives / scratch artifacts
 *.zip

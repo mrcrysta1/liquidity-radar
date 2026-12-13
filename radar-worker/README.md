@@ -287,6 +287,27 @@ shows on Binance and in the website's account mirror, holds it (`SELFTEST_HOLD_S
 default 60), closes it and checks the account is flat with fills recorded. On GitHub:
 Actions → "Bot self-test (testnet)" → Run workflow.
 
+## Push alerts (phone notifications while the app is closed)
+
+`src/push.ts` judges every signed-in user's alerts (the ones the account sync
+saves in `user_settings`, key `lr_alerts_v1`) against Binance with the app's
+own rule code, and sends a Firebase Cloud Messaging push to each of their
+phones. Price and technical rules on Binance markets are judged; watchlist and
+chart-condition rules still ring only while the app runs.
+
+1. Supabase SQL editor: run `sql/014_push_alerts.sql` once (devices, per-rule
+   state, heartbeat; RLS on).
+2. Env: `SUPABASE_URL` (or `VITE_WHALE_DB_URL`), `SUPABASE_SERVICE_ROLE_KEY`,
+   and `FCM_SERVICE_ACCOUNT_B64` (base64 of the Firebase service-account JSON)
+   or `FCM_SERVICE_ACCOUNT_JSON`.
+3. `npm run push` (always on, a pass every 10 s) or `npm run push:once`. The
+   GitHub workflow `push-alerts.yml` runs `--once` every 5 minutes as a
+   fallback and skips itself while an always-on worker's heartbeat is fresh.
+
+Dead tokens (FCM `UNREGISTERED`) are deleted; a rule fires once per crossing
+or edge and honours its cooldown, and "once" rules are not fired again until
+the app has caught up.
+
 ## Development
 
 ```bash

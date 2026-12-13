@@ -6423,3 +6423,12 @@ html.native-app :is(input,textarea,select,[contenteditable="true"]){-webkit-user
 .rd-mtf-bar i.up{background:var(--green)}
 .rd-mtf-bar i.dn{background:var(--red)}
 @media(max-width:640px){.rd-mtf-heat th[scope="row"]{font-size:11px;padding:6px 4px}.rd-mtf-heat td{padding:6px 4px}}
+
+/* Liquidations layer panel, under its row in the Panes menu */
+.liq-sum{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px;font-size:var(--text-xs);color:var(--dim)}
+.liq-sum b{font-family:var(--mono);font-weight:700}
+.liq-sum b.dn{color:var(--red)}
+.liq-sum b.up{color:var(--green)}
+.liq-tiers{display:flex;flex-wrap:wrap;gap:4px}
+.liq-tier{padding:2px 8px;border-radius:999px;border:1px solid var(--border);background:transparent;color:var(--dim);font:600 var(--text-2xs)/1.6 var(--mono);cursor:pointer}
+.liq-tier.on{border-color:var(--primary);color:var(--txt)}

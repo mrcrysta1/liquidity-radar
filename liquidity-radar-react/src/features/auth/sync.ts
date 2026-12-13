@@ -16,7 +16,7 @@ export const SYNC_KEYS = [
   'lr-chartIndicators', 'lr-chartPrefs', 'lr-chartLayout', 'lr-chartMagnet', 'lr-tf', 'lr-tfFavs', 'lr-tfGroups',
   'lr-tfCustom', 'lr-chartTz', 'lr-rangeBars', 'lr-renkoBox', 'lr-reversalCharts', 'lr-crosshairSync',
   'lr-chartSide', 'lr-chartSideTab', 'lr-showDelta', 'lr-showMLPrediction', 'lr-showConfluence', 'lr-showObGauge',
-  'lr-showRLPolicy', 'lr-showVolumeProfile', 'lr-vpSettings', 'lr-showWhaleBubbles', 'lr-whaleMult', 'lr-mc-cols',
+  'lr-showRLPolicy', 'lr-showVolumeProfile', 'lr-vpSettings', 'lr-showWhaleBubbles', 'lr-whaleMult', 'lr-showLiquidations', 'lr-liqTiers', 'lr-mc-cols',
   'lr-drawings-v1', 'lr-pineScripts', 'lr-panelIndicators-v1', 'lr-savedLayouts-v1', 'lr-mc-panels-v1',
   'lr-linkGroups-v1', 'lr-compare-v1', 'lr-showDepthHeatmap', 'lr-drawFavs', 'lr-drawStay', 'lr-drawTemplates',
   'lr-indFavourites', 'lr-indTemplates', 'lr-wl-cols', 'lr-chartSettings',
