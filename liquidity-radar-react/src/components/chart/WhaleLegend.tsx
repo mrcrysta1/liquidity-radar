@@ -7,6 +7,7 @@ import { cfmt } from '../../utils/format'
 import {
   WHALE_MULTS,
   canScanFurther,
+  getWhaleClusters,
   getWhaleView,
   onWhaleFlowChange,
   scanFurther,
@@ -14,6 +15,14 @@ import {
 } from '../../features/whales/whaleFlow'
 import { bubbleRadius, collectorState, whaleLegendCompact } from '../../features/whales/whaleMath'
 import { getShowWhaleBubbles, onOverlayTogglesChange } from '../../features/charts/overlayToggles'
+import {
+  CLUSTER_STEPS,
+  SIZE_MAX,
+  SIZE_MIN,
+  getWhaleSettings,
+  onWhaleSettingsChange,
+  setWhaleSettings,
+} from '../../features/whales/whaleSettings'
 import { scaleNavSnapshot, subscribeScaleNav } from '../../features/charts/scaleNav'
 import { chartDayKey, fmtChartDate } from '../../features/charts/timezone'
 
@@ -54,10 +63,12 @@ export function WhaleLegend() {
     // Indicator panes sit between the candles and the time axis: follow
     // their height so the legend stays over the price pane.
     const c = subscribeScaleNav(() => force((n) => n + 1))
+    const d = onWhaleSettingsChange(() => force((n) => n + 1))
     return () => {
       a()
       b()
       c()
+      d()
     }
   }, [])
   const below = scaleNavSnapshot().tsH
@@ -90,7 +101,10 @@ export function WhaleLegend() {
   const cov = v.coverage.slice().sort((x, y) => x.t0 - y.t0)
   let gaps = 0
   for (let i = 1; i < cov.length; i++) if (cov[i].t0 - cov[i - 1].t1 > 60_000) gaps++
-  const shown = v.orders.filter((o) => o.usd >= v.min).length
+  const ws = getWhaleSettings()
+  // Bubbles, not raw orders: same-side sweeps within the cluster window count once.
+  const shown = getWhaleClusters(ws.clusterMs).filter((o) => o.usd >= v.min).length
+  const mkt = v.market === 'perp' ? 'Perp' : 'Spot'
   // The collector writes a heartbeat every ~10s; two minutes of silence means
   // it stopped. Days of silence is "history unavailable", with no stale date.
   const srv = collectorState(!!v.server, v.serverUpdated, now)
@@ -112,7 +126,7 @@ export function WhaleLegend() {
           onClick={() => setOpen(true)}
         >
           {v.loading ? <i className="wl-spin" aria-hidden="true" /> : null}
-          <span>Whales{compact ? '' : ' ≥ ' + cfmt(v.min)}</span>
+          <span>Whales{compact ? '' : ' ≥ ' + cfmt(v.min) + ' · ' + mkt}</span>
           <span style={{ color: 'var(--dim)' }}>· {shown}{compact ? '' : ' orders'}</span>
           {/* The collector being down is a small dot here, not a banner. */}
           {stale ? (
@@ -144,7 +158,9 @@ export function WhaleLegend() {
         >
           ×
         </button>
-        <b className="wl-title">Whale orders</b>
+        <b className="wl-title" title={'Binance ' + (v.market === 'perp' ? 'USDⓈ-M perpetual' : 'spot') + ' aggTrades'}>
+          Whale orders · {mkt}
+        </b>
         <span className="wl-key buy">Buy</span>
         <span className="wl-key sell">Sell</span>
         <label className="wl-min">
@@ -160,7 +176,7 @@ export function WhaleLegend() {
       </div>
       <div className="wl-row wl-scale" aria-hidden="true">
         {scale.map((usd) => {
-          const r = Math.min(11, bubbleRadius(usd, v.min))
+          const r = Math.min(11, bubbleRadius(usd, v.min, ws.size))
           return (
             <span key={usd} className="wl-dot">
               <svg width={r * 2 + 2} height={r * 2 + 2}>
@@ -170,6 +186,34 @@ export function WhaleLegend() {
             </span>
           )
         })}
+      </div>
+      <div className="wl-row wl-opts">
+        <label title="Same-side orders fired within this window merge into one sweep bubble (totals are exact sums)">
+          <span>Cluster</span>
+          <select
+            value={ws.clusterMs}
+            onChange={(e) => setWhaleSettings({ clusterMs: Number(e.target.value) })}
+            aria-label="Cluster window"
+          >
+            {CLUSTER_STEPS.map((ms) => (
+              <option key={ms} value={ms}>
+                {ms ? ms + ' ms' : 'Off'}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label title="Bubble size">
+          <span>Size</span>
+          <input
+            type="range"
+            min={SIZE_MIN}
+            max={SIZE_MAX}
+            step={0.1}
+            value={ws.size}
+            aria-label="Bubble size"
+            onChange={(e) => setWhaleSettings({ size: Number(e.target.value) })}
+          />
+        </label>
       </div>
       <div className="wl-row wl-cov">
         {v.loading ? <i className="wl-spin" aria-hidden="true" /> : null}

@@ -35,8 +35,10 @@ import {
   VP_ROWS_MIN,
   VP_VA_MAX,
   VP_VA_MIN,
+  isVpDisplay,
   isVpMode,
 } from '../../features/charts/volumeProfile'
+import { DeltaPaneSettings } from './DeltaPaneSettings'
 
 type Pane = {
   id: string
@@ -52,8 +54,8 @@ const PANES: Pane[] = [
   {
     id: 'delta',
     glyph: 'Δ',
-    name: 'Delta (CVD)',
-    hint: 'Taker buy/sell delta pane',
+    name: 'Delta / CVD',
+    hint: 'Taker buy − sell volume: per bar or cumulative',
     group: 'On the chart',
     get: getShowDelta,
     set: setShowDelta,
@@ -182,6 +184,7 @@ function VolumeProfileSettings() {
         >
           <option value="visible">Visible range</option>
           <option value="session">Session (UTC day)</option>
+          <option value="fixed">Last 24 h</option>
           <option value="all">All loaded</option>
         </select>
       </label>
@@ -202,13 +205,29 @@ function VolumeProfileSettings() {
       <label>
         <span>Colour</span>
         <select
-          value={s.split ? 'split' : 'total'}
-          onChange={(e) => setVolumeProfileSettings({ split: e.target.value === 'split' })}
+          value={s.display}
+          onChange={(e) => {
+            if (isVpDisplay(e.target.value)) setVolumeProfileSettings({ display: e.target.value })
+          }}
         >
-          <option value="total">Value area</option>
-          <option value="split">Buy / sell</option>
+          <option value="va">Value area</option>
+          <option value="updown">Taker buy / sell</option>
+          <option value="delta">Delta per row</option>
         </select>
       </label>
+      <label>
+        <span>Naked POCs</span>
+        <input
+          type="checkbox"
+          checked={s.naked}
+          onChange={(e) => setVolumeProfileSettings({ naked: e.target.checked })}
+        />
+      </label>
+      <small className="vp-note">
+        Each bar&apos;s volume is spread evenly over its high–low (klines carry no per-price volume), so rows
+        are an approximation. Buy / sell is Binance taker-buy volume. Naked POCs: earlier UTC days&apos; POCs
+        not traded through since.
+      </small>
     </div>
   )
 }
@@ -292,6 +311,7 @@ export function OverlayTogglePicker() {
                       </span>
                     </button>
                     {p.id === 'vp' && on && <VolumeProfileSettings />}
+                    {p.id === 'delta' && on && <DeltaPaneSettings />}
                   </Fragment>
                 )
               })}

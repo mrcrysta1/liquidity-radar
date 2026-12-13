@@ -18,6 +18,44 @@ Entry format:
 
 ---
 
+## 2026-12-13 — Order flow pro: Delta / CVD, volume profile, whale bubbles (CoinGlass level)
+- Asked: "check Delta/CVD, whale bubbles, volume profile, depth heatmap, MTF
+  confluence, order book imbalance and ML direction work correctly, research
+  the internet, improve them to an advanced level; CoinGlass is the main
+  reference". Split over three agents; this entry is the Delta/CVD, volume
+  profile and whale bubbles part (branch feature/flow-pro). The order book
+  family and MTF/ML are in their own PRs.
+- Done: Delta pane is now "Delta / CVD": CVD line (default), CVD candles or
+  delta per bar; CVD resets per session (UTC day; week/month on daily+),
+  at the first bar on screen, or never; built from kline taker volume
+  (2 x tb - v) so it is exact from the first paint, the forming bar follows
+  the trade tape when the tape saw the whole bar. Divergence (swing-pivot,
+  price HH + CVD LH and the reverse) and absorption (|delta| >= 2.5x average
+  with a body <= 0.3x average range) marks. Pane label + gear popover on the
+  chart; same settings under the Panes menu; the CVD badge shows the pane's
+  number (it was the page-load tape before) with an honest tooltip; when
+  1m history starts after midnight the label says "Session from 08:30".
+  Volume profile: "All loaded" really profiles every loaded bar (was 24 h),
+  new "Last 24 h", default is Visible range (POC/VA always about the bars on
+  screen; old saved "All loaded" moves to it); buy/sell is taker-buy volume
+  (was up/down bar); new "Delta per row" colouring; naked POCs of earlier UTC
+  days drawn until traded through; the approximation is stated in the menu.
+  Whale bubbles: same-side 100 ms clustering into one sweep (exact sums,
+  Off/50/100/250/500 ms), bubble size slider, spot/perp aware (perp book on
+  fapi ids under its own storage key, live trades of the other market
+  ignored, tooltip and legend name the market).
+- Status/numbers: headless Chrome on a production build vs Binance REST:
+  CVD at the last closed bar equal to REST (diff < 1e-9) on BTC 15m / 1m,
+  ETH 1h, ETH 15m after an in-app timeframe switch, SOL 15m after an in-app
+  coin switch, and BTC 15m on Perp vs fapi klines; POC/VAH/VAL identical to
+  an independent recompute from REST klines on all five charts; whale orders
+  identical to REST aggTrades over a 1000-trade window (BTC, ETH, SOL spot
+  and BTC perp vs fapi); clusters conserve totals (SOL: 3014 orders -> 2433
+  bubbles). No console/page errors. Gates: see the PR.
+- Open: CVD candles have wicks only where the tape saw the whole bar (klines
+  carry no intrabar path). Spot-vs-perp CVD side by side and a liquidations
+  overlay were not built. Not checked on a phone.
+
 ## 2026-12-13 — Indicator settings from the chart legend (gear next to the eye)
 - Asked: "indicator settings, could we show them on the chart, like a button or
   icon along with the eye icon."

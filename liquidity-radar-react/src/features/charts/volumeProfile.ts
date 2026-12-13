@@ -10,10 +10,15 @@ export interface VolumeProfile {
   binSize: number
   /** Total volume per row, bottom (lo) to top (hi). */
   buckets: number[]
-  /** Up-bar (close >= open) share of each row's volume. */
+  /**
+   * Buy share of each row's volume: taker-buy volume where the bars carry it
+   * (Binance klines), else the whole volume of up bars (close >= open).
+   */
   buy: number[]
-  /** Down-bar share of each row's volume. */
+  /** Sell share of each row's volume (taker sell, or down bars). */
   sell: number[]
+  /** Every bar with volume carried taker-buy volume, so buy/sell is real taker flow. */
+  taker: boolean
   pocIdx: number
   vahIdx: number
   valIdx: number
@@ -53,18 +58,30 @@ export function profileWindow(candles: CandleFlat[], windowMs = 24 * 60 * 60 * 1
  * What the chart overlay profiles, TradingView's volume-profile family:
  *  - 'visible': the bars on screen — Visible Range VP, follows scroll and zoom;
  *  - 'session': the current UTC day — Session VP;
- *  - 'all': the recent loaded history (profileWindow), the original behaviour.
+ *  - 'fixed': a fixed lookback, the last 24 h (profileWindow);
+ *  - 'all': every loaded bar.
+ * Visible range is the default: it is the only range whose POC and value area
+ * are always about the prices on screen. On 1m a 24 h or all-loaded profile
+ * put the POC hundreds of dollars away from the 2 h of candles in view.
  */
-export type VpMode = 'visible' | 'session' | 'all'
-export const VP_MODES: readonly VpMode[] = ['visible', 'session', 'all']
-export const VP_MODE_DEFAULT: VpMode = 'all'
+export type VpMode = 'visible' | 'session' | 'fixed' | 'all'
+export const VP_MODES: readonly VpMode[] = ['visible', 'session', 'fixed', 'all']
+export const VP_MODE_DEFAULT: VpMode = 'visible'
 export function isVpMode(x: unknown): x is VpMode {
   return typeof x === 'string' && (VP_MODES as readonly string[]).includes(x)
+}
+
+/** How the rows are coloured: value area, taker buy/sell split, or net delta per row. */
+export type VpDisplay = 'va' | 'updown' | 'delta'
+export function isVpDisplay(x: unknown): x is VpDisplay {
+  return x === 'va' || x === 'updown' || x === 'delta'
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000
 /** Most bars a visible-range profile reads: a fully zoomed-out 1m chart is ~5000. */
 const VISIBLE_MAX = 5000
+/** Most bars an all-loaded profile reads (the chart holds a few thousand). */
+const ALL_MAX = 20000
 
 /**
  * The candles a profile in `mode` covers. `range` is the visible time span in
@@ -89,15 +106,17 @@ export function profileCandles(
     const w = candles.filter((c) => c.t >= range.from && c.t <= range.to)
     return w.length > VISIBLE_MAX ? w.slice(-VISIBLE_MAX) : w
   }
+  if (mode === 'all') return candles.length > ALL_MAX ? candles.slice(-ALL_MAX) : candles
   return profileWindow(candles)
 }
 
 /**
  * Profile of exactly these candles. Each bar's volume is spread evenly over
  * every row its high–low range touches (not dumped at its close, which
- * skews the POC toward wherever bars happened to settle), and attributed to
- * buyers on an up bar, sellers on a down bar. `valueArea` is a fraction
- * (0.7 = 70%).
+ * skews the POC toward wherever bars happened to settle) — an approximation:
+ * klines do not say at which prices inside the bar the volume traded. The
+ * buy/sell split uses the bar's taker-buy volume where it has one (Binance),
+ * else up bar = buy, down bar = sell. `valueArea` is a fraction (0.7 = 70%).
  */
 export function buildVolumeProfile(
   w: CandleFlat[],
@@ -118,17 +137,20 @@ export function buildVolumeProfile(
   const buy = new Array(rows).fill(0) as number[]
   const sell = new Array(rows).fill(0) as number[]
   const row = (p: number) => Math.max(0, Math.min(rows - 1, Math.floor((p - lo) / binSize)))
+  let taker = true
   for (const c of w) {
     const vol = Number(c.v) || 0
     if (vol <= 0) continue
     const a = row(c.l)
     const b = row(c.h)
     const share = vol / (b - a + 1)
-    const up = c.c >= c.o
+    const tb = c.tb != null && Number.isFinite(c.tb) ? Math.max(0, Math.min(vol, c.tb)) : null
+    if (tb == null) taker = false
+    const buyFrac = tb != null ? tb / vol : c.c >= c.o ? 1 : 0
     for (let i = a; i <= b; i++) {
       buckets[i] += share
-      if (up) buy[i] += share
-      else sell[i] += share
+      buy[i] += share * buyFrac
+      sell[i] += share * (1 - buyFrac)
     }
   }
   const totalVol = buckets.reduce((s, x) => s + x, 0)
@@ -162,6 +184,7 @@ export function buildVolumeProfile(
     buckets,
     buy,
     sell,
+    taker,
     pocIdx,
     vahIdx: highI,
     valIdx: lowI,
@@ -177,6 +200,58 @@ export function computeVolumeProfile(
   windowMs = 24 * 60 * 60 * 1000,
 ): VolumeProfile | null {
   return buildVolumeProfile(profileWindow(candles, windowMs), rows, valueArea)
+}
+
+/** POC price of a profile: the middle of its busiest row. */
+export function pocPrice(vp: VolumeProfile): number {
+  return vp.lo + (vp.pocIdx + 0.5) * vp.binSize
+}
+
+export interface SessionPoc {
+  /** Session (UTC day) start and end, ms. */
+  t0: number
+  t1: number
+  price: number
+}
+
+/**
+ * The POC of every complete UTC-day session in `candles` (the day still in
+ * progress is left out: its POC is still moving), newest `maxSessions` only.
+ * Intraday bars only — on a daily chart a session is a single bar.
+ */
+export function sessionPocs(candles: CandleFlat[], rows = VP_ROWS_DEFAULT, maxSessions = 30): SessionPoc[] {
+  const n = candles.length
+  if (n < 2 || candles[n - 1].t - candles[n - 2].t >= DAY_MS) return []
+  const today = Math.floor(candles[n - 1].t / DAY_MS)
+  const out: SessionPoc[] = []
+  let i = n - 1
+  // Walk back over today, then one day at a time.
+  while (i >= 0 && Math.floor(candles[i].t / DAY_MS) === today) i--
+  while (i >= 0 && out.length < maxSessions) {
+    const day = Math.floor(candles[i].t / DAY_MS)
+    const end = i
+    while (i >= 0 && Math.floor(candles[i].t / DAY_MS) === day) i--
+    const vp = buildVolumeProfile(candles.slice(i + 1, end + 1), rows)
+    if (vp && vp.totalVol > 0) out.push({ t0: day * DAY_MS, t1: (day + 1) * DAY_MS, price: pocPrice(vp) })
+  }
+  return out.reverse()
+}
+
+/**
+ * Naked POCs: session POCs that no bar after their session has traded
+ * through (its low–high range never reached the price). Traders watch them
+ * as magnets / reaction levels; each is drawn from its session's end to the
+ * right edge until it is touched.
+ */
+export function nakedPocs(candles: CandleFlat[], pocs: SessionPoc[]): SessionPoc[] {
+  return pocs.filter((p) => {
+    for (let i = candles.length - 1; i >= 0; i--) {
+      const c = candles[i]
+      if (c.t < p.t1) break
+      if (c.l <= p.price && c.h >= p.price) return false
+    }
+    return true
+  })
 }
 
 export function bucketPriceRange(vp: VolumeProfile, i: number): [number, number] {

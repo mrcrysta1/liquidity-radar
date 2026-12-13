@@ -16,6 +16,15 @@ export interface DeltaBar {
   buyVol: number
   sellVol: number
   delta: number
+  /** Lowest and highest the running delta reached inside the bar. */
+  lo: number
+  hi: number
+  /**
+   * The tape was already running, without a break, when this bar opened, so
+   * it saw every trade of the bar. Only then can the tape stand in for the
+   * kline's taker volume (or draw the bar's CVD wick).
+   */
+  complete: boolean
 }
 
 type Listener = () => void
@@ -43,12 +52,19 @@ const byBucket = new Map<number, DeltaBar>()
 // tick (coalesced to a frame, but still up to ~60x/sec on an active
 // market), and re-summing up to MAX_BARS entries that often adds up.
 let cvdTotal = 0
+/** The last trade ingested: its bucket and when it arrived. */
+let lastBucket = -1
+let lastAt = 0
+/** A pause longer than this (a reconnect, a hidden tab) breaks the tape. */
+const TAPE_GAP_MS = 15_000
 
 export function resetDelta(sym: string): void {
   symbol = sym
   bars = []
   byBucket.clear()
   cvdTotal = 0
+  lastBucket = -1
+  lastAt = 0
   emit()
 }
 
@@ -56,10 +72,14 @@ export function getDeltaBars(): DeltaBar[] {
   return bars
 }
 
-function bucketFor(t: number): DeltaBar {
+function bucketFor(t: number, now: number): DeltaBar {
   let bar = byBucket.get(t)
   if (bar) return bar
-  bar = { t, buyVol: 0, sellVol: 0, delta: 0 }
+  // A new bar is fully seen only when the previous trade belonged to an
+  // earlier bar and arrived moments ago (a timeframe switch or a reconnect
+  // starts mid-bar).
+  const complete = lastBucket >= 0 && lastBucket < t && now - lastAt < TAPE_GAP_MS
+  bar = { t, buyVol: 0, sellVol: 0, delta: 0, lo: 0, hi: 0, complete }
   byBucket.set(t, bar)
   bars.push(bar)
   if (bars.length > MAX_BARS) {
@@ -84,11 +104,19 @@ export function ingestTrade(
   isBuyerMaker: boolean,
 ): void {
   if (sym !== symbol || !(qty > 0)) return
-  const bar = bucketFor(bucketStart)
+  const now = Date.now()
+  // A silent tape (dropped socket) means the bar in progress missed trades.
+  const prev = byBucket.get(bucketStart)
+  if (prev && now - lastAt >= TAPE_GAP_MS) prev.complete = false
+  const bar = bucketFor(bucketStart, now)
   if (isBuyerMaker) bar.sellVol += qty
   else bar.buyVol += qty
   bar.delta = bar.buyVol - bar.sellVol
+  if (bar.delta < bar.lo) bar.lo = bar.delta
+  if (bar.delta > bar.hi) bar.hi = bar.delta
   cvdTotal += isBuyerMaker ? -qty : qty
+  lastBucket = bucketStart
+  lastAt = now
   emit()
 }
 

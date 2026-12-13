@@ -3,7 +3,9 @@
 // features/whales/whaleFlow.ts): centred on the candle it traded in, at its
 // average fill price, with its *area* proportional to the dollars traded, so a
 // $5M order reads as five times the ink of a $1M one. Green = market buy,
-// red = market sell.
+// red = market sell. Same-side orders fired within the cluster window (100 ms
+// by default) merge into one sweep bubble with exact summed totals; the size
+// slider scales every bubble alike.
 //
 // Time the tape has not been scanned for is shaded and labelled rather than
 // left blank, so an empty stretch never passes for "no whales traded here".
@@ -17,9 +19,11 @@ import { mainPaneHeight } from './chartPalette'
 import { wrapSize } from './wrapSize'
 // Range bars share the chart's time axis, so bubbles place against what is drawn.
 import { displayCandles } from './series/rangeView'
-import { getWhaleView, onWhaleFlowChange, syncWhaleSymbol } from '../whales/whaleFlow'
-import type { WhaleOrder } from '../whales/whaleFlow'
+import { getWhaleClusters, getWhaleView, onWhaleFlowChange, syncWhaleSymbol } from '../whales/whaleFlow'
+import type { WhaleCluster, WhaleMarket } from '../whales/whaleFlow'
 import { bubbleRadius } from '../whales/whaleMath'
+import { getWhaleSettings, onWhaleSettingsChange } from '../whales/whaleSettings'
+import { chartRoute } from '../../services/priceSource'
 import { fmtChartDate } from './timezone'
 import { fitCanvas } from './canvasDpr'
 
@@ -30,7 +34,12 @@ let chart: Any = null
 let candleSeries: Any = null
 let canvas: HTMLCanvasElement | null = null
 let tip: HTMLDivElement | null = null
-let drawn: Array<{ x: number; y: number; r: number; o: WhaleOrder }> = []
+let drawn: Array<{ x: number; y: number; r: number; o: WhaleCluster }> = []
+
+/** The market the chart shows: the whale book follows it (spot or perp ids). */
+export function chartWhaleMarket(): WhaleMarket {
+  return chartRoute().tag === 'PERP' ? 'perp' : 'spot'
+}
 let frame = 0
 
 export function attachWhaleBubbles(c: Any, series: Any, wrap: HTMLElement): void {
@@ -52,7 +61,12 @@ export function attachWhaleBubbles(c: Any, series: Any, wrap: HTMLElement): void
 
 /** Repaint on every new order or backfill page, coalesced to one per frame. */
 export function watchLiveWhales(): () => void {
-  return onWhaleFlowChange(renderWhaleBubbles)
+  const a = onWhaleFlowChange(renderWhaleBubbles)
+  const b = onWhaleSettingsChange(renderWhaleBubbles)
+  return () => {
+    a()
+    b()
+  }
 }
 
 export function renderWhaleBubbles(): void {
@@ -89,10 +103,11 @@ function paint(): void {
   if (!cw || !ch) return
   // The book follows the chart's symbol; the backfill reaches back to its
   // first candle. Nothing is fetched while the bubbles are switched off.
-  syncWhaleSymbol(state.symbol, candles[0].t)
+  syncWhaleSymbol(state.symbol, candles[0].t, chartWhaleMarket())
 
   const v = getWhaleView()
   if (v.sym !== state.symbol) return
+  const ws = getWhaleSettings()
   const ts = chart.timeScale()
   const paneW: number = ts.width()
   // The price pane only: indicator panes (v5) sit below it on the same canvas.
@@ -124,7 +139,7 @@ function paint(): void {
 
   paintCoverage(ctx, v.coverage, candles[0].t, endT, xOf, paneW, paneH)
 
-  const list = v.orders
+  const list = getWhaleClusters(ws.clusterMs)
     .filter((o) => o.usd >= v.min && o.t >= candles[0].t && o.t < endT)
     // Biggest first, so smaller bubbles stay visible on top of them.
     .sort((a, b) => b.usd - a.usd)
@@ -132,7 +147,7 @@ function paint(): void {
     const x = xOf(o.t)
     const y = candleSeries.priceToCoordinate(o.p)
     if (x == null || y == null) continue
-    const r = bubbleRadius(o.usd, v.min)
+    const r = bubbleRadius(o.usd, v.min, ws.size)
     if (x + r < 0 || x - r > paneW || y + r < 0 || y - r > paneH) continue
     const buy = o.side === 'buy'
     const rgb = buy ? '0,230,118' : '255,23,68'
@@ -155,6 +170,8 @@ function paint(): void {
     }
     drawn.push({ x, y, r, o })
   }
+  // Readable from the page for checks: bubbles drawn and their summed notional.
+  canvas.dataset.bubbles = drawn.length + ',' + Math.round(drawn.reduce((t, d) => t + d.o.usd, 0))
 }
 
 /** Shade the stretches of the visible chart the tape was never scanned for. */
@@ -250,9 +267,12 @@ function onHover(param: Any): void {
     ' @ ' +
     pfmt(o.p) +
     (o.n > 1 ? ' avg · ' + o.n + ' fills' : '') +
+    (o.k > 1 ? '</span><span>Sweep of ' + o.k + ' orders within ' + getWhaleSettings().clusterMs + ' ms' : '') +
     '</span><small>' +
     time +
-    ' · Binance spot</small>'
+    ' · Binance ' +
+    (getWhaleView().market === 'perp' ? 'USDⓈ-M perp' : 'spot') +
+    '</small>'
   tip.style.display = 'flex'
   const wrapW = wrapSize().w || 0
   const left = hit.x + hit.r + 8
