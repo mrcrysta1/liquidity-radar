@@ -24,7 +24,9 @@ Entry format:
 - Done: every indicator row in the chart legend (main chart and its indicator
   panes) now has a gear between the eye and the remove button. It opens the
   toolbar's indicator picker on that indicator with its settings expanded on
-  the Inputs tab. Like the eye, it shows on hover on desktop and always on
+  the Inputs tab. The icon is the sidebar's Settings cog (the picker's old
+  rays-only gear read as a brightness icon, so it now uses the cog too). Like
+  the eye, it shows on hover on desktop and always on
   touch screens. A small bus (`indicators/settingsRequest.ts`) joins the
   plain-HTML legend to the React picker; only the main chart's picker answers.
 - Status/numbers: checked in Chrome on the dev server: EMA added, its legend
