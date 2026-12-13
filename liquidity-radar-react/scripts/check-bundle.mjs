@@ -53,10 +53,10 @@ const BUDGETS = [
   // The Pine Script worker (its own thread, fetched when a script runs). It sat
   // at 28 KB; the v6 value casts (color(na), string(x)…) tipped it to 29.
   { match: /pine\.worker/, kb: 29 },
-  // The owner's TradingView ports (twelve Pine sources, ~33 KB gz; the Candle
-  // King toolkit alone is ~9 KB): fetched only when the Pine panel's example
-  // list mounts, never on first load.
-  { match: /tvExamples/, kb: 36 },
+  // The owner's TradingView ports (twelve Pine sources, ~41 KB gz; the Candle
+  // King toolkit alone is ~14 KB since its 2026-12-13 update): fetched only
+  // when the Pine panel's example list mounts, never on first load.
+  { match: /tvExamples/, kb: 46 },
   // Everything else (largest: NeuralDashboard 13, chart render 13, engine app 12).
   { match: /.*/, kb: 16 },
 ]

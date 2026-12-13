@@ -2398,6 +2398,15 @@ showStruct = input.bool(true, "Show BOS / CHoCH", group = G1,
 htfTf      = input.timeframe("240", "Higher-timeframe bias", group = G1,
      tooltip = "The creator uses higher timeframes for direction and lower ones (5m minimum) for entry.")
 
+const string G0 = "0 · Rules version"
+rulesVer    = input.string("v2 creator-aligned", "Rules", options = ["v2 creator-aligned", "v1 original"], group = G0,
+     tooltip = "v2: only the nearest reversal area per side, 200% area only after the 100% area fails, pattern tail must be inside the zone, no signals inside a stuck (non-tradeable) range. v1: the first version (more zones, more signals).")
+hideBelow5  = input.bool(true, "Hide signals below 5-minute charts", group = G0,
+     tooltip = "Creator: 5m is the smallest timeframe for entries; higher timeframes for the analysis area.")
+htfZoneReq  = input.bool(false, "Also require the higher-timeframe reversal area", group = G0,
+     tooltip = "Creator: the higher-timeframe reversal area sets the direction. Gives very few signals.")
+bool V2 = rulesVer == "v2 creator-aligned"
+
 const string G2 = "2 · Measured supply / demand (reversal areas)"
 showProj   = input.bool(true, "Show measured projections", group = G2)
 refMode    = input.string("Previous same-direction leg", "Reference move to copy",
@@ -2443,13 +2452,39 @@ showFM     = input.bool(true, "FMFR (first move fake, then reversal)", group = G
 fmMin      = input.int(10, "FMFR: bars stuck between high and low", minval = 3, maxval = 200, group = G4, tooltip = "Not specified by the creator.")
 fmWin      = input.int(10, "FMFR: bars allowed for the reversal", minval = 2, maxval = 100, group = G4, tooltip = "Not specified by the creator.")
 
-const string G5 = "5 · Entry helper (shifted limit)"
-showEntry  = input.bool(true, "Draw 50–60% shifted-limit band, SL and targets on the latest module", group = G5,
-     tooltip = "Creator: place a limit order in the 50–60% band of the two-candle pattern on 5m or higher, stop at the pattern's extreme; he prefers 1:2–1:3.")
+const string G5 = "5 · Entry, stop and profit booking (creator's trade handling)"
+showEntry  = input.bool(true, "Draw entry, stop, break-even and target on the latest module", group = G5)
+entryMode  = input.string("Shifted limit 50–60%", "Entry", options = ["Shifted limit 50–60%", "Direct at close"], group = G5,
+     tooltip = "Creator uses both: a direct entry at the close of the confirming candle, or a limit order in the 50–60% band of the two-candle pattern, which makes the stop smaller (DGJmijxkDAY @ 19:27). Only after the candle has closed (3Y1nAgVpOBQ @ 7:21).")
 bandLo     = input.float(0.50, "Band from (retrace %)", minval = 0.0, maxval = 1.0, step = 0.05, group = G5)
 bandHi     = input.float(0.60, "Band to (retrace %)", minval = 0.0, maxval = 1.0, step = 0.05, group = G5)
-rr1        = input.float(2.0, "Target 1 (R)", minval = 0.5, step = 0.5, group = G5)
-rr2        = input.float(3.0, "Target 2 (R)", minval = 0.5, step = 0.5, group = G5)
+limitWait  = input.int(5, "Limit order valid for (bars)", minval = 1, maxval = 50, group = G5, tooltip = "Not specified by the creator.")
+slBufAtr   = input.float(0.05, "Stop buffer beyond the pattern (× ATR)", minval = 0.0, step = 0.01, group = G5,
+     tooltip = "Creator: stop a little beyond the entry pattern, about the spread (XRyWUsFZPNw @ 13:03).")
+targetMode = input.string("Fixed R", "Target", options = ["Fixed R", "Opposing zone"], group = G5,
+     tooltip = "Creator measures to the opposing zone or projects the earlier move (9FbzJ_GwWEU @ 0:00). Opposing zone = the nearest reversal area on the other side (v2 rules).")
+rr1        = input.float(2.0, "First target / booking level (R)", minval = 0.5, step = 0.5, group = G5,
+     tooltip = "Creator: close 90% at 1:2 or 1:2.5 (vcw66kJYtgk @ 1:08:07); a normal 1:2 or 1:3 is enough (HwTGSEijIsA @ 12:47).")
+minRR      = input.float(2.0, "Opposing zone: skip if closer than (R)", minval = 0.5, step = 0.5, group = G5)
+bookPct    = input.float(90.0, "Book at the first target (%)", minval = 10.0, maxval = 100.0, step = 5.0, group = G5,
+     tooltip = "Creator's 90:10 ratio: 90% at the first target, 10% trails. 100 = close everything at the target.")
+beAt       = input.float(1.2, "Move stop to break-even at (R, 0 = off)", minval = 0.0, step = 0.1, group = G5,
+     tooltip = "Creator: after 1:1.2 the stop goes to entry (7IRghJxhgrE @ 0:00); 'if there is nothing, break-even; if there is something, trailing' (Y2P36CCB74U @ 1:13:42).")
+useFeeCap  = input.bool(true, "Skip signals whose stop is too small for costs", group = G5,
+     tooltip = "Creator: the stop should be at least about 10 times the costs (Ga9RVgtNwiM @ 13:48). In the backtest this was the biggest single improvement.")
+feePct     = input.float(0.05, "Fee per side (%)", minval = 0.0, step = 0.01, group = G5,
+     tooltip = "Your broker/exchange fee per side. Binance futures taker is about 0.05%.")
+maxFeeShare = input.float(10.0, "Max round-trip costs as % of risk", minval = 1.0, maxval = 100.0, step = 1.0, group = G5,
+     tooltip = "10% = stop at least 10x the round-trip costs (creator). 20% gives more signals.")
+showTracker = input.bool(true, "Track each trade on the chart (hypothetical)", group = G5,
+     tooltip = "Follows the latest signal with the rules above: fill, break-even, 90% booking, last 10% trailing at the biggest candle of the leg once a new high/low breaks, exit on a body close (vcw66kJYtgk @ 1:03:09). Fees included. Hypothetical, not a broker statement.")
+
+const string G7 = "7 · Discipline (creator's psychology rules)"
+dailyCap   = input.int(3, "Max trades per day (0 = off)", minval = 0, maxval = 20, group = G7,
+     tooltip = "Creator: give yourself one, two or three trades a day (HwTGSEijIsA @ 33:22); he stops after three (Y2P36CCB74U @ 1:39:09).")
+stopLosses = input.int(2, "Stop for the day after N losses in a row (0 = off)", minval = 0, maxval = 10, group = G7,
+     tooltip = "His sheet shows a stop after consecutive losses, but the number is not readable in the captions: not specified by the creator.")
+hideAfterLimit = input.bool(true, "Hide new signals after the daily limit", group = G7)
 
 const string G6 = "6 · Dashboard and performance"
 calcBars   = input.int(1500, "Analyse only the last N bars", minval = 200, maxval = 20000, group = G6,
@@ -2568,6 +2603,37 @@ f_project(int startBar, float startP, float len, int dir) =>
         line.delete(array.shift(projLines))
     true
 
+// ─────────────────────────────────────────────────────────────────────────────── v2 nearest reversal areas (one per side)
+var int   fmState = 0       // FMFR: 0 idle, 1 stuck, 2 first move up, -2 first move down
+var float fmHi = na
+var float fmLo = na
+var float dTop = na
+var float dBot = na
+var float dDblTop = na
+var float dDblBot = na
+var int   dExp = na
+var int   dState = 0
+var bool  dReacted = false
+var bool  dDblOn = false
+var float dLen = na
+var box   dBoxRA = na
+var box   dBoxDbl = na
+var box   dBoxBurst = na
+var box   dBoxHalf = na
+var float sTop = na
+var float sBot = na
+var float sDblTop = na
+var float sDblBot = na
+var int   sExp = na
+var int   sState = 0
+var bool  sReacted = false
+var bool  sDblOn = false
+var float sLen = na
+var box   sBoxRA = na
+var box   sBoxDbl = na
+var box   sBoxBurst = na
+var box   sBoxHalf = na
+
 // ─────────────────────────────────────────────────────────────────────────────── Swings, legs, structure
 ph = ta.pivothigh(high, pivLen, pivLen)
 pl = ta.pivotlow(low, pivLen, pivLen)
@@ -2596,10 +2662,34 @@ if not na(ph)
     lastPHm := phMeasure
     phBroken := false
     phSwept := false
-    if showProj and inWin
-        float ref = refMode == "Previous same-direction leg" ? dnLen : upLen
-        if not na(ref) and ref > 0
-            f_project(lastPHBar, phMeasure, ref, -1)
+    float ref = refMode == "Previous same-direction leg" ? dnLen : upLen
+    if inWin and not na(ref) and ref > 0
+        if not V2
+            if showProj
+                f_project(lastPHBar, phMeasure, ref, -1)
+        else
+            float w = nz(atr) * zoneAtr
+            float lv = phMeasure + (-1) * ref
+            dTop := lv + w
+            dBot := lv - w
+            dDblTop := phMeasure + (-1) * 2 * ref + w
+            dDblBot := phMeasure + (-1) * 2 * ref - w
+            dExp := bar_index + projBars
+            dState := 0
+            dReacted := false
+            dDblOn := false
+            dLen := ref
+            box.delete(dBoxRA)
+            box.delete(dBoxDbl)
+            box.delete(dBoxBurst)
+            box.delete(dBoxHalf)
+            if showProj
+                dBoxRA := box.new(lastPHBar, dTop, dExp, dBot, border_color = colDemand, bgcolor = color.new(colDemand, 75),
+                     text = "Reversal area 100% (nearest)", text_size = size.tiny, text_color = colDemand, text_halign = text.align_right)
+                if showHalf
+                    float hv = phMeasure + (-1) * 0.5 * ref
+                    dBoxHalf := box.new(lastPHBar, hv + w * 0.5, dExp, hv - w * 0.5, border_color = color.new(colDemand, 60), bgcolor = color.new(colDemand, 92),
+                         text = "50% half", text_size = size.tiny, text_color = color.new(colDemand, 30), text_halign = text.align_right)
 
 if not na(pl)
     if not na(lastPHm) and lastPHBar < bar_index - pivLen
@@ -2609,10 +2699,57 @@ if not na(pl)
     lastPLm := plMeasure
     plBroken := false
     plSwept := false
-    if showProj and inWin
-        float ref = refMode == "Previous same-direction leg" ? upLen : dnLen
-        if not na(ref) and ref > 0
-            f_project(lastPLBar, plMeasure, ref, 1)
+    float ref = refMode == "Previous same-direction leg" ? upLen : dnLen
+    if inWin and not na(ref) and ref > 0
+        if not V2
+            if showProj
+                f_project(lastPLBar, plMeasure, ref, 1)
+        else
+            float w = nz(atr) * zoneAtr
+            float lv = plMeasure + (1) * ref
+            sTop := lv + w
+            sBot := lv - w
+            sDblTop := plMeasure + (1) * 2 * ref + w
+            sDblBot := plMeasure + (1) * 2 * ref - w
+            sExp := bar_index + projBars
+            sState := 0
+            sReacted := false
+            sDblOn := false
+            sLen := ref
+            box.delete(sBoxRA)
+            box.delete(sBoxDbl)
+            box.delete(sBoxBurst)
+            box.delete(sBoxHalf)
+            if showProj
+                sBoxRA := box.new(lastPLBar, sTop, sExp, sBot, border_color = colSupply, bgcolor = color.new(colSupply, 75),
+                     text = "Reversal area 100% (nearest)", text_size = size.tiny, text_color = colSupply, text_halign = text.align_right)
+                if showHalf
+                    float hv = plMeasure + (1) * 0.5 * ref
+                    sBoxHalf := box.new(lastPLBar, hv + w * 0.5, sExp, hv - w * 0.5, border_color = color.new(colSupply, 60), bgcolor = color.new(colSupply, 92),
+                         text = "50% half", text_size = size.tiny, text_color = color.new(colSupply, 30), text_halign = text.align_right)
+
+// v2: the 200% (double) area appears only after price closes through the 100% area without a pattern there
+if V2 and inWin
+    if not na(dTop) and dState == 0 and bar_index <= dExp and close < dBot
+        dState := 1
+        if not dReacted
+            dDblOn := true
+            if showProj and showDouble
+                dBoxDbl := box.new(bar_index, dDblTop, dExp, dDblBot, border_color = colDemand, bgcolor = color.new(colDemand, 82), border_style = line.style_dashed,
+                     text = "Double 200% (100% failed)", text_size = size.tiny, text_color = colDemand, text_halign = text.align_right)
+            if showProj and burstPct > 0
+                dBoxBurst := box.new(bar_index, dBot, dExp, dBot - burstPct * dLen, border_color = color.new(colDemand, 50), bgcolor = color.new(colDemand, 92),
+                     border_style = line.style_dotted, text = "Volume burst (approx.)", text_size = size.tiny, text_color = color.new(colDemand, 30), text_halign = text.align_right)
+    if not na(sTop) and sState == 0 and bar_index <= sExp and close > sTop
+        sState := 1
+        if not sReacted
+            sDblOn := true
+            if showProj and showDouble
+                sBoxDbl := box.new(bar_index, sDblTop, sExp, sDblBot, border_color = colSupply, bgcolor = color.new(colSupply, 82), border_style = line.style_dashed,
+                     text = "Double 200% (100% failed)", text_size = size.tiny, text_color = colSupply, text_halign = text.align_right)
+            if showProj and burstPct > 0
+                sBoxBurst := box.new(bar_index, sTop + burstPct * sLen, sExp, sTop, border_color = color.new(colSupply, 50), bgcolor = color.new(colSupply, 92),
+                     border_style = line.style_dotted, text = "Volume burst (approx.)", text_size = size.tiny, text_color = color.new(colSupply, 30), text_halign = text.align_right)
 
 int prevTrend = trend
 bool bosBull   = false
@@ -2658,6 +2795,41 @@ f_trend(int len) =>
     t
 htfTrend = request.security(syminfo.tickerid, htfTf, f_trend(pivLen)[1], lookahead = barmerge.lookahead_on)
 
+f_htfZones(int len, float zm) =>
+    var float hpm = na
+    var float lpm = na
+    var int hpb = na
+    var int lpb = na
+    var float uL = na
+    var float dL = na
+    var float zdT = na
+    var float zdB = na
+    var float zsT = na
+    var float zsB = na
+    float p1 = ta.pivothigh(high, len, len)
+    float p2 = ta.pivotlow(low, len, len)
+    float w = nz(ta.atr(14)) * zm
+    float mh = math.max(open[len], close[len])
+    float ml = math.min(open[len], close[len])
+    if not na(p1)
+        if not na(lpm) and lpb < bar_index - len
+            uL := mh - lpm
+        hpm := mh
+        hpb := bar_index - len
+        if not na(dL) and dL > 0
+            zdT := mh - dL + w
+            zdB := mh - dL - w
+    if not na(p2)
+        if not na(hpm) and hpb < bar_index - len
+            dL := hpm - ml
+        lpm := ml
+        lpb := bar_index - len
+        if not na(uL) and uL > 0
+            zsT := ml + uL + w
+            zsB := ml + uL - w
+    [zdT[1], zdB[1], zsT[1], zsB[1]]
+[hdT, hdB, hsT, hsB] = request.security(syminfo.tickerid, htfTf, f_htfZones(pivLen, zoneAtr), lookahead = barmerge.lookahead_on)
+
 // ─────────────────────────────────────────────────────────────────────────────── Candle names
 f_name(bool lws, bool uws, bool g, bool r, bool dj, bool sp, int tr) =>
     bool creator = naming == "Creator (by colour)"
@@ -2695,14 +2867,59 @@ if inWin and bar_index % 20 == 0
     f_pruneZones()
 bool bullAtZone = false
 bool bearAtZone = false
-if requireZone and inWin and (posEngRaw or bullEngRaw)
+if not V2 and requireZone and inWin and (posEngRaw or bullEngRaw)
     bullAtZone := f_inZone(1, modHi, modLo)
-if requireZone and inWin and (negEngRaw or bearEngRaw)
+if not V2 and requireZone and inWin and (negEngRaw or bearEngRaw)
     bearAtZone := f_inZone(-1, modHi, modLo)
-bool posEng  = inWin and posEngRaw and (not requireZone or bullAtZone)
-bool bullEng = inWin and bullEngRaw and (not requireZone or bullAtZone)
-bool negEng  = inWin and negEngRaw and (not requireZone or bearAtZone)
-bool bearEng = inWin and bearEngRaw and (not requireZone or bearAtZone)
+// v2: the pattern's tail (module low for buys, high for sells) must sit inside the nearest zone
+float dTol = 0.5 * (dTop - dBot)
+float sTol = 0.5 * (sTop - sBot)
+bool bullOnRA  = V2 and not na(dTop) and bar_index <= dExp and modLo >= dBot - dTol and modLo <= dTop
+bool bullOnDbl = V2 and dDblOn and bar_index <= dExp and modLo >= dDblBot - dTol and modLo <= dDblTop
+bool bearOnRA  = V2 and not na(sTop) and bar_index <= sExp and modHi <= sTop + sTol and modHi >= sBot
+bool bearOnDbl = V2 and sDblOn and bar_index <= sExp and modHi <= sDblTop + sTol and modHi >= sDblBot
+bool bullZoneOk = V2 ? (bullOnRA or bullOnDbl) : bullAtZone
+bool bearZoneOk = V2 ? (bearOnRA or bearOnDbl) : bearAtZone
+bool inStuck = V2 and fmState == 1 and close <= fmHi and close >= fmLo
+bool tfOkSig = not hideBelow5 or timeframe.in_seconds() >= 300
+bool htfBullOk = not htfZoneReq or (not na(hdT) and modLo <= hdT and modHi >= hdB)
+bool htfBearOk = not htfZoneReq or (not na(hsT) and modLo <= hsT and modHi >= hsB)
+// discipline: trades per day and losses in a row
+var int dayTrades = 0
+var int dayLossRun = 0
+if ta.change(time("D")) != 0
+    dayTrades := 0
+    dayLossRun := 0
+bool dayLimitHit = (dailyCap > 0 and dayTrades >= dailyCap) or (stopLosses > 0 and dayLossRun >= stopLosses)
+bool discOk = not hideAfterLimit or not dayLimitHit
+// planned entry / stop for a module formed on this bar
+float midPct = (bandLo + bandHi) / 2
+bool direct = entryMode == "Direct at close"
+float stopBull = modLo - slBufAtr * nz(atr)
+float stopBear = modHi + slBufAtr * nz(atr)
+float entBull = direct ? close : modHi - midPct * (modHi - modLo)
+float entBear = direct ? close : modLo + midPct * (modHi - modLo)
+float riskBull = entBull - stopBull
+float riskBear = stopBear - entBear
+bool feeOkBull = not useFeeCap or (riskBull > 0 and 2 * feePct / 100 * close <= maxFeeShare / 100 * riskBull)
+bool feeOkBear = not useFeeCap or (riskBear > 0 and 2 * feePct / 100 * close <= maxFeeShare / 100 * riskBear)
+float oppBull = V2 and not na(sBot) and bar_index <= sExp and sBot > close ? sBot : na
+float oppBear = V2 and not na(dTop) and bar_index <= dExp and dTop < close ? dTop : na
+bool tgtOkBull = targetMode == "Fixed R" or (not na(oppBull) and riskBull > 0 and (oppBull - entBull) / riskBull >= minRR)
+bool tgtOkBear = targetMode == "Fixed R" or (not na(oppBear) and riskBear > 0 and (entBear - oppBear) / riskBear >= minRR)
+bool gateBull = inWin and tfOkSig and not inStuck and htfBullOk and feeOkBull and tgtOkBull and discOk
+bool gateBear = inWin and tfOkSig and not inStuck and htfBearOk and feeOkBear and tgtOkBear and discOk
+var int skippedFee = 0
+if inWin and tfOkSig and ((not feeOkBull and (posEngRaw or bullEngRaw)) or (not feeOkBear and (negEngRaw or bearEngRaw)))
+    skippedFee += 1
+bool posEng  = gateBull and posEngRaw and (not requireZone or bullZoneOk)
+bool bullEng = gateBull and bullEngRaw and (not requireZone or bullZoneOk)
+bool negEng  = gateBear and negEngRaw and (not requireZone or bearZoneOk)
+bool bearEng = gateBear and bearEngRaw and (not requireZone or bearZoneOk)
+if bullOnRA and (posEngRaw or bullEngRaw)
+    dReacted := true
+if bearOnRA and (negEngRaw or bearEngRaw)
+    sReacted := true
 
 var string lastPattern = "—"
 
@@ -2714,8 +2931,8 @@ var float sModHigh = na
 var bool  sFailed = false
 var int   sFailBar = na
 
-bool aeBull = inWin and showAE and bFailed and bar_index - bFailBar <= aeWindow and lowerWickShape[1] and bullSecond and low[1] <= bModLow + aeProx * nz(atr)
-bool aeBear = inWin and showAE and sFailed and bar_index - sFailBar <= aeWindow and upperWickShape[1] and bearSecond and high[1] >= sModHigh - aeProx * nz(atr)
+bool aeBull = gateBull and (not V2 or not requireZone or bullZoneOk) and showAE and bFailed and bar_index - bFailBar <= aeWindow and lowerWickShape[1] and bullSecond and low[1] <= bModLow + aeProx * nz(atr)
+bool aeBear = gateBear and (not V2 or not requireZone or bearZoneOk) and showAE and sFailed and bar_index - sFailBar <= aeWindow and upperWickShape[1] and bearSecond and high[1] >= sModHigh - aeProx * nz(atr)
 
 if not bFailed and not na(bModLow) and low < bModLow and not (posEngRaw or bullEngRaw)
     bFailed := true
@@ -2777,42 +2994,167 @@ if aeBear
 if showSingles and inWin and (lowerWickShape or upperWickShape or isDoji) and (f_inZone(1, high, low) or f_inZone(-1, high, low))
     label.new(bar_index, high, thisName, yloc = yloc.abovebar, style = label.style_none, textcolor = color.gray, size = size.tiny)
 
-// ─────────────────────────────────────────────────────────────────────────────── Entry helper (shifted limit)
+// ─────────────────────────────────────────────────────────────────────────────── Entry, stop, break-even, target (latest module)
 var box   eBand = na
+var line  eEnt = na
 var line  eSL = na
+var line  eBE = na
 var line  eT1 = na
-var line  eT2 = na
 var label eLbl = na
 bool bullEntry = aeBull or posEng or bullEng
 bool bearEntry = aeBear or negEng or bearEng
 if showEntry and (bullEntry or bearEntry)
     box.delete(eBand)
+    line.delete(eEnt)
     line.delete(eSL)
+    line.delete(eBE)
     line.delete(eT1)
-    line.delete(eT2)
     label.delete(eLbl)
-    float R = modHi - modLo
+    int dir = bullEntry ? 1 : -1
+    float ent = dir == 1 ? entBull : entBear
+    float stp = dir == 1 ? stopBull : stopBear
+    float rk = (ent - stp) * dir
+    float opp = dir == 1 ? oppBull : oppBear
+    float t1 = targetMode == "Opposing zone" and not na(opp) ? opp : ent + dir * rr1 * rk
+    float t1R = rk > 0 ? (t1 - ent) * dir / rk : na
     int x2 = bar_index + 20
-    if bullEntry
-        float bTop = modHi - bandLo * R
-        float bBot = modHi - bandHi * R
-        float mid = (bTop + bBot) / 2
-        float risk = mid - modLo
-        eBand := box.new(bar_index - 1, bTop, x2, bBot, border_color = colDemand, bgcolor = color.new(colDemand, 80), text = "50–60% limit band", text_size = size.tiny, text_color = colDemand)
-        eSL := line.new(bar_index - 1, modLo, x2, modLo, color = colSupply, width = 2)
-        eT1 := line.new(bar_index - 1, mid + rr1 * risk, x2, mid + rr1 * risk, color = colDemand, style = line.style_dashed)
-        eT2 := line.new(bar_index - 1, mid + rr2 * risk, x2, mid + rr2 * risk, color = colDemand, style = line.style_dotted)
-        eLbl := label.new(x2, modLo, "SL (pattern low)  ·  T " + str.tostring(rr1) + "R / " + str.tostring(rr2) + "R", style = label.style_label_left, color = color(na), textcolor = color.gray, size = size.tiny)
+    color ec = dir == 1 ? colDemand : colSupply
+    if direct
+        eEnt := line.new(bar_index, ent, x2, ent, color = ec, width = 2)
     else
-        float bBot = modLo + bandLo * R
-        float bTop = modLo + bandHi * R
-        float mid = (bTop + bBot) / 2
-        float risk = modHi - mid
-        eBand := box.new(bar_index - 1, bTop, x2, bBot, border_color = colSupply, bgcolor = color.new(colSupply, 80), text = "50–60% limit band", text_size = size.tiny, text_color = colSupply)
-        eSL := line.new(bar_index - 1, modHi, x2, modHi, color = colSupply, width = 2)
-        eT1 := line.new(bar_index - 1, mid - rr1 * risk, x2, mid - rr1 * risk, color = colDemand, style = line.style_dashed)
-        eT2 := line.new(bar_index - 1, mid - rr2 * risk, x2, mid - rr2 * risk, color = colDemand, style = line.style_dotted)
-        eLbl := label.new(x2, modHi, "SL (pattern high)  ·  T " + str.tostring(rr1) + "R / " + str.tostring(rr2) + "R", style = label.style_label_left, color = color(na), textcolor = color.gray, size = size.tiny)
+        float bA = dir == 1 ? modHi - bandLo * (modHi - modLo) : modLo + bandLo * (modHi - modLo)
+        float bB = dir == 1 ? modHi - bandHi * (modHi - modLo) : modLo + bandHi * (modHi - modLo)
+        eBand := box.new(bar_index - 1, math.max(bA, bB), x2, math.min(bA, bB), border_color = ec, bgcolor = color.new(ec, 80),
+             text = "50–60% limit band", text_size = size.tiny, text_color = ec)
+    eSL := line.new(bar_index - 1, stp, x2, stp, color = colSupply, width = 2)
+    if beAt > 0
+        eBE := line.new(bar_index, ent + dir * beAt * rk, x2, ent + dir * beAt * rk, color = color.gray, style = line.style_dotted)
+    eT1 := line.new(bar_index - 1, t1, x2, t1, color = colDemand, style = line.style_dashed)
+    eLbl := label.new(x2, t1, (bookPct < 100 ? "Book " + str.tostring(bookPct) + "% at " : "Target ") + str.tostring(t1R, "#.#") + "R" +
+         (beAt > 0 ? " · BE at " + str.tostring(beAt) + "R" : "") + (bookPct < 100 ? " · rest trails" : ""),
+         style = label.style_label_left, color = color(na), textcolor = color.gray, size = size.tiny)
+
+// ─────────────────────────────────────────────────────────────────────────────── Trade tracker (hypothetical, one trade at a time)
+var int   tState = 0          // 0 flat, 1 limit waiting, 2 open, 3 runner after booking
+var int   tDir = 0
+var int   tSigBar = na
+var float tEntry = na
+var float tStop = na
+var float tCur = na
+var float tRisk = na
+var float tTP1R = na
+var float tLimit = na
+var float tBooked = 0.0
+var float tBest = na
+var float tBigBody = 0.0
+var float tBigExt = na
+var bool  tBEdone = false
+var int   stTrades = 0
+var int   stWins = 0
+var int   stLoss = 0
+var int   stBE = 0
+var float stR = 0.0
+var string tStatus = "Flat"
+bool evBook = false
+bool evBE = false
+bool evExit = false
+float exitR = na
+string exitTxt = ""
+bool tick = showTracker and inWin and barstate.isconfirmed
+if tick
+    if tState == 1
+        if bar_index - tSigBar > limitWait
+            tState := 0
+            tStatus := "Limit expired (no fill)"
+            label.new(bar_index, tDir == 1 ? low : high, "Limit expired", yloc = tDir == 1 ? yloc.belowbar : yloc.abovebar, style = label.style_none, textcolor = color.gray, size = size.tiny)
+        else if (tDir == 1 and low <= tLimit) or (tDir == -1 and high >= tLimit)
+            tEntry := tDir == 1 ? math.min(open, tLimit) : math.max(open, tLimit)
+            tRisk := (tEntry - tStop) * tDir
+            tCur := tStop
+            tBest := tEntry
+            tState := tRisk > 0 ? 2 : 0
+            if tState == 2
+                dayTrades += 1
+                tStatus := "Open (limit filled)"
+    if tState == 2
+        bool slHit = tDir == 1 ? low <= tCur : high >= tCur
+        float fav = tDir == 1 ? high - tEntry : tEntry - low
+        if slHit
+            exitR := (tCur - tEntry) * tDir / tRisk
+            exitTxt := tBEdone ? "Exit at break-even" : "Stop loss"
+        else if fav >= tTP1R * tRisk
+            if bookPct >= 100
+                exitR := tTP1R
+                exitTxt := "Target hit"
+            else
+                tBooked := bookPct / 100 * tTP1R
+                tState := 3
+                tCur := tEntry
+                tBest := tDir == 1 ? high : low
+                evBook := true
+                tStatus := "Booked " + str.tostring(bookPct) + "% · runner trailing"
+                label.new(bar_index, tDir == 1 ? high : low, "Booked " + str.tostring(bookPct) + "% at " + str.tostring(tTP1R, "#.#") + "R",
+                     yloc = tDir == 1 ? yloc.abovebar : yloc.belowbar, style = tDir == 1 ? label.style_label_down : label.style_label_up,
+                     color = color.new(colDemand, 20), textcolor = color.white, size = size.tiny)
+        else if beAt > 0 and not tBEdone and fav >= beAt * tRisk
+            tCur := tEntry
+            tBEdone := true
+            evBE := true
+            tStatus := "Stop moved to break-even"
+            label.new(bar_index, tDir == 1 ? high : low, "BE", yloc = tDir == 1 ? yloc.abovebar : yloc.belowbar, style = label.style_none, textcolor = color.gray, size = size.tiny)
+    else if tState == 3
+        if (tDir == 1 and high > tBest) or (tDir == -1 and low < tBest)
+            tBest := tDir == 1 ? high : low
+            if not na(tBigExt)
+                tCur := tDir == 1 ? math.max(tCur, tBigExt) : math.min(tCur, tBigExt)
+        if (tDir == 1 and close < tCur) or (tDir == -1 and close > tCur)
+            exitR := tBooked + (1 - bookPct / 100) * (close - tEntry) * tDir / tRisk
+            exitTxt := "Runner closed (trail)"
+    if tState >= 2 and ((tDir == 1 and close > open) or (tDir == -1 and close < open)) and body > tBigBody
+        tBigBody := body
+        tBigExt := tDir == 1 ? low : high
+    if not na(exitR)
+        float rNet = exitR - 2 * feePct / 100 * tEntry / tRisk
+        stTrades += 1
+        stR += rNet
+        if rNet > 0.05
+            stWins += 1
+        else if rNet < -0.05
+            stLoss += 1
+        else
+            stBE += 1
+        dayLossRun := rNet < 0 ? dayLossRun + 1 : 0
+        evExit := true
+        tState := 0
+        tStatus := exitTxt + " (" + str.tostring(rNet, "#.##") + "R)"
+        label.new(bar_index, tDir == 1 ? high : low, exitTxt + "\\n" + (rNet >= 0 ? "+" : "") + str.tostring(rNet, "#.##") + "R",
+             yloc = tDir == 1 ? yloc.abovebar : yloc.belowbar, style = tDir == 1 ? label.style_label_down : label.style_label_up,
+             color = rNet >= 0 ? color.new(colDemand, 10) : color.new(colSupply, 10), textcolor = color.white, size = size.tiny)
+    if tState == 0 and (bullEntry or bearEntry)
+        tDir := bullEntry ? 1 : -1
+        tStop := tDir == 1 ? stopBull : stopBear
+        float est = tDir == 1 ? entBull : entBear
+        float estRisk = (est - tStop) * tDir
+        float oppL = tDir == 1 ? oppBull : oppBear
+        tTP1R := targetMode == "Opposing zone" and not na(oppL) and estRisk > 0 ? (oppL - est) * tDir / estRisk : rr1
+        tBooked := 0.0
+        tBEdone := false
+        tBigBody := 0.0
+        tBigExt := na
+        tSigBar := bar_index
+        if direct
+            tEntry := close
+            tRisk := estRisk
+            tCur := tStop
+            tBest := close
+            tState := tRisk > 0 ? 2 : 0
+            if tState == 2
+                dayTrades += 1
+                tStatus := "Open (direct entry)"
+        else
+            tLimit := est
+            tState := 1
+            tStatus := "Limit order waiting"
 
 // ─────────────────────────────────────────────────────────────────────────────── Liquidity sweeps
 bool sweepLow  = false
@@ -2854,7 +3196,8 @@ if ifcBull
         array.push(ifcBoxes, box.new(bar_index - 2, low, bar_index + 1, high[2], border_color = colIFC, bgcolor = color.new(colIFC, 80), text = "IFC gap", text_size = size.tiny, text_color = colIFC))
         array.push(ifcDirs, 1)
         array.push(ifcState, 0)
-        f_addZone(low, high[2], 1, bar_index + projBars * 2)
+        if not V2
+            f_addZone(low, high[2], 1, bar_index + projBars * 2)
 if ifcBear
     label.new(bar_index - 1, high[1], "IFC", yloc = yloc.abovebar, style = label.style_label_down, color = color.new(colIFC, 20), textcolor = color.white, size = size.tiny,
          tooltip = "Biggest candle of the lookback that broke the prior low, with smaller candles either side.")
@@ -2862,7 +3205,8 @@ if ifcBear
         array.push(ifcBoxes, box.new(bar_index - 2, low[2], bar_index + 1, high, border_color = colIFC, bgcolor = color.new(colIFC, 80), text = "IFC gap", text_size = size.tiny, text_color = colIFC))
         array.push(ifcDirs, -1)
         array.push(ifcState, 0)
-        f_addZone(low[2], high, -1, bar_index + projBars * 2)
+        if not V2
+            f_addZone(low[2], high, -1, bar_index + projBars * 2)
 
 int nIfc = array.size(ifcBoxes)
 if nIfc > 0 and not (ifcBull or ifcBear)
@@ -2899,9 +3243,6 @@ while array.size(ifcBoxes) > 40
     array.shift(ifcState)
 
 // ─────────────────────────────────────────────────────────────────────────────── FMFR (first move fake, then reversal)
-var int   fmState = 0       // 0 idle, 1 stuck, 2 first move up, -2 first move down
-var float fmHi = na
-var float fmLo = na
 var int   fmBar = na
 var int   lastOutBar = 0
 var box   fmBox = na
@@ -2918,7 +3259,7 @@ if showFM and inWin
         fmHi := lastPH
         fmLo := lastPL
         fmBox := box.new(math.min(lastPHBar, lastPLBar), fmHi, bar_index, fmLo, border_color = color.new(color.gray, 40), bgcolor = color.new(color.gray, 92),
-             text = "Stuck: dual direction", text_size = size.tiny, text_color = color.gray, text_valign = text.align_top)
+             text = V2 ? "Stuck: no-trade zone (dual direction)" : "Stuck: dual direction", text_size = size.tiny, text_color = color.gray, text_valign = text.align_top)
     else if fmState == 1
         box.set_right(fmBox, bar_index)
         if close > fmHi
@@ -2956,12 +3297,14 @@ pos = switch tablePos
     "Bottom right" => position.bottom_right
     "Top left"     => position.top_left
     => position.bottom_left
-var table dash = table.new(pos, 2, 8, bgcolor = color.new(#131722, 10), border_color = color.new(color.gray, 70), border_width = 1)
+var table dash = table.new(pos, 2, 12, bgcolor = color.new(#131722, 10), border_color = color.new(color.gray, 70), border_width = 1)
 if showTable and barstate.islast
-    string zoneTxt = f_inZone(1, high, low) ? "In demand zone" : f_inZone(-1, high, low) ? "In supply zone" : "Between zones"
-    string tfOk = timeframe.in_seconds() < 300 ? "Below 5m: creator avoids entries" : "OK (5m or higher)"
+    bool inD = V2 ? (not na(dTop) and bar_index <= dExp and low <= dTop and high >= dBot) : f_inZone(1, high, low)
+    bool inS = V2 ? (not na(sTop) and bar_index <= sExp and low <= sTop and high >= sBot) : f_inZone(-1, high, low)
+    string zoneTxt = inStuck ? "Stuck range: no trade" : inD ? "In demand zone" : inS ? "In supply zone" : "Between zones"
+    string tfOk = timeframe.in_seconds() < 300 ? (hideBelow5 ? "Below 5m: signals hidden" : "Below 5m: creator avoids entries") : "OK (5m or higher)"
     table.cell(dash, 0, 0, "Candle King MMC Toolkit", text_color = color.white, text_size = size.small)
-    table.cell(dash, 1, 0, "unofficial", text_color = color.gray, text_size = size.tiny)
+    table.cell(dash, 1, 0, V2 ? "v2 · unofficial" : "v1 · unofficial", text_color = color.gray, text_size = size.tiny)
     table.cell(dash, 0, 1, "Chart structure", text_color = color.silver, text_size = size.small)
     table.cell(dash, 1, 1, f_dir(trend), text_color = f_dirCol(trend), text_size = size.small)
     table.cell(dash, 0, 2, "HTF (" + htfTf + ") bias", text_color = color.silver, text_size = size.small)
@@ -2974,8 +3317,20 @@ if showTable and barstate.islast
     table.cell(dash, 1, 5, lastSweep, text_color = color.white, text_size = size.small)
     table.cell(dash, 0, 6, "Entry timeframe", text_color = color.silver, text_size = size.small)
     table.cell(dash, 1, 6, tfOk, text_color = color.white, text_size = size.small)
-    table.cell(dash, 0, 7, "Education only — not financial advice", text_color = color.gray, text_size = size.tiny)
-    table.merge_cells(dash, 0, 7, 1, 7)
+    table.cell(dash, 0, 7, "Skipped (stop too small)", text_color = color.silver, text_size = size.small)
+    table.cell(dash, 1, 7, useFeeCap ? str.tostring(skippedFee) : "off", text_color = color.white, text_size = size.small)
+    bool limitNow = (dailyCap > 0 and dayTrades >= dailyCap) or (stopLosses > 0 and dayLossRun >= stopLosses)
+    string todayTxt = str.tostring(dayTrades) + (dailyCap > 0 ? " / " + str.tostring(dailyCap) : "") + (limitNow ? " · limit reached: stop for today" : "")
+    string trkTxt = showTracker ? str.tostring(stTrades) + " trades · W" + str.tostring(stWins) + " L" + str.tostring(stLoss) + " BE" + str.tostring(stBE) +
+         " · " + (stR >= 0 ? "+" : "") + str.tostring(stR, "#.#") + "R" : "off"
+    table.cell(dash, 0, 8, "Trade status", text_color = color.silver, text_size = size.small)
+    table.cell(dash, 1, 8, showTracker ? tStatus : "tracker off", text_color = color.white, text_size = size.small)
+    table.cell(dash, 0, 9, "Trades today", text_color = color.silver, text_size = size.small)
+    table.cell(dash, 1, 9, todayTxt, text_color = limitNow ? colSupply : color.white, text_size = size.small)
+    table.cell(dash, 0, 10, "Tracker (hypothetical)", text_color = color.silver, text_size = size.small)
+    table.cell(dash, 1, 10, trkTxt, text_color = stR >= 0 ? colDemand : colSupply, text_size = size.small)
+    table.cell(dash, 0, 11, "Education only — not financial advice · past results do not predict", text_color = color.gray, text_size = size.tiny)
+    table.merge_cells(dash, 0, 11, 1, 11)
 
 // ─────────────────────────────────────────────────────────────────────────────── Alerts
 alertcondition(posEng,   "Positive engulfing",  "CK-MMC: positive engulfing on {{ticker}} {{interval}}")
@@ -2991,6 +3346,9 @@ alertcondition(chochBull or chochBear, "CHoCH", "CK-MMC: change of character on 
 alertcondition(ifcBull or ifcBear, "IFC", "CK-MMC: IFC formed on {{ticker}} {{interval}}")
 alertcondition(frBull or frBear, "FMFR reversal", "CK-MMC: first move failed back into the range on {{ticker}} {{interval}}")
 alertcondition(posEng or bullEng or aeBull, "Any bullish module", "CK-MMC: bullish module on {{ticker}} {{interval}}")
-alertcondition(negEng or bearEng or aeBear, "Any bearish module", "CK-MMC: bearish module on {{ticker}} {{interval}}")`,
+alertcondition(negEng or bearEng or aeBear, "Any bearish module", "CK-MMC: bearish module on {{ticker}} {{interval}}")
+alertcondition(evBE, "Tracker: stop to break-even", "CK-MMC: stop moved to break-even on {{ticker}} {{interval}}")
+alertcondition(evBook, "Tracker: profit booked", "CK-MMC: first target hit, booking done on {{ticker}} {{interval}}")
+alertcondition(evExit, "Tracker: trade closed", "CK-MMC: tracked trade closed on {{ticker}} {{interval}}")`,
   },
 ]
