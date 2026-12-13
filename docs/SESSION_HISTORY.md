@@ -18,6 +18,26 @@ Entry format:
 
 ---
 
+## 2026-12-13 — Android app: sign-in switched on (it was built without the Supabase settings)
+- Asked: "the app installs now, but the person icon says 'Sign-in is not
+  switched on for this site yet — the owner needs to add the Supabase project
+  URL and public key'. Resolve it; we want Google login."
+- Found: the website has the public Supabase URL + anon key from Vercel; the
+  APK is built on GitHub, which reads them from secrets VITE_WHALE_DB_URL /
+  VITE_WHALE_DB_KEY, and those secrets were never set — every APK so far was
+  built with sign-in off.
+- Done: new `api/public-config.mjs` returns only those two public values (the
+  same ones already in the website's JavaScript); it refuses to return any
+  service-role / secret key. The Android workflow uses the secrets when set,
+  otherwise reads `/api/public-config` (waiting for it while Vercel deploys);
+  a master build that still has no sign-in settings fails instead of
+  publishing an app with sign-in off. No native change, so installed apps get
+  it as an automatic web update (no reinstall).
+- Status/numbers: API tests 231 (+11), engine 2564, components 295, build ok,
+  smoke 12/12 (first run 9/12, network flake, rerun clean).
+- Open: after the update arrives, Google sign-in in the app goes through the
+  phone's browser and back; if Supabase then reports an error, get its text.
+
 ## 2026-12-13 — App update: never offer a broken APK ("package appears to be invalid")
 - Asked: "the new APK won't install: App not installed as package appears to
   be invalid; now it shows that when I open the app. Resolve it and push a new

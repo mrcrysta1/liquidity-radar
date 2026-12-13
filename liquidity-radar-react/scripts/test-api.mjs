@@ -801,6 +801,43 @@ ok(!feed.allowedUrl('https://api.allorigins.win/raw?url=x'), 'api allow: allorig
   ok(appCors({ method: 'GET', headers: {} }, r) === false && !Object.keys(r.headers).length, 'cors: same-origin untouched')
 }
 
+// ---- /api/public-config: the public sign-in values for the Android build ----
+{
+  const pc = await import(mod('api/public-config.mjs'))
+  const b64 = (o) => Buffer.from(JSON.stringify(o)).toString('base64').replace(/=+$/, '').replace(/\+/g, '-').replace(/\//g, '_')
+  const jwt = (role) => b64({ alg: 'HS256' }) + '.' + b64({ role, iss: 'supabase' }) + '.sig'
+  const url = 'https://abcdefghijklmnopqrst.supabase.co'
+  ok(
+    JSON.stringify(pc.publicConfig({ VITE_SUPABASE_URL: url + '/', VITE_SUPABASE_ANON_KEY: jwt('anon') })) ===
+      JSON.stringify({ supabaseUrl: url, supabaseAnonKey: jwt('anon') }),
+    'public-config: anon JWT passes, trailing slash trimmed',
+  )
+  ok(pc.publicConfig({ VITE_WHALE_DB_URL: url, VITE_WHALE_DB_KEY: 'sb_publishable_abc123' })?.supabaseAnonKey === 'sb_publishable_abc123', 'public-config: whale-db fallback + publishable key')
+  ok(pc.publicConfig({ VITE_SUPABASE_URL: url, VITE_SUPABASE_ANON_KEY: jwt('service_role') }) === null, 'public-config: service_role key never returned')
+  ok(pc.publicConfig({ VITE_SUPABASE_URL: url, VITE_SUPABASE_ANON_KEY: 'sb_secret_xyz' }) === null, 'public-config: sb_secret key never returned')
+  ok(pc.publicConfig({ VITE_SUPABASE_URL: url, VITE_SUPABASE_ANON_KEY: 'a.b.c' }) === null, 'public-config: undecodable JWT refused')
+  ok(pc.publicConfig({ VITE_SUPABASE_URL: 'http://x.supabase.co', VITE_SUPABASE_ANON_KEY: jwt('anon') }) === null, 'public-config: http URL refused')
+  ok(pc.publicConfig({}) === null, 'public-config: nothing set → null')
+  const saved = { ...process.env }
+  process.env.VITE_SUPABASE_URL = url
+  process.env.VITE_SUPABASE_ANON_KEY = jwt('anon')
+  let r = mockRes()
+  pc.default({ method: 'GET', headers: {} }, r)
+  ok(r.statusCode === 200 && JSON.parse(r.body).supabaseUrl === url && /max-age/.test(r.headers['cache-control']), 'public-config: GET 200 with the two fields')
+  ok(Object.keys(JSON.parse(r.body)).sort().join() === 'supabaseAnonKey,supabaseUrl', 'public-config: only the two public fields')
+  delete process.env.VITE_SUPABASE_URL
+  delete process.env.VITE_SUPABASE_ANON_KEY
+  delete process.env.VITE_WHALE_DB_URL
+  delete process.env.VITE_WHALE_DB_KEY
+  r = mockRes()
+  pc.default({ method: 'GET', headers: {} }, r)
+  ok(r.statusCode === 503 && JSON.parse(r.body).error === 'not_configured', 'public-config: 503 when not configured')
+  r = mockRes()
+  pc.default({ method: 'POST', headers: {} }, r)
+  ok(r.statusCode === 405, 'public-config: POST refused')
+  Object.assign(process.env, saved)
+}
+
 globalThis.fetch = realFetch
 console.error = realError
 
