@@ -2,6 +2,7 @@ import * as LightweightCharts from 'lightweight-charts'
 import { watchWrapSize, wrapSize } from './wrapSize'
 import { createZonedChart } from './zonedTimeScale'
 import { keepMainPane } from './chartPalette'
+import { openIndicatorSettings } from './indicators/settingsRequest'
 import { chartSettings, subscribeChartSettings } from './chartSettings'
 import { canvasEdgeColor, settingsSeriesOptions } from './chartSettingsMath'
 import { onPineResult, setPineChart } from './pine/indicator'
@@ -930,6 +931,9 @@ const EYE_ON =
   '<svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>'
 const EYE_OFF =
   '<svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M4 4 20 20" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>'
+/** Same gear as the indicator picker's Settings button. */
+const GEAR =
+  '<svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 2.6v3M12 18.4v3M2.6 12h3M18.4 12h3M5.4 5.4l2.1 2.1M16.5 16.5l2.1 2.1M18.6 5.4l-2.1 2.1M7.5 16.5l-2.1 2.1" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>'
 const REMOVE =
   '<svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><path d="M6 6 18 18M18 6 6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>'
 function buildIndicatorLegend(at?: number): string {
@@ -1110,6 +1114,10 @@ function legendRowsHtml(rows: ReturnType<typeof indicatorLegend>, host?: PaneHos
         !r.hidden +
         '">' +
         (r.hidden ? EYE_OFF : EYE_ON) +
+        '</button><button type="button" data-act="gear" data-uid="' +
+        r.uid +
+        '" title="Settings" aria-label="Indicator settings">' +
+        GEAR +
         '</button><button type="button" data-act="rm" data-uid="' +
         r.uid +
         '" title="Remove" aria-label="Remove indicator">' +
@@ -1118,7 +1126,8 @@ function legendRowsHtml(rows: ReturnType<typeof indicatorLegend>, host?: PaneHos
     )
     .join('')
 }
-/** The legend's eye and remove buttons drive the indicator store; a pane
+/** The legend's eye and remove buttons drive the indicator store, its gear
+ *  opens that indicator's settings in the toolbar picker; a pane
  *  row's arrows reorder the panes and its chevron folds the pane. */
 function wireLegendActions(el: HTMLElement | null = $('legendOHLC')): void {
   if (!el) return
@@ -1129,6 +1138,7 @@ function wireLegendActions(el: HTMLElement | null = $('legendOHLC')): void {
     e.stopPropagation()
     const act = btn.dataset.act
     if (act === 'eye') toggleIndicator(uid)
+    else if (act === 'gear') openIndicatorSettings(uid)
     else if (act === 'up' || act === 'down') {
       const t = nudgeTarget(indicatorPaneHosts(), uid, act === 'up' ? -1 : 1)
       if (t) moveIndicator(t.uid, t.before)

@@ -43,6 +43,7 @@ import {
 import { PINE_TYPE, pineStatus, subscribePine } from '../../features/charts/pine/indicator'
 import type { PineInput } from '../../features/charts/pine/runtime'
 import { editPineInstance } from '../../features/charts/pine/draft'
+import { onIndicatorSettingsRequest } from '../../features/charts/indicators/settingsRequest'
 import { useFitMenu } from './useFitMenu'
 import { useDismiss } from '../common/useDismiss'
 // The Pine editor and its example scripts load on first open of the Pine tab,
@@ -538,6 +539,25 @@ export function IndicatorPicker({
   useEffect(() => store.subscribe(() => force((n) => n + 1)), [store])
   useEffect(() => subscribePine(() => force((n) => n + 1)), [])
   useEffect(() => subscribeTemplates(() => force((n) => n + 1)), [])
+  // The chart legend's gear (main chart only): open on that indicator's
+  // settings, Inputs tab, and bring its row into view.
+  useEffect(() => {
+    if (store !== mainIndicatorStore) return
+    return onIndicatorSettingsRequest((uid) => {
+      if (!store.getIndicators().some((i) => i.uid === uid)) return
+      setTab('catalog')
+      setEditing(uid)
+      setSettingsTab('inputs')
+      setOpen(true)
+      requestAnimationFrame(() =>
+        requestAnimationFrame(() =>
+          menuRef.current
+            ?.querySelector(`[data-ind-uid="${CSS.escape(uid)}"]`)
+            ?.scrollIntoView({ block: 'nearest' }),
+        ),
+      )
+    })
+  }, [store])
 
   // A panel's menu floats (position: fixed) under its button, kept on screen.
   useLayoutEffect(() => {
@@ -640,7 +660,11 @@ export function IndicatorPicker({
               // Every indicator has a Style and a Visibility tab.
               const canEdit = true
               return (
-                <div className={'ind-item' + (inst.visible ? '' : ' off')} key={inst.uid}>
+                <div
+                  className={'ind-item' + (inst.visible ? '' : ' off')}
+                  key={inst.uid}
+                  data-ind-uid={inst.uid}
+                >
                   <div className="ind-item-row">
                     <span className="ind-dot" style={{ background: def.outputs[0]?.color }} />
                     <span className="ind-item-name">{instanceLabel(def, inst.params)}</span>
