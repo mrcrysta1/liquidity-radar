@@ -156,3 +156,138 @@ export function computeAll<I extends GraphInstance>(
   })
   return out
 }
+
+// ---------------------------------------------------------------- placement
+
+/**
+ * Where the user put an instance (the pane menu's "Move to"), overriding the
+ * pane its def gives it: 'main' = an overlay on the price pane, 'new' = a
+ * pane of its own (even for an overlay), `{ with }` = into the pane owned by
+ * that instance. Unset = the def's placement, exactly as before.
+ */
+export type PanePlacement = 'main' | 'new' | { with: string }
+
+const UID_RE = /^[a-z0-9]{1,32}$/i
+
+/** A stored placement back to a usable one; anything else is unset. */
+export function cleanPlacement(raw: unknown): PanePlacement | undefined {
+  if (raw === 'main' || raw === 'new') return raw
+  if (raw && typeof raw === 'object') {
+    const w = (raw as { with?: unknown }).with
+    if (typeof w === 'string' && UID_RE.test(w)) return { with: w }
+  }
+  return undefined
+}
+
+/** One instance as the placement resolver sees it. */
+export interface PlaceEntry {
+  uid: string
+  def: Pick<IndicatorDef, 'placement' | 'sourced'>
+  source: string
+  pane?: PanePlacement
+}
+
+/**
+ * Where an instance draws: `host` = uid of the pane's owner (null = the price
+ * pane), `scale` = the price scale in that pane ('right' = the pane's own
+ * axis; 'ov_<uid>' = an overlay scale of its own, so an RSI moved onto the
+ * candles or into the MACD pane keeps its 0–100 range).
+ */
+export interface Placed {
+  host: string | null
+  scale: string
+}
+
+/** The pane the def alone gives an instance: what computeAll's `host` is. */
+export function naturalHost(
+  uid: string,
+  byUid: Map<string, PlaceEntry>,
+  seen: Set<string> = new Set(),
+): string | null {
+  const e = byUid.get(uid)
+  if (!e) return null
+  if (e.def.placement === 'pane') return uid
+  const ref = e.def.sourced ? sourceRef(e.source) : null
+  if (!ref) return e.def.sourced && e.source === 'volume' ? uid : null
+  if (seen.has(uid)) return null
+  seen.add(uid)
+  return byUid.has(ref.uid) ? naturalHost(ref.uid, byUid, seen) : null
+}
+
+/**
+ * Resolve every instance's pane and scale, honouring the placements.
+ *
+ * `entries` are all the chart's instances (hidden ones included: an overlay
+ * reading a hidden RSI still draws where that RSI would). `drawn` are the
+ * ones on the chart now: `{ with }` an instance that is not drawn falls back
+ * to the def's placement. An overlay reading another instance follows that
+ * instance (pane and scale) unless it was placed itself, so moving RSI to
+ * the price pane takes its SMA along. Cycles fall back to the def's pane.
+ */
+export function resolvePlacements(entries: PlaceEntry[], drawn?: Set<string>): Map<string, Placed> {
+  const byUid = new Map<string, PlaceEntry>()
+  entries.forEach((e) => byUid.set(e.uid, e))
+  const done = new Map<string, Placed>()
+  const visiting = new Set<string>()
+  const own = (uid: string): Placed => ({ host: naturalHost(uid, byUid), scale: 'right' })
+
+  const place = (uid: string): Placed => {
+    const hit = done.get(uid)
+    if (hit) return hit
+    if (visiting.has(uid)) return own(uid)
+    visiting.add(uid)
+    let r: Placed
+    try {
+      r = decide(uid)
+    } finally {
+      visiting.delete(uid)
+    }
+    done.set(uid, r)
+    return r
+  }
+
+  /** The def's placement, following a source instance like computeAll does. */
+  const fallback = (e: PlaceEntry): Placed => {
+    const ref = e.def.placement === 'overlay' && e.def.sourced ? sourceRef(e.source) : null
+    if (ref && byUid.has(ref.uid) && !visiting.has(ref.uid)) return place(ref.uid)
+    return own(e.uid)
+  }
+
+  const decide = (uid: string): Placed => {
+    const e = byUid.get(uid)!
+    const p = e.pane
+    if (p === 'main') {
+      const base = fallback(e)
+      return { host: null, scale: base.host === null ? base.scale : 'ov_' + uid }
+    }
+    if (p === 'new') return { host: uid, scale: 'right' }
+    if (p && typeof p === 'object' && p.with !== uid && byUid.has(p.with) && (!drawn || drawn.has(p.with))) {
+      const t = place(p.with)
+      const base = fallback(e)
+      if (t.host !== null && t.host !== base.host) return { host: t.host, scale: 'ov_' + uid }
+      return base
+    }
+    return fallback(e)
+  }
+
+  entries.forEach((e) => place(e.uid))
+  return done
+}
+
+/**
+ * The placement to store for a move, or null when the move lands where the
+ * def would put the instance anyway (so storage keeps its old shape).
+ */
+export function normalizePlacement(
+  entries: PlaceEntry[],
+  uid: string,
+  want: PanePlacement | null,
+): PanePlacement | null {
+  if (!want) return null
+  const self = entries.find((e) => e.uid === uid)
+  if (!self) return null
+  const bare = entries.map((e) => (e.uid === uid ? { ...e, pane: undefined } : e))
+  const base = resolvePlacements(bare).get(uid)!
+  const next = resolvePlacements(bare.map((e) => (e.uid === uid ? { ...e, pane: want } : e))).get(uid)!
+  return base.host === next.host && base.scale === next.scale ? null : want
+}

@@ -5029,19 +5029,89 @@ if barstate.islast
   eq('pane: dropping higher draws the line over the target', P.dropLineY(tops, hs, 2, 0), 400)
   eq('pane: dropping in place draws nothing', P.dropLineY(tops, hs, 1, 1), null)
   // Persisted sizes: junk out, known shapes in.
-  eq('pane sizes: nothing saved', P.sanitizePaneSizes(null), { main: null, panes: {}, collapsed: [] })
+  eq('pane sizes: nothing saved', P.sanitizePaneSizes(null), { main: null, panes: {}, collapsed: [], scales: {} })
   eq(
     'pane sizes: a saved record comes back',
     P.sanitizePaneSizes({ main: 2.4, panes: { iabc: 1.5, 'bad key!': 2, tiny: 0.001, huge: 999, nan: 'x' }, collapsed: ['iabc', 7, 'no spaces here'] }),
-    { main: 2.4, panes: { iabc: 1.5 }, collapsed: ['iabc'] },
+    { main: 2.4, panes: { iabc: 1.5 }, collapsed: ['iabc'], scales: {} },
   )
   eq('pane sizes: a bad main is dropped', P.sanitizePaneSizes({ main: -1 }).main, null)
   eq(
     'pane sizes: pruned to the panes that exist',
-    P.prunePaneSizes({ main: 3, panes: { a: 1, b: 2 }, collapsed: ['a', 'b'] }, ['b']),
-    { main: 3, panes: { b: 2 }, collapsed: ['b'] },
+    P.prunePaneSizes({ main: 3, panes: { a: 1, b: 2 }, collapsed: ['a', 'b'], scales: { a: { mode: 1 }, b: { invert: true } } }, ['b']),
+    { main: 3, panes: { b: 2 }, collapsed: ['b'], scales: { b: { invert: true } } },
+  )
+  eq(
+    'pane sizes: an old record without scales prunes fine',
+    P.prunePaneSizes({ main: null, panes: { a: 1 }, collapsed: [] }, ['a']),
+    { main: null, panes: { a: 1 }, collapsed: [], scales: {} },
   )
   eq('pane: a folded pane is the library minimum, 30px', P.COLLAPSED_PX, 30)
+  eq('pane: the divider is 1px, in one place', P.SEPARATOR_PX, 1)
+
+  // Per-pane scale settings: sanitized, defaults left out.
+  eq(
+    'pane scales: stored settings come back cleaned',
+    P.sanitizePaneSizes({ scales: { ia: { mode: 1, invert: true }, ib: { mode: 9, invert: 'yes' }, ic: { manual: true }, 'bad key': { mode: 2 } } }).scales,
+    { ia: { mode: 1, invert: true }, ic: { manual: true } },
+  )
+  eq('pane scales: all defaults = nothing stored', P.cleanPaneScale({ mode: 0, invert: false }), null)
+  eq('pane scales: junk = nothing', P.cleanPaneScale('log'), null)
+  eq('pane scales: log on', P.nextPaneScale(undefined, 'scale-log', true), { mode: 1 })
+  eq('pane scales: log again = regular', P.nextPaneScale({ mode: 1 }, 'scale-log', true), null)
+  eq('pane scales: percent replaces log', P.nextPaneScale({ mode: 1, invert: true }, 'scale-pct', true), { mode: 2, invert: true })
+  eq('pane scales: indexed', P.nextPaneScale(undefined, 'scale-idx', true), { mode: 3 })
+  eq('pane scales: invert toggles', P.nextPaneScale({ invert: true }, 'scale-invert', true), null)
+  eq('pane scales: auto off is remembered', P.nextPaneScale(undefined, 'scale-auto', true), { manual: true })
+  eq('pane scales: auto back on clears it', P.nextPaneScale({ manual: true }, 'scale-auto', false), null)
+
+  // Maximize / restore bookkeeping.
+  eq('pane max: the target fills, the rest hide', P.maximizedFactors(4, 2), [P.HIDDEN_FACTOR, P.HIDDEN_FACTOR, 1, P.HIDDEN_FACTOR])
+  ok('pane max: a hidden pane is under the library 2px floor on a 2000px chart', (P.HIDDEN_FACTOR / (1 + 3 * P.HIDDEN_FACTOR)) * 2000 < 2)
+  eq('pane max: restore gives the saved factors back exactly', P.restoredFactors([1e-4, 1, 1e-4], [2.4, 0.7, 1.3]), [2.4, 0.7, 1.3])
+  eq('pane max: a pane added while maximized keeps its own', P.restoredFactors([1e-4, 1, 0.5], [2.4, 1, undefined]), [2.4, 1, 0.5])
+  eq('pane max: a bad saved factor is ignored', P.restoredFactors([3, 1], [NaN, -1]), [3, 1])
+
+  // Our 40px minimum after a divider drag.
+  eq('pane min: nothing too small = no change', P.clampMinHeights([300, 100, 100], [3, 1, 1]), null)
+  {
+    const f = P.clampMinHeights([400, 30, 70], [4, 0.3, 0.7])
+    const hs = f.map((x) => (x * 500) / 5)
+    ok('pane min: the 30px pane grows to 40px', Math.abs(hs[1] - 40) < 1e-9)
+    ok('pane min: the height comes from the tallest pane', Math.abs(hs[0] - 390) < 1e-9 && Math.abs(hs[2] - 70) < 1e-9)
+    ok('pane min: the total factor is kept', Math.abs(f.reduce((a, b) => a + b, 0) - 5) < 1e-9)
+  }
+  eq('pane min: a folded (exempt) pane stays at 30px', P.clampMinHeights([400, 30, 70], [4, 0.3, 0.7], 40, [false, true, false]), null)
+  eq('pane min: no room for everyone = leave it', P.clampMinHeights([30, 30, 30], [1, 1, 1]), null)
+  eq('pane min: a single pane = nothing to do', P.clampMinHeights([500], [1]), null)
+
+  // The pane menu's entries.
+  {
+    const ids = (es) => es.filter((e) => e.id).map((e) => e.id)
+    const byId = (es, id) => es.find((e) => e.id === id)
+    const host = P.paneMenuEntries({ at: 1, panes: 2, host: true, auto: true, mode: 1, invert: false })
+    eq('pane menu: the owner of pane 1 of 2', ids(host), [
+      'move-up', 'move-down', 'new-above', 'new-below', 'move-main',
+      'scale-auto', 'scale-log', 'scale-pct', 'scale-idx', 'scale-invert',
+      'maximize', 'collapse', 'reset-height', 'reset-layout', 'settings', 'remove',
+    ])
+    ok('pane menu: top pane has no pane above', byId(host, 'move-up').disabled === true)
+    ok('pane menu: top pane can merge below', !byId(host, 'move-down').disabled)
+    ok('pane menu: the log scale is checked', byId(host, 'scale-log').checked === true && byId(host, 'scale-pct').checked === false)
+    ok('pane menu: auto checked', byId(host, 'scale-auto').checked === true)
+    eq('pane menu: headings', host.filter((e) => e.heading).map((e) => e.heading), ['Move to', 'Scale'])
+    const maxed = P.paneMenuEntries({ at: 2, panes: 2, host: true, maximized: true })
+    eq('pane menu: maximized reads Restore', byId(maxed, 'maximize').label, 'Restore pane')
+    ok('pane menu: no collapsing a maximized pane', byId(maxed, 'collapse').disabled === true)
+    ok('pane menu: bottom pane cannot merge below', byId(maxed, 'move-down').disabled === true)
+    const onMain = P.paneMenuEntries({ at: 0, panes: 1, host: false })
+    eq('pane menu: an overlay on the price pane', ids(onMain), ['move-up', 'move-down', 'new-below', 'move-main', 'settings', 'remove'])
+    ok('pane menu: already on the main chart', byId(onMain, 'move-main').disabled === true)
+    ok('pane menu: can join the first pane', !byId(onMain, 'move-down').disabled)
+    const guest = P.paneMenuEntries({ at: 2, panes: 2, host: false })
+    ok('pane menu: a guest has no scale items', !ids(guest).includes('scale-log'))
+    ok('pane menu: a guest can split into a new pane', !byId(guest, 'new-above').disabled && !byId(guest, 'new-below').disabled)
+  }
 
   // The store's moveIndicator keeps everything else about the instances.
   const S = await import(src('features/charts/indicators/store.ts'))
@@ -5061,7 +5131,86 @@ if barstate.islast
   ok('store: a no-op move does not commit', st.getIndicators() === before)
   st.moveIndicator('nope', rsi)
   ok('store: an unknown uid does not commit', st.getIndicators() === before)
+
+  // Placement overrides (pane menu "Move to"), persisted and cleaned.
+  st.setPlacement(rsi, { with: macd })
+  eq('store: RSI placed in the MACD pane', st.getIndicators().find((i) => i.uid === rsi).pane, { with: macd })
+  eq('store: the placement is persisted', saved.find((i) => i.uid === rsi).pane, { with: macd })
+  st.setPlacement(ema, 'new', rsi)
+  eq('store: placement + reorder in one commit', st.getIndicators().map((i) => i.type), ['ema', 'rsi', 'macd'])
+  st.removeIndicator(macd)
+  ok('store: removing the pane owner drops placements into it', st.getIndicators().find((i) => i.uid === rsi).pane === undefined)
+  st.setPlacement(ema, null)
+  ok('store: null clears a placement', !('pane' in st.getIndicators().find((i) => i.uid === ema)))
+  ok('store: an instance without placement persists its old shape', !('pane' in saved.find((i) => i.uid === ema)))
+  const back = S.sanitizeIndicators([
+    { uid: 'ia', type: 'rsi', params: {}, source: 'close', visible: true, pane: { with: 'ib' } },
+    { uid: 'ib', type: 'macd', params: {}, source: 'close', visible: true, pane: 'new' },
+    { uid: 'ic', type: 'ema', params: {}, source: 'close', visible: true, pane: 'sideways' },
+    { uid: 'id', type: 'sma', params: {}, source: 'close', visible: true, pane: { with: 'gone' } },
+    { uid: 'ie', type: 'sma', params: {}, source: 'close', visible: true, pane: { with: 'ie' } },
+  ])
+  eq('store: stored placements come back cleaned', back.map((i) => i.pane ?? null), [{ with: 'ib' }, 'new', null, null, null])
+  let fresh = 0
+  const remapped = S.remapUids(
+    [{ uid: 'ia', type: 'rsi', pane: { with: 'ib' } }, { uid: 'ib', type: 'macd' }, { uid: 'ic', type: 'sma', pane: { with: 'zz' } }],
+    () => 'n' + fresh++,
+  )
+  eq('store: a template remaps placements with the uids', [remapped[0].pane, remapped[2].pane], [{ with: 'n1' }, undefined])
 }
+
+// ---- Placement overrides (features/charts/indicators/graph resolvePlacements) ----
+{
+  const G = await import(src('features/charts/indicators/graph.ts'))
+  const PANE = { placement: 'pane', sourced: false }
+  const OVER = { placement: 'overlay', sourced: true }
+  const e = (uid, def, extra = {}) => ({ uid, def, source: 'close', ...extra })
+  const at = (m, uid) => m.get(uid)
+  const rsi = e('rsi', PANE)
+  const macd = e('macd', PANE)
+  const ema = e('ema', OVER)
+  const smaOfRsi = e('sma', OVER, { source: 'rsi.rsi' })
+  // Nothing placed: exactly the def's panes.
+  let m = G.resolvePlacements([rsi, macd, ema, smaOfRsi])
+  eq('place: RSI owns its pane', at(m, 'rsi'), { host: 'rsi', scale: 'right' })
+  eq('place: EMA on the price scale', at(m, 'ema'), { host: null, scale: 'right' })
+  eq('place: SMA of RSI follows RSI', at(m, 'sma'), { host: 'rsi', scale: 'right' })
+  eq('place: an overlay fed volume gets a pane', at(G.resolvePlacements([e('vma', OVER, { source: 'volume' })]), 'vma'), { host: 'vma', scale: 'right' })
+  // RSI into the MACD pane: its own overlay scale there; its SMA follows.
+  m = G.resolvePlacements([{ ...rsi, pane: { with: 'macd' } }, macd, ema, smaOfRsi])
+  eq('place: RSI merged into MACD', at(m, 'rsi'), { host: 'macd', scale: 'ov_rsi' })
+  eq('place: MACD keeps its axis', at(m, 'macd'), { host: 'macd', scale: 'right' })
+  eq('place: SMA of RSI goes along, on the RSI scale', at(m, 'sma'), { host: 'macd', scale: 'ov_rsi' })
+  // RSI onto the price pane: never on the price scale itself.
+  m = G.resolvePlacements([{ ...rsi, pane: 'main' }, macd, ema, smaOfRsi])
+  eq('place: RSI on the main chart, own scale', at(m, 'rsi'), { host: null, scale: 'ov_rsi' })
+  eq('place: SMA of RSI follows to the main chart', at(m, 'sma'), { host: null, scale: 'ov_rsi' })
+  eq('place: EMA moved to main is just the price scale', at(G.resolvePlacements([{ ...ema, pane: 'main' }]), 'ema'), { host: null, scale: 'right' })
+  // An overlay forced into a pane of its own.
+  m = G.resolvePlacements([rsi, { ...ema, pane: 'new' }])
+  eq('place: EMA in a new pane', at(m, 'ema'), { host: 'ema', scale: 'right' })
+  // EMA into the RSI pane: an overlay scale (price values next to 0-100).
+  m = G.resolvePlacements([rsi, { ...ema, pane: { with: 'rsi' } }])
+  eq('place: EMA joins the RSI pane on its own scale', at(m, 'ema'), { host: 'rsi', scale: 'ov_ema' })
+  // Into a pane that is not drawn: the def's placement.
+  m = G.resolvePlacements([rsi, { ...ema, pane: { with: 'rsi' } }], new Set(['ema']))
+  eq('place: target not drawn = def placement', at(m, 'ema'), { host: null, scale: 'right' })
+  eq('place: unknown target = def placement', at(G.resolvePlacements([{ ...ema, pane: { with: 'nope' } }]), 'ema'), { host: null, scale: 'right' })
+  // MACD into RSI's pane and RSI into MACD's: no loop, both resolve.
+  m = G.resolvePlacements([{ ...rsi, pane: { with: 'macd' } }, { ...macd, pane: { with: 'rsi' } }])
+  ok('place: a placement cycle resolves without looping', !!at(m, 'rsi') && !!at(m, 'macd'))
+  // A pane owner moved: the guests placed with it follow.
+  m = G.resolvePlacements([rsi, { ...macd, pane: { with: 'rsi' } }, { ...ema, pane: { with: 'macd' } }])
+  eq('place: guest of a moved owner follows it', at(m, 'ema'), { host: 'rsi', scale: 'ov_ema' })
+  // Normalization: a move back home stores nothing.
+  const ents = [{ ...rsi, pane: { with: 'macd' } }, macd, ema, smaOfRsi]
+  eq('place: RSI back to a new pane = cleared', G.normalizePlacement(ents, 'rsi', 'new'), null)
+  eq('place: EMA to main = cleared', G.normalizePlacement(ents, 'ema', 'main'), null)
+  eq('place: RSI to main is kept', G.normalizePlacement(ents, 'rsi', 'main'), 'main')
+  eq('place: SMA of RSI with RSI = cleared (it follows anyway)', G.normalizePlacement([rsi, smaOfRsi], 'sma', { with: 'rsi' }), null)
+  eq('place: stored junk = unset', [G.cleanPlacement('x'), G.cleanPlacement({ with: 'a b' }), G.cleanPlacement({ with: 'ok1' })], [undefined, undefined, { with: 'ok1' }])
+}
+
 
 // ---- r3-sync: link groups (features/charts/linkGroupsMath) ----
 {

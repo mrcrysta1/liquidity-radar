@@ -5,6 +5,7 @@ import { HistogramSeries } from 'lightweight-charts'
 import type { CandleFlat } from '../../services/market'
 import { cumulativeDelta, getDeltaBars } from '../delta/delta'
 import { getShowDelta } from './overlayToggles'
+import { indicatorPaneMaximized } from './indicators/render'
 
 export type CvdDivergence = 'bullish' | 'bearish' | null
 
@@ -100,6 +101,9 @@ function removeSeries(): void {
 let freshPane = false
 function layout(hasPane: boolean, _otherPanes: number): void {
   if (!chart || !hasPane || !series || !freshPane) return
+  // A maximized indicator pane keeps the chart: the strip gets its size on
+  // restore (freshPane stays set until then).
+  if (indicatorPaneMaximized()) return
   freshPane = false
   // A thin strip: half the height of an indicator pane.
   try {

@@ -5297,6 +5297,24 @@ html[data-palette="glass"] .acct-card{background:linear-gradient(145deg,rgba(255
    2px too narrow for its own label: "RSI 14" became "RSI …". */
 #chartWrap .pane-legend .leg-ind{margin-left:0}
 #chartWrap.cw-narrow .pane-legend .leg-act button{width:18px}
+/* Pro panes: a maximized pane (corners button, double-click on its name, Esc
+   restores) hides the price legend and the other panes' legends; the pane
+   menu (⋯, right-click or long-press on a row) is a popover in the chart. On
+   a phone the pane row drops its arrows (the grip and the menu move panes). */
+/* ...and what floats over the price pane, which is then a 2px strip: the
+   whale chip and bubbles, the zoom bar, the candle countdown, the profile. */
+#chartWrap.pane-max :is(#legendOHLC,.whale-legend,.whale-tip,#whaleCanvas,#vpCanvas,.sn-zoom,.close-timer){display:none!important}
+#chartWrap .pane-legend .leg-ind i{-webkit-user-select:none;user-select:none}
+#chartWrap.cw-narrow .pane-legend .leg-act button:is([data-act="up"],[data-act="down"]){display:none}
+#chartWrap .pane-menu{z-index:60;width:236px;overflow-y:auto;overscroll-behavior:contain}
+#chartWrap .pane-menu .sn-mi:disabled{opacity:.45;cursor:default;background:transparent}
+#chartWrap .pane-menu .dctx-danger{color:var(--red)}
+.pane-menu-lbl{padding:6px 8px 2px;font-size:10px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--dim)}
+@media (pointer:coarse){
+  #chartWrap .pane-menu .sn-mi{min-height:34px;font-size:13px}
+  /* lightweight-charts' divider handle is 9px tall: a finger needs more. */
+  #chart td[colspan="3"] > div[style*="row-resize"]:not([style*="fixed"]){top:-10px!important;height:21px!important}
+}
 
 /* Round 2: the time-zone list scrolls inside its menu (it was cut off at both
    ends), and the settings / shortcut dialogs sit in the middle of the
