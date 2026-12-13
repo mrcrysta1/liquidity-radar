@@ -62,12 +62,58 @@ export function groupAggTrades(trades: Agg[]): WhaleOrder[] {
   return out
 }
 
+// ---- clustering ---------------------------------------------------------------
+
+/** One bubble: a taker order, or several same-side orders fired together. */
+export interface WhaleCluster extends WhaleOrder {
+  /** Taker orders merged into it (1 = a single order). */
+  k: number
+}
+
+/**
+ * Merge same-side orders that start within `windowMs` of the first order of
+ * a run into one parent "sweep" (Aggr / Bookmap style): an algorithm slicing
+ * a $3M buy into ten $300k market orders over 60 ms reads as one $3M bubble.
+ * Totals are exact sums of the orders merged (usd, qty, fills), the price is
+ * their volume-weighted average and the time is the first order's. Buys and
+ * sells are clustered separately, so interleaved opposite prints never merge.
+ * `windowMs` 0 returns every order as its own cluster.
+ */
+export function clusterOrders(orders: WhaleOrder[], windowMs: number): WhaleCluster[] {
+  const sorted = orders.slice().sort((x, y) => x.t - y.t || x.a0 - y.a0)
+  if (!(windowMs > 0)) return sorted.map((o) => ({ ...o, k: 1 }))
+  const out: WhaleCluster[] = []
+  const open: Record<'buy' | 'sell', WhaleCluster | null> = { buy: null, sell: null }
+  for (const o of sorted) {
+    const cur = open[o.side]
+    if (cur && o.t - cur.t <= windowMs) {
+      cur.usd += o.usd
+      cur.q += o.q
+      cur.n += o.n
+      cur.k++
+      cur.a0 = Math.min(cur.a0, o.a0)
+      cur.a1 = Math.max(cur.a1, o.a1)
+      cur.p = cur.usd / cur.q
+    } else {
+      const c: WhaleCluster = { ...o, k: 1 }
+      open[o.side] = c
+      out.push(c)
+    }
+  }
+  return out
+}
+
 const MIN_R = 3.5
 const MAX_R = 36
 
-/** Bubble radius: area ∝ notional, anchored so the threshold order is MIN_R. */
-export function bubbleRadius(usd: number, min: number): number {
-  return Math.min(MAX_R, Math.max(MIN_R, MIN_R * Math.sqrt(usd / Math.max(1, min))))
+/**
+ * Bubble radius: area ∝ notional, anchored so the threshold order is MIN_R.
+ * `scale` is the user's size slider (1 = default), applied to the radius and
+ * to its cap alike so the proportions between bubbles never change.
+ */
+export function bubbleRadius(usd: number, min: number, scale = 1): number {
+  const s = scale > 0 ? scale : 1
+  return Math.min(MAX_R * s, Math.max(MIN_R * s, MIN_R * s * Math.sqrt(usd / Math.max(1, min))))
 }
 
 // ---- unscanned-gap label and legend layout ---------------------------------

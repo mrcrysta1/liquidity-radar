@@ -11,11 +11,15 @@ import type { CandleFlat } from '../../services/market'
 import {
   buildVolumeProfile,
   bucketPriceRange,
+  nakedPocs,
   plotRightEdge,
   profileCandles,
+  sessionPocs,
+  type SessionPoc,
   type VolumeProfile,
   type VpMode,
 } from './volumeProfile'
+import { fmtChartDate } from './timezone'
 import { getShowVolumeProfile, getVolumeProfileSettings } from './overlayToggles'
 import { mainPaneHeight } from './chartPalette'
 import { wrapSize } from './wrapSize'
@@ -132,7 +136,10 @@ function profileFor(
     : ''
   if (key !== memoKey) {
     memoKey = key
-    memoVp = n ? buildVolumeProfile(profileCandles(mode, candles, span), rows, valueArea / 100) : null
+    const w = n ? profileCandles(mode, candles, span) : []
+    memoVp = w.length ? buildVolumeProfile(w, rows, valueArea / 100) : null
+    // The bars profiled (first open time, last open time, count), for checks.
+    if (canvas) canvas.dataset.span = w.length ? w[0].t + ',' + w[w.length - 1].t + ',' + w.length : ''
   }
   return memoVp
 }
@@ -165,9 +172,19 @@ function paint(candles: CandleFlat[]): void {
   if (!getShowVolumeProfile()) return
   if (!cvW || !cvH) return
 
-  const { rows, valueArea, split, mode } = getVolumeProfileSettings()
+  const { rows, valueArea, display, mode, naked } = getVolumeProfileSettings()
   const vp = profileFor(candles, rows, valueArea, mode)
   if (!vp) return
+  // The levels, readable from the page (tests and checks compare them with
+  // a profile rebuilt from the exchange's own klines).
+  const lv = [vp.lo + (vp.pocIdx + 0.5) * vp.binSize, vp.lo + (vp.vahIdx + 1) * vp.binSize, vp.lo + vp.valIdx * vp.binSize]
+  canvas.dataset.levels = lv.map((x) => +x.toPrecision(10)).join(',')
+  const split = display === 'updown'
+  // Net delta per row: bar length is |buy − sell| against the largest such
+  // row, coloured by which side won.
+  let maxDelta = 0
+  if (display === 'delta')
+    for (let i = 0; i < vp.buckets.length; i++) maxDelta = Math.max(maxDelta, Math.abs(vp.buy[i] - vp.sell[i]))
   // Everything below is laid out against the plot area, not the canvas: `cw`
   // is where the price axis starts, and nothing is painted past it.
   const cw = plotRight(cvW)
@@ -191,8 +208,21 @@ function paint(candles: CandleFlat[]): void {
     const w = Math.max(2, (vol / vp.maxVol) * maxBarPx)
     const isPoc = i === vp.pocIdx
     const inValueArea = i >= vp.valIdx && i <= vp.vahIdx
+    if (display === 'delta') {
+      const d = vp.buy[i] - vp.sell[i]
+      const dw = maxDelta > 0 ? Math.max(1, (Math.abs(d) / maxDelta) * maxBarPx) : 0
+      const a = isPoc || inValueArea ? 0.55 : 0.25
+      ctx.fillStyle = d >= 0 ? 'rgba(34,224,138,' + a + ')' : 'rgba(255,77,94,' + a + ')'
+      ctx.fillRect(cw - dw, top, dw, h)
+      if (isPoc) {
+        ctx.strokeStyle = 'rgba(255,193,7,.9)'
+        ctx.lineWidth = 1
+        ctx.strokeRect(cw - Math.max(dw, 4) + 0.5, top + 0.5, Math.max(dw, 4) - 1, Math.max(0, h - 1))
+      }
+      return
+    }
     if (split) {
-      // Buy (up-bar) volume on the left of the bar, sell on the right; the
+      // Taker buy volume on the left of the bar, taker sell on the right; the
       // value area reads brighter than the tails, the POC gets a gold edge.
       const a = isPoc || inValueArea ? 0.42 : 0.18
       const buyW = vol > 0 ? w * (vp.buy[i] / vol) : 0
@@ -255,7 +285,58 @@ function paint(candles: CandleFlat[]): void {
     ctx.fillStyle = color
     ctx.fillText(label, lineEnd - 2, ly)
   })
+  if (naked) paintNaked(ctx, candles, rows, lineEnd, ch)
   ctx.restore()
+}
+
+// Naked POCs: prior UTC-day sessions' POCs no later bar has traded through,
+// extended right from their session's end. Recomputed only when the bars or
+// the forming bar's range change (a touch retires one).
+let nakedKey = ''
+let nakedMemo: SessionPoc[] = []
+function nakedFor(candles: CandleFlat[], rows: number): SessionPoc[] {
+  const n = candles.length
+  const lastC = candles[n - 1]
+  const key = n ? [n, candles[0].t, lastC.t, lastC.h, lastC.l, rows].join('|') : ''
+  if (key !== nakedKey) {
+    nakedKey = key
+    nakedMemo = n ? nakedPocs(candles, sessionPocs(candles, rows)) : []
+  }
+  return nakedMemo
+}
+
+function paintNaked(ctx: CanvasRenderingContext2D, candles: CandleFlat[], rows: number, lineEnd: number, ch: number): void {
+  const list = nakedFor(candles, rows)
+  if (!list.length) return
+  const ts = chart.timeScale()
+  const color = 'rgba(255,152,0,.85)'
+  ctx.font = '10px "JetBrains Mono", monospace'
+  ctx.textBaseline = 'middle'
+  ctx.textAlign = 'left'
+  for (const p of list) {
+    const y = candleSeries.priceToCoordinate(p.price)
+    if (y == null || y < 0 || y > ch) continue
+    // The session ends where the next day's first bar starts.
+    const next = candles.find((c) => c.t >= p.t1)
+    const x = next ? ts.timeToCoordinate(Math.floor(next.t / 1000)) : null
+    const x0 = x == null ? 0 : Math.max(0, x)
+    if (x0 >= lineEnd) continue
+    ctx.strokeStyle = color
+    ctx.setLineDash([2, 3])
+    ctx.lineWidth = 1
+    ctx.beginPath()
+    ctx.moveTo(x0, y)
+    ctx.lineTo(lineEnd, y)
+    ctx.stroke()
+    ctx.setLineDash([])
+    const label = 'nPOC ' + fmtChartDate(p.t0, { month: 'short', day: 'numeric' })
+    const tw = ctx.measureText(label).width
+    const lx = Math.min(x0 + 4, lineEnd - tw - 8)
+    ctx.fillStyle = 'rgba(10,14,22,.62)'
+    ctx.fillRect(lx - 2, y - 12, tw + 4, 11)
+    ctx.fillStyle = color
+    ctx.fillText(label, lx, y - 6.5)
+  }
 }
 
 export function clearVolumeProfile(): void {

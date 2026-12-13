@@ -6335,6 +6335,24 @@ html.native-app :is(input,textarea,select,[contenteditable="true"]){-webkit-user
 @keyframes rq-fadeout{to{opacity:0;transform:scale(.92)}}
 @media(prefers-reduced-motion:reduce){.rq,.rq-scrim{animation:none}}
 
+/* Delta / CVD pane: its label + settings gear at the pane's top-left (placed by
+   features/charts/deltaPane.ts), and the small settings popover. */
+.delta-legend{position:absolute;left:8px;z-index:6;display:flex;align-items:center;gap:6px;padding:1px 4px;border-radius:5px;background:var(--sunk-3);font-family:var(--mono);font-size:11px;color:var(--muted);pointer-events:auto;max-width:calc(100% - 90px);white-space:nowrap}
+.delta-legend .dl-val.up{color:var(--green)}
+.delta-legend .dl-val.dn{color:var(--red)}
+.delta-legend .dl-gear{display:inline-grid;place-items:center;width:20px;height:18px;padding:0;border:0;border-radius:4px;background:transparent;color:var(--muted);cursor:pointer}
+.delta-legend .dl-gear:hover,.delta-legend .dl-gear:focus-visible,.delta-legend .dl-gear[aria-expanded="true"]{color:var(--txt);background:rgb(var(--pRGB)/.15)}
+.delta-pop{position:absolute;left:8px;z-index:8;display:flex;flex-direction:column;gap:6px;width:240px;max-width:calc(100% - 16px);padding:8px 10px;border-radius:9px;background:var(--card2);border:1px solid var(--border2);box-shadow:0 8px 24px rgba(0,0,0,.4);font-size:var(--text-xs);color:var(--muted)}
+.delta-pop label{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.delta-pop select{max-width:150px;font:inherit;color:var(--txt);background:var(--card);border:1px solid var(--border);border-radius:5px;padding:2px 4px}
+.delta-pop .dl-check{justify-content:flex-start}
+.delta-pop small{color:var(--dim);line-height:1.35}
+[data-theme="light"] .delta-legend{background:rgb(255 255 255/.8)}
+.vp-note{display:block;grid-column:1/-1;color:var(--dim);font-size:var(--text-xs);line-height:1.35;margin-top:2px}
+.wl-opts{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px}
+.wl-opts label{display:inline-flex;align-items:center;gap:4px}
+.wl-opts input[type="range"]{width:70px}
+
 /* Radar: direction model evidence + multi-timeframe heat table (confluence.ts, edge.ts) */
 .rd-dm-ring.dn .rd-gauge-fill{stroke:var(--red);filter:drop-shadow(0 0 4px rgb(var(--rRGB)/.6))}
 .rd-dm-ring.neutral .rd-gauge-fill{stroke:var(--muted);filter:none;opacity:.55}

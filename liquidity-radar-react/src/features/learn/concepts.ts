@@ -184,7 +184,7 @@ export const CONCEPTS: LearnSection = {
       summary:
         'Delta is aggressive buy volume minus aggressive sell volume in a bar. CVD adds up the deltas over time to show the running balance of buying versus selling pressure.',
       body: [
-        { p: 'The app builds delta bars from the live trade stream, aligned with the chart’s candles, and keeps a running CVD over the loaded window. It also flags **CVD divergence**: when price makes a new high (or low) late in the last 40 bars but CVD does not confirm it.' },
+        { p: 'The app takes each bar’s delta from Binance’s kline taker-buy volume (2 × taker buy − volume), so the whole loaded history is exact; the bar still forming follows the live trade tape. The pane shows delta per bar, or CVD as a line or candles that resets each session (UTC day), at the left edge of the screen, or never. It marks **CVD divergence** on swing highs/lows (price higher high with CVD lower high, or the reverse) and **absorption** (a very large delta with almost no price move).' },
         { formula: 'Delta = taker buy volume − taker sell volume\nCVD = Σ Delta' },
         {
           list: [
@@ -194,10 +194,10 @@ export const CONCEPTS: LearnSection = {
             'Big positive delta with no price progress: possible absorption by passive sellers.',
           ],
         },
-        { tip: 'Turn on the Delta (CVD) pane and watch the badge next to it for the running CVD and any divergence flag.' },
-        { warn: 'Delta here is a single venue’s tape since the page started collecting — not exchange-wide net flow. Its starting point is arbitrary, so watch its direction, not its level.' },
+        { tip: 'Turn on the Delta / CVD pane and watch the badge next to it for the running CVD and any divergence flag.' },
+        { warn: 'Delta here is a single venue’s taker flow (Binance spot, or its perpetual on Price source: Perp), not exchange-wide net flow. CVD’s level depends on its reset point, so watch its direction and divergences, not its level.' },
       ],
-      inApp: 'Radar / Charts → chart → Panes → Delta (CVD)',
+      inApp: 'Radar / Charts → chart → Panes → Delta / CVD',
       tags: ['delta', 'cvd', 'cumulative volume delta', 'order flow', 'divergence', 'buy sell pressure'],
     },
     {

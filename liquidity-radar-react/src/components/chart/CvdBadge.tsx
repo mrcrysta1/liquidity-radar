@@ -1,51 +1,59 @@
-// Small live readout next to the Δ toggle: running cumulative delta for the
-// loaded window, plus a divergence flag when price makes a new high/low that
-// CVD doesn't confirm (see detectCvdDivergence in deltaPane.ts).
+// Small live readout next to the Delta toggle: the same CVD the pane shows
+// (kline taker volume, forming bar from the tape, under the pane's reset), plus
+// a divergence flag when the latest confirmed price swing is not confirmed by
+// CVD (see detectDivergences in features/delta/cvd.ts).
 import { useEffect, useState } from 'react'
-import { state } from '../../services/store'
-import { onDeltaChange } from '../../features/delta/delta'
-import { cumulativeDelta, detectCvdDivergence } from '../../features/charts/deltaPane'
-import type { CvdDivergence } from '../../features/charts/deltaPane'
+import { getCvdSnapshot, onCvdSnapshot } from '../../features/charts/deltaPane'
+import { RESET_LABEL } from '../../features/delta/deltaSettings'
 import { getShowDelta, onOverlayTogglesChange } from '../../features/charts/overlayToggles'
 import { nfmt } from '../../utils/format'
 
+const RESET_TIP = {
+  session: 'since the session start (UTC day on intraday charts)',
+  visible: 'since the first bar on screen',
+  loaded: 'since the first loaded bar',
+} as const
+
 export function CvdBadge() {
-  const [cvd, setCvd] = useState(0)
-  const [div, setDiv] = useState<CvdDivergence>(null)
+  const [snap, setSnap] = useState(getCvdSnapshot())
   const [show, setShow] = useState(getShowDelta())
 
   useEffect(() => onOverlayTogglesChange(() => setShow(getShowDelta())), [])
 
   useEffect(() => {
-    if (!show) return
-    const recompute = () => {
-      setCvd(cumulativeDelta())
-      setDiv(detectCvdDivergence(state.candles))
-    }
-    recompute()
-    // aggTrade ticks can fire many times a second on an active market —
-    // onDeltaChange fires on every one of them. Without coalescing to a
-    // frame, this recomputed a 2000-bar sum and re-rendered on every single
-    // tick, same class of jank the chart's own delta-pane redraw already
-    // guards against (see chartRender.ts's onDeltaChange handler).
+    // The pane publishes on every trade frame; one re-render a frame at most.
     let pending = false
-    return onDeltaChange(() => {
+    return onCvdSnapshot(() => {
       if (pending) return
       pending = true
       requestAnimationFrame(() => {
         pending = false
-        recompute()
+        setSnap(getCvdSnapshot())
       })
     })
-  }, [show])
+  }, [])
 
-  if (!show) return null
+  if (!show || !snap) return null
+  const cvd = snap.cvd
   const color = cvd > 0 ? 'var(--green)' : cvd < 0 ? 'var(--red)' : 'var(--muted)'
+  const reset = snap.settings.reset
+  const tapeOnly = snap.klineBars < snap.bars
+  const div = snap.divergence
 
   return (
     <span
       style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 'var(--text-xs)', marginLeft: 2 }}
-      title="Cumulative taker buy/sell delta over the loaded window"
+      title={
+        'CVD ' +
+        RESET_TIP[reset] +
+        ' (' +
+        RESET_LABEL[reset] +
+        '): taker buy minus taker sell volume in ' +
+        (snap.unit || 'base units') +
+        ', from Binance kline taker volume; the forming bar follows the live trade tape.' +
+        (tapeOnly ? ' Some bars came from a feed without taker volume and only count trades seen live.' : '') +
+        (snap.partialFrom != null ? ' Loaded history starts after the session began: counted from the first loaded bar.' : '')
+      }
     >
       <span style={{ color, fontWeight: 700 }}>
         CVD {cvd >= 0 ? '+' : ''}
@@ -61,8 +69,8 @@ export function CvdBadge() {
           }}
           title={
             div === 'bullish'
-              ? 'Price made a new low without CVD confirming — selling pressure may be exhausting.'
-              : 'Price made a new high without CVD confirming — buying pressure may be exhausting.'
+              ? 'Price made a lower swing low while CVD made a higher one: selling pressure may be exhausting.'
+              : 'Price made a higher swing high while CVD made a lower one: buying pressure may be exhausting.'
           }
         >
           {div === 'bullish' ? '↗ div' : '↘ div'}
