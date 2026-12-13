@@ -18,6 +18,54 @@ Entry format:
 
 ---
 
+## 2026-12-13 — Session summary: indicators, pro panes, CoinGlass-level order flow, Android sign-in fixed
+- Asked (in order): add the Candle King indicator unchanged, then its v2;
+  improve the Mamona indicator (per-module switches and timeframes, SMC, ICT
+  Killzones); a settings icon next to the eye in the chart legend (and a real
+  cog, not a sun); "make the panes pro / premium"; audit and upgrade Delta/CVD,
+  whale bubbles, volume profile, depth heatmap, MTF confluence, order book
+  imbalance and ML direction with CoinGlass as the reference; whale bubbles
+  that "look cheap and cover the candles"; the Android app "package appears to
+  be invalid" and Google sign-in not working; run it locally and show; "save
+  the chat history".
+- Done (all merged, each refreshed onto master before the next merge; the
+  usual conflict was this file, kept both):
+  - Indicators: #256 Candle King (verbatim; engine gained v6 value casts),
+    #257 Mamona modules + SMC + ICT Killzones, #259 Candle King v2 (stored
+    script cap 48,000 → 96,000 characters).
+  - Chart UI: #258 legend settings cog, #260 pro panes (maximize, pane menu,
+    move/merge, per-pane scale modes, reset layout, 40 px minimum, keyboard).
+  - Order flow, after a web-research pass and a live audit against Binance
+    REST: #261 MTF confluence (right coin/timeframes, closed bars, 4h/1D,
+    weighted heat table) + honest ML card ("No edge" unless the holdout beats
+    the baseline), #262 CVD (cumulative, divergence/absorption), volume
+    profile (real "All loaded", visible range, taker split, naked POCs) and
+    whale clustering, #263 deep local order book + CoinGlass-style large-order
+    walls + real-band imbalance + reworked heatmap, #264 whale bubbles redrawn
+    behind the candles in four tiers with a legend.
+  - Android: #265 the self-updater never offers a broken APK (checksum,
+    package, signer, version checks; v1 signature added), #266 the APK is
+    built with sign-in on: the GitHub secrets for the public Supabase URL/key
+    were never set, so every APK had sign-in off; the build now reads them
+    from the new `/api/public-config` and refuses to publish without them.
+- Status/numbers: master 665c466, master CI green on each merge; Android
+  2.0.92 (build 920). The owner confirmed Google sign-in works in the app.
+  Verified against Binance: whale orders exact, CVD and POC/VA exact,
+  imbalance within a fraction of a percent, walls matched REST. Gates at the
+  last merge: engine 2564, API 231, components 295, smoke 12/12.
+- Open:
+  - Background push alerts server: needs the owner's hosting choice
+    (suggested: Supabase scheduled function + Firebase Cloud Messaging).
+  - ML card still prints "P(UP) nn%" in a neutral ring while saying "No edge";
+    offered to hide the number in that state (owner not yet answered).
+  - Not built from the order-flow research: spot-vs-perp CVD side by side,
+    developing POC, HVN/LVN, liquidations overlay; ETH/SOL automatic whale
+    threshold ($10K) is low.
+  - Nothing above was checked on a phone except Google sign-in; panes in
+    multi-chart cells have no menu; the order-book ladder still uses a second
+    depth stream.
+  - #231 (futures stream routes) still open and conflicting.
+
 ## 2026-12-13 — Android app: sign-in switched on (it was built without the Supabase settings)
 - Asked: "the app installs now, but the person icon says 'Sign-in is not
   switched on for this site yet — the owner needs to add the Supabase project
