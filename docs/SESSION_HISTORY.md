@@ -35,6 +35,25 @@ Entry format:
   the saved copy is the full 55,368 characters. Gates green.
 - Open: not checked on a phone.
 
+## 2026-12-13 — Indicator settings from the chart legend (gear next to the eye)
+- Asked: "indicator settings, could we show them on the chart, like a button or
+  icon along with the eye icon."
+- Done: every indicator row in the chart legend (main chart and its indicator
+  panes) now has a gear between the eye and the remove button. It opens the
+  toolbar's indicator picker on that indicator with its settings expanded on
+  the Inputs tab. The icon is the sidebar's Settings cog (the picker's old
+  rays-only gear read as a brightness icon, so it now uses the cog too). Like
+  the eye, it shows on hover on desktop and always on
+  touch screens. A small bus (`indicators/settingsRequest.ts`) joins the
+  plain-HTML legend to the React picker; only the main chart's picker answers.
+- Status/numbers: checked in Chrome on the dev server: EMA added, its legend
+  gear clicked with the mouse, the picker opened with EMA's settings expanded.
+  Two new component tests. Gates green (engine 2444, API 220, components 208,
+  smoke 12/12, layout 12/12 on rerun; the first layout run hit a Binance
+  WebSocket error and a keyboard-scenario flake).
+- Open: layout cells / multi-chart panels have their own pickers and legends;
+  the gear is on the main chart only. Not checked on a phone.
+
 ## 2026-12-13 — Mamona indicator: per-module switches + timeframes, SMC and ICT Killzones
 - Asked: "improve our Mamona candle indicator (candle analysis, Bollinger, UT
   Bot alert, trend lines): in its settings an option to enable or disable each

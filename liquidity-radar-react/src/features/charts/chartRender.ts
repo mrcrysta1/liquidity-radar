@@ -2,6 +2,7 @@ import * as LightweightCharts from 'lightweight-charts'
 import { watchWrapSize, wrapSize } from './wrapSize'
 import { createZonedChart } from './zonedTimeScale'
 import { keepMainPane } from './chartPalette'
+import { openIndicatorSettings } from './indicators/settingsRequest'
 import { chartSettings, subscribeChartSettings } from './chartSettings'
 import { canvasEdgeColor, settingsSeriesOptions } from './chartSettingsMath'
 import { onPineResult, setPineChart } from './pine/indicator'
@@ -930,6 +931,9 @@ const EYE_ON =
   '<svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>'
 const EYE_OFF =
   '<svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M4 4 20 20" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>'
+/** The cog the sidebar's Settings item uses (the old rays-only gear read as a brightness icon). */
+const GEAR =
+  '<svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><circle cx="12" cy="12" r="3.1" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M19.1 14.2a1.5 1.5 0 0 0 .3 1.7l.1.1a1.8 1.8 0 1 1-2.6 2.6l-.1-.1a1.5 1.5 0 0 0-2.6 1.1v.3a1.8 1.8 0 1 1-3.6 0v-.2a1.5 1.5 0 0 0-2.7-1 1.8 1.8 0 1 1-2.6-2.6l.1-.1a1.5 1.5 0 0 0-1.1-2.6h-.3a1.8 1.8 0 1 1 0-3.6h.2a1.5 1.5 0 0 0 1-2.7l-.1-.1A1.8 1.8 0 1 1 7.7 4.4l.1.1a1.5 1.5 0 0 0 1.7.3h.1a1.5 1.5 0 0 0 .9-1.4v-.3a1.8 1.8 0 1 1 3.6 0v.2a1.5 1.5 0 0 0 2.6 1.1l.1-.1a1.8 1.8 0 1 1 2.6 2.6l-.1.1a1.5 1.5 0 0 0 1.1 2.6h.3a1.8 1.8 0 1 1 0 3.6h-.2a1.5 1.5 0 0 0-1.4.9Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>'
 const REMOVE =
   '<svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><path d="M6 6 18 18M18 6 6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>'
 function buildIndicatorLegend(at?: number): string {
@@ -1110,6 +1114,10 @@ function legendRowsHtml(rows: ReturnType<typeof indicatorLegend>, host?: PaneHos
         !r.hidden +
         '">' +
         (r.hidden ? EYE_OFF : EYE_ON) +
+        '</button><button type="button" data-act="gear" data-uid="' +
+        r.uid +
+        '" title="Settings" aria-label="Indicator settings">' +
+        GEAR +
         '</button><button type="button" data-act="rm" data-uid="' +
         r.uid +
         '" title="Remove" aria-label="Remove indicator">' +
@@ -1118,7 +1126,8 @@ function legendRowsHtml(rows: ReturnType<typeof indicatorLegend>, host?: PaneHos
     )
     .join('')
 }
-/** The legend's eye and remove buttons drive the indicator store; a pane
+/** The legend's eye and remove buttons drive the indicator store, its gear
+ *  opens that indicator's settings in the toolbar picker; a pane
  *  row's arrows reorder the panes and its chevron folds the pane. */
 function wireLegendActions(el: HTMLElement | null = $('legendOHLC')): void {
   if (!el) return
@@ -1129,6 +1138,7 @@ function wireLegendActions(el: HTMLElement | null = $('legendOHLC')): void {
     e.stopPropagation()
     const act = btn.dataset.act
     if (act === 'eye') toggleIndicator(uid)
+    else if (act === 'gear') openIndicatorSettings(uid)
     else if (act === 'up' || act === 'down') {
       const t = nudgeTarget(indicatorPaneHosts(), uid, act === 'up' ? -1 : 1)
       if (t) moveIndicator(t.uid, t.before)
