@@ -2,6 +2,7 @@
 // `!forceOrder@arr` stream adopted into the main app's native services.
 import { noteStream } from '../../services/dataSources'
 import { state } from '../../services/store'
+import { PERP_WS_MARKET } from '../../services/perpData'
 
 export interface Liq {
   symbol: string
@@ -39,7 +40,24 @@ export function stopLiquidations(): void {
   }
 }
 
-const LIQ_URL = 'wss://fstream.binance.com/ws/!forceOrder@arr'
+// Binance moved forceOrder to the /market route; the old /ws path still opens
+// but never sends a frame (services/perpData.ts, issue #200).
+const LIQ_URL = PERP_WS_MARKET + '!forceOrder@arr'
+
+/** Every forced order's raw `o` object, for the chart's Liquidations layer. */
+type ForceOrderListener = (o: Record<string, unknown>) => void
+const forceListeners = new Set<ForceOrderListener>()
+export function onForceOrder(fn: ForceOrderListener): () => void {
+  forceListeners.add(fn)
+  return () => {
+    forceListeners.delete(fn)
+  }
+}
+/** When the socket last opened (0 = never this session). */
+let openedAt = 0
+export function liqStreamOpenedAt(): number {
+  return openedAt
+}
 
 function connect(): void {
   try {
@@ -51,6 +69,7 @@ function connect(): void {
   const self = ws
   self.onopen = () => {
     retry = 0
+    if (!openedAt) openedAt = Date.now()
     state.liqWs = 'open'
     noteStream(LIQ_URL, true)
   }
@@ -72,6 +91,13 @@ function connect(): void {
     }
     state.liqs = [liq, ...(state.liqs as Liq[])].slice(0, 200)
     state.liqWs = 'open'
+    forceListeners.forEach((fn) => {
+      try {
+        fn(o)
+      } catch (e) {
+        console.warn('forceOrder listener', e)
+      }
+    })
   }
   self.onclose = () => {
     if (ws !== self) return

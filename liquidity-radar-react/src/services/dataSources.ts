@@ -256,8 +256,8 @@ export const SOURCE_GROUPS: SourceGroup[] = [
         transport: 'WebSocket',
         purpose:
           'All-market forced orders. A sell-side liquidation means a long was closed out, a buy-side one a short.',
-        usedBy: 'Live Liquidations, Dashboard liquidations tile',
-        endpoint: 'wss://fstream.binance.com/ws/!forceOrder@arr',
+        usedBy: 'Live Liquidations, Dashboard liquidations tile, chart Liquidations layer',
+        endpoint: 'wss://fstream.binance.com/market/ws/!forceOrder@arr',
         cadence: 'Pushed as they happen',
         auth: 'none',
         match: /forceOrder/,

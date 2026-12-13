@@ -18,6 +18,32 @@ Entry format:
 
 ---
 
+## 2026-12-13 — Liquidations overlay, whale thresholds, ML no-edge
+- Asked: liquidations on the main chart behind the candles (longs vs shorts
+  coloured, sized by USD, with a toggle); whale bubbles that do not crowd
+  ETH/SOL (data-driven threshold, BTC unchanged); hide "P(UP)" / the
+  percentage on the ML card when the model reports No edge.
+- Done (feature/liq-whale-ml, PR pending):
+  - Liquidations layer (Panes & overlays → Liquidations, on by default):
+    diamonds in a series primitive with zOrder bottom (like the whale
+    bubbles), red = longs liquidated, green = shorts, four USD tiers scaled
+    to the coin (BTC $10K/$100K/$1M), crowded bars merged with exact totals,
+    hover tooltip, panel with "since", long/short totals and tier toggles.
+    Fed by the app's one `!forceOrder@arr` socket, now on the /market route
+    (the old /ws path opens but sends nothing — probed: /market 5 frames a
+    minute, /ws 0). 6 h per-symbol buffer, survives a quick reload.
+  - Whale default threshold for non-BTC coins: top 0.5% of the coin's own
+    taker orders, rounded to $10K/$25K/$50K…, never under ETH $25K, large
+    caps (SOL, XRP, BNB…) $15K, others $10K. BTC keeps its 24h-volume default.
+  - ML card: No-edge state shows "—" and "NO EDGE" instead of a P(UP) number.
+- Status/numbers: lint, tsc, tests (engine 2564, API 231, components 312),
+  build, bundle check, smoke 12/12 and smoke:layout 12/12 pass.
+  companionCharts budget 86 → 90 KB gz (measured 85 on master, 88 with this).
+  Headless check: injected BTC liquidations drew 8 markers / 12 events,
+  exact USD total; live BTC had none in a 2-minute window.
+- Open: Binance pushes at most one liquidation per symbol per second and has
+  no public history, so the layer starts empty and totals are a lower bound.
+
 ## 2026-12-13 — Phone push alerts
 - Asked: real phone push notifications for the Android app when the user's
   alerts fire while the app is closed (Firebase project liquidity-radar-push

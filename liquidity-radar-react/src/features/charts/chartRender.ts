@@ -127,6 +127,7 @@ import { chartRoute } from '../../services/priceSource'
 import { attachDeltaPane, blankDeltaPane, renderDeltaPane, updateDeltaLast } from './deltaPane'
 import { subscribeSymbol } from '../actions/userActions'
 import { attachWhaleBubbles, renderWhaleBubbles, watchLiveWhales } from './whaleBubbles'
+import { attachLiqOverlay, renderLiqOverlay, watchLiquidations } from './liqOverlay'
 import { attachVolumeProfile, renderVolumeProfile } from './volumeProfileOverlay'
 import { attachCompare, compareLegendHtml } from './compare'
 import { attachChartPro, legendMetricsHtml } from './chartPro'
@@ -583,6 +584,7 @@ export function initChart(): void {
   attachIndicatorChart(chart)
   attachDeltaPane(chart)
   attachWhaleBubbles(chart, candleSeries, $('chartWrap')!)
+  attachLiqOverlay(chart, candleSeries, $('chartWrap')!)
   attachVolumeProfile(chart, candleSeries, $('chartWrap')!)
   // MetaTrader's Bid / Ask lines and period separators (./chartPro).
   attachChartPro(chart, () => candleSeries, onPriceSeriesChange, () => hoverTime == null && renderLiveLegend())
@@ -730,6 +732,7 @@ export function initChart(): void {
     wasRange = derivedKind()
     applyChartStyle()
     attachWhaleBubbles(chart, candleSeries, $('chartWrap')!)
+    attachLiqOverlay(chart, candleSeries, $('chartWrap')!)
     attachVolumeProfile(chart, candleSeries, $('chartWrap')!)
     updateChartData(refit)
     if (!keep || refit) return
@@ -765,6 +768,7 @@ export function initChart(): void {
     renderVolumeProfile(visibleCandles())
   })
   watchLiveWhales()
+  watchLiquidations()
   updateChartData(true)
 }
 /**
@@ -1605,6 +1609,7 @@ export function updateChartData(fit = false): void {
   // Panes may have come or gone: the overlays above the time axis re-measure.
   requestAnimationFrame(syncScaleNavView)
   renderWhaleBubbles()
+  renderLiqOverlay()
   drawnKey = state.candlesKey || ''
   setPineChart(state.symbol, getTimeframe())
   if (fit) {
@@ -3140,6 +3145,7 @@ function redrawDrawings(includePreview?: Any): void {
   placePaneLegends()
   renderVolumeProfile(visibleCandles())
   renderWhaleBubbles()
+  renderLiqOverlay()
   const cv = chartState.drawCanvas
   if (!cv || !chart) return
   resizeDrawCanvas()

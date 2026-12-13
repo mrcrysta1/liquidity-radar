@@ -27,7 +27,7 @@ import { storageGetRaw, storageSetRaw } from '../../services/storage'
 import { jget } from '../../api/client'
 import { isInstrument } from '../../constants/instruments'
 import { isSynthetic } from '../../services/syntheticSymbol'
-import { autoThreshold, clusterOrders, groupAggTrades } from './whaleMath'
+import { autoThreshold, clusterOrders, dataThreshold, flooredAuto, groupAggTrades, keepsVolumeDefault } from './whaleMath'
 import type { Agg, WhaleCluster, WhaleOrder } from './whaleMath'
 
 export type { WhaleCluster, WhaleOrder } from './whaleMath'
@@ -100,6 +100,13 @@ let pending: Agg[] = []
 let held = -1
 let flushTimer: ReturnType<typeof setTimeout> | null = null
 let liveCov: Coverage | null = null
+// Notional of every taker order seen on this book (backfill + live), the
+// sample the data-driven default threshold is ranked from (whaleMath.dataThreshold).
+const MAX_SAMPLE = 200_000
+const SAMPLE_STEP = 2000
+let sample: number[] = []
+let sampleSeen = 0
+let sampleAt = 0
 // Optional history server (radar-worker → Supabase). Both values are public:
 // the anon key can only read the whale tables (see radar-worker/sql).
 const DB_URL = (import.meta.env.VITE_WHALE_DB_URL as string | undefined)?.replace(/\/+$/, '')
@@ -229,10 +236,36 @@ function keepBig(list: WhaleOrder[], edgeIds: Set<number>): WhaleOrder[] {
   )
 }
 
+/**
+ * Re-rank the default threshold from the order sample: the top 0.5% of this
+ * coin's own taker orders, rounded clean, under its floor. Recomputed every
+ * SAMPLE_STEP orders so the legend does not flicker. True when it changed.
+ */
+function refreshAuto(): boolean {
+  if (sample.length < 1 || (sampleAt > 0 && sampleSeen - sampleAt < SAMPLE_STEP)) return false
+  const next = dataThreshold(sample, sym, auto)
+  if (sample.length >= 500) sampleAt = sampleSeen
+  if (next === auto) return false
+  auto = next
+  // A lower threshold than the server rows already loaded: fetch the rest.
+  if (serverLoaded && auto * mult < serverMin) void loadServerOrders(gen, sym, earliestT).catch(() => {})
+  return true
+}
+
+function sampleOrders(list: WhaleOrder[]): void {
+  if (keepsVolumeDefault(sym)) return
+  for (const o of list) sample.push(o.usd)
+  sampleSeen += list.length
+  if (sample.length > MAX_SAMPLE) sample = sample.slice(sample.length - MAX_SAMPLE)
+}
+
 function ingestPage(page: Agg[]): void {
   if (!page.length) return
   const edge = new Set([page[0].a, page[page.length - 1].a])
-  addOrders(keepBig(groupAggTrades(page), edge))
+  const grouped = groupAggTrades(page)
+  sampleOrders(grouped)
+  refreshAuto()
+  addOrders(keepBig(grouped, edge))
   addCoverage({
     a0: page[0].a,
     a1: page[page.length - 1].a,
@@ -260,7 +293,8 @@ function load(s: string): void {
     if (!raw) return
     const d = JSON.parse(raw) as Stored
     floor = d.floor
-    auto = d.auto
+    // Older sessions saved the 24h-volume default: the coin's floor still applies.
+    auto = flooredAuto(d.auto, sym)
     orders = (d.o || []).map(([a0, a1, t, p, usd, q, sd, n]) => ({
       a0,
       a1,
@@ -431,7 +465,7 @@ async function loadServer(g: number, s: string, from: number): Promise<boolean> 
   if (g !== gen || !set) return false
   // The server's floor wins: every row it holds was kept under it.
   floor = set.floor
-  auto = set.auto
+  auto = flooredAuto(set.auto, s)
   serverUpdated = Date.parse(set.updated)
   const cov = await rest<Array<{ a0: number; a1: number; t0: string; t1: string }>>(
     'whale_coverage?symbol=eq.' + s + '&select=a0,a1,t0,t1&order=a0',
@@ -473,8 +507,12 @@ async function backfill(g: number, s: string, earliest: number, budget: number):
       if (serverLive() && budget === AUTO_PAGES) return
     }
     if (!floor) {
-      auto = autoThreshold(await quoteVolume(s))
-      floor = auto / 2
+      // Until the tape has been ranked: the 24h-volume default under the
+      // coin's floor. The keep-floor stays at half the lower of the two so a
+      // 0.5x display setting still has every order it needs.
+      const byVolume = autoThreshold(await quoteVolume(s))
+      auto = dataThreshold([], s, byVolume)
+      floor = Math.min(byVolume, auto) / 2
     }
     if (g !== gen) return
     if (market === 'perp') budget = Math.min(budget, budget === AUTO_PAGES ? PERP_AUTO_PAGES : PERP_AUTO_PAGES * 2)
@@ -567,6 +605,9 @@ export function syncWhaleSymbol(s: string, earliest: number, mk: WhaleMarket = '
   serverUpdated = 0
   pending = []
   held = -1
+  sample = []
+  sampleSeen = 0
+  sampleAt = 0
   load(bookId(s, mk))
   emit()
   // Ratio / spread symbols have no trade tape to scan.
@@ -608,7 +649,10 @@ function flushLive(): void {
   pending = pending.slice(cut)
   if (pending.length) flushTimer = setTimeout(flushLive, 250)
   const before = orders.length
-  addOrders(keepBig(groupAggTrades(page), new Set()))
+  const grouped = groupAggTrades(page)
+  sampleOrders(grouped)
+  const reranked = refreshAuto()
+  addOrders(keepBig(grouped, new Set()))
   const first = page[0]
   const end = page[page.length - 1]
   if (!liveCov || first.a > liveCov.a1 + 1) {
@@ -623,7 +667,7 @@ function flushLive(): void {
     liveCov.t1 = end.T
   }
   addCoverage({ ...liveCov })
-  if (orders.length !== before) emit()
+  if (orders.length !== before || reranked) emit()
   scheduleSave()
 }
 
