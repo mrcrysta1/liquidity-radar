@@ -17,7 +17,15 @@ import { Capacitor, registerPlugin } from '@capacitor/core'
 import type { PluginListenerHandle } from '@capacitor/core'
 import { App } from '@capacitor/app'
 import { CapacitorUpdater } from '@capgo/capacitor-updater'
-import { apkUrl, latestWebVersion, planUpdate, releaseBuild, type Release, type UpdateState } from './services/appUpdateMath'
+import {
+  apkSha256,
+  apkUrl,
+  latestWebVersion,
+  planUpdate,
+  releaseBuild,
+  type Release,
+  type UpdateState,
+} from './services/appUpdateMath'
 import { storageGet, storageSet } from './services/storage'
 import { showToast } from './utils/dom'
 import { isNativeAuthReturn } from './features/auth/nativeReturn'
@@ -38,11 +46,16 @@ interface AppShellPlugin {
   canInstall(): Promise<{ allowed: boolean }>
   openInstallSettings(): Promise<void>
   openNotificationSettings(): Promise<void>
-  hasDownloadedApk(): Promise<{ ready: boolean }>
+  /** ready only for a whole, newer, same-key APK; a broken one is deleted (reason says why). */
+  hasDownloadedApk(): Promise<{ ready: boolean; reason?: string }>
   discardApk(): Promise<void>
-  downloadApk(o: { url: string }): Promise<{ id: number }>
+  downloadApk(o: { url: string; sha256?: string }): Promise<{ id: number }>
+  /** Rejects (code = reason) instead of opening Android's installer on a broken file. */
   installApk(): Promise<{ started: boolean; needsPermission?: boolean }>
-  addListener(ev: 'apkDownload', fn: (e: { ok: boolean; reason: number }) => void): Promise<PluginListenerHandle>
+  addListener(
+    ev: 'apkDownload',
+    fn: (e: { ok: boolean; reason: number; invalid?: string }) => void,
+  ): Promise<PluginListenerHandle>
 }
 const AppShell = registerPlugin<AppShellPlugin>('AppShell')
 
@@ -198,11 +211,16 @@ export async function applyUpdateNow(): Promise<void> {
 
 let apkListener: PluginListenerHandle | null = null
 let apkDownloading = false
+/** The release the last APK download was for: re-fetched if the file turns out broken. */
+let apkRelease: Release | null = null
+/** Downloads redone after a failed check, so a bad asset cannot loop forever. */
+let apkRetries = 0
 
 async function startApkDownload(rel: Release): Promise<void> {
   if (apkDownloading) return
   const url = apkUrl(rel) || APK_URL
   const build = releaseBuild(rel)
+  apkRelease = rel
   try {
     // Already here from an earlier check of this same release.
     if (build && state.apkBuild === build && (await AppShell.hasDownloadedApk()).ready) {
@@ -214,8 +232,15 @@ async function startApkDownload(rel: Release): Promise<void> {
       apkListener = await AppShell.addListener('apkDownload', (e) => {
         apkDownloading = false
         if (e.ok) {
+          apkRetries = 0
           setState({ phase: 'apk-ready' })
           showBanner('apk-ready')
+        } else if (e.invalid && apkRetries < 1 && apkRelease) {
+          // The file came down damaged (checksum or unreadable): the plugin
+          // deleted it; fetch it once more before giving up.
+          apkRetries++
+          setState({ apkBuild: undefined })
+          void startApkDownload(apkRelease)
         } else {
           // Shown in Settings; the browser link stays as the way out.
           setState({ phase: 'apk', error: 'Download failed (code ' + e.reason + ')' })
@@ -225,7 +250,7 @@ async function startApkDownload(rel: Release): Promise<void> {
     }
     apkDownloading = true
     setState({ phase: 'apk-downloading', apkBuild: build || undefined, error: undefined })
-    await AppShell.downloadApk({ url })
+    await AppShell.downloadApk({ url, sha256: apkSha256(rel) })
   } catch {
     // No plugin in this shell (older APK) or no download manager: as before.
     apkDownloading = false
@@ -248,10 +273,24 @@ export async function installApkNow(): Promise<boolean> {
       await AppShell.openInstallSettings()
     }
     return false
-  } catch {
-    // The file went missing (storage cleared): fetch it again.
-    setState({ phase: 'apk' })
-    window.location.href = APK_URL
+  } catch (e) {
+    const why = (e as { code?: string })?.code
+    hideBanner()
+    if (why === 'not-newer') {
+      // Already on this version (installed by hand, say): nothing to do.
+      setState({ phase: 'none', apkBuild: undefined })
+      return false
+    }
+    // Missing or damaged: download it again rather than let Android say
+    // "package appears to be invalid".
+    setState({ phase: 'apk', apkBuild: undefined })
+    if (apkRelease && apkRetries < 1) {
+      apkRetries++
+      showToast('The downloaded update was incomplete — downloading it again')
+      void startApkDownload(apkRelease)
+    } else {
+      window.location.href = APK_URL
+    }
     return false
   }
 }
@@ -335,6 +374,10 @@ function showBanner(kind: BannerKind): void {
   el.append(msg, act, later)
   document.body.appendChild(el)
   banner = el
+}
+function hideBanner(): void {
+  if (banner) banner.remove()
+  banner = null
 }
 
 export function initNativeApp(): void {

@@ -18,6 +18,31 @@ Entry format:
 
 ---
 
+## 2026-12-13 — App update: never offer a broken APK ("package appears to be invalid")
+- Asked: "the new APK won't install: App not installed as package appears to
+  be invalid; now it shows that when I open the app. Resolve it and push a new
+  APK build." (Google sign-in in the app also shows a Supabase error; the exact
+  message is still to come.)
+- Found: the release APK itself is fine (6,809,710 bytes, zip intact, v2/v3
+  signed with the pinned key BD:76…EA:36, minSdk 26). The in-app self-update
+  treated any non-empty file as "downloaded": an interrupted or half-written
+  DownloadManager file was offered with "Install", and Android's installer
+  answered "package appears to be invalid".
+- Done: AppShellPlugin checks a downloaded APK before offering or installing
+  it: SHA-256 equals the release asset's digest, Android can parse it, same
+  package, same signing key, higher versionCode. Anything else is deleted.
+  A running download is never mistaken for a finished one, and a new download
+  first cancels the previous one. The web side passes the release digest,
+  re-downloads once when the file fails the check, and treats "not newer"
+  (already installed by hand) as nothing to do. The release APK is now signed
+  with v1 as well as v2/v3 for stricter phone installers.
+- Status/numbers: engine 2564 (+3), API 220, components 295, smoke 12/12. The
+  Java compiles and launches only in CI (no JDK here): the Android APK workflow
+  builds it and runs the emulator launch check on this PR.
+- Open: phones on 2.0.88 must install the new APK once by hand from the
+  release link (their updater is the old one). Then Google sign-in: need the
+  exact Supabase message if it still fails.
+
 ## 2026-12-13 — Whale bubbles redesign: CoinGlass-style tiers, behind the candles
 - Asked: "The whale order bubbles don't look good: they overlap the price and
   the candles, it is a cheap-looking design. Follow CoinGlass's legend style

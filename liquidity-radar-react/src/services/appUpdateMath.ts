@@ -96,6 +96,13 @@ export function apkUrl(rel: Release): string | undefined {
   return (rel.assets || []).find((a) => /\.apk$/i.test(a.name))?.browser_download_url
 }
 
+/** The release APK's SHA-256 (hex), when GitHub lists one: the app checks the
+ *  downloaded file against it before offering to install. */
+export function apkSha256(rel: Release): string | undefined {
+  const a = (rel.assets || []).find((x) => /\.apk$/i.test(x.name))
+  return /^sha256:([0-9a-f]{64})$/.exec(a?.digest || '')?.[1]
+}
+
 /** The native fingerprint an APK was built from, or null for older APKs. */
 export const nativeOf = (versionName: string | undefined): string | null =>
   NATIVE_IN_VERSION.exec(versionName || '')?.[1] ?? null
