@@ -103,6 +103,16 @@ export function chartRoute(): PriceRoute {
   return routeOf(state.symbol, state.tf)
 }
 
+/**
+ * Whether Binance lists `perpSym` as a USDⓈ-M perpetual: true / false from the
+ * list (this session's or the device's day-old copy), null while unknown.
+ */
+export function perpListed(perpSym: string): boolean | null {
+  listed ??= readCachedList()
+  if (!listed) void loadList()
+  return listed ? listed.has(perpSym) : null
+}
+
 /** Called when the main chart's route changes (setting flipped, perpetual list arrived). */
 export function onPriceRouteChange(fn: () => void): () => void {
   listeners.add(fn)

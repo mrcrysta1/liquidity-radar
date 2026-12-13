@@ -564,7 +564,7 @@ export const CONCEPTS: LearnSection = {
       summary:
         'Highlighting unusually large trades, which can come from institutions, funds or liquidations and often move price.',
       body: [
-        { p: 'The app rebuilds individual taker orders from Binance trade data and shows the large ones. The Radar’s **Whale Order Tracker** lists prints of **$50,000** or more. The chart’s **Whale bubbles** scale the default threshold to the coin’s 24h volume — about 1/20,000 of a day’s turnover (around $100k on BTC, $50k on ETH), kept between $10k and $1M — with bubble size proportional to the order’s value.' },
+        { p: 'The app rebuilds individual taker orders from Binance trade data and shows the large ones. The Radar’s **Whale Order Tracker** lists prints of **$50,000** or more. The chart’s **Whale bubbles** read the default threshold from the coin’s own tape: the largest 0.5% of its recent taker orders, rounded to a clean figure ($25k, $50k, $100k…) and never below the coin’s floor ($25k ETH, $15k for large caps like SOL, $10k for the rest). BTC keeps its 24h-volume default (about 1/20,000 of a day’s turnover, around $100k). The orders themselves are exactly what Binance printed; only the size cut-off changes.' },
         {
           list: [
             'Clusters of large buys at a level: someone is accumulating or defending it.',

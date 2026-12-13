@@ -1,10 +1,12 @@
 // Panes dropdown for the price-action chart: every on/off overlay and side
-// pane this session adds — Delta (CVD), whale bubbles, volume profile, MTF
+// pane this session adds — Delta (CVD), whale bubbles, liquidations, volume profile, MTF
 // confluence, book imbalance, ML and RL — grouped behind one rail button the
 // way chart style, drawing tools and indicators are.
 import { Fragment, useEffect, useRef, useState } from 'react'
 import { CvdBadge } from './CvdBadge'
 import { WallsPanel } from './WallsPanel'
+import { LiqPanel } from './LiqPanel'
+import { getShowLiquidations, onLiqSettingsChange, setShowLiquidations } from '../../features/liquidations/liqSettings'
 import { getShowWalls, onWallSettingsChange, setShowWalls } from '../../features/orderbook/wallSettings'
 import { useFitMenu } from './useFitMenu'
 import { useDismiss } from '../common/useDismiss'
@@ -71,6 +73,15 @@ const PANES: Pane[] = [
     group: 'On the chart',
     get: getShowWhaleBubbles,
     set: setShowWhaleBubbles,
+  },
+  {
+    id: 'liqs',
+    glyph: '◆',
+    name: 'Liquidations',
+    hint: 'Forced longs / shorts from Binance USDⓈ-M, sized by USD',
+    group: 'On the chart',
+    get: getShowLiquidations,
+    set: setShowLiquidations,
   },
   {
     id: 'vp',
@@ -271,6 +282,7 @@ export function OverlayTogglePicker() {
 
   useEffect(() => onOverlayTogglesChange(() => force((n) => n + 1)), [])
   useEffect(() => onWallSettingsChange(() => force((n) => n + 1)), [])
+  useEffect(() => onLiqSettingsChange(() => force((n) => n + 1)), [])
 
   useDismiss(open, () => setOpen(false), { inside: [wrapRef] })
 
@@ -325,6 +337,7 @@ export function OverlayTogglePicker() {
                     </button>
                     {p.id === 'vp' && on && <VolumeProfileSettings />}
                     {p.id === 'walls' && on && <WallsPanel />}
+                    {p.id === 'liqs' && on && <LiqPanel />}
                     {p.id === 'delta' && on && <DeltaPaneSettings />}
                   </Fragment>
                 )

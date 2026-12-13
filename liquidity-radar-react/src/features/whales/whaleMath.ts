@@ -37,6 +37,79 @@ export function autoThreshold(quoteVol24h: number): number {
   return Math.min(1_000_000, Math.max(10_000, nice(quoteVol24h / 20_000)))
 }
 
+/**
+ * The chart's data-driven default: what counts as a whale on this coin, read
+ * from its own tape. Taker orders (aggTrades grouped as groupAggTrades does)
+ * over the loaded window are ranked by notional and the cut-off is the top
+ * WHALE_TOP_SHARE of them, rounded to a clean figure and never below the
+ * coin's floor. Only the size cut-off changes: the orders shown are still
+ * exactly what Binance printed.
+ */
+export const WHALE_TOP_SHARE = 0.005
+/** Fewer orders than this is too thin a sample to rank: use the fallback. */
+export const WHALE_MIN_SAMPLE = 500
+export const WHALE_MAX_THRESHOLD = 1_000_000
+
+/** Per-coin floors (USD): the most traded coins print many mid-size orders. */
+const COIN_FLOORS: Record<string, number> = { BTC: 50_000, ETH: 25_000 }
+/** Large caps that get the $15K floor; every other coin keeps the old $10K minimum. */
+const MAJORS = new Set(['SOL', 'BNB', 'XRP', 'DOGE', 'ADA', 'TRX', 'AVAX', 'LINK', 'TON', 'SUI', 'LTC', 'BCH', 'DOT'])
+export const MAJOR_FLOOR = 15_000
+export const MINOR_FLOOR = 10_000
+
+/** Base asset of a pair: "ETHUSDT" → "ETH". */
+export function baseAsset(sym: string): string {
+  const u = sym.toUpperCase()
+  return u.replace(/(USDT|USDC|FDUSD|BUSD|TUSD|USD)$/, '') || u
+}
+
+/** Smallest default whale threshold for a pair: BTC $50K, ETH $25K, majors $15K, others $10K. */
+export function coinFloor(sym: string): number {
+  const b = baseAsset(sym)
+  return COIN_FLOORS[b] ?? (MAJORS.has(b) ? MAJOR_FLOOR : MINOR_FLOOR)
+}
+
+/** Coins whose default stays the 24h-volume one (autoThreshold), not ranked from the tape. */
+export function keepsVolumeDefault(sym: string): boolean {
+  return baseAsset(sym) === 'BTC'
+}
+
+/** A stored / server default under the coin's floor (BTC's volume default is left as it was). */
+export function flooredAuto(v: number, sym: string): number {
+  if (!(v > 0)) return 0
+  return keepsVolumeDefault(sym) ? v : Math.max(v, coinFloor(sym))
+}
+
+/** The value at quantile q (0..1) of `values`, nearest-rank on a sorted copy; NaN when empty. */
+export function quantile(values: number[], q: number): number {
+  const v = values.filter((x) => Number.isFinite(x)).sort((a, b) => a - b)
+  if (!v.length) return NaN
+  return v[Math.min(v.length - 1, Math.max(0, Math.ceil(q * v.length) - 1))]
+}
+
+/** Nearest clean figure on the 1 / 2.5 / 5 ladder ($10K, $25K, $50K, $100K…), nearest by ratio. */
+export function cleanThreshold(v: number): number {
+  if (!(v > 0) || !Number.isFinite(v)) return 0
+  const e = Math.pow(10, Math.floor(Math.log10(v)))
+  let best = e
+  for (const f of [2.5, 5, 10]) if (Math.abs(Math.log(v / (f * e))) < Math.abs(Math.log(v / best))) best = f * e
+  return best
+}
+
+/**
+ * Default whale threshold for `sym` from the notional of its recent taker
+ * orders: the top WHALE_TOP_SHARE, rounded to a clean figure, at least the
+ * coin's floor and at most $1M. With too few orders to rank, `fallback` (the
+ * 24h-volume default or the history server's) is used under the same floor.
+ */
+export function dataThreshold(orderUsd: number[], sym: string, fallback = 0): number {
+  // BTC keeps the 24h-volume default it always had (about $100K): its tape is
+  // deep enough that the old cut-off never crowded the chart.
+  if (keepsVolumeDefault(sym)) return fallback > 0 ? fallback : coinFloor(sym)
+  const raw = orderUsd.length >= WHALE_MIN_SAMPLE ? cleanThreshold(quantile(orderUsd, 1 - WHALE_TOP_SHARE)) : fallback
+  return Math.min(WHALE_MAX_THRESHOLD, Math.max(coinFloor(sym), raw > 0 ? raw : 0))
+}
+
 // ---- grouping ---------------------------------------------------------------
 
 /** Group ascending aggTrades into taker orders (same time + side + consecutive ids). */

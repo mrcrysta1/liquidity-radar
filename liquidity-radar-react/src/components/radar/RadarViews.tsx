@@ -170,7 +170,18 @@ export function RadarHero() {
 
 // ---- metrics strip ------------------------------------------------------------
 
-function Gauge({ value, label, size = 76 }: { value: number; label?: string; size?: number }) {
+function Gauge({
+  value,
+  label,
+  size = 76,
+  text,
+}: {
+  value: number
+  label?: string
+  size?: number
+  /** Replaces the "nn%" read-out (e.g. "—" when there is no number worth showing). */
+  text?: string
+}) {
   const r = 30
   const len = Math.PI * 1.5 * r
   const on = (Math.max(0, Math.min(100, value)) / 100) * len
@@ -198,7 +209,7 @@ function Gauge({ value, label, size = 76 }: { value: number; label?: string; siz
         </text>
       )}
       <text x="38" y="48" textAnchor="middle" className="rd-gauge-val">
-        {Math.round(value)}%
+        {text ?? Math.round(value) + '%'}
       </text>
     </svg>
   )
@@ -514,7 +525,8 @@ function DirectionModel() {
               </>
             ) : (
               <>
-                <Gauge value={(pUp ?? 0.5) * 100} label="P(UP)" size={128} />
+                {/* No P(UP) number here: in this state it would read like a call. */}
+                <Gauge value={0} label="NO EDGE" text="—" size={128} />
                 <small>{horizon}</small>
                 <b className="dim">No edge</b>
                 <small className="rd-dm-why">{call.kind === 'no-edge' ? call.reason : ''}</small>
