@@ -52,9 +52,10 @@ const { safeUrl } = await import(src('utils/url.ts'))
 const { newsSimplify } = await import(src('features/news/newsItem.ts'))
 const { mergeNewsFeeds, loadNewsProgressive, hedge, newsDedup } = await import(src('features/news/newsLoad.ts'))
 const { VENUES, isUsdQuoted } = await import(src('features/advanced/venues.ts'))
-const { groupAggTrades, autoThreshold, bubbleRadius, gapLabelSpot, whaleLegendCompact } = await import(
+const { groupAggTrades, autoThreshold, gapLabelSpot, whaleLegendCompact } = await import(
   src('features/whales/whaleMath.ts')
 )
+const { tierRadius, tierThresholds } = await import(src('features/whales/whaleDisplay.ts'))
 const alerts = await import(src('features/alerts/rules.ts'))
 const wls = await import(src('features/favorites/watchlists.ts'))
 const { buildVolumeProfile, computeVolumeProfile, clampRows, clampValueArea } = await import(
@@ -1035,9 +1036,9 @@ const bar = (i, h, l, c) => ({ t: i * 60000, o: c, h, l, c, v: 1 })
   eq('whales: threshold never exceeds $1M', autoThreshold(1e12), 1_000_000)
   eq('whales: unknown volume falls back to $50k', autoThreshold(0), 50_000)
 
-  near('whales: threshold order draws at the minimum radius', bubbleRadius(1e5, 1e5), 3.5)
-  near('whales: 4x the dollars is 2x the radius (area ∝ notional)', bubbleRadius(4e5, 1e5), 7)
-  eq('whales: radius is capped', bubbleRadius(1e12, 1e5), 36)
+  near('whales: threshold order draws at the smallest tier radius', tierRadius(1e5, tierThresholds(1e5)), 3.5)
+  near('whales: 5x the threshold steps up one tier', tierRadius(5e5, tierThresholds(1e5)), 6)
+  eq('whales: radius is capped on desktop', tierRadius(1e12, tierThresholds(1e5), 2), 22)
 
   // The unscanned-gap label: never while the scan is running, never on the
   // centred watermark, against the scan boundary when it is in view.

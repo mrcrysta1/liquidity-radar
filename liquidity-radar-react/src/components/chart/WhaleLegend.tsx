@@ -1,8 +1,9 @@
-// Legend for the whale bubbles on the price chart: buy/sell colours, the
-// bubble-size scale, the minimum order size shown, and exactly how much of the
-// tape has been scanned — so a quiet stretch of chart is never mistaken for
-// one with no whales in it.
-import { useEffect, useState } from 'react'
+// Legend for the whale bubbles on the price chart, CoinGlass-style: the size
+// tiers as buy/sell circles with their dollar floors (tap one to hide or show
+// that tier), the minimum order size, and exactly how much of the tape has
+// been scanned — so a quiet stretch of chart is never mistaken for one with
+// no whales in it.
+import { useEffect, useState, type CSSProperties } from 'react'
 import { cfmt } from '../../utils/format'
 import {
   WHALE_MULTS,
@@ -13,7 +14,8 @@ import {
   scanFurther,
   setWhaleMult,
 } from '../../features/whales/whaleFlow'
-import { bubbleRadius, collectorState, whaleLegendCompact } from '../../features/whales/whaleMath'
+import { collectorState, whaleLegendCompact } from '../../features/whales/whaleMath'
+import { fmtUsdShort, legendRadius, tierOf, tierThresholds } from '../../features/whales/whaleDisplay'
 import { getShowWhaleBubbles, onOverlayTogglesChange } from '../../features/charts/overlayToggles'
 import {
   CLUSTER_STEPS,
@@ -22,7 +24,9 @@ import {
   getWhaleSettings,
   onWhaleSettingsChange,
   setWhaleSettings,
+  toggleWhaleTier,
 } from '../../features/whales/whaleSettings'
+import { chartPalette } from '../../features/charts/chartPalette'
 import { scaleNavSnapshot, subscribeScaleNav } from '../../features/charts/scaleNav'
 import { chartDayKey, fmtChartDate } from '../../features/charts/timezone'
 
@@ -47,6 +51,45 @@ function since(t: number): string {
   return chartDayKey(t) === chartDayKey(Date.now())
     ? hm
     : fmtChartDate(t, { month: 'short', day: 'numeric' }) + ' ' + hm
+}
+
+/**
+ * The size tiers as toggle buttons: a circle half buy-green, half sell-red at
+ * the tier's bubble size (capped at `maxR` in the chip), and its dollar floor.
+ */
+function TierChips({ min, maxR }: { min: number; maxR: number }) {
+  const ws = getWhaleSettings()
+  const th = tierThresholds(min)
+  // The chart's own buy / sell colours (TradingView palette or the theme's).
+  const pal = chartPalette()
+  const colors = { '--wl-buy': pal.up, '--wl-sell': pal.dn } as CSSProperties
+  return (
+    <span className="wl-tiers" role="group" aria-label="Bubble size tiers" style={colors}>
+      {th.map((usd, i) => {
+        const r = Math.min(maxR, legendRadius(i, ws.size))
+        const d = Math.ceil(r * 2 + 2)
+        const c = d / 2
+        const on = ws.tiers[i]
+        const label = fmtUsdShort(usd) + (i === th.length - 1 ? '+' : '')
+        return (
+          <button
+            key={i}
+            type="button"
+            className={'wl-tier' + (on ? '' : ' off')}
+            aria-pressed={on}
+            title={(on ? 'Hide' : 'Show') + ' orders of ' + label + (i < th.length - 1 ? ' to ' + fmtUsdShort(th[i + 1]) : '')}
+            onClick={() => toggleWhaleTier(i)}
+          >
+            <svg width={d} height={d} aria-hidden="true">
+              <path className="wl-half buy" d={`M${c} ${c - r} A${r} ${r} 0 0 0 ${c} ${c + r} Z`} />
+              <path className="wl-half sell" d={`M${c} ${c - r} A${r} ${r} 0 0 1 ${c} ${c + r} Z`} />
+            </svg>
+            {label}
+          </button>
+        )
+      })}
+    </span>
+  )
 }
 
 export function WhaleLegend() {
@@ -95,7 +138,6 @@ export function WhaleLegend() {
   const v = getWhaleView()
   if (!getShowWhaleBubbles() || !v.auto) return null
 
-  const scale = [1, 5, 25].map((k) => v.min * k)
   const first = v.coverage.length ? Math.min(...v.coverage.map((c) => c.t0)) : 0
   // Holes under a minute are a reconnect being refilled, not a real gap.
   const cov = v.coverage.slice().sort((x, y) => x.t0 - y.t0)
@@ -103,7 +145,8 @@ export function WhaleLegend() {
   for (let i = 1; i < cov.length; i++) if (cov[i].t0 - cov[i - 1].t1 > 60_000) gaps++
   const ws = getWhaleSettings()
   // Bubbles, not raw orders: same-side sweeps within the cluster window count once.
-  const shown = getWhaleClusters(ws.clusterMs).filter((o) => o.usd >= v.min).length
+  const th = tierThresholds(v.min)
+  const shown = getWhaleClusters(ws.clusterMs).filter((o) => o.usd >= v.min && ws.tiers[tierOf(o.usd, th)]).length
   const mkt = v.market === 'perp' ? 'Perp' : 'Spot'
   // The collector writes a heartbeat every ~10s; two minutes of silence means
   // it stopped. Days of silence is "history unavailable", with no stale date.
@@ -116,7 +159,7 @@ export function WhaleLegend() {
         className="whale-legend"
         role="group"
         aria-label="Whale orders legend"
-        style={{ ...place(compact && !touch), padding: '2px 4px', maxWidth: 'calc(100% - 90px)' }}
+        style={{ ...place(compact && !touch), padding: '2px 6px 2px 4px', maxWidth: 'calc(100% - 90px)', flexDirection: 'row', alignItems: 'center', gap: 6 }}
       >
         <button
           type="button"
@@ -126,8 +169,8 @@ export function WhaleLegend() {
           onClick={() => setOpen(true)}
         >
           {v.loading ? <i className="wl-spin" aria-hidden="true" /> : null}
-          <span>Whales{compact ? '' : ' ≥ ' + cfmt(v.min) + ' · ' + mkt}</span>
-          <span style={{ color: 'var(--dim)' }}>· {shown}{compact ? '' : ' orders'}</span>
+          <span>Whales{compact ? '' : ' · ' + mkt}</span>
+          {compact ? <span style={{ color: 'var(--dim)' }}>· {shown}</span> : null}
           {/* The collector being down is a small dot here, not a banner. */}
           {stale ? (
             <i
@@ -137,6 +180,14 @@ export function WhaleLegend() {
             />
           ) : null}
         </button>
+        {compact ? null : (
+          <>
+            <TierChips min={v.min} maxR={7} />
+            <span className="wl-count" title="Whale orders in the shown tiers (a sweep within the cluster window counts once)">
+              {shown}
+            </span>
+          </>
+        )}
       </div>
     )
 
@@ -174,18 +225,8 @@ export function WhaleLegend() {
           </select>
         </label>
       </div>
-      <div className="wl-row wl-scale" aria-hidden="true">
-        {scale.map((usd) => {
-          const r = Math.min(11, bubbleRadius(usd, v.min, ws.size))
-          return (
-            <span key={usd} className="wl-dot">
-              <svg width={r * 2 + 2} height={r * 2 + 2}>
-                <circle cx={r + 1} cy={r + 1} r={r} />
-              </svg>
-              {cfmt(usd)}
-            </span>
-          )
-        })}
+      <div className="wl-row wl-scale">
+        <TierChips min={v.min} maxR={compact ? 9 : 14} />
       </div>
       <div className="wl-row wl-opts">
         <label title="Same-side orders fired within this window merge into one sweep bubble (totals are exact sums)">
@@ -202,7 +243,7 @@ export function WhaleLegend() {
             ))}
           </select>
         </label>
-        <label title="Bubble size">
+        <label title="Bubble size: scales every tier's circle">
           <span>Size</span>
           <input
             type="range"
