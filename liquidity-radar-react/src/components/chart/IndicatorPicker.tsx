@@ -43,6 +43,7 @@ import {
 import { PINE_TYPE, pineStatus, subscribePine } from '../../features/charts/pine/indicator'
 import type { PineInput } from '../../features/charts/pine/runtime'
 import { editPineInstance } from '../../features/charts/pine/draft'
+import { onIndicatorSettingsRequest } from '../../features/charts/indicators/settingsRequest'
 import { useFitMenu } from './useFitMenu'
 import { useDismiss } from '../common/useDismiss'
 // The Pine editor and its example scripts load on first open of the Pine tab,
@@ -538,6 +539,25 @@ export function IndicatorPicker({
   useEffect(() => store.subscribe(() => force((n) => n + 1)), [store])
   useEffect(() => subscribePine(() => force((n) => n + 1)), [])
   useEffect(() => subscribeTemplates(() => force((n) => n + 1)), [])
+  // The chart legend's gear (main chart only): open on that indicator's
+  // settings, Inputs tab, and bring its row into view.
+  useEffect(() => {
+    if (store !== mainIndicatorStore) return
+    return onIndicatorSettingsRequest((uid) => {
+      if (!store.getIndicators().some((i) => i.uid === uid)) return
+      setTab('catalog')
+      setEditing(uid)
+      setSettingsTab('inputs')
+      setOpen(true)
+      requestAnimationFrame(() =>
+        requestAnimationFrame(() =>
+          menuRef.current
+            ?.querySelector(`[data-ind-uid="${CSS.escape(uid)}"]`)
+            ?.scrollIntoView({ block: 'nearest' }),
+        ),
+      )
+    })
+  }, [store])
 
   // A panel's menu floats (position: fixed) under its button, kept on screen.
   useLayoutEffect(() => {
@@ -640,7 +660,11 @@ export function IndicatorPicker({
               // Every indicator has a Style and a Visibility tab.
               const canEdit = true
               return (
-                <div className={'ind-item' + (inst.visible ? '' : ' off')} key={inst.uid}>
+                <div
+                  className={'ind-item' + (inst.visible ? '' : ' off')}
+                  key={inst.uid}
+                  data-ind-uid={inst.uid}
+                >
                   <div className="ind-item-row">
                     <span className="ind-dot" style={{ background: def.outputs[0]?.color }} />
                     <span className="ind-item-name">{instanceLabel(def, inst.params)}</span>
@@ -673,19 +697,13 @@ export function IndicatorPicker({
                         }}
                       >
                         <svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true">
-                          <circle
-                            cx="12"
-                            cy="12"
-                            r="3"
+                          <circle cx="12" cy="12" r="3.1" fill="none" stroke="currentColor" strokeWidth="1.8" />
+                          <path
+                            d="M19.1 14.2a1.5 1.5 0 0 0 .3 1.7l.1.1a1.8 1.8 0 1 1-2.6 2.6l-.1-.1a1.5 1.5 0 0 0-2.6 1.1v.3a1.8 1.8 0 1 1-3.6 0v-.2a1.5 1.5 0 0 0-2.7-1 1.8 1.8 0 1 1-2.6-2.6l.1-.1a1.5 1.5 0 0 0-1.1-2.6h-.3a1.8 1.8 0 1 1 0-3.6h.2a1.5 1.5 0 0 0 1-2.7l-.1-.1A1.8 1.8 0 1 1 7.7 4.4l.1.1a1.5 1.5 0 0 0 1.7.3h.1a1.5 1.5 0 0 0 .9-1.4v-.3a1.8 1.8 0 1 1 3.6 0v.2a1.5 1.5 0 0 0 2.6 1.1l.1-.1a1.8 1.8 0 1 1 2.6 2.6l-.1.1a1.5 1.5 0 0 0 1.1 2.6h.3a1.8 1.8 0 1 1 0 3.6h-.2a1.5 1.5 0 0 0-1.4.9Z"
                             fill="none"
                             stroke="currentColor"
-                            strokeWidth="1.8"
-                          />
-                          <path
-                            d="M12 2.6v3M12 18.4v3M2.6 12h3M18.4 12h3M5.4 5.4l2.1 2.1M16.5 16.5l2.1 2.1M18.6 5.4l-2.1 2.1M7.5 16.5l-2.1 2.1"
-                            stroke="currentColor"
                             strokeWidth="1.6"
-                            strokeLinecap="round"
+                            strokeLinejoin="round"
                           />
                         </svg>
                       </button>
