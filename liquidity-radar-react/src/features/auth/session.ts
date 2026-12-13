@@ -122,6 +122,30 @@ async function push(): Promise<void> {
 }
 export const saveNow = () => push()
 
+// ---- push device (features/alerts/pushRegister.ts) -----------------------------
+// This phone's Firebase token, saved for whoever is signed in, so the server
+// (radar-worker/src/push.ts) can ring their alerts while the app is closed.
+// register_push_device moves the token off any account that used this phone
+// before (sql/014_push_alerts.sql).
+let pushToken: { token: string; version: string } | null = null
+let pushSaved = ''
+async function registerDevice(): Promise<void> {
+  const u = st.user
+  if (!u || !client || !pushToken || pushSaved === u.id + '|' + pushToken.token) return
+  const { error } = await client.rpc('register_push_device', {
+    p_token: pushToken.token,
+    p_platform: 'android',
+    p_app_version: pushToken.version || null,
+  })
+  if (error) console.warn('[push] could not save this device:', error.message)
+  else pushSaved = u.id + '|' + pushToken.token
+}
+/** Called with the token Firebase gave this phone (every launch). */
+export function setPushToken(token: string, version = ''): void {
+  pushToken = { token, version }
+  void registerDevice()
+}
+
 let handling = ''
 async function signedIn(u: User, googleToken: string | null): Promise<void> {
   if (handling === u.id) return
@@ -164,6 +188,7 @@ async function signedIn(u: User, googleToken: string | null): Promise<void> {
     if (remote && same(remote.data, collect())) lastPushed = remote.data
     startSyncing(push)
     if (!remote) void push()
+    void registerDevice()
   } catch (e) {
     set({ status: 'user', user: acct, error: 'Signed in, but settings could not load: ' + (e instanceof Error ? e.message : String(e)) })
   }
@@ -306,6 +331,14 @@ export async function signOut(): Promise<void> {
   await push().catch(() => {})
   try {
     const c = await getClient()
+    // This phone stops getting the account's alerts.
+    if (pushToken && st.user) {
+      await c.from('push_devices').delete().eq('fcm_token', pushToken.token).then(
+        () => {},
+        () => {},
+      )
+      pushSaved = ''
+    }
     await c.auth.signOut()
   } catch (e) {
     set({ error: 'Could not sign out: ' + msg(e) })

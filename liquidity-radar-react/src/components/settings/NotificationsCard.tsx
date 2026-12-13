@@ -11,7 +11,12 @@ type Allowed = 'unknown' | 'on' | 'off'
 export function NotificationsCard() {
   const [allowed, setAllowed] = useState<Allowed>('unknown')
   const [busy, setBusy] = useState(false)
-  const refresh = () => void nativeNotifyAllowed().then((ok) => setAllowed(ok ? 'on' : 'off'))
+  const refresh = () =>
+    void nativeNotifyAllowed().then((ok) => {
+      setAllowed(ok ? 'on' : 'off')
+      // Allowed (here or in Android's screen): alerts can ring while the app is closed too.
+      if (ok) void import('../../features/alerts/pushRegister').then((m) => m.initPush())
+    })
   useEffect(() => {
     refresh()
     // Back from the system settings screen: re-read the switch.
@@ -26,6 +31,7 @@ export function NotificationsCard() {
     try {
       const ok = await requestNativeNotify()
       setAllowed(ok ? 'on' : 'off')
+      if (ok) void import('../../features/alerts/pushRegister').then((m) => m.initPush())
       // Refused before: Android will not prompt again, so open its own screen.
       if (!ok) {
         const m = await import('../../native')

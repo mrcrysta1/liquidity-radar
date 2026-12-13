@@ -7,7 +7,8 @@
 // Also: the Android back button closes what is open (full-screen chart,
 // dialogs, menus) before leaving the app; Google sign-in comes back from the
 // system browser through an App Link; notifications are asked for on the
-// first launch like any other app; and the app updates itself: a new web
+// first launch like any other app (and, once allowed, the phone registers for
+// background push alerts); and the app updates itself: a new web
 // build is downloaded in the background and applied the moment the app goes
 // to the background (or from the "Restart" banner / Settings) — no reinstall.
 // A change to the native shell (rare) is downloaded in-app as well and handed
@@ -32,6 +33,7 @@ import { isNativeAuthReturn } from './features/auth/nativeReturn'
 import { completeNativeSignIn } from './features/auth/session'
 import { openChartUrl } from './features/charts/chartRoute'
 import { nativeNotifyAllowed, requestNativeNotify } from './features/alerts/nativeNotify'
+import { initPush } from './features/alerts/pushRegister'
 
 export const isNativeApp = Capacitor.isNativePlatform()
 
@@ -120,10 +122,14 @@ function handleAuthReturn(): void {
 // the way back in).
 const NOTIFY_ASKED_KEY = 'lr-notifAsked'
 async function firstRunNotifications(): Promise<void> {
-  if (await nativeNotifyAllowed()) return
-  if (storageGet<boolean>(NOTIFY_ASKED_KEY, false)) return
-  storageSet(NOTIFY_ASKED_KEY, true)
-  await requestNativeNotify()
+  if (!(await nativeNotifyAllowed())) {
+    if (storageGet<boolean>(NOTIFY_ASKED_KEY, false)) return
+    storageSet(NOTIFY_ASKED_KEY, true)
+    if (!(await requestNativeNotify())) return
+  }
+  // Allowed: register this phone for background push alerts (signed-in users'
+  // alerts then ring while the app is closed; features/alerts/pushRegister).
+  await initPush()
 }
 
 /** This app's page in Android's notification settings (channels, sound, lock screen). */

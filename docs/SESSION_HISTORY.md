@@ -44,6 +44,39 @@ Entry format:
 - Open: Binance pushes at most one liquidation per symbol per second and has
   no public history, so the layer starts empty and totals are a lower bound.
 
+## 2026-12-13 — Phone push alerts
+- Asked: real phone push notifications for the Android app when the user's
+  alerts fire while the app is closed (Firebase project liquidity-radar-push
+  already set up).
+- Done (PR on feature/push-alerts, not merged):
+  - Server: `radar-worker/src/push.ts` + `src/push/*` judge each signed-in
+    user's synced alerts (`user_settings` → `lr_alerts_v1`, the account sync
+    already saves them, so no second copy of the rules) with the app's own
+    rule code against Binance, and send FCM HTTP v1 pushes (service account
+    from `FCM_SERVICE_ACCOUNT_B64`/`_JSON`, JWT signed with node:crypto, no
+    SDK). Dead tokens (UNREGISTERED) deleted; first sight never fires;
+    crossings/edges fire once; cooldowns and "once" rules honoured.
+    Migration `sql/014_push_alerts.sql`: `push_devices` (FCM token per
+    user/device, RLS own-rows), `push_alert_state` (dedupe/cooldown memory),
+    `push_meta` (heartbeat), `register_push_device()` RPC.
+  - `.github/workflows/push-alerts.yml`: one pass every 5 min; green skip
+    with a notice when secrets are missing.
+  - App: `@capacitor/push-notifications`; registers after the existing
+    first-launch notification prompt (and from Settings → Notifications),
+    saves the token for the signed-in user, removes it on sign-out; tapping
+    a push opens that market. Only in APKs built with Firebase
+    (`VITE_PUSH_ENABLED=1`); website unchanged (code tree-shaken out).
+  - APK workflow writes `android/app/google-services.json` from
+    `GOOGLE_SERVICES_JSON_B64` when set; `google-services.json` gitignored.
+- Status/numbers: worker tests 298/298 (push 16), lint clean, tsc clean,
+  components 295/295, build ok, smoke 12/12.
+- Open (owner): add GitHub secrets `SUPABASE_URL` and
+  `SUPABASE_SERVICE_ROLE_KEY`; run `radar-worker/sql/014_push_alerts.sql` in
+  the Supabase SQL editor; after merge install the new APK once by hand
+  (native shell changed), open it signed in and allow notifications.
+  Watchlist and chart-condition alerts still ring only while the app runs;
+  gold (perpetual-only) cannot be judged from GitHub's US runners.
+
 ## 2026-12-13 — Session summary: indicators, pro panes, CoinGlass-level order flow, Android sign-in fixed
 - Asked (in order): add the Candle King indicator unchanged, then its v2;
   improve the Mamona indicator (per-module switches and timeframes, SMC, ICT
