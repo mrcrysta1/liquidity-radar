@@ -18,6 +18,19 @@ Entry format:
 
 ---
 
+## 2026-12-14 — Gold ticker and book read "stale": store key fix (replaces #231)
+- Asked: merge the three finished PRs (#268 push alerts, #269 liquidations /
+  whale thresholds / ML no-edge, #270 spot vs perp CVD + developing POC) and
+  refresh or close the old #231.
+- Done: #268, #269, #270 merged in that order (each refreshed onto master;
+  companionCharts budget 95 KB gz, measured 92 with both chart layers).
+  #231's futures route split (/market vs /public) and liquidation URL were
+  already on master; its one missing piece is here: `mdVal.sym` accepted only
+  `…USDT` keys, so every gold (XAUUSD) ticker/book frame was refused and the
+  feed read "stale". It now also accepts app instruments. market.test.ts
+  from #231 (fails before, passes after).
+- Open: close #231 once this merges.
+
 ## 2026-12-13 — Spot vs perp CVD + developing POC
 - Asked: order-flow leftovers, CoinGlass style: spot CVD and perp CVD side by
   side in the Delta / CVD pane, in USD, with a spot / perp / both setting and
