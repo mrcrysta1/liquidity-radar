@@ -12,8 +12,9 @@
 #
 # Secrets: ANDROID_KEYSTORE_B64 (base64 PKCS#12, alias "upload") and
 # ANDROID_KEYSTORE_PASSWORD sign it — never change that key, or installed
-# apps can't update. Optional: VITE_WHALE_DB_URL / VITE_WHALE_DB_KEY (the same
-# public Supabase values as on Vercel) turn on sign-in and the server bot.
+# apps can't update. Sign-in: VITE_WHALE_DB_URL / VITE_WHALE_DB_KEY (the same
+# public Supabase values as on Vercel); when those secrets are unset they are
+# read from the live site's /api/public-config (see "Sign-in settings").
 name: Android APK
 
 on:
@@ -74,10 +75,44 @@ jobs:
           echo "WEB_VERSION=${GITHUB_SHA::12}" >> "$GITHUB_ENV"
           echo "native $NATIVE, web ${GITHUB_SHA::12}"
 
+      # Sign-in needs the public Supabase URL + anon key baked into the build.
+      # From the secrets when set; otherwise from the live site's
+      # /api/public-config (the same values Vercel builds the website with).
+      # Every APK before this was built without them, so the app said "sign-in
+      # is not switched on for this site yet". A master build never publishes
+      # an app with sign-in off: it waits for the endpoint (it deploys with the
+      # same merge) and fails if it never answers.
+      - name: Sign-in settings
+        env:
+          S_URL: ${{ secrets.VITE_WHALE_DB_URL }}
+          S_KEY: ${{ secrets.VITE_WHALE_DB_KEY }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [ -z "$S_URL" ] || [ -z "$S_KEY" ]; then
+            TRIES=24; [ "$EVENT" = "pull_request" ] && TRIES=3
+            for i in $(seq 1 "$TRIES"); do
+              J=$(curl -fsS -m 15 https://liquidity-radar-seven.vercel.app/api/public-config || true)
+              S_URL=$(printf '%s' "$J" | jq -r '.supabaseUrl // empty' 2>/dev/null || true)
+              S_KEY=$(printf '%s' "$J" | jq -r '.supabaseAnonKey // empty' 2>/dev/null || true)
+              [ -n "$S_URL" ] && [ -n "$S_KEY" ] && break
+              echo "public-config not available yet ($i/$TRIES)"; sleep 20
+            done
+          fi
+          if [ -z "$S_URL" ] || [ -z "$S_KEY" ]; then
+            if [ "$EVENT" = "pull_request" ]; then
+              echo "::warning::No sign-in settings: this PR build has sign-in off"
+              exit 0
+            fi
+            echo "::error::No sign-in settings (secrets unset and /api/public-config unavailable): not publishing an app with sign-in off"
+            exit 1
+          fi
+          echo "::add-mask::$S_KEY"
+          echo "VITE_WHALE_DB_URL=$S_URL" >> "$GITHUB_ENV"
+          echo "VITE_WHALE_DB_KEY=$S_KEY" >> "$GITHUB_ENV"
+          echo "sign-in on: $S_URL"
+
       - name: Build the web app
         env:
-          VITE_WHALE_DB_URL: ${{ secrets.VITE_WHALE_DB_URL }}
-          VITE_WHALE_DB_KEY: ${{ secrets.VITE_WHALE_DB_KEY }}
           VITE_WEB_VERSION: ${{ env.WEB_VERSION }}
         run: |
           npm ci
