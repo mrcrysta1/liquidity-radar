@@ -46,9 +46,11 @@ const BUDGETS = [
   { match: /tfjs-core|tfjs-layers|tfjs/, kb: 67 },
   // Lazy feature chunks, each opened on demand.
   // 74 → 80 (2026-12-13): the pro panes (#260) and the CVD / volume-profile
-  // / whale upgrade each added a few KB to this shared chart chunk; together
-  // they reached 76 KB gz.
-  { match: /companionCharts/, kb: 80 },
+  // / whale upgrade (#262) each added a few KB to this shared chart chunk;
+  // then 80 → 86 for the order book work (feature/orderbook-pro: deep local
+  // book, large-order walls layer + panel, reworked depth heatmap); measured
+  // 83 KB gz with all three merged.
+  { match: /companionCharts/, kb: 86 },
   { match: /^content-/, kb: 53 },
   { match: /^store-/, kb: 49 },
   { match: /AiAssistant/, kb: 41 },

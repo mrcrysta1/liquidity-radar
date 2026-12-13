@@ -152,7 +152,8 @@ function weightOf(url: string): number {
     return n <= 20 ? 2 : n <= 100 ? 40 : 80
   }
   if (url.indexOf('/trades') !== -1 || url.indexOf('/aggTrades') !== -1) return lim > 100 ? 25 : 5
-  if (url.indexOf('/depth') !== -1) return lim > 500 ? 50 : lim > 100 ? 25 : lim > 5 ? 5 : 2
+  // Spot's limit=5000 book (the local order book's snapshot) costs 250.
+  if (url.indexOf('/depth') !== -1) return lim > 1000 ? 250 : lim > 500 ? 50 : lim > 100 ? 25 : lim > 5 ? 5 : 2
   if (url.indexOf('/klines') !== -1) return lim > 1000 ? 10 : lim > 500 ? 10 : 2
   if (url.indexOf('/ticker/') !== -1) return 2
   return 5 // unknown endpoint: assume it is not free

@@ -1,140 +1,150 @@
-// Order-book history for the depth heatmap: periodic snapshots of resting
-// liquidity by price, kept in a rolling window.
+// Order-book history for the depth heatmap: the deep local book
+// (services/orderbook/localBook) sampled into columns, each a run of
+// fixed-size price buckets holding the USD resting there — positive for
+// bids, negative for asks — kept in a rolling window.
 //
-// A snapshot merges the two books the app already holds: the live 15-level
-// book from the depth stream (state.ob, refreshed every 100ms) for the prices
-// near the touch, and the 500-level REST book (state.deepOb) for the walls
-// further out, folded into a bounded number of price bins so the window costs
-// a fixed amount of memory however deep the book is.
+// The bucket size is fixed per symbol (about 2 bp of price, rounded to a nice
+// number), so every column shares one absolute price grid and the renderer
+// maps a bucket to a pixel row once per paint, not once per cell.
 //
 // Pure: no DOM, no store — scripts/test-engines.mjs runs it directly.
 
-export interface DepthSnap {
+export interface DepthCol {
   t: number
-  price: Float32Array
-  qty: Float32Array
+  /** Bucket index of v[0]: bucket k spans [k·step, (k+1)·step). */
+  i0: number
+  /** USD per bucket: > 0 bids, < 0 asks, 0 nothing resting. */
+  v: Float32Array
 }
 
 export interface DepthHistory {
   max: number
-  snaps: DepthSnap[]
+  /** Bucket size (price units); 0 until the first column picks one. */
+  step: number
+  cols: DepthCol[]
 }
 
-export function createDepthHistory(max = 1200): DepthHistory {
-  return { max, snaps: [] }
+export function createDepthHistory(max = 3600): DepthHistory {
+  return { max, step: 0, cols: [] }
 }
 
-export function pushDepthSnap(h: DepthHistory, snap: DepthSnap): void {
-  const last = h.snaps[h.snaps.length - 1]
+export function clearDepthHistory(h: DepthHistory): void {
+  h.cols.length = 0
+  h.step = 0
+}
+
+export function pushDepthCol(h: DepthHistory, col: DepthCol): void {
+  const last = h.cols[h.cols.length - 1]
   // Out of order (a clock step back): the window must stay sorted for the
   // renderer's time search, so drop it.
-  if (last && snap.t <= last.t) return
-  h.snaps.push(snap)
-  if (h.snaps.length > h.max) h.snaps.splice(0, h.snaps.length - h.max)
+  if (last && col.t <= last.t) return
+  h.cols.push(col)
+  if (h.cols.length > h.max) h.cols.splice(0, h.cols.length - h.max)
 }
 
-type Level = [number, number]
+/** A 1 / 2 / 2.5 / 5 × 10^k bucket size near `frac` of price. */
+export function pickStep(mid: number, frac = 0.0002): number {
+  if (!(mid > 0)) return 0
+  const raw = mid * frac
+  const k = Math.pow(10, Math.floor(Math.log10(raw)))
+  const m = raw / k
+  const nice = m < 1.5 ? 1 : m < 2.25 ? 2 : m < 3.5 ? 2.5 : m < 7.5 ? 5 : 10
+  return nice * k
+}
+
+interface SideLevel {
+  price: number
+  qty: number
+}
 
 /**
- * One snapshot from the live levels plus deep levels outside the live
- * band. Deep levels are summed into at most `deepBins` bins per side, each
- * placed at its volume-weighted price.
+ * One column from a book: every level summed into its bucket as USD, at most
+ * `maxPerSide` buckets out from the touch on each side.
  */
-export function mergeBook(
+export function bucketBook(
   t: number,
-  live: Level[],
-  deep: Level[] | null,
-  deepBins = 80,
-): DepthSnap {
-  const px: number[] = []
-  const qt: number[] = []
-  let lo = Infinity
-  let hi = -Infinity
-  live.forEach(([p, q]) => {
-    if (!(p > 0) || !(q > 0)) return
-    px.push(p)
-    qt.push(q)
-    if (p < lo) lo = p
-    if (p > hi) hi = p
-  })
-  if (deep && deep.length && isFinite(lo)) {
-    const below = deep.filter(([p, q]) => p > 0 && q > 0 && p < lo)
-    const above = deep.filter(([p, q]) => p > 0 && q > 0 && p > hi)
-    ;[below, above].forEach((side) => {
-      if (!side.length) return
-      let a = Infinity
-      let b = -Infinity
-      side.forEach(([p]) => {
-        if (p < a) a = p
-        if (p > b) b = p
-      })
-      const bins = Math.min(deepBins, side.length)
-      const w = (b - a) / bins || 1
-      const sumQ = new Float64Array(bins)
-      const sumPQ = new Float64Array(bins)
-      side.forEach(([p, q]) => {
-        const i = Math.min(bins - 1, Math.floor((p - a) / w))
-        sumQ[i] += q
-        sumPQ[i] += p * q
-      })
-      for (let i = 0; i < bins; i++) {
-        if (!(sumQ[i] > 0)) continue
-        px.push(sumPQ[i] / sumQ[i])
-        qt.push(sumQ[i])
-      }
-    })
+  bids: SideLevel[],
+  asks: SideLevel[],
+  step: number,
+  maxPerSide = 300,
+): DepthCol | null {
+  if (!(step > 0) || !bids.length || !asks.length) return null
+  const top = Math.floor(bids[0].price / step)
+  const lo = top - maxPerSide
+  const askTop = Math.floor(asks[0].price / step)
+  const hi = askTop + maxPerSide
+  let minI = Infinity
+  let maxI = -Infinity
+  for (const l of bids) {
+    const i = Math.floor(l.price / step)
+    if (i < lo) break
+    if (i < minI) minI = i
+    if (i > maxI) maxI = i
   }
-  return { t, price: Float32Array.from(px), qty: Float32Array.from(qt) }
+  for (const l of asks) {
+    const i = Math.floor(l.price / step)
+    if (i > hi) break
+    if (i < minI) minI = i
+    if (i > maxI) maxI = i
+  }
+  if (!isFinite(minI)) return null
+  const v = new Float32Array(maxI - minI + 1)
+  for (const l of bids) {
+    const i = Math.floor(l.price / step)
+    if (i < lo) break
+    v[i - minI] += l.price * l.qty
+  }
+  for (const l of asks) {
+    const i = Math.floor(l.price / step)
+    if (i > hi) break
+    // The touch bucket can hold both sides: it keeps the bigger one.
+    const k = i - minI
+    const usd = l.price * l.qty
+    v[k] = v[k] > 0 ? (v[k] >= usd ? v[k] : -usd) : v[k] - usd
+  }
+  return { t, i0: minI, v }
 }
 
 /**
- * Sum a snapshot's liquidity into pixel rows: `yOf` maps a price to a pixel
- * y (null when off the scale), rows are `rowPx` tall from y = 0. Adds into
- * `into` so several snapshots can share one column.
+ * The values that map to the bottom and the top of the colour ramp: the
+ * `lo` and `hi` percentiles of the non-zero cells (Bookmap-style clipping),
+ * so one huge wall does not wash every other level out. Past `sample`
+ * non-zero cells it reads an even sample: this runs inside a paint.
  */
-export function binSnapshot(
-  snap: DepthSnap,
-  yOf: (price: number) => number | null,
-  rowPx: number,
-  into: Float32Array,
-): void {
-  const rows = into.length
-  for (let i = 0; i < snap.price.length; i++) {
-    const y = yOf(snap.price[i])
-    if (y == null || !isFinite(y)) continue
-    const r = Math.floor(y / rowPx)
-    if (r < 0 || r >= rows) continue
-    into[r] += snap.qty[i]
-  }
-}
-
-/**
- * The value that maps to full intensity: the `pct` percentile of the non-zero
- * cells, so one huge wall does not wash every other level out to nothing.
- * Past `sample` non-zero cells it reads an even sample of them: a zoomed-out
- * grid holds tens of thousands, and this runs inside a paint.
- */
-export function intensityCap(cells: ArrayLike<number>, pct = 0.95, sample = 4000): number {
+export function clipRange(
+  cells: ArrayLike<number>,
+  lo = 0.02,
+  hi = 0.98,
+  sample = 4000,
+): [number, number] {
   let n = 0
   for (let i = 0; i < cells.length; i++) if (cells[i] > 0) n++
   const stride = Math.max(1, Math.ceil(n / sample))
   const vals: number[] = []
   let seen = 0
-  for (let i = 0; i < cells.length; i++)
-    if (cells[i] > 0 && seen++ % stride === 0) vals.push(cells[i])
-  if (!vals.length) return 0
+  for (let i = 0; i < cells.length; i++) if (cells[i] > 0 && seen++ % stride === 0) vals.push(cells[i])
+  if (!vals.length) return [0, 0]
   vals.sort((a, b) => a - b)
-  return vals[Math.min(vals.length - 1, Math.floor(pct * (vals.length - 1)))]
+  const at = (p: number): number => vals[Math.min(vals.length - 1, Math.floor(p * (vals.length - 1)))]
+  return [at(lo), at(hi)]
 }
 
-/** Index of the last snapshot at or before `t` (-1 when all are later). */
-export function snapAtOrBefore(snaps: DepthSnap[], t: number): number {
+/** 0–1 intensity of `x` between the clip values, square-root scaled. */
+export function intensity(x: number, lo: number, hi: number): number {
+  if (!(x > 0) || !(hi > 0)) return 0
+  if (hi <= lo) return x >= hi ? 1 : 0
+  const k = (x - lo) / (hi - lo)
+  return k <= 0 ? 0 : k >= 1 ? 1 : Math.sqrt(k)
+}
+
+/** Index of the last column at or before `t` (-1 when all are later). */
+export function colAtOrBefore(cols: DepthCol[], t: number): number {
   let lo = 0
-  let hi = snaps.length - 1
+  let hi = cols.length - 1
   let ans = -1
   while (lo <= hi) {
     const mid = (lo + hi) >> 1
-    if (snaps[mid].t <= t) {
+    if (cols[mid].t <= t) {
       ans = mid
       lo = mid + 1
     } else hi = mid - 1

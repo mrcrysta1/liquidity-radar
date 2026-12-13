@@ -4,6 +4,8 @@
 // way chart style, drawing tools and indicators are.
 import { Fragment, useEffect, useRef, useState } from 'react'
 import { CvdBadge } from './CvdBadge'
+import { WallsPanel } from './WallsPanel'
+import { getShowWalls, onWallSettingsChange, setShowWalls } from '../../features/orderbook/wallSettings'
 import { useFitMenu } from './useFitMenu'
 import { useDismiss } from '../common/useDismiss'
 import { SERVER_BOT } from '../../features/selflearn/serverBot'
@@ -78,6 +80,15 @@ const PANES: Pane[] = [
     group: 'On the chart',
     get: getShowVolumeProfile,
     set: setShowVolumeProfile,
+  },
+  {
+    id: 'walls',
+    glyph: 'LO',
+    name: 'Large orders',
+    hint: 'Order-book walls, CoinGlass-style',
+    group: 'On the chart',
+    get: getShowWalls,
+    set: setShowWalls,
   },
   {
     id: 'depth',
@@ -259,6 +270,7 @@ export function OverlayTogglePicker() {
   useFitMenu(menuRef, open)
 
   useEffect(() => onOverlayTogglesChange(() => force((n) => n + 1)), [])
+  useEffect(() => onWallSettingsChange(() => force((n) => n + 1)), [])
 
   useDismiss(open, () => setOpen(false), { inside: [wrapRef] })
 
@@ -312,6 +324,7 @@ export function OverlayTogglePicker() {
                       </span>
                     </button>
                     {p.id === 'vp' && on && <VolumeProfileSettings />}
+                    {p.id === 'walls' && on && <WallsPanel />}
                     {p.id === 'delta' && on && <DeltaPaneSettings />}
                   </Fragment>
                 )
