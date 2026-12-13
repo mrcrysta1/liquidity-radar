@@ -6353,3 +6353,48 @@ html.native-app :is(input,textarea,select,[contenteditable="true"]){-webkit-user
 @keyframes rq-fade{from{opacity:0}to{opacity:1}}
 @keyframes rq-fadeout{to{opacity:0;transform:scale(.92)}}
 @media(prefers-reduced-motion:reduce){.rq,.rq-scrim{animation:none}}
+
+/* Delta / CVD pane: its label + settings gear at the pane's top-left (placed by
+   features/charts/deltaPane.ts), and the small settings popover. */
+.delta-legend{position:absolute;left:8px;z-index:6;display:flex;align-items:center;gap:6px;padding:1px 4px;border-radius:5px;background:var(--sunk-3);font-family:var(--mono);font-size:11px;color:var(--muted);pointer-events:auto;max-width:calc(100% - 90px);white-space:nowrap}
+.delta-legend .dl-val.up{color:var(--green)}
+.delta-legend .dl-val.dn{color:var(--red)}
+.delta-legend .dl-gear{display:inline-grid;place-items:center;width:20px;height:18px;padding:0;border:0;border-radius:4px;background:transparent;color:var(--muted);cursor:pointer}
+.delta-legend .dl-gear:hover,.delta-legend .dl-gear:focus-visible,.delta-legend .dl-gear[aria-expanded="true"]{color:var(--txt);background:rgb(var(--pRGB)/.15)}
+.delta-pop{position:absolute;left:8px;z-index:8;display:flex;flex-direction:column;gap:6px;width:240px;max-width:calc(100% - 16px);padding:8px 10px;border-radius:9px;background:var(--card2);border:1px solid var(--border2);box-shadow:0 8px 24px rgba(0,0,0,.4);font-size:var(--text-xs);color:var(--muted)}
+.delta-pop label{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.delta-pop select{max-width:150px;font:inherit;color:var(--txt);background:var(--card);border:1px solid var(--border);border-radius:5px;padding:2px 4px}
+.delta-pop .dl-check{justify-content:flex-start}
+.delta-pop small{color:var(--dim);line-height:1.35}
+[data-theme="light"] .delta-legend{background:rgb(255 255 255/.8)}
+.vp-note{display:block;grid-column:1/-1;color:var(--dim);font-size:var(--text-xs);line-height:1.35;margin-top:2px}
+.wl-opts{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px}
+.wl-opts label{display:inline-flex;align-items:center;gap:4px}
+.wl-opts input[type="range"]{width:70px}
+
+/* Radar: direction model evidence + multi-timeframe heat table (confluence.ts, edge.ts) */
+.rd-dm-ring.dn .rd-gauge-fill{stroke:var(--red);filter:drop-shadow(0 0 4px rgb(var(--rRGB)/.6))}
+.rd-dm-ring.neutral .rd-gauge-fill{stroke:var(--muted);filter:none;opacity:.55}
+.rd-dm-ring .rd-dm-why{max-width:160px;text-align:center;font-size:var(--text-xs)}
+.rd-dm-side{display:flex;flex-direction:column;gap:10px;min-width:0}
+.rd-dm-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:6px 14px;margin:0;font-size:12px}
+.rd-dm-stats dt{font-size:var(--text-xs);color:var(--muted);text-transform:uppercase;letter-spacing:.05em}
+.rd-dm-stats dd{margin:2px 0 0;color:var(--txt)}
+.rd-dm-ev .rd-dm-note{display:block;margin:-4px 0 8px;font-size:var(--text-xs);color:var(--muted)}
+.rd-mtf-heat th[scope="row"]{text-align:left;font-weight:600;color:var(--muted);padding:6px 8px;border-top:1px solid var(--hair-1);white-space:nowrap}
+.rd-mtf-heat th[scope="col"]{text-align:center}
+.rd-mtf-heat th[scope="col"]:first-child{text-align:left}
+.rd-mtf-heat .rd-cell{text-align:center;font-family:var(--mono);font-weight:700;cursor:default}
+.rd-mtf-heat .rd-cell.up{color:var(--green);background:rgb(var(--gRGB)/.12)}
+.rd-mtf-heat .rd-cell.dn{color:var(--red);background:rgb(var(--rRGB)/.12)}
+.rd-mtf-heat .rd-cell.dim{color:var(--muted)}
+.rd-mtf-heat .rd-mtf-tf .rd-cell{font-family:inherit;font-size:12px}
+.rd-forming{margin-left:2px;color:var(--amber)}
+.rd-mtf-cons{display:flex;align-items:center;gap:10px;margin-top:10px;font-size:12.5px;color:var(--muted)}
+.rd-mtf-cons b{font-family:var(--mono);min-width:48px;text-align:right}
+.rd-mtf-bar{position:relative;flex:1;height:8px;border-radius:4px;background:var(--sunk-2);border:1px solid var(--hair-2);overflow:hidden}
+.rd-mtf-bar::after{content:"";position:absolute;left:50%;top:0;bottom:0;width:1px;background:var(--hair-2)}
+.rd-mtf-bar i{position:absolute;top:0;bottom:0}
+.rd-mtf-bar i.up{background:var(--green)}
+.rd-mtf-bar i.dn{background:var(--red)}
+@media(max-width:640px){.rd-mtf-heat th[scope="row"]{font-size:11px;padding:6px 4px}.rd-mtf-heat td{padding:6px 4px}}

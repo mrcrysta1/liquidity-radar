@@ -1,5 +1,9 @@
-// Whale orders for the price chart, built from Binance spot aggTrades — real
-// executed trades only, nothing estimated or synthesised.
+// Whale orders for the price chart, built from Binance aggTrades — real
+// executed trades only, nothing estimated or synthesised. The book follows the
+// chart's market: Binance spot, or the USD-M perpetual on "Price source: Perp".
+// Spot and futures aggTrade ids are separate sequences, so each market keeps
+// its own book (ids, coverage, storage) and live trades of the other market
+// are ignored.
 //
 // One taker order that sweeps several price levels prints as several
 // aggTrades, each at its own price, all carrying the same transaction time and
@@ -23,10 +27,13 @@ import { storageGetRaw, storageSetRaw } from '../../services/storage'
 import { jget } from '../../api/client'
 import { isInstrument } from '../../constants/instruments'
 import { isSynthetic } from '../../services/syntheticSymbol'
-import { autoThreshold, groupAggTrades } from './whaleMath'
-import type { Agg, WhaleOrder } from './whaleMath'
+import { autoThreshold, clusterOrders, groupAggTrades } from './whaleMath'
+import type { Agg, WhaleCluster, WhaleOrder } from './whaleMath'
 
-export type { WhaleOrder } from './whaleMath'
+export type { WhaleCluster, WhaleOrder } from './whaleMath'
+
+/** Which Binance market the whale book reads. */
+export type WhaleMarket = 'spot' | 'perp'
 
 /** A scanned stretch of the tape: every aggTrade from a0 to a1 was seen. */
 export interface Coverage {
@@ -54,10 +61,17 @@ export interface WhaleView {
   server: boolean
   /** The collector's last heartbeat (ms), 0 if unknown. */
   serverUpdated: number
+  /** Market the orders are from. */
+  market: WhaleMarket
 }
 
 const HOSTS = ['https://data-api.binance.vision', 'https://api.binance.com']
+// Futures: the live host only (the testnet's trades are not the market's).
+const PERP_HOSTS = ['https://fapi.binance.com']
 const PAGE = 1000
+// A futures aggTrades page costs 20 request weight (spot: 2): a shorter
+// automatic scan keeps the perp klines' budget intact.
+const PERP_AUTO_PAGES = 20
 // A page is 1000 aggTrades, ~100KB of JSON. The automatic scan stops at
 // ~8MB (hours of BTC, a day or more of most alts); going further back is the
 // user's call, a batch at a time.
@@ -73,6 +87,7 @@ const MULT_KEY = 'lr-whaleMult'
 export const WHALE_MULTS = [0.5, 1, 2, 5, 10]
 
 let sym = ''
+let market: WhaleMarket = 'spot'
 let floor = 0
 let auto = 0
 let orders: WhaleOrder[] = []
@@ -127,8 +142,26 @@ export function getWhaleView(): WhaleView {
     earliest: earliestT,
     server: serverLoaded,
     serverUpdated,
+    market,
   }
 }
+
+let clusterMemo: { src: WhaleOrder[]; len: number; ms: number; out: WhaleCluster[] } | null = null
+/**
+ * The book's orders merged into same-side sweeps (whaleMath.clusterOrders),
+ * memoised on the order list: the chart and the legend both read it on every
+ * repaint.
+ */
+export function getWhaleClusters(windowMs: number): WhaleCluster[] {
+  const m = clusterMemo
+  if (m && m.src === orders && m.len === orders.length && m.ms === windowMs) return m.out
+  const out = clusterOrders(orders, windowMs)
+  clusterMemo = { src: orders, len: orders.length, ms: windowMs, out }
+  return out
+}
+
+/** Storage / book id: spot keeps the old key, the perpetual gets its own. */
+const bookId = (s: string, mk: WhaleMarket): string => (mk === 'perp' ? s + '@perp' : s)
 
 export function setWhaleMult(m: number): void {
   if (!WHALE_MULTS.includes(m) || m === mult) return
@@ -278,7 +311,8 @@ function save(): void {
     ]),
     c: cov,
   }
-  storageSetRaw(KEY + sym, JSON.stringify(d))
+  const id = bookId(sym, market)
+  storageSetRaw(KEY + id, JSON.stringify(d))
   // Least-recently-used symbols make room for new ones.
   let idx: string[]
   try {
@@ -286,7 +320,7 @@ function save(): void {
   } catch {
     idx = []
   }
-  idx = [sym, ...idx.filter((x) => x !== sym)]
+  idx = [id, ...idx.filter((x) => x !== id)]
   idx.slice(MAX_SYMBOLS).forEach((x) => {
     try {
       localStorage.removeItem(KEY + x)
@@ -299,9 +333,12 @@ function save(): void {
 
 // ---- backfill ---------------------------------------------------------------
 
-async function fetchAgg(path: string): Promise<Agg[]> {
+/** aggTrades of the book's market; `query` is everything after the '?'. */
+async function fetchAgg(query: string): Promise<Agg[]> {
   let err: unknown = null
-  for (const h of HOSTS) {
+  const perp = market === 'perp'
+  const path = (perp ? '/fapi/v1/aggTrades?' : '/api/v3/aggTrades?') + query
+  for (const h of perp ? PERP_HOSTS : HOSTS) {
     try {
       const r = (await jget(h + path, 15000)) as Agg[]
       if (Array.isArray(r)) return r
@@ -315,9 +352,10 @@ async function fetchAgg(path: string): Promise<Agg[]> {
 async function quoteVolume(s: string): Promise<number> {
   const t = state.tickers[s]
   if (t && t.qvol > 0) return t.qvol
-  for (const h of HOSTS) {
+  const perp = market === 'perp'
+  for (const h of perp ? PERP_HOSTS : HOSTS) {
     try {
-      const r = (await jget(h + '/api/v3/ticker/24hr?symbol=' + s, 10000)) as {
+      const r = (await jget(h + (perp ? '/fapi/v1/ticker/24hr?symbol=' : '/api/v3/ticker/24hr?symbol=') + s, 10000)) as {
         quoteVolume?: string
       }
       const v = Number(r?.quoteVolume)
@@ -426,7 +464,8 @@ async function backfill(g: number, s: string, earliest: number, budget: number):
   loading = true
   emit()
   try {
-    if (SERVER && !serverLoaded) {
+    // The history collector records spot only.
+    if (SERVER && !serverLoaded && market === 'spot') {
       await loadServer(g, s, earliest).catch((e) => console.warn('whale history server', e))
       if (g !== gen) return
       // A running collector already holds everything up to a few seconds ago:
@@ -438,7 +477,8 @@ async function backfill(g: number, s: string, earliest: number, budget: number):
       floor = auto / 2
     }
     if (g !== gen) return
-    const newest = await fetchAgg('/api/v3/aggTrades?symbol=' + s + '&limit=' + PAGE)
+    if (market === 'perp') budget = Math.min(budget, budget === AUTO_PAGES ? PERP_AUTO_PAGES : PERP_AUTO_PAGES * 2)
+    const newest = await fetchAgg('symbol=' + s + '&limit=' + PAGE)
     if (g !== gen || !newest.length) return
     ingestPage(newest)
     emit()
@@ -467,7 +507,7 @@ async function backfill(g: number, s: string, earliest: number, budget: number):
       if (!batch.length) break
       const got = await Promise.all(
         batch.map((from) =>
-          fetchAgg('/api/v3/aggTrades?symbol=' + s + '&fromId=' + from + '&limit=' + PAGE).catch(
+          fetchAgg('symbol=' + s + '&fromId=' + from + '&limit=' + PAGE).catch(
             () => [] as Agg[],
           ),
         ),
@@ -502,11 +542,11 @@ async function backfill(g: number, s: string, earliest: number, budget: number):
 }
 
 /**
- * Point the whale book at a symbol. `earliest` is the open time of the first
- * candle on the chart; the backfill stops there.
+ * Point the whale book at a symbol on a market. `earliest` is the open time of
+ * the first candle on the chart; the backfill stops there.
  */
-export function syncWhaleSymbol(s: string, earliest: number): void {
-  if (s === sym) {
+export function syncWhaleSymbol(s: string, earliest: number, mk: WhaleMarket = 'spot'): void {
+  if (s === sym && mk === market) {
     // Older candles were loaded (or a timeframe change): the reachable range moved.
     earliestT = earliest
     if (serverLoaded && earliest < serverFrom) {
@@ -518,14 +558,16 @@ export function syncWhaleSymbol(s: string, earliest: number): void {
   }
   if (sym) save()
   sym = s
+  market = mk
   gen++
+  liveCov = null
   serverLoaded = false
   serverFrom = Infinity
   serverMin = Infinity
   serverUpdated = 0
   pending = []
   held = -1
-  load(s)
+  load(bookId(s, mk))
   emit()
   // Ratio / spread symbols have no trade tape to scan.
   if (isInstrument(s) || isSynthetic(s)) return
@@ -589,7 +631,7 @@ async function fillHole(g: number, s: string, from: number, to: number): Promise
   for (let id = from; id <= to && g === gen; id += PAGE) {
     try {
       const page = await fetchAgg(
-        '/api/v3/aggTrades?symbol=' + s + '&fromId=' + id + '&limit=' + Math.min(PAGE, to - id + 1),
+        'symbol=' + s + '&fromId=' + id + '&limit=' + Math.min(PAGE, to - id + 1),
       )
       if (g !== gen || !page.length) return
       ingestPage(page)
@@ -609,8 +651,10 @@ export function ingestWhaleAgg(
   q: number,
   T: number,
   m: boolean,
+  mk: WhaleMarket = 'spot',
 ): void {
-  if (s !== sym || !floor || !(a >= 0)) return
+  // Another market's trade ids would collide with this book's.
+  if (s !== sym || mk !== market || !floor || !(a >= 0)) return
   pending.push({ a, p: String(p), q: String(q), T, m })
   if (!flushTimer) flushTimer = setTimeout(flushLive, 250)
 }

@@ -10,7 +10,9 @@ import {
   VP_VA_DEFAULT,
   clampRows,
   clampValueArea,
+  isVpDisplay,
   isVpMode,
+  type VpDisplay,
   type VpMode,
 } from './volumeProfile'
 
@@ -28,23 +30,30 @@ let showWhales = storageGet<boolean>(WHALE_KEY, true)
 let showVP = storageGet<boolean>(VP_KEY, true)
 
 /**
- * Volume profile look: rows (price buckets), value-area %, buy/sell colouring,
- * and which bars it profiles (visible range, today's session, all loaded).
+ * Volume profile look: rows (price buckets), value-area %, row colouring
+ * (value area, taker up/down, net delta), naked session POCs, and which bars
+ * it profiles (visible range, today's session, last 24 h, all loaded).
  */
 export interface VolumeProfileSettings {
   rows: number
   valueArea: number
-  split: boolean
+  display: VpDisplay
+  naked: boolean
   mode: VpMode
 }
+type StoredVP = Partial<VolumeProfileSettings> & { split?: boolean; v?: number }
 function readVPSettings(): VolumeProfileSettings {
-  const raw = storageGet<Partial<VolumeProfileSettings> | null>(VP_SETTINGS_KEY, null) || {}
+  const raw = storageGet<StoredVP | null>(VP_SETTINGS_KEY, null) || {}
+  // Before v2 "All loaded" was the default and really profiled only the last
+  // 24 h; nobody chose it for what it now means, so it moves to the new
+  // default (visible range). Pick "All loaded" again to keep it.
+  const legacyAll = raw.v !== 2 && raw.mode === 'all'
   return {
     rows: clampRows(Number(raw.rows ?? VP_ROWS_DEFAULT)),
     valueArea: clampValueArea(Number(raw.valueArea ?? VP_VA_DEFAULT)),
-    split: raw.split === true,
-    // Settings saved before modes existed profiled the loaded window: keep that.
-    mode: isVpMode(raw.mode) ? raw.mode : VP_MODE_DEFAULT,
+    display: isVpDisplay(raw.display) ? raw.display : raw.split === true ? 'updown' : 'va',
+    naked: raw.naked !== false,
+    mode: isVpMode(raw.mode) && !legacyAll ? raw.mode : VP_MODE_DEFAULT,
   }
 }
 let vpSettings = readVPSettings()
@@ -100,18 +109,20 @@ export function setVolumeProfileSettings(patch: Partial<VolumeProfileSettings>):
   const next: VolumeProfileSettings = {
     rows: clampRows(patch.rows ?? vpSettings.rows),
     valueArea: clampValueArea(patch.valueArea ?? vpSettings.valueArea),
-    split: patch.split ?? vpSettings.split,
+    display: isVpDisplay(patch.display) ? patch.display : vpSettings.display,
+    naked: patch.naked ?? vpSettings.naked,
     mode: isVpMode(patch.mode) ? patch.mode : vpSettings.mode,
   }
   if (
     next.rows === vpSettings.rows &&
     next.valueArea === vpSettings.valueArea &&
-    next.split === vpSettings.split &&
+    next.display === vpSettings.display &&
+    next.naked === vpSettings.naked &&
     next.mode === vpSettings.mode
   )
     return
   vpSettings = next
-  storageSet(VP_SETTINGS_KEY, next)
+  storageSet(VP_SETTINGS_KEY, { ...next, v: 2 })
   emit()
 }
 

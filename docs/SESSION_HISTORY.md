@@ -54,6 +54,79 @@ Entry format:
   maximum); wider perp levels appear as the stream reports them. The ladder
   still uses the 20-level stream alongside the diff stream.
 
+## 2026-12-13 — Order flow pro: Delta / CVD, volume profile, whale bubbles (CoinGlass level)
+- Asked: "check Delta/CVD, whale bubbles, volume profile, depth heatmap, MTF
+  confluence, order book imbalance and ML direction work correctly, research
+  the internet, improve them to an advanced level; CoinGlass is the main
+  reference". Split over three agents; this entry is the Delta/CVD, volume
+  profile and whale bubbles part (branch feature/flow-pro). The order book
+  family and MTF/ML are in their own PRs.
+- Done: Delta pane is now "Delta / CVD": CVD line (default), CVD candles or
+  delta per bar; CVD resets per session (UTC day; week/month on daily+),
+  at the first bar on screen, or never; built from kline taker volume
+  (2 x tb - v) so it is exact from the first paint, the forming bar follows
+  the trade tape when the tape saw the whole bar. Divergence (swing-pivot,
+  price HH + CVD LH and the reverse) and absorption (|delta| >= 2.5x average
+  with a body <= 0.3x average range) marks. Pane label + gear popover on the
+  chart; same settings under the Panes menu; the CVD badge shows the pane's
+  number (it was the page-load tape before) with an honest tooltip; when
+  1m history starts after midnight the label says "Session from 08:30".
+  Volume profile: "All loaded" really profiles every loaded bar (was 24 h),
+  new "Last 24 h", default is Visible range (POC/VA always about the bars on
+  screen; old saved "All loaded" moves to it); buy/sell is taker-buy volume
+  (was up/down bar); new "Delta per row" colouring; naked POCs of earlier UTC
+  days drawn until traded through; the approximation is stated in the menu.
+  Whale bubbles: same-side 100 ms clustering into one sweep (exact sums,
+  Off/50/100/250/500 ms), bubble size slider, spot/perp aware (perp book on
+  fapi ids under its own storage key, live trades of the other market
+  ignored, tooltip and legend name the market).
+- Status/numbers: headless Chrome on a production build vs Binance REST:
+  CVD at the last closed bar equal to REST (diff < 1e-9) on BTC 15m / 1m,
+  ETH 1h, ETH 15m after an in-app timeframe switch, SOL 15m after an in-app
+  coin switch, and BTC 15m on Perp vs fapi klines; POC/VAH/VAL identical to
+  an independent recompute from REST klines on all five charts; whale orders
+  identical to REST aggTrades over a 1000-trade window (BTC, ETH, SOL spot
+  and BTC perp vs fapi); clusters conserve totals (SOL: 3014 orders -> 2433
+  bubbles). No console/page errors. Gates: see the PR.
+- Open: CVD candles have wicks only where the tape saw the whole bar (klines
+  carry no intrabar path). Spot-vs-perp CVD side by side and a liquidations
+  overlay were not built. Not checked on a phone.
+
+## 2026-12-13 — MTF confluence + direction model: correct, closed-bar, honest
+- Asked: "check Delta/CVD, whale bubbles, volume profile, depth heatmap, MTF
+  confluence, order book imbalance and ML direction work correctly, research
+  the internet, improve them to an advanced level". This entry covers the MTF
+  confluence and ML direction part (two other agents took the order-book and
+  Delta/CVD/volume-profile/whale parts).
+- Done (branch feature/mtf-ml-pro):
+  - MTF ("Multi-Timeframe Analysis" on the Radar, `confluence.ts`): rows used
+    to capture the coin and interval when the module loaded, so `/c/ETH?tf=15m`
+    showed BTC's rows and `/c/BTC?tf=1h` showed the 15m ladder. It now reads
+    `state.symbol` + the timeframe store on start and on every refresh. Closed
+    bars only (the forming bar is scored separately and only marked with a *).
+    Ladder = chart tf, next two higher, 4h, 1D (15m → 15m 30m 1h 4h 1D). Heat
+    table: EMA20/50, price vs EMA20, MACD hist, RSI 14, SuperTrend(10,3) ×
+    timeframes, tooltips with the raw numbers, a weighted consensus bar (higher
+    timeframes weigh more) and a signal only when ≥3 of 4 (¾ of 5) agree.
+  - Direction model card: the headline follows the holdout. It shows "No edge"
+    (grey, no "AI Signal Active", no LONG/SHORT gauge) unless holdout accuracy
+    beats always-guessing by more than chance, Brier beats the base rate and the
+    Platt-calibrated P(up) is outside 45–55%. Shows n, hit rate vs baseline,
+    Brier vs base rate, ECE, holdout dates, bars trained on, last trained. The
+    "Analysis Result" list is now "Rule checklist", labelled as separate from
+    the model. Reload fix: the model trained on the ~300 stored bars painted
+    first and never retrained when the full history landed (holdout 69 instead
+    of 119); it now retrains when the history grows by ≥25% and ≥40 bars.
+- Status/numbers: headless Chrome on a local preview build: `/c/ETH?tf=15m`
+  fresh and after reload showed ETH rows (15m 30m 1h 4h 1D) and
+  `/c/BTC?tf=1h` showed 1h 2h 4h 1D; RSI, MACD hist and distance to EMA20
+  matched my own calculation from data-api.binance.vision closed bars on every
+  cell. The ML card on BTC 1h and SOL 15m read "No edge" (e.g. 48.7% vs 52.1%
+  always-guess, n=119); after a reload it still trained on 499 bars, n=119.
+- Open: the Analysis tab and Neural page have their own separate MTF cards
+  (not changed). The Platt calibration is fitted on the evaluation model's
+  holdout and applied to the live model retrained on all data.
+
 ## 2026-12-13 — Pro chart panes (maximize, pane menu, move/merge, per-pane scales)
 - Asked: "improve our chart panes, search the internet deeply, make them work
   like a pro / premium / advanced version".

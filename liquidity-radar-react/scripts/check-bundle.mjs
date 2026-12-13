@@ -45,10 +45,12 @@ const BUDGETS = [
   // Lazy ML chunks: loaded on demand (core 61, layers 51, cpu backend 33).
   { match: /tfjs-core|tfjs-layers|tfjs/, kb: 67 },
   // Lazy feature chunks, each opened on demand.
-  // 74 → 78 (2026-12-13, feature/orderbook-pro): the deep local order book,
-  // large-order walls layer + panel and the reworked depth heatmap ride in
-  // the chart chunk (~2.5 KB gz).
-  { match: /companionCharts/, kb: 78 },
+  // 74 → 80 (2026-12-13): the pro panes (#260) and the CVD / volume-profile
+  // / whale upgrade (#262) each added a few KB to this shared chart chunk;
+  // then 80 → 86 for the order book work (feature/orderbook-pro: deep local
+  // book, large-order walls layer + panel, reworked depth heatmap); measured
+  // 83 KB gz with all three merged.
+  { match: /companionCharts/, kb: 86 },
   { match: /^content-/, kb: 53 },
   { match: /^store-/, kb: 49 },
   { match: /AiAssistant/, kb: 41 },

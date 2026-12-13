@@ -434,7 +434,7 @@ export function connectStreams(cb: StreamsCallbacks): void {
       if (+d.T >= end) bucketStart = end
     }
     ingestTrade(state.symbol, bucketStart, +d.q, !!d.m)
-    ingestWhaleAgg(state.symbol, +d.a, p, +d.q, +d.T, !!d.m)
+    ingestWhaleAgg(state.symbol, +d.a, p, +d.q, +d.T, !!d.m, futures ? 'perp' : 'spot')
     const info: TradePrintInfo = {
       qty: +d.q,
       buyerMaker: !!d.m,

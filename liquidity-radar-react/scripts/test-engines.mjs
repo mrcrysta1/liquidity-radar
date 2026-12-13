@@ -5303,7 +5303,8 @@ if barstate.islast
   eq('vp mode: session bar count', V.profileCandles('session', cs).length, 24)
   eq('vp mode: visible range', V.profileCandles('visible', cs, { from: day, to: day + 2 * H }).length, 3)
   eq('vp mode: visible without a range falls back', V.profileCandles('visible', cs).length, V.profileWindow(cs).length)
-  eq('vp mode: all is the loaded window', V.profileCandles('all', cs).length, V.profileWindow(cs).length)
+  eq('vp mode: all is every loaded bar', V.profileCandles('all', cs).length, cs.length)
+  eq('vp mode: fixed is the last 24h window', V.profileCandles('fixed', cs).length, V.profileWindow(cs).length)
   eq('vp mode: guard', [V.isVpMode('session'), V.isVpMode('x')], [true, false])
 }
 

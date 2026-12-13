@@ -46,9 +46,22 @@ export function getMLState(): MLState {
 }
 
 let trainToken = 0
+/** How many candles the current (or in-flight) training run was given. */
+let trainBars = 0
+
+/**
+ * True when `n` candles are enough more history than the last run had to be
+ * worth a retrain. On a reload the chart first paints the device's stored
+ * copy (~300 bars) and the full history lands a moment later; training on the
+ * stored copy and never again left the holdout at ~69 bars instead of ~119.
+ */
+export function moreHistory(n: number, trainedOn: number): boolean {
+  return trainedOn > 0 && n >= trainedOn * 1.25 && n - trainedOn >= 40
+}
 
 export async function trainForSymbol(symbol: string, tf: string, candles: CandleFlat[]): Promise<void> {
   const token = ++trainToken
+  trainBars = candles.length
   ml.dispose(live)
   live = null
   state = { status: 'training', trained: null, prediction: null, symbol, tf }
@@ -122,6 +135,13 @@ function runForLatest(now = false): void {
   if (!latest) return
   const { symbol, tf, candles } = latest
   const same = state.symbol === symbol && state.tf === tf
+  // The full history arrived after a run on a shorter (stored) copy: retrain
+  // on all of it, superseding a run still in flight.
+  if (same && state.status !== 'error' && moreHistory(candles.length, trainBars)) {
+    if (now) void trainForSymbol(symbol, tf, candles)
+    else scheduleTrain()
+    return
+  }
   // Already training this pair, or already gave a verdict on it — either way
   // retraining from scratch would just burn the worker again.
   if (same && (state.status === 'training' || state.status === 'insufficient-data' || state.status === 'error')) return
@@ -172,6 +192,7 @@ export async function refreshPrediction(candles: CandleFlat[]): Promise<void> {
 
 export async function resetML(): Promise<void> {
   trainToken++
+  trainBars = 0
   ml.dispose(live)
   live = null
   state = { status: 'idle', trained: null, prediction: null, symbol: '', tf: '' }

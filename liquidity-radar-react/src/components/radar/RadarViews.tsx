@@ -25,12 +25,17 @@ import type { HomeIconId } from '../home/icons'
 import { getSeries, refreshSeries } from '../../features/home/homeData'
 import { evidence, pivots } from '../../features/analysis/insights'
 import {
+  INDICATORS,
+  INDICATOR_LABEL,
+  consensus,
   getConfluenceRows,
+  getConfluenceSymbol,
   confluenceSummary,
   onConfluenceChange,
 } from '../../features/analysis/confluence'
+import type { ConfluenceRow, IndicatorId, Verdict } from '../../features/analysis/confluence'
 import { getMLState, onMLChange, trainForSymbol } from '../../features/ml/store'
-import { holdoutSummary } from '../../features/ml/edge'
+import { directionCall, holdoutSummary, plattApply } from '../../features/ml/edge'
 import { getOverallStats, onPaperTradingChange } from '../../features/ml/paperTrading'
 import {
   getShowConfluence,
@@ -150,7 +155,7 @@ export function RadarHero() {
       <div className="rd-hero-act">
         <span
           className={'rd-trend ' + trend}
-          title="Majority read across the multi-timeframe analysis"
+          title="Weighted consensus of the multi-timeframe analysis (closed bars)"
         >
           <HomeIcon id="star" size={16} />
           <span>
@@ -436,15 +441,34 @@ function TradeSummary() {
   )
 }
 
+const when = (t: number | undefined) =>
+  t
+    ? new Date(t).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+    : '—'
+const p1 = (v: number) => (v * 100).toFixed(1) + '%'
+
 function DirectionModel() {
   useBump(onMLChange)
   useBump(onOverlayTogglesChange)
   const ml = getMLState()
   if (!getShowMLPrediction()) return null
   const pred = ml.prediction
-  const long = pred?.direction === 'up'
-  const conf = pred ? Math.round(pred.confidence * 100) : null
-  const acc = ml.trained?.backtestAccuracy
+  const tr = ml.trained
+  // The network's raw P(up), then Platt-calibrated on its own holdout.
+  const raw = pred ? (pred.direction === 'up' ? pred.confidence : 1 - pred.confidence) : null
+  const pUp = raw != null ? plattApply(tr?.calibration, raw) : null
+  const call = tr
+    ? directionCall({
+        accuracy: tr.backtestAccuracy,
+        baseline: tr.baselineAccuracy,
+        n: tr.backtestN,
+        brier: tr.backtestBrier,
+        baseRateBrier: tr.baseRateBrier,
+        pUp,
+      })
+    : null
+  const edge = call?.kind === 'edge' ? call : null
+  const horizon = tr ? `next ${tr.horizon} bars on ${tr.tf}` : ''
   return (
     <Card
       title="My Direction Model"
@@ -452,9 +476,14 @@ function DirectionModel() {
       className="rd-dm"
       right={
         <span className="rd-head-r">
-          <span className={'rd-tag ' + (ml.status === 'ready' ? 'up' : 'dim')}>
+          <span
+            className={'rd-tag ' + (edge ? (edge.side === 'up' ? 'up' : 'dn') : 'dim')}
+            title={call && call.kind === 'no-edge' ? 'No edge: ' + call.reason : undefined}
+          >
             {ml.status === 'ready'
-              ? 'AI Signal Active'
+              ? edge
+                ? 'Edge on holdout'
+                : 'No edge'
               : ml.status === 'training'
                 ? 'Training…'
                 : 'Not trained'}
@@ -465,15 +494,32 @@ function DirectionModel() {
         </span>
       }
     >
-      <p className="rd-sub">Neural network trained on this market&apos;s own candles</p>
+      <p className="rd-sub">
+        Neural network trained on this market&apos;s own candles · probabilities, not trade instructions
+      </p>
       <div className="rd-dm-body">
-        <div className="rd-dm-ring">
-          {pred ? (
-            <>
-              <Gauge value={conf ?? 50} label={long ? 'LONG' : 'SHORT'} size={128} />
-              <small>Current Bias</small>
-              <b className={long ? 'up' : 'dn'}>{long ? 'Long' : 'Short'}</b>
-            </>
+        <div className={'rd-dm-ring ' + (edge ? (edge.side === 'up' ? 'up' : 'dn') : 'neutral')}>
+          {pred && call ? (
+            edge ? (
+              <>
+                <Gauge
+                  value={(edge.side === 'up' ? edge.pUp : 1 - edge.pUp) * 100}
+                  label={edge.side === 'up' ? 'P(UP)' : 'P(DOWN)'}
+                  size={128}
+                />
+                <small>{horizon}</small>
+                <b className={edge.side === 'up' ? 'up' : 'dn'}>
+                  {p1(edge.pUp)} up
+                </b>
+              </>
+            ) : (
+              <>
+                <Gauge value={(pUp ?? 0.5) * 100} label="P(UP)" size={128} />
+                <small>{horizon}</small>
+                <b className="dim">No edge</b>
+                <small className="rd-dm-why">{call.kind === 'no-edge' ? call.reason : ''}</small>
+              </>
+            )
           ) : (
             <button
               type="button"
@@ -485,26 +531,68 @@ function DirectionModel() {
             </button>
           )}
         </div>
-        <div className="rd-dm-ev">
-          <h4>Analysis Result</h4>
-          <ul>
-            {evidence().map((e) => (
-              <li key={e.text} className={e.ok ? 'up' : 'dn'}>
-                <span aria-hidden="true">{e.ok ? '✓' : '✗'}</span>
-                {e.text}
-              </li>
-            ))}
-          </ul>
-          {acc != null && ml.trained && (
+        <div className="rd-dm-side">
+          {tr && (
+            <dl className="rd-dm-stats" aria-label="Holdout evidence">
+              <div>
+                <dt>Holdout hit rate</dt>
+                <dd>
+                  <b className={tr.backtestAccuracy > tr.baselineAccuracy ? 'up' : 'dn'}>{p1(tr.backtestAccuracy)}</b>{' '}
+                  vs {p1(tr.baselineAccuracy)} always-guess · n={tr.backtestN}
+                </dd>
+              </div>
+              <div>
+                <dt>Brier score</dt>
+                <dd>
+                  {tr.backtestBrier != null && tr.baseRateBrier != null ? (
+                    <>
+                      <b className={tr.backtestBrier < tr.baseRateBrier ? 'up' : 'dn'}>{tr.backtestBrier.toFixed(3)}</b> vs{' '}
+                      {tr.baseRateBrier.toFixed(3)} base rate (lower is better)
+                    </>
+                  ) : (
+                    '—'
+                  )}
+                </dd>
+              </div>
+              <div>
+                <dt>Calibration</dt>
+                <dd>{tr.ece != null ? 'ECE ' + p1(tr.ece) + ' on the holdout' : '—'}</dd>
+              </div>
+              <div>
+                <dt>Holdout window</dt>
+                <dd>
+                  {when(tr.holdoutFrom)} → {when(tr.holdoutTo)}
+                  {tr.bars ? ' · trained on ' + tr.bars + ' bars' : ''}
+                </dd>
+              </div>
+              <div>
+                <dt>Last trained</dt>
+                <dd>{when(tr.trainedAt)}</dd>
+              </div>
+            </dl>
+          )}
+          <div className="rd-dm-ev">
+            <h4>Rule checklist</h4>
+            <small className="rd-dm-note">Separate rule-based read, not the model&apos;s reasons</small>
+            <ul>
+              {evidence().map((e) => (
+                <li key={e.text} className={e.ok ? 'up' : 'dn'}>
+                  <span aria-hidden="true">{e.ok ? '✓' : '✗'}</span>
+                  {e.text}
+                </li>
+              ))}
+            </ul>
+          </div>
+          {tr && (
             <small className="rd-foot">
               {holdoutSummary({
-                accuracy: acc,
-                baseline: ml.trained.baselineAccuracy,
-                n: ml.trained.backtestN,
-                brier: ml.trained.backtestBrier,
-                baseRateBrier: ml.trained.baseRateBrier,
+                accuracy: tr.backtestAccuracy,
+                baseline: tr.baselineAccuracy,
+                n: tr.backtestN,
+                brier: tr.backtestBrier,
+                baseRateBrier: tr.baseRateBrier,
               })}{' '}
-              Not a guarantee.
+              Not a guarantee. Not financial advice.
             </small>
           )}
         </div>
@@ -513,52 +601,129 @@ function DirectionModel() {
   )
 }
 
+const VOTE_CLS = { 1: 'up', 0: 'dim', [-1]: 'dn' } as Record<number, string>
+const VOTE_TXT = { 1: '▲', 0: '•', [-1]: '▼' } as Record<number, string>
+const verdictTxt = (v: Verdict | null) =>
+  v == null ? '…' : v === 'bull' ? 'Bullish' : v === 'bear' ? 'Bearish' : 'Neutral'
+const sgn = (v: number, d = 2) => (v >= 0 ? '+' : '') + v.toFixed(d)
+
+/** The raw number behind one indicator's vote on one timeframe (cell tooltip). */
+function cellTip(k: IndicatorId, r: ConfluenceRow): string {
+  switch (k) {
+    case 'ema':
+      return `EMA20 is ${sgn(r.emaGapPct)}% vs EMA50 (±0.05% counts as flat)`
+    case 'price':
+      return `Close ${pfmt(r.close)} is ${sgn(r.trendPct)}% from EMA20 (±0.05% counts as flat)`
+    case 'macd':
+      return `MACD(12,26,9) histogram ${sgn(r.macdHist, 4)}`
+    case 'rsi':
+      return `RSI(14) ${r.rsi.toFixed(1)} (above 55 bullish, below 45 bearish)`
+    case 'st':
+      return `SuperTrend(10, 3) ${r.stDir === 1 ? 'up' : 'down'}`
+  }
+}
+
 function MultiTimeframe() {
   useBump(onConfluenceChange)
   useBump(onOverlayTogglesChange)
   if (!getShowConfluence()) return null
   const rows = getConfluenceRows()
+  const c = consensus(rows)
+  const sym = getConfluenceSymbol()
   return (
-    <Card title="Multi-Timeframe Analysis" icon="overview" className="rd-mtf">
-      <table>
-        <thead>
-          <tr>
-            <th>TF</th>
-            <th>Trend</th>
-            <th>RSI</th>
-            <th>Signal</th>
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((r) => {
-            const v = r.loading ? null : r.verdict
-            return (
-              <tr key={r.tf}>
-                <td className="mono">{r.tf}</td>
-                <td className={v === 'bull' ? 'up' : v === 'bear' ? 'dn' : 'dim'}>
-                  {v == null
-                    ? '…'
-                    : v === 'bull'
-                      ? 'Bullish ↑'
-                      : v === 'bear'
-                        ? 'Bearish ↓'
-                        : 'Neutral →'}
-                </td>
-                <td className="mono dim">{r.loading ? '' : r.rsi.toFixed(0)}</td>
-                <td>
-                  {v && (
-                    <span
-                      className={'rd-tag ' + (v === 'bull' ? 'up' : v === 'bear' ? 'dn' : 'dim')}
-                    >
-                      {v === 'bull' ? 'Long' : v === 'bear' ? 'Short' : 'Wait'}
-                    </span>
-                  )}
-                </td>
+    <Card
+      title="Multi-Timeframe Analysis"
+      icon="overview"
+      className="rd-mtf"
+      right={
+        <span className="rd-head-r">
+          <span
+            className={'rd-tag ' + (c.signal === 'bull' ? 'up' : c.signal === 'bear' ? 'dn' : 'dim')}
+            title={`A signal needs ${c.need} of ${Math.max(c.loaded, 3)} timeframes to agree`}
+          >
+            {c.loaded < 3
+              ? 'Loading…'
+              : c.signal
+                ? `${c.signal === 'bull' ? 'Long' : 'Short'} · ${c.signal === 'bull' ? c.bulls : c.bears}/${c.loaded} agree`
+                : `No signal · ${Math.max(c.bulls, c.bears)}/${c.loaded} agree`}
+          </span>
+        </span>
+      }
+    >
+      <p className="rd-sub">
+        {sym ? sym.replace(/USDT$/, '') + ' · ' : ''}closed bars only; higher timeframes weigh more
+      </p>
+      {rows.length ? (
+        <div className="table-scroll">
+          <table className="rd-mtf-heat">
+            <thead>
+              <tr>
+                <th scope="col">Indicator</th>
+                {rows.map((r) => (
+                  <th key={r.tf} scope="col" className="mono" title={'Weight ' + Math.round((c.weights[r.tf] ?? 0) * 100) + '%'}>
+                    {r.tf === '1d' ? '1D' : r.tf === '1w' ? '1W' : r.tf === '3d' ? '3D' : r.tf}
+                  </th>
+                ))}
               </tr>
-            )
-          })}
-        </tbody>
-      </table>
+            </thead>
+            <tbody>
+              {INDICATORS.map((k) => (
+                <tr key={k}>
+                  <th scope="row">{INDICATOR_LABEL[k]}</th>
+                  {rows.map((r) => (
+                    <td
+                      key={r.tf}
+                      className={'rd-cell ' + (r.loading ? 'dim' : VOTE_CLS[r.votes[k]])}
+                      title={r.loading ? 'Loading…' : r.tf + ': ' + cellTip(k, r)}
+                    >
+                      {r.loading ? '…' : k === 'rsi' ? r.rsi.toFixed(0) : VOTE_TXT[r.votes[k]]}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+              <tr className="rd-mtf-tf">
+                <th scope="row">Timeframe read</th>
+                {rows.map((r) => {
+                  const v = r.loading ? null : r.verdict
+                  return (
+                    <td
+                      key={r.tf}
+                      className={'rd-cell ' + (v === 'bull' ? 'up' : v === 'bear' ? 'dn' : 'dim')}
+                      title={
+                        r.loading
+                          ? 'Loading…'
+                          : `Net vote ${sgn(r.score * 5, 0)} of 5 on the bar that opened ${new Date(r.barTime).toLocaleString()}` +
+                            (r.forming ? ` · forming bar reads ${verdictTxt(r.forming)} (can still change)` : '')
+                      }
+                    >
+                      {verdictTxt(v)}
+                      {r.forming && v && r.forming !== v ? <sup className="rd-forming">*</sup> : null}
+                    </td>
+                  )
+                })}
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      ) : (
+        <Loading className="rd-empty">Loading timeframes…</Loading>
+      )}
+      <div className="rd-mtf-cons">
+        <span>Weighted consensus</span>
+        <span className="rd-mtf-bar" aria-hidden="true">
+          <i
+            className={c.pct >= 0 ? 'up' : 'dn'}
+            style={{ left: c.pct >= 0 ? '50%' : 50 + c.pct / 2 + '%', width: Math.abs(c.pct) / 2 + '%' }}
+          />
+        </span>
+        <b className={c.verdict === 'bull' ? 'up' : c.verdict === 'bear' ? 'dn' : 'dim'}>
+          {c.loaded ? sgn(c.pct, 0) + '%' : '—'}
+        </b>
+      </div>
+      <small className="rd-foot">
+        ▲ bullish · ▼ bearish · • flat. * the still-forming bar reads differently. The five reads all come from the
+        same closes, so they overlap: agreement is one opinion said several ways, not independent confirmation.
+      </small>
     </Card>
   )
 }
