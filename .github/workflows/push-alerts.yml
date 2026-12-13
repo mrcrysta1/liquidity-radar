@@ -1,0 +1,67 @@
+# Background push alerts, scheduled fallback: every 5 minutes, one pass of
+# the evaluator (radar-worker/src/push.ts --once) judges every signed-in
+# user's synced alerts against Binance and sends a Firebase push to their
+# phones. An always-on `npm run push` (seconds, not minutes) makes these runs
+# skip themselves via its heartbeat. GitHub may delay or drop scheduled runs
+# under load; perpetual-only symbols (gold) cannot be judged from GitHub's US
+# runners (fapi.binance.com answers 451).
+#
+# Secrets: FCM_SERVICE_ACCOUNT_B64 (base64 of the Firebase service-account
+# JSON), SUPABASE_URL (or VITE_WHALE_DB_URL) and SUPABASE_SERVICE_ROLE_KEY.
+# Missing any of them: the run says which and stops, green.
+# Database: run radar-worker/sql/014_push_alerts.sql once in Supabase first.
+name: Push alerts
+
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: push-alerts
+  cancel-in-progress: false
+
+jobs:
+  pass:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Secrets configured?
+        id: cfg
+        env:
+          FCM: ${{ secrets.FCM_SERVICE_ACCOUNT_B64 }}
+          S_URL: ${{ secrets.SUPABASE_URL }}
+          S_URL2: ${{ secrets.VITE_WHALE_DB_URL }}
+          S_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          missing=""
+          [ -z "$FCM" ] && missing="$missing FCM_SERVICE_ACCOUNT_B64"
+          [ -z "$S_URL" ] && [ -z "$S_URL2" ] && missing="$missing SUPABASE_URL"
+          [ -z "$S_KEY" ] && missing="$missing SUPABASE_SERVICE_ROLE_KEY"
+          if [ -n "$missing" ]; then
+            echo "::notice::Push alerts are off: add the repository secret(s)$missing (Settings → Secrets and variables → Actions)"
+            echo on=false >> "$GITHUB_OUTPUT"
+          else
+            echo on=true >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.cfg.outputs.on == 'true'
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - if: steps.cfg.outputs.on == 'true'
+        uses: actions/setup-node@v5
+        with:
+          # Node 24: the worker runs .ts files directly with built-in type stripping.
+          node-version: 24
+      - if: steps.cfg.outputs.on == 'true'
+        name: One evaluator pass
+        working-directory: radar-worker
+        # No npm install: the evaluator uses only Node built-ins and fetch.
+        run: node src/push.ts --once
+        env:
+          FCM_SERVICE_ACCOUNT_B64: ${{ secrets.FCM_SERVICE_ACCOUNT_B64 }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL || secrets.VITE_WHALE_DB_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
