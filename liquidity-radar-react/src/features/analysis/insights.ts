@@ -23,7 +23,7 @@ function pivots() {
   }
 }
 
-export /** Plain-language checks behind the model's call, each from live indicators. */
+export /** Plain-language rule checks from live indicators (a rule checklist, independent of the direction model). */
 function evidence() {
   const cs = candles()
   const closes = cs.map((c) => c.c)
