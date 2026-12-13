@@ -10,6 +10,8 @@
   "scripts": {
     "start": "node src/index.ts",
     "bot": "node src/bot.ts",
+    "push": "node src/push.ts",
+    "push:once": "node src/push.ts --once",
     "train": "node src/train.ts",
     "selftest": "node src/selftest.ts",
     "audit": "node scripts/audit.ts",
