@@ -4901,6 +4901,13 @@ if barstate.islast
     { kind: 'web', version: 'fff1234def56', url: 'https://x/web.zip', checksum: D },
   )
   eq('update: native changed → APK, not a web bundle', U.planUpdate(rel('99999999', 'fff1234def56'), run('abc1234def56', '2.0.8-n0a1b2c3d')), { kind: 'apk' })
+  {
+    const sum = 'a'.repeat(64)
+    const r = { name: 'x', assets: [{ name: 'LiquidityRadar.apk', browser_download_url: 'u', digest: 'sha256:' + sum }] }
+    eq('update: APK checksum read from the release asset', U.apkSha256(r), sum)
+    eq('update: no digest → no checksum', U.apkSha256({ assets: [{ name: 'LiquidityRadar.apk', browser_download_url: 'u' }] }), undefined)
+    eq('update: malformed digest ignored', U.apkSha256({ assets: [{ name: 'LiquidityRadar.apk', browser_download_url: 'u', digest: 'md5:zz' }] }), undefined)
+  }
   eq('update: older APK without fingerprint → APK once', U.planUpdate(rel('0a1b2c3d', 'fff1234def56'), run('', '2.0.7')), { kind: 'apk' })
   eq('update: old-style release, newer build → APK', U.planUpdate(rel(null, null), run('x', '2.0.7', 70)), { kind: 'apk' })
   eq('update: old-style release, same build → nothing', U.planUpdate(rel(null, null), run('x', '2.0.9', 90)), { kind: 'none' })
