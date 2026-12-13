@@ -202,6 +202,42 @@ export function computeVolumeProfile(
   return buildVolumeProfile(profileWindow(candles, windowMs), rows, valueArea)
 }
 
+/**
+ * Developing POC: the POC row after each bar of `w`, bar by bar, on the final
+ * profile's own rows (`vp` = buildVolumeProfile(w, …)), TradingView style.
+ * Each bar's volume is spread exactly as buildVolumeProfile spreads it, in the
+ * same order, so the running row totals after the last bar are the profile's
+ * own and the last value is vp.pocIdx. Ties go to the lower row, as in the
+ * final POC. Incremental: only the rows a bar touches can overtake, so the
+ * POC moves only when one of them does. Bars with no volume repeat the
+ * previous value.
+ */
+export function developingPoc(w: CandleFlat[], vp: VolumeProfile): number[] {
+  const rows = vp.buckets.length
+  const acc = new Array(rows).fill(0) as number[]
+  const out = new Array<number>(w.length)
+  const row = (p: number) => Math.max(0, Math.min(rows - 1, Math.floor((p - vp.lo) / vp.binSize)))
+  let poc = 0
+  for (let k = 0; k < w.length; k++) {
+    const c = w[k]
+    const vol = Number(c.v) || 0
+    if (vol > 0) {
+      const a = row(c.l)
+      const b = row(c.h)
+      const share = vol / (b - a + 1)
+      for (let i = a; i <= b; i++) acc[i] += share
+      for (let i = a; i <= b; i++) if (acc[i] > acc[poc] || (acc[i] === acc[poc] && i < poc)) poc = i
+    }
+    out[k] = poc
+  }
+  return out
+}
+
+/** Price of a row's middle (where the POC line is drawn). */
+export function rowMid(vp: VolumeProfile, i: number): number {
+  return vp.lo + (i + 0.5) * vp.binSize
+}
+
 /** POC price of a profile: the middle of its busiest row. */
 export function pocPrice(vp: VolumeProfile): number {
   return vp.lo + (vp.pocIdx + 0.5) * vp.binSize

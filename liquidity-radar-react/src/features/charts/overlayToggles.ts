@@ -31,8 +31,9 @@ let showVP = storageGet<boolean>(VP_KEY, true)
 
 /**
  * Volume profile look: rows (price buckets), value-area %, row colouring
- * (value area, taker up/down, net delta), naked session POCs, and which bars
- * it profiles (visible range, today's session, last 24 h, all loaded).
+ * (value area, taker up/down, net delta), naked session POCs, the developing
+ * POC (off by default), and which bars it profiles (visible range, today's
+ * session, last 24 h, all loaded).
  */
 export interface VolumeProfileSettings {
   rows: number
@@ -40,10 +41,17 @@ export interface VolumeProfileSettings {
   display: VpDisplay
   naked: boolean
   mode: VpMode
+  /** Developing POC: the POC bar by bar through the profiled bars. */
+  dpoc: boolean
 }
 type StoredVP = Partial<VolumeProfileSettings> & { split?: boolean; v?: number }
-function readVPSettings(): VolumeProfileSettings {
-  const raw = storageGet<StoredVP | null>(VP_SETTINGS_KEY, null) || {}
+/**
+ * Saved volume-profile settings → current ones. Anything missing or invalid
+ * takes its default; settings saved before an option existed keep everything
+ * else (the developing POC, added later, starts off).
+ */
+export function normalizeVPSettings(stored: StoredVP | null | undefined): VolumeProfileSettings {
+  const raw = stored || {}
   // Before v2 "All loaded" was the default and really profiled only the last
   // 24 h; nobody chose it for what it now means, so it moves to the new
   // default (visible range). Pick "All loaded" again to keep it.
@@ -54,7 +62,11 @@ function readVPSettings(): VolumeProfileSettings {
     display: isVpDisplay(raw.display) ? raw.display : raw.split === true ? 'updown' : 'va',
     naked: raw.naked !== false,
     mode: isVpMode(raw.mode) && !legacyAll ? raw.mode : VP_MODE_DEFAULT,
+    dpoc: raw.dpoc === true,
   }
+}
+function readVPSettings(): VolumeProfileSettings {
+  return normalizeVPSettings(storageGet<StoredVP | null>(VP_SETTINGS_KEY, null))
 }
 let vpSettings = readVPSettings()
 let showConfluence = storageGet<boolean>(MTF_KEY, true)
@@ -112,13 +124,15 @@ export function setVolumeProfileSettings(patch: Partial<VolumeProfileSettings>):
     display: isVpDisplay(patch.display) ? patch.display : vpSettings.display,
     naked: patch.naked ?? vpSettings.naked,
     mode: isVpMode(patch.mode) ? patch.mode : vpSettings.mode,
+    dpoc: patch.dpoc ?? vpSettings.dpoc,
   }
   if (
     next.rows === vpSettings.rows &&
     next.valueArea === vpSettings.valueArea &&
     next.display === vpSettings.display &&
     next.naked === vpSettings.naked &&
-    next.mode === vpSettings.mode
+    next.mode === vpSettings.mode &&
+    next.dpoc === vpSettings.dpoc
   )
     return
   vpSettings = next

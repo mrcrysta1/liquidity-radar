@@ -7034,6 +7034,171 @@ plot(request.security("ETHUSDT", "60", ta.sma(close, 2)), "eth")`
   eq('ind: emaArr and emaSeries agree at length 1 (no warm-up)', I.emaArr(closes, 1), I.emaSeries(closes, 1))
 }
 
+// ---- order flow: spot vs perp CVD (USD notional) + developing POC ----
+{
+  const SP = await import(src('features/delta/spotPerpCvd.ts'))
+  const C = await import(src('features/delta/cvd.ts'))
+  const VPm = await import(src('features/charts/volumeProfile.ts'))
+  const T = await import(src('services/timeframe.ts'))
+  const M = 60_000
+  // Binance kline row: [t, o, h, l, c, v, T, q, n, tb, tbq, ignore]
+  const k = (t, v, q, tb, tbq) => [t, '1', '1', '1', '1', String(v), t + M - 1, String(q), 5, String(tb), String(tbq), '0']
+  const r0 = SP.flowRowFromKline(k(0, 10, 1000, 7, 720))
+  eq('spcvd: kline row parsed (fields 0/5/7/9/10)', r0, { t: 0, v: 10, q: 1000, tb: 7, tbq: 720 })
+  eq(
+    'spcvd: short / junk kline rows rejected',
+    [SP.flowRowFromKline([1, 2, 3]), SP.flowRowFromKline(null), SP.flowRowFromKline(k('x', 1, 1, 1, 1))],
+    [null, null, null],
+  )
+  eq('spcvd: USD delta = taker buy quote - taker sell quote', SP.usdDelta(r0), 720 - 280)
+  eq('spcvd: coin delta = 2 tb - v', SP.baseDelta(r0), 4)
+  // USD delta is the exact sum of price x qty of aggressive trades, not delta x close:
+  // 2 buys of 1 @ 100 and 1 sell of 1 @ 50 -> +150 USD, though coin delta x close(50) = 50.
+  const trades = [
+    { p: 100, q: 1, buy: true },
+    { p: 100, q: 1, buy: true },
+    { p: 50, q: 1, buy: false },
+  ]
+  const tradeRow = {
+    t: 0,
+    v: trades.reduce((a, x) => a + x.q, 0),
+    tb: trades.filter((x) => x.buy).reduce((a, x) => a + x.q, 0),
+    q: trades.reduce((a, x) => a + x.p * x.q, 0),
+    tbq: trades.filter((x) => x.buy).reduce((a, x) => a + x.p * x.q, 0),
+  }
+  eq('spcvd: USD delta is the signed notional of the trades', SP.usdDelta(tradeRow), 150)
+  ok('spcvd: ... which differs from coin delta x close', SP.baseDelta(tradeRow) * 50 !== 150)
+
+  const row = (t, d) => ({ t, v: 0, tb: 0, q: 0, tbq: d / 2 }) // usdDelta = d
+  // mergeRows: forming bar replaced by its fresh copy, ascending, store untouched.
+  const store = [row(0, 1), row(M, 2)]
+  const merged = SP.mergeRows(store, [row(M, 5), row(2 * M, 3)])
+  eq(
+    'spcvd: merge replaces the forming bar and appends',
+    merged.map((r) => [r.t, SP.usdDelta(r)]),
+    [
+      [0, 1],
+      [M, 5],
+      [2 * M, 3],
+    ],
+  )
+  eq('spcvd: merge leaves the store as it was', store.map(SP.usdDelta), [1, 2])
+  ok('spcvd: merge with nothing new returns the store', SP.mergeRows(store, []) === store)
+
+  // Aligned to the chart's bars: same maths as the single-market CVD when the bars match.
+  const times = [0, M, 2 * M, 3 * M, 4 * M]
+  const rows = times.map((t, i) => row(t, [5, -2, 3, 1, -4][i]))
+  const a = SP.alignedCvd(times, rows, SP.usdDelta, 'loaded')
+  eq('spcvd: matching bars -> plain running sum', a.cvd, [5, 3, 6, 7, 3])
+  eq('spcvd: matching bars -> per-bar deltas', a.deltas, [5, -2, 3, 1, -4])
+  eq('spcvd: equals cvdSeries over the same deltas', a.cvd, C.cvdSeries(times, a.deltas, 'loaded'))
+  const vis = SP.alignedCvd(times, rows, SP.usdDelta, 'visible', { visibleFrom: 2 * M })
+  eq('spcvd: visible reset zeroes just before the left edge', vis.cvd, [2, 0, 3, 4, 0])
+  // Session reset across a UTC midnight on 1h bars.
+  const H = 60 * M
+  const D0 = Date.UTC(2026, 11, 13)
+  const st = [D0 - 2 * H, D0 - H, D0, D0 + H]
+  const ss = SP.alignedCvd(
+    st,
+    st.map((t) => row(t, 10)),
+    SP.usdDelta,
+    'session',
+    { barMs: H },
+  )
+  eq('spcvd: session reset restarts at the UTC day', ss.cvd, [10, 20, 10, 20])
+  // A gap on the chart: the market's row in the missing bucket counts toward the next chart bar.
+  const gapT = [0, M, 3 * M]
+  const g = SP.alignedCvd(gapT, [row(0, 1), row(M, 1), row(2 * M, 4), row(3 * M, 1)], SP.usdDelta, 'loaded')
+  eq('spcvd: row in a chart gap folds into the next bar', g.deltas, [1, 1, 5])
+  eq('spcvd: nothing lost to the gap', g.cvd[2], 7)
+  // Market history shorter than the chart: null before its first row, not a made-up zero line.
+  const short = SP.alignedCvd(times, [row(2 * M, 3), row(3 * M, 1)], SP.usdDelta, 'loaded')
+  eq('spcvd: bars before the first / after the last market row read null', short.cvd, [null, null, 3, 4, null])
+  // A chart bar the market has no row for holds the line.
+  const hole = SP.alignedCvd(times, [row(0, 2), row(M, 2), row(3 * M, 2), row(4 * M, 2)], SP.usdDelta, 'loaded')
+  eq('spcvd: a missing market row adds 0', hole.cvd, [2, 4, 4, 6, 8])
+  eq(
+    'spcvd: rows outside the chart are left out',
+    SP.alignedCvd([M, 2 * M], [row(0, 9), row(M, 1), row(2 * M, 1), row(3 * M, 9)], SP.usdDelta, 'loaded').cvd,
+    [1, 2],
+  )
+  eq('spcvd: no rows -> all null', SP.alignedCvd(times, [], SP.usdDelta, 'loaded').cvd, [null, null, null, null, null])
+  eq('spcvd: no bars -> empty', SP.alignedCvd([], rows, SP.usdDelta, 'loaded').cvd, [])
+  // Resampled interval: 15m base rows folded into 45m chart bars via bucketIndex.
+  const def45 = T.tfDef('45m')
+  const b15 = 15 * M
+  const chart45 = [D0, D0 + 3 * b15, D0 + 6 * b15]
+  const base15 = Array.from({ length: 9 }, (_, i) => row(D0 + i * b15, i + 1))
+  const r45 = SP.alignedCvd(chart45, base15, SP.usdDelta, 'loaded', { bucketOf: (t) => T.bucketIndex(t, def45) })
+  eq('spcvd: 45m bars sum their three 15m rows', r45.deltas, [1 + 2 + 3, 4 + 5 + 6, 7 + 8 + 9])
+  eq('spcvd: 45m CVD', r45.cvd, [6, 21, 45])
+
+  // Lead: only when the markets disagree; the forming (last) bar is left out.
+  const L = SP.leadOf([1, 1, 1, 99], [-3, -3, -3, -99], 3)
+  eq('spcvd: perp selling harder than spot buys -> perp-led', [L.lead, L.spot, L.perp, L.bars], ['perp-led', 3, -9, 3])
+  eq('spcvd: spot flow larger and opposite -> spot-led', SP.leadOf([-5, -5, 0], [1, 1, 0], 2).lead, 'spot-led')
+  eq('spcvd: agreeing markets -> no lead', SP.leadOf([1, 1, 1], [2, 2, 2], 2).lead, null)
+  eq('spcvd: a flat side -> no lead', SP.leadOf([0, 0, 0], [2, 2, 2], 2).lead, null)
+  eq('spcvd: too little history -> no lead', SP.leadOf([1, 2], [-1, -2], 5), { lead: null, spot: 0, perp: 0, bars: 0 })
+  eq('spcvd: the forming bar cannot flip the read', SP.leadOf([1, 1, -1000], [-1, -3, 1000], 2).lead, 'perp-led')
+
+  // ---- developing POC ----
+  const bar = (t, h, l, v) => ({ t, o: l, h, l, c: h, v })
+  const w = [
+    bar(0, 101, 100, 10),
+    bar(M, 101, 100, 5),
+    bar(2 * M, 110, 109, 30),
+    bar(3 * M, 105, 104, 1),
+    bar(4 * M, 110, 100, 0),
+  ]
+  const vp = VPm.buildVolumeProfile(w, 10, 0.7)
+  const dev = VPm.developingPoc(w, vp)
+  eq('dpoc: one value per bar', dev.length, w.length)
+  eq('dpoc: starts at the first busiest row, moves when another row overtakes', dev, [0, 0, 9, 9, 9])
+  eq('dpoc: last value is the profile POC', dev[dev.length - 1], vp.pocIdx)
+  near('dpoc: rowMid of the POC is pocPrice', VPm.rowMid(vp, vp.pocIdx), VPm.pocPrice(vp))
+  // Ties keep the lower row, as the final POC does.
+  const tie = [bar(0, 101, 100, 10), bar(M, 110, 108, 10)]
+  const vt = VPm.buildVolumeProfile(tie, 10, 0.7)
+  eq('dpoc: a tie keeps the lower row', VPm.developingPoc(tie, vt), [0, 0])
+  eq('dpoc: ... same as the final POC', vt.pocIdx, 0)
+  const z = [bar(0, 101, 100, 0)]
+  eq('dpoc: zero-volume bars repeat the previous value', VPm.developingPoc(z, VPm.buildVolumeProfile(z, 10, 0.7)), [0])
+  // Random walks: the last developing POC always equals the full profile's POC,
+  // and each step equals the busiest row of the bars so far on the final rows.
+  let seed = 7
+  const rnd = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648
+  let allMatch = true
+  let prefixMatch = true
+  for (let run = 0; run < 25; run++) {
+    let p = 100
+    const ws = []
+    for (let i = 0; i < 60; i++) {
+      const o = p
+      p += (rnd() - 0.5) * 4
+      ws.push({ t: i * M, o, c: p, h: Math.max(o, p) + rnd(), l: Math.min(o, p) - rnd(), v: rnd() < 0.1 ? 0 : rnd() * 50 })
+    }
+    const prof = VPm.buildVolumeProfile(ws, 24, 0.7)
+    const d = VPm.developingPoc(ws, prof)
+    if (d[d.length - 1] !== prof.pocIdx) allMatch = false
+    const rw = (x) => Math.max(0, Math.min(23, Math.floor((x - prof.lo) / prof.binSize)))
+    for (const cut of [1, 10, 33]) {
+      const acc = new Array(24).fill(0)
+      for (const c of ws.slice(0, cut)) {
+        if (!(c.v > 0)) continue
+        const a0 = rw(c.l)
+        const b0 = rw(c.h)
+        for (let i = a0; i <= b0; i++) acc[i] += c.v / (b0 - a0 + 1)
+      }
+      let best = 0
+      for (let i = 1; i < 24; i++) if (acc[i] > acc[best]) best = i
+      if (d[cut - 1] !== best) prefixMatch = false
+    }
+  }
+  ok('dpoc: last value equals the POC over 25 random walks', allMatch)
+  ok('dpoc: each step equals the busiest row of the bars so far', prefixMatch)
+}
+
 console.log('\n' + pass + ' passed, ' + fails.length + ' failed')
 if (fails.length) {
   fails.forEach((f) => console.log('  FAIL  ' + f))

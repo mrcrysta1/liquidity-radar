@@ -18,6 +18,28 @@ Entry format:
 
 ---
 
+## 2026-12-13 — Spot vs perp CVD + developing POC
+- Asked: order-flow leftovers, CoinGlass style: spot CVD and perp CVD side by
+  side in the Delta / CVD pane, in USD, with a spot / perp / both setting and
+  the CVD badge showing both; a developing POC on the volume profile
+  (optionally HVN/LVN).
+- Done (branch feature/cvd-spot-perp-dpoc): new "Spot + Perp CVD" view in the
+  pane (pane gear + Panes menu) with a "Markets" choice (both / spot only /
+  perp only). Both lines are USD notional (taker buy quote - taker sell quote
+  from each market's Binance klines: spot api.binance.com with the
+  data-api.binance.vision fallback, perp fapi), aligned to the chart's bars
+  with the same session / visible / all-loaded reset; resampled intervals are
+  folded via bucketIndex; the forming bar comes from a 5 s REST poll
+  (pollScheduler, stops while hidden). Legend and badge show the S / P values
+  and "perp-led" / "spot-led" when the two disagree over the last 20 closed
+  bars. Volume profile: "Developing POC" switch (off by default) draws the
+  stepped POC bar by bar through the profiled bars; its last value equals the
+  POC.
+- Status/numbers: engine tests 2602 (new spot/perp + dPOC block, including a
+  25-run random-walk brute-force check); vitest settings tests updated.
+- Open: HVN/LVN markers not built; the perp line needs a Binance USDT
+  perpetual (otherwise a note, spot only); seconds intervals show spot only.
+
 ## 2026-12-13 — Liquidations overlay, whale thresholds, ML no-edge
 - Asked: liquidations on the main chart behind the candles (longs vs shorts
   coloured, sized by USD, with a toggle); whale bubbles that do not crowd

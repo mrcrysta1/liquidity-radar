@@ -11,6 +11,8 @@ import type { CandleFlat } from '../../services/market'
 import {
   buildVolumeProfile,
   bucketPriceRange,
+  developingPoc,
+  rowMid,
   nakedPocs,
   plotRightEdge,
   profileCandles,
@@ -121,6 +123,10 @@ function visibleSpan(): { from: number; to: number } | null {
 // plus, for a visible-range profile, the span on screen.
 let memoKey = ''
 let memoVp: VolumeProfile | null = null
+/** The bars memoVp profiles, for the developing POC. */
+let memoW: CandleFlat[] = []
+/** Developing POC rows of memoW, built on first use per profile. */
+let memoDev: number[] | null = null
 function profileFor(
   candles: CandleFlat[],
   rows: number,
@@ -138,6 +144,8 @@ function profileFor(
     memoKey = key
     const w = n ? profileCandles(mode, candles, span) : []
     memoVp = w.length ? buildVolumeProfile(w, rows, valueArea / 100) : null
+    memoW = w
+    memoDev = null
     // The bars profiled (first open time, last open time, count), for checks.
     if (canvas) canvas.dataset.span = w.length ? w[0].t + ',' + w[w.length - 1].t + ',' + w.length : ''
   }
@@ -172,7 +180,7 @@ function paint(candles: CandleFlat[]): void {
   if (!getShowVolumeProfile()) return
   if (!cvW || !cvH) return
 
-  const { rows, valueArea, display, mode, naked } = getVolumeProfileSettings()
+  const { rows, valueArea, display, mode, naked, dpoc } = getVolumeProfileSettings()
   const vp = profileFor(candles, rows, valueArea, mode)
   if (!vp) return
   // The levels, readable from the page (tests and checks compare them with
@@ -286,7 +294,60 @@ function paint(candles: CandleFlat[]): void {
     ctx.fillText(label, lineEnd - 2, ly)
   })
   if (naked) paintNaked(ctx, candles, rows, lineEnd, ch)
+  if (dpoc) paintDevelopingPoc(ctx, vp, lineEnd, ch)
+  else delete canvas.dataset.dpoc
   ctx.restore()
+}
+
+const DPOC_COLOR = 'rgba(255,82,130,.9)'
+
+/**
+ * Developing POC: a stepped line through the profiled bars, each step at the
+ * POC the profile had after that bar (volumeProfile.developingPoc), from the
+ * first profiled bar to the last, then on to the POC labels.
+ */
+function paintDevelopingPoc(ctx: CanvasRenderingContext2D, vp: VolumeProfile, lineEnd: number, ch: number): void {
+  if (!memoW.length) return
+  memoDev ??= developingPoc(memoW, vp)
+  const dev = memoDev
+  // The last value, readable from the page: it must equal the POC.
+  canvas!.dataset.dpoc = String(+rowMid(vp, dev[dev.length - 1]).toPrecision(10))
+  const ts = chart.timeScale()
+  ctx.strokeStyle = DPOC_COLOR
+  ctx.lineWidth = 1.5
+  ctx.setLineDash([])
+  ctx.beginPath()
+  let started = false
+  let prevY = 0
+  for (let k = 0; k < memoW.length; k++) {
+    const x = ts.timeToCoordinate(Math.floor(memoW[k].t / 1000))
+    const y = candleSeries.priceToCoordinate(rowMid(vp, dev[k]))
+    if (x == null || y == null) continue
+    if (!started) {
+      ctx.moveTo(x, y)
+      started = true
+    } else {
+      // Hold the previous level up to this bar, then step.
+      ctx.lineTo(x, prevY)
+      if (y !== prevY) ctx.lineTo(x, y)
+    }
+    prevY = y
+  }
+  if (!started) return
+  // Carry the last level a little past the last bar (not into the profile bars).
+  const lastX = ts.timeToCoordinate(Math.floor(memoW[memoW.length - 1].t / 1000))
+  if (lastX != null) ctx.lineTo(Math.min(lineEnd, lastX + 6), prevY)
+  ctx.stroke()
+  if (prevY >= 0 && prevY <= ch && lastX != null) {
+    ctx.font = '10px "JetBrains Mono", monospace'
+    ctx.textBaseline = 'middle'
+    ctx.textAlign = 'left'
+    const lx = Math.min(lastX + 8, lineEnd - 34)
+    ctx.fillStyle = 'rgba(10,14,22,.62)'
+    ctx.fillRect(lx - 2, prevY + 2, 34, 11)
+    ctx.fillStyle = DPOC_COLOR
+    ctx.fillText('dPOC', lx, prevY + 7.5)
+  }
 }
 
 // Naked POCs: prior UTC-day sessions' POCs no later bar has traded through,

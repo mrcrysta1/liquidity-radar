@@ -6386,6 +6386,12 @@ html.native-app :is(input,textarea,select,[contenteditable="true"]){-webkit-user
 .delta-pop .dl-check{justify-content:flex-start}
 .delta-pop small{color:var(--dim);line-height:1.35}
 [data-theme="light"] .delta-legend{background:rgb(255 255 255/.8)}
+.delta-legend .dl-spot{color:#ff9800}
+.delta-legend .dl-perp{color:#29b6f6}
+.delta-legend .dl-val.dl-note{color:var(--dim)}
+.delta-legend .dl-lead{padding:0 4px;border:1px solid currentColor;border-radius:4px;font-size:10px}
+.delta-legend .dl-lead.perp{color:#29b6f6}
+.delta-legend .dl-lead.spot{color:#ff9800}
 .vp-note{display:block;grid-column:1/-1;color:var(--dim);font-size:var(--text-xs);line-height:1.35;margin-top:2px}
 .wl-opts{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px}
 .wl-opts label{display:inline-flex;align-items:center;gap:4px}

@@ -51,8 +51,10 @@ const BUDGETS = [
   // book, large-order walls layer + panel, reworked depth heatmap); measured
   // 83 KB gz with all three merged. 86 → 90 for the chart Liquidations
   // layer (feature/liq-whale-ml: forceOrder buffer, overlay, panel):
-  // measured 85 KB gz on master 3765000, 88 KB gz with it.
-  { match: /companionCharts/, kb: 90 },
+  // measured 85 KB gz on master 3765000, 88 KB gz with it. 90 → 95
+  // (feature/cvd-spot-perp-dpoc: spot + perp CVD feed and pane, developing
+  // POC, +3.2 KB on its own): 92 KB gz with both, plus headroom.
+  { match: /companionCharts/, kb: 95 },
   { match: /^content-/, kb: 53 },
   { match: /^store-/, kb: 49 },
   { match: /AiAssistant/, kb: 41 },
