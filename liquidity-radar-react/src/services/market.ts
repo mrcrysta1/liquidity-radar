@@ -80,8 +80,11 @@ export const mdVal = {
   obj(x: unknown): boolean {
     return !!x && typeof x === 'object'
   },
+  // A Binance pair, or an app instrument (XAUUSD, EURUSD…): gold streams live
+  // from its perpetual, and the store refused every one of its frames before,
+  // so its ticker and book read "stale" however fast they arrived.
   sym(s: unknown): boolean {
-    return typeof s === 'string' && /^[A-Z0-9]{4,20}$/.test(s) && /USDT$/.test(s)
+    return typeof s === 'string' && /^[A-Z0-9]{4,20}$/.test(s) && (/USDT$/.test(s) || isInstrument(s))
   },
   candle(c: unknown): boolean {
     if (!mdVal.obj(c)) return false
