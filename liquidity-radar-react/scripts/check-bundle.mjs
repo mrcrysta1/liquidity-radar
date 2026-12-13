@@ -45,7 +45,10 @@ const BUDGETS = [
   // Lazy ML chunks: loaded on demand (core 61, layers 51, cpu backend 33).
   { match: /tfjs-core|tfjs-layers|tfjs/, kb: 67 },
   // Lazy feature chunks, each opened on demand.
-  { match: /companionCharts/, kb: 74 },
+  // 74 → 78 (2026-12-13, feature/orderbook-pro): the deep local order book,
+  // large-order walls layer + panel and the reworked depth heatmap ride in
+  // the chart chunk (~2.5 KB gz).
+  { match: /companionCharts/, kb: 78 },
   { match: /^content-/, kb: 53 },
   { match: /^store-/, kb: 49 },
   { match: /AiAssistant/, kb: 41 },

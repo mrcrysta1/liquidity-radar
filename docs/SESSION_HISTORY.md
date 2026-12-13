@@ -18,6 +18,42 @@ Entry format:
 
 ---
 
+## 2026-12-13 — Order book pro: deep local book, CoinGlass-style large orders, imbalance + heatmap rework
+- Asked: "check Delta/CVD, whale bubbles, volume profile, depth heatmap, MTF
+  confluence, order book imbalance and ML direction work correctly, research
+  the internet, improve them to an advanced level; CoinGlass large/whale
+  orders is the main reference". This branch (feature/orderbook-pro) is the
+  order-book part; Delta/CVD/VP/whale bubbles and MTF/ML went to two other
+  agents on their own branches.
+- Done: one shared deep local order book (`services/orderbook/`): REST
+  snapshot (spot `limit=5000`, perp `limit=1000`) + `<sym>@depth@100ms` diffs
+  on the existing socket mux, Binance's update-id procedure (spot U/u, perp
+  pu chain), rebuild on gaps, follows the Spot/Perp price source, kept through
+  timeframe switches (one snapshot per market, not per switch). New "Large
+  orders" layer (Panes menu, on by default): walls as bands from start to now
+  in 5 size tiers, asks red / bids green, "$1.2M · 3m" labels, ended walls kept
+  30 min faded with ✓ filled / ✗ pulled (from the trades printed at that price),
+  CoinGlass thresholds per coin and market (editable), 15 s spoof filter, a
+  live list (price, size, age, distance) and a hover tooltip. Book imbalance
+  rewritten on the deep book: real ±0.5/1/2/5% bands, EMA, anti-spoof (3 s age,
+  per-level cap), bid/ask USD, sparkline, "partial" when the book is shallower
+  than the band. Depth heatmap: wide range from the deep book, separate bid /
+  ask colour ramps, 2–98% clipping with sqrt scaling, the current book drawn
+  across the view on load (never empty, "book since HH:MM" marker), no-data
+  gaps greyed, 1 h of 1 s columns.
+- Status/numbers: headless Chrome on a production build vs
+  `data-api.binance.vision/api/v3/depth?limit=5000` fetched seconds later:
+  BTC walls ≥ $350K 9/9 matched (sizes within 0.1%), plus 4 real walls beyond
+  the REST book's ±3% that the app learned from the stream; ETH ≥ $250K 30 vs
+  30. BTC imbalance (unfiltered) ±0.5% 10 vs 9.5, ±1% 8 vs 8.1, ±2% 17 vs 17
+  (master's gauge read the 15-level stream only). No page errors; every layer
+  toggled off/on; coin, timeframe and reload checked. Perf (BTC 1m, heatmap
+  on, 20 s): p50 16.7 ms both; frames 1110 vs 1163 on master (−4.5%), p95
+  flips 16.8 → 33.3 ms on the busier runs, 0 long tasks both. Gates green.
+- Open: perp books only reach ±0.3% on BTC from the snapshot (Binance's 1000
+  maximum); wider perp levels appear as the stream reports them. The ladder
+  still uses the 20-level stream alongside the diff stream.
+
 ## 2026-12-13 — Indicator settings from the chart legend (gear next to the eye)
 - Asked: "indicator settings, could we show them on the chart, like a button or
   icon along with the eye icon."

@@ -889,6 +889,25 @@ html.radar-fs .cs-panel{height:100%;max-height:none}
   .wl-cov span{overflow:hidden;text-overflow:ellipsis;min-width:0}
 }
 
+/* ---- Large orders (walls) panel in the Panes menu + book imbalance ---- */
+.walls-panel{padding:0 8px 8px 48px;display:flex;flex-direction:column;gap:6px}
+.walls-settings{padding:2px 0 0}
+.walls-list{display:flex;flex-direction:column;gap:1px;max-height:220px;overflow-y:auto;font-family:var(--mono);font-size:var(--text-xs)}
+.walls-row{display:grid;grid-template-columns:1.4fr 1fr .8fr .9fr;gap:6px;padding:2px 6px;border-radius:4px;color:var(--muted)}
+.walls-row b{font-weight:700}
+.walls-row.ask{background:rgb(var(--rRGB) / .08)}
+.walls-row.ask b,.walls-row.ask .walls-px{color:var(--red)}
+.walls-row.bid{background:rgb(var(--gRGB) / .08)}
+.walls-row.bid b,.walls-row.bid .walls-px{color:var(--green)}
+.walls-row span:last-child{text-align:right}
+.walls-mid,.walls-empty{padding:3px 6px;color:var(--dim);font-size:var(--text-2xs);text-align:center}
+.wall-tip{width:230px}
+.ob-spark{flex:none}
+@media(max-width:640px){
+  .walls-panel{padding-left:12px}
+  .ob-spark{display:none}
+}
+
 /* ---- Coin picker ----------------------------------------------------- */
 .coin-picker{position:relative;min-width:0;display:flex}
 .cp-trigger{

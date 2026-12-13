@@ -5720,20 +5720,153 @@ alertcondition(close > 12, "Up", "close above 12")`, k)
 
   const DH = await import(src('features/charts/orderflow/depthHistory.ts'))
   const hist = DH.createDepthHistory(3)
-  for (let i = 1; i <= 5; i++) DH.pushDepthSnap(hist, DH.mergeBook(i * 1000, [[100, 1]], null))
-  DH.pushDepthSnap(hist, DH.mergeBook(2000, [[100, 1]], null))
-  eq('depth: rolling window, out-of-order dropped', hist.snaps.map((s) => s.t), [3000, 4000, 5000])
-  eq('depth: snap at or before', [DH.snapAtOrBefore(hist.snaps, 4500), DH.snapAtOrBefore(hist.snaps, 10)], [1, -1])
-  const live = [[99, 1], [100, 2], [101, 3]]
-  const deep = [[90, 1], [90.5, 1], [99.5, 50], [110, 4], [111, 4]]
-  const m = DH.mergeBook(0, live, deep, 1)
-  eq('depth: deep levels inside the live band are dropped', Array.from(m.qty).reduce((a, b) => a + b, 0), 6 + 2 + 8)
-  eq('depth: deep bins at volume-weighted price', Array.from(m.price).slice(3), [90.25, 110.5])
-  const cells = new Float32Array(4)
-  DH.binSnapshot(m, (p) => (p >= 100 ? 0 : 5), 3, cells)
-  eq('depth: binned into pixel rows', Array.from(cells), [13, 3, 0, 0])
-  eq('depth: intensity cap is a percentile', DH.intensityCap([0, 1, 2, 3, 4, 100], 0.75), 4)
-  eq('depth: empty grid has no cap', DH.intensityCap([0, 0]), 0)
+  const col1 = (t) => DH.bucketBook(t, [{ price: 100, qty: 1 }], [{ price: 101, qty: 1 }], 1)
+  for (let i = 1; i <= 5; i++) DH.pushDepthCol(hist, col1(i * 1000))
+  DH.pushDepthCol(hist, col1(2000))
+  eq('depth: rolling window, out-of-order dropped', hist.cols.map((c) => c.t), [3000, 4000, 5000])
+  eq('depth: col at or before', [DH.colAtOrBefore(hist.cols, 4500), DH.colAtOrBefore(hist.cols, 10)], [1, -1])
+  DH.clearDepthHistory(hist)
+  eq('depth: cleared history forgets its step', [hist.cols.length, hist.step], [0, 0])
+  eq('depth: nice bucket steps', [DH.pickStep(47706), DH.pickStep(1473), DH.pickStep(0.5), DH.pickStep(0)], [10, 0.25, 0.0001, 0])
+  const bk = DH.bucketBook(
+    0,
+    [{ price: 99.5, qty: 2 }, { price: 99.2, qty: 1 }, { price: 97, qty: 1 }, { price: 50, qty: 9 }],
+    [{ price: 100.5, qty: 1 }, { price: 101.9, qty: 3 }],
+    1,
+    3,
+  )
+  // Bids 99.5 + 99.2 share bucket 99; 97 has its own; 50 is past maxPerSide; asks land in 100 and 101.
+  eq('depth: bucket start', bk.i0, 97)
+  eq('depth: bucketed USD, bids +, asks -', Array.from(bk.v).map((x) => Math.round(x * 10) / 10), [97, 0, 298.2, -100.5, -305.7])
+  const touch = DH.bucketBook(0, [{ price: 100.1, qty: 5 }], [{ price: 100.6, qty: 1 }], 1)
+  eq('depth: touch bucket keeps the bigger side', Array.from(touch.v).map(Math.round), [501])
+  eq('depth: no book, no column', DH.bucketBook(0, [], [{ price: 1, qty: 1 }], 1), null)
+  eq('depth: clip range is the 2–98 percentile of non-zero cells', DH.clipRange([0, 1, 2, 3, 4, 100], 0.25, 0.75), [2, 4])
+  eq('depth: empty grid has no clip', DH.clipRange([0, 0]), [0, 0])
+  eq('depth: intensity is sqrt-scaled and clipped', [DH.intensity(0, 1, 5), DH.intensity(1, 1, 5), DH.intensity(2, 1, 5), DH.intensity(9, 1, 5)], [0, 0, 0.5, 1])
+}
+
+{
+  // Deep local order book (services/orderbook/bookCore): Binance's snapshot + diff procedure.
+  const BC = await import(src('services/orderbook/bookCore.ts'))
+  const ev = (U, u, b = [], a = [], pu) => ({ U, u, pu, b, a })
+  const snap = { lastUpdateId: 100, bids: [['99', '1'], ['98', '2'], ['90', '5']], asks: [['101', '1'], ['102', '2'], ['110', '5']] }
+
+  const spot = BC.createBookCore('spot')
+  eq('book: diffs before the snapshot are buffered', [spot.push(ev(95, 99), 1), spot.push(ev(100, 103, [['99', '3']]), 2), spot.push(ev(104, 104, [], [['101', '0']]), 3)], ['buffered', 'buffered', 'buffered'])
+  eq('book: snapshot joins the buffer', spot.load(snap, 10), 'synced')
+  let v = spot.view(0.5)
+  eq('book: stale buffered diff dropped, straddling one applied', [v.bids[0].qty, spot.lastUpdateId], [3, 104])
+  eq('book: zero quantity removes the level', v.asks[0].price, 102)
+  eq('book: snapshot levels are born at 0, new levels when seen', [v.bids[0].born, (() => { spot.push(ev(105, 105, [['99.5', '1']]), 50); return spot.view(0.5).bids[0].born })()], [0, 50])
+  eq('book: an old diff is ignored', spot.push(ev(90, 105, [['98', '9']]), 60), 'dropped')
+  eq('book: a sequence gap drops the book', [spot.push(ev(107, 108, [['97', '1']]), 70), spot.synced, spot.view()], ['gap', false, null])
+  eq('book: after a gap the next snapshot rebuilds it', spot.load({ lastUpdateId: 107, bids: [['99', '1']], asks: [['101', '1']] }, 80), 'synced')
+  eq('book: the event that revealed the gap is replayed', spot.view(0.5).bids.map((l) => l.price), [99, 97])
+
+  const old = BC.createBookCore('spot')
+  old.push(ev(200, 201), 1)
+  eq('book: a snapshot older than the buffer is refused', old.load(snap, 2), 'stale')
+  eq('book: the buffer survives a stale snapshot', old.buffered, 1)
+  const broke = BC.createBookCore('spot')
+  broke.push(ev(150, 160), 1)
+  broke.push(ev(170, 171), 1)
+  eq('book: a buffer that does not join the snapshot is a gap', broke.load({ lastUpdateId: 155, bids: [['1', '1']], asks: [['2', '1']] }, 2), 'gap')
+
+  const perp = BC.createBookCore('perp')
+  perp.push(ev(90, 99, [], [], 89), 1)
+  perp.push(ev(100, 105, [['99', '7']], [], 99), 1)
+  eq('perp: first event straddles lastUpdateId', perp.load(snap, 5), 'synced')
+  eq('perp: applied', perp.view(0.5).bids[0].qty, 7)
+  eq('perp: pu chains to the previous u', perp.push(ev(106, 110, [], [['101', '4']], 105), 6), 'applied')
+  eq('perp: a broken pu chain is a gap', perp.push(ev(111, 115, [], [], 109), 7), 'gap')
+
+  const cov = BC.createBookCore('spot')
+  cov.load(snap, 0)
+  v = cov.view(0.5)
+  eq('book: coverage is the snapshot depth', [v.coverLo, v.coverHi, v.mid], [90, 110, 100])
+  eq('book: view range trims far levels', cov.view(0.05).bids.map((l) => l.price), [99, 98])
+  const deepNew = BC.createBookCore('spot')
+  deepNew.load(snap, 0)
+  deepNew.push(ev(101, 101, [['80', '4'], ['95', '1']]), 500)
+  eq('book: a level first heard of past the snapshot depth has an unknown age', deepNew.view(0.5).bids.filter((l) => l.price === 80 || l.price === 95).map((l) => l.born), [500, 0])
+  const far = BC.createBookCore('spot')
+  far.load({ lastUpdateId: 1, bids: [['99', '1'], ['70', '1']], asks: [['101', '1'], ['130', '1']] }, 0)
+  far.view(0.1, 0.2)
+  eq('book: levels past the prune line are forgotten', far.size, 2)
+  const crossed = BC.createBookCore('spot')
+  crossed.load({ lastUpdateId: 1, bids: [['101', '1']], asks: [['100', '1']] }, 0)
+  eq('book: a crossed book has no view', crossed.view(), null)
+
+  // Imbalance on the deep book (features/orderbook/imbalance).
+  const IM = await import(src('features/orderbook/imbalance.ts'))
+  const book = {
+    mid: 100,
+    coverLo: 95,
+    coverHi: 105,
+    bids: [{ price: 99.8, qty: 10, born: 0 }, { price: 99, qty: 10, born: 0 }, { price: 97, qty: 100, born: 0 }],
+    asks: [{ price: 100.2, qty: 5, born: 0 }, { price: 100.4, qty: 50, born: 9_000 }, { price: 103, qty: 10, born: 0 }],
+  }
+  const r1 = IM.bandImbalance(book, 0.01, { now: 10_000, minAgeMs: 3000, capPct: 1 })
+  near('imb: ±1% counts only levels in the band', r1.bidUsd, 998 + 990, 1e-6)
+  near('imb: young liquidity is left out', r1.askUsd, 501, 1e-6)
+  near('imb: raw keeps it', r1.rawAskUsd, 501 + 5020, 1e-6)
+  ok('imb: band selector changes the read', IM.bandImbalance(book, 0.05, { now: 10_000, capPct: 1 }).ratio !== IM.bandImbalance(book, 0.005, { now: 10_000, capPct: 1 }).ratio)
+  eq('imb: a band past the book is partial', [IM.bandImbalance(book, 0.02, { now: 0 }).partial, IM.bandImbalance(book, 0.1, { now: 0 }).partial], [false, true])
+  const w = IM.bandImbalance(book, 0.02, { now: 10_000, capPct: 1 })
+  ok('imb: distance weighting favours the touch', w.weighted < w.ratio, [w.weighted, w.ratio])
+  const many = { mid: 100, coverLo: 0, coverHi: 1e9, bids: [], asks: [] }
+  for (let i = 1; i <= 30; i++) many.bids.push({ price: 100 - i * 0.01, qty: 1, born: 0 })
+  for (let i = 1; i <= 30; i++) many.asks.push({ price: 100 + i * 0.01, qty: 1, born: 0 })
+  many.bids[3].qty = 1000
+  const capped = IM.bandImbalance(many, 0.01, { now: 0, capPct: 0.95 })
+  ok('imb: one fat level is capped at 5% of the band', capped.ratio < 0.5 && capped.raw > 0.9, [capped.ratio, capped.raw])
+  near('imb: the cap is the larger of p95 and 5% of the band', capped.bidUsd - 29 * 99.85, (capped.rawBidUsd + capped.rawAskUsd) * IM.CAP_SHARE, 1)
+  const tr = IM.createImbalanceTracker({ span: 3, everyMs: 1000, historyMs: 3000 })
+  tr.update(book, 0)
+  const flip = { ...book, bids: book.bids.map((l) => ({ ...l, qty: l.qty / 100 })) }
+  const e1 = tr.update(flip, 500)[1]
+  ok('imb: EMA moves part of the way', e1.ema > e1.ratio && e1.ema < 0.9, [e1.ema, e1.ratio])
+  for (let t = 1000; t <= 6000; t += 1000) tr.update(flip, t)
+  eq('imb: history is sampled and trimmed', tr.history.map((p) => p.t), [3000, 4000, 5000, 6000])
+
+  // Large-order walls (features/orderbook/walls).
+  const WL = await import(src('features/orderbook/walls.ts'))
+  eq('walls: CoinGlass thresholds', [WL.defaultWallThreshold('BTC', 'perp'), WL.defaultWallThreshold('ETH', 'perp'), WL.defaultWallThreshold('SOL', 'perp'), WL.defaultWallThreshold('BTC', 'spot'), WL.defaultWallThreshold('eth', 'spot'), WL.defaultWallThreshold('DOGE', 'spot')], [1e6, 5e5, 5e4, 3.5e5, 2.5e5, 1e4])
+  eq('walls: tiers', [WL.wallTier(1e6, 1e6), WL.wallTier(2.5e6, 1e6), WL.wallTier(5e6, 1e6), WL.wallTier(9e6, 1e6), WL.wallTier(1e9, 1e6), WL.wallTier(5e5, 1e6)], [1, 2, 3, 4, 5, 1])
+  eq('walls: labels', [WL.fmtWallUsd(1_234_000), WL.fmtWallUsd(12_500_000), WL.fmtWallUsd(350_000), WL.fmtAge(45_000), WL.fmtAge(720_000), WL.fmtAge(7_500_000)], ['$1.2M', '$13M', '$350K', '45s', '12m', '2h05'])
+  const bv = (bidQty, askQty, extra = {}) => ({
+    mid: 100,
+    coverLo: 90,
+    coverHi: 110,
+    bids: [{ price: 99.9, qty: 1, born: 0 }, { price: 99, qty: bidQty, born: extra.bidBorn ?? 0 }],
+    asks: [{ price: 100.1, qty: 1, born: 0 }, { price: 101, qty: askQty, born: 0 }],
+  })
+  const wt = WL.createWallTracker(10_000)
+  wt.update(bv(200, 50), 0)
+  eq('walls: a level at the threshold opens a wall', wt.openWalls().map((x) => [x.side, x.price, x.preexisting]), [['bid', 99, true]])
+  wt.update(bv(150, 150, { bidBorn: 0 }), 1000)
+  eq('walls: both sides, asks first', wt.openWalls().map((x) => x.side), ['ask', 'bid'])
+  eq('walls: size follows the level', wt.openWalls()[1].curUsd, 99 * 150)
+  wt.trade(99, 50, true, 1500)
+  wt.trade(99, 5, false, 1500)
+  eq('walls: only takers against its side count as executed', wt.openWalls()[1].execUsd, 99 * 50)
+  wt.update(bv(100, 150), 2000)
+  eq('walls: 80% of the threshold keeps it open', wt.openWalls().length, 2)
+  wt.update(bv(0, 150), 3000)
+  eq('walls: vanished level is closing', wt.history().map((x) => [x.side, x.state, x.endT]), [['bid', 'closing', 3000]])
+  wt.trade(99, 80, true, 3500)
+  wt.update(bv(0, 150), 5000)
+  eq('walls: trades that ate it make it filled', [wt.history()[0].state, wt.history()[0].execUsd], ['filled', 99 * 130])
+  wt.update(bv(0, 0), 6000)
+  wt.update(bv(0, 0), 8000)
+  eq('walls: vanished with no trades is pulled', wt.history().map((x) => x.state), ['filled', 'pulled'])
+  wt.update({ ...bv(0, 0), asks: [{ price: 100.1, qty: 1, born: 0 }, { price: 105, qty: 300, born: 7000 }] }, 9000)
+  eq('walls: a new level is not preexisting', wt.openWalls()[0].preexisting, false)
+  wt.update({ ...bv(0, 0), coverHi: 104 }, 10_000)
+  eq('walls: out of range is dropped, not judged', [wt.openWalls().length, wt.history().length], [0, 2])
+  wt.setThreshold(5000)
+  eq('walls: a new threshold starts over', [wt.threshold, wt.openWalls().length, wt.history().length], [5000, 0, 0])
 }
 
 {

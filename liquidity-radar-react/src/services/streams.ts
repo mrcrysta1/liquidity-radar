@@ -34,6 +34,7 @@ import { COINS, TICKER_COINS } from '../constants/market'
 import { applyTradeToBar, foldPending, keepNewerTrade, staleAgainstTape, tickerFromMini } from './liveTickMath'
 import type { MiniTicker, PendingTrade } from './liveTickMath'
 import { ingestWhaleAgg } from '../features/whales/whaleFlow'
+import { feedBookDiff, startLocalBook, stopLocalBook } from './orderbook/localBook'
 
 type Any = any
 
@@ -298,6 +299,7 @@ export function connectStreams(cb: StreamsCallbacks): void {
   // re-polled by services/marketData instead (see SYNTH_POLL_MS).
   const perp = binancePerpOf(state.symbol)
   if ((isInstrument(state.symbol) && !perp) || isSynthetic(state.symbol)) {
+    stopLocalBook()
     resetFreshness(false)
     syncCount()
     cb.onStatus()
@@ -547,6 +549,24 @@ export function connectStreams(cb: StreamsCallbacks): void {
     if (!mdStoreOB(state.symbol, ob)) return
     state.ob = ob
   })
+  // The deep local order book (services/orderbook/localBook): full diff
+  // stream over a REST snapshot, shared by book imbalance, the large-order
+  // walls and the depth heatmap. Not through make(): a diff often changes
+  // one side only, and mdVal.wsMsg rejects a depth frame with an empty side —
+  // dropping those would break the update-id sequence and force a rebuild.
+  startLocalBook({ sym: state.symbol, exSym: s.toUpperCase(), market: futures ? 'perp' : 'spot', basis: sb })
+  {
+    const dk = s + '@depth@100ms'
+    const base = baseOf(dk)
+    const w = wantedBy.get(base) ?? {}
+    wantedBy.set(base, w)
+    // Not generation-guarded: the book is keyed by market and checks each
+    // frame's symbol itself, so it runs on through a timeframe switch.
+    w[dk] = function (d: unknown) {
+      mdHearbeat('ws')
+      feedBookDiff(d)
+    }
+  }
   // The ticker strip's other coins moved only with the 20s REST poll; their
   // once-a-second miniTicker frames ride the same spot socket. The focused
   // coin keeps its tape-driven row.
