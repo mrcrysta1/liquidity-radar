@@ -25,9 +25,10 @@ import type { InputValue, PineInput, PineResult, PineShape, StrategyReport } fro
 import { onSecurityData, requestSecurity, securityData } from './securityFeed.ts'
 
 export const PINE_TYPE = 'pine'
-/** Longest script kept (characters) — it is persisted with the chart. 48000 since the
- *  Mamona script (all modules, ~34 KB) outgrew 32000; alerts/rules.ts keeps the same cap. */
-export const MAX_SCRIPT = 48000
+/** Longest script kept (characters) — it is persisted with the chart. 32000 → 48000 for
+ *  the Mamona script (~34 KB), then 96000 when the Candle King toolkit grew to ~55 KB
+ *  (headroom for its next versions); alerts/rules.ts keeps the same cap. */
+export const MAX_SCRIPT = 96000
 
 export interface PineInstance {
   uid: string
