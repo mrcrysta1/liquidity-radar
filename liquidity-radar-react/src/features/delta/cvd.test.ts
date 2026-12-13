@@ -11,7 +11,7 @@ import {
   prefixSum,
   sessionStart,
 } from './cvd'
-import { normalizeDeltaSettings, DELTA_DEFAULTS } from './deltaSettings'
+import { normalizeDeltaSettings, DELTA_DEFAULTS, settingsForView, viewOf } from './deltaSettings'
 
 const H = 3600_000
 const DAY = 24 * H
@@ -149,7 +149,14 @@ describe('detectAbsorption', () => {
 describe('delta settings', () => {
   it('defaults: CVD line, session reset, markers on', () => {
     expect(normalizeDeltaSettings(null)).toEqual(DELTA_DEFAULTS)
-    expect(DELTA_DEFAULTS).toEqual({ mode: 'cvd', style: 'line', reset: 'session', markers: true })
+    expect(DELTA_DEFAULTS).toEqual({
+      mode: 'cvd',
+      style: 'line',
+      reset: 'session',
+      markers: true,
+      markets: 'chart',
+      pairShow: 'both',
+    })
   })
   it('drops junk values field by field', () => {
     expect(normalizeDeltaSettings({ mode: 'delta', style: 'x' as never, reset: 'visible', markers: false })).toEqual({
@@ -157,6 +164,22 @@ describe('delta settings', () => {
       style: 'line',
       reset: 'visible',
       markers: false,
+      markets: 'chart',
+      pairShow: 'both',
     })
+  })
+  it('spot + perp: kept for CVD, dropped for per-bar delta, junk "Markets" falls back to both', () => {
+    expect(normalizeDeltaSettings({ markets: 'spotPerp', pairShow: 'perp' })).toMatchObject({
+      markets: 'spotPerp',
+      pairShow: 'perp',
+    })
+    expect(normalizeDeltaSettings({ mode: 'delta', markets: 'spotPerp' }).markets).toBe('chart')
+    expect(normalizeDeltaSettings({ markets: 'spotPerp', pairShow: 'x' as never }).pairShow).toBe('both')
+  })
+  it('the Show choice round-trips through settings', () => {
+    for (const v of ['cvd', 'candles', 'delta', 'spotPerp'] as const)
+      expect(viewOf(normalizeDeltaSettings({ ...DELTA_DEFAULTS, ...settingsForView(v) }))).toBe(v)
+    // Leaving spot + perp for a one-market view goes back to the charted market.
+    expect(normalizeDeltaSettings({ markets: 'spotPerp', ...settingsForView('cvd') }).markets).toBe('chart')
   })
 })

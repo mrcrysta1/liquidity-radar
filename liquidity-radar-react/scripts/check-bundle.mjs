@@ -49,8 +49,10 @@ const BUDGETS = [
   // / whale upgrade (#262) each added a few KB to this shared chart chunk;
   // then 80 → 86 for the order book work (feature/orderbook-pro: deep local
   // book, large-order walls layer + panel, reworked depth heatmap); measured
-  // 83 KB gz with all three merged.
-  { match: /companionCharts/, kb: 86 },
+  // 83 KB gz with all three merged. 86 → 92 (feature/cvd-spot-perp-dpoc:
+  // spot + perp CVD feed and pane, developing POC): measured 84.5 KB gz on
+  // master 3765000 → 87.7 KB with it (+3.2 KB), plus headroom.
+  { match: /companionCharts/, kb: 92 },
   { match: /^content-/, kb: 53 },
   { match: /^store-/, kb: 49 },
   { match: /AiAssistant/, kb: 41 },

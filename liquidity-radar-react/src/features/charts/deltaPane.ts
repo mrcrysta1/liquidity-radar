@@ -10,6 +10,11 @@
 // that bar from its open (features/delta/delta.ts), else the kline stream's own
 // taker volume. Divergence and absorption markers are computed from the same
 // series (features/delta/cvd.ts).
+//
+// "Spot + Perp CVD" draws two lines in the same pane instead: the coin's
+// Binance spot CVD and its USDⓈ-M perpetual's, both in USD notional (contract
+// units differ), from their own klines (features/delta/spotPerpFlow), aligned
+// to the chart's bars with the same reset (features/delta/spotPerpCvd).
 import { CandlestickSeries, HistogramSeries, LineSeries, createSeriesMarkers } from 'lightweight-charts'
 import type { CandleFlat } from '../../services/market'
 import { state } from '../../services/store'
@@ -33,10 +38,38 @@ import {
   getDeltaSettings,
   onDeltaSettingsChange,
   setDeltaSettings,
+  settingsForView,
+  viewOf,
+  isPairShow,
+  PAIR_SHOW_LABEL,
   type DeltaSettings,
+  type PairShow,
 } from '../delta/deltaSettings'
 import { getShowDelta } from './overlayToggles'
 import { indicatorPaneMaximized } from './indicators/render'
+import { alignedCvd, leadOf, usdDelta, type LeadRead } from '../delta/spotPerpCvd'
+import { onSpotPerpData, requestSpotPerp, spotPerpSupported, stopSpotPerp } from '../delta/spotPerpFlow'
+import { bucketIndex, tfDef } from '../../services/timeframe'
+import { mdTf } from '../../services/market'
+
+/** Line colours of the two markets in "Spot + Perp CVD". */
+const SPOT_COLOR = '#ff9800'
+const PERP_COLOR = '#29b6f6'
+/** Closed bars the perp-led / spot-led read looks back over. */
+const LEAD_BARS = 20
+
+/** Spot + perp readout (USD notional), when the pane shows both markets. */
+export interface CvdPair {
+  spot: number | null
+  perp: number | null
+  lead: LeadRead | null
+  perpSym: string | null
+  spotNote: string
+  perpNote: string
+  loading: boolean
+  /** Which lines the pane draws (setting "Markets"). */
+  show: PairShow
+}
 
 export type CvdDivergence = 'bullish' | 'bearish' | null
 
@@ -58,13 +91,17 @@ export interface CvdSnapshot {
    * the CVD runs from this bar (ms) rather than from the session start.
    */
   partialFrom: number | null
+  /** Set in "Spot + Perp CVD" mode (cvd/delta then mirror spot, unit 'USD'). */
+  pair?: CvdPair | null
 }
 
 type Any = any
 
 let chart: Any = null
 let series: Any = null
-let seriesKind: 'hist' | 'line' | 'candles' | null = null
+/** The perp line in "Spot + Perp CVD" mode (`series` is spot's). */
+let series2: Any = null
+let seriesKind: 'hist' | 'line' | 'candles' | 'pair' | null = null
 let markersApi: Any = null
 let legend: HTMLDivElement | null = null
 let pop: HTMLDivElement | null = null
@@ -102,6 +139,10 @@ export function attachDeltaPane(c: Any): void {
       removeSeries()
       renderDeltaPane(lastCandles, lastOther)
     })
+    // Spot / perp rows landed or a poll refreshed the forming bars.
+    onSpotPerpData(() => {
+      if (seriesKind === 'pair') renderDeltaPane(lastCandles, lastOther)
+    })
   }
   try {
     // A "visible range" CVD restarts at the left edge: follow scroll and zoom,
@@ -122,8 +163,14 @@ export function attachDeltaPane(c: Any): void {
   }
 }
 
+/** True when the pane draws spot and perp CVD side by side for the charted coin. */
+function pairOn(s: DeltaSettings): boolean {
+  return s.mode === 'cvd' && s.markets === 'spotPerp' && spotPerpSupported(state.symbol)
+}
+
 /** The series type the settings call for. */
-function kindFor(s: DeltaSettings): 'hist' | 'line' | 'candles' {
+function kindFor(s: DeltaSettings): 'hist' | 'line' | 'candles' | 'pair' {
+  if (pairOn(s)) return 'pair'
   return s.mode === 'delta' ? 'hist' : s.style === 'candles' ? 'candles' : 'line'
 }
 
@@ -158,6 +205,19 @@ function ensureSeries(): void {
       { ...common, color: '#29b6f6', lineWidth: 2, crosshairMarkerRadius: 3 },
       pane,
     )
+  else if (kind === 'pair') {
+    // Same pane, same price scale: both are USD, so they read against one axis.
+    series = chart.addSeries(
+      LineSeries,
+      { ...common, color: SPOT_COLOR, lineWidth: 2, crosshairMarkerRadius: 3, title: 'Spot' },
+      pane,
+    )
+    series2 = chart.addSeries(
+      LineSeries,
+      { ...common, color: PERP_COLOR, lineWidth: 2, crosshairMarkerRadius: 3, title: 'Perp' },
+      pane,
+    )
+  }
   else
     series = chart.addSeries(
       CandlestickSeries,
@@ -195,8 +255,15 @@ function removeSeries(): void {
     } catch {
       /* already detached */
     }
+    if (series2)
+      try {
+        chart.removeSeries(series2)
+      } catch {
+        /* already detached */
+      }
   }
   series = null
+  series2 = null
   seriesKind = null
   markersApi = null
   drawn = { first: 0, last: 0 }
@@ -387,10 +454,16 @@ export function renderDeltaPane(candles: CandleFlat[], otherPaneCount = 0): void
   if (!getShowDelta() || !candles.length) {
     removeSeries()
     hideLegend()
+    stopSpotPerp()
     return
   }
-  ensureSeries()
   const s = getDeltaSettings()
+  if (pairOn(s)) {
+    renderPair(candles, s)
+    return
+  }
+  stopSpotPerp()
+  ensureSeries()
   const k = compute(candles, s)
   last = k
   series.setData(points(k, s))
@@ -403,6 +476,7 @@ export function renderDeltaPane(candles: CandleFlat[], otherPaneCount = 0): void
 /** Empty the series but keep the pane, so a new dataset lands on a clean time scale. */
 export function blankDeltaPane(): void {
   series?.setData([])
+  series2?.setData([])
   setMarkers([])
   // The next draw is a full one: updateDeltaLast must not append to nothing.
   drawn = { first: 0, last: 0 }
@@ -419,6 +493,12 @@ let drawn = { first: 0, last: 0 }
  */
 export function updateDeltaLast(candles: CandleFlat[], otherPaneCount = 0): void {
   const n = candles.length
+  // Spot + perp: the lines move with the 5 s poll, not with each trade; only a
+  // new bar or a new dataset needs a redraw here.
+  if (seriesKind === 'pair' && series && n && candles[0].t === drawn.first && candles[n - 1].t === drawn.last) {
+    lastCandles = candles
+    return
+  }
   const k = last
   if (
     !series ||
@@ -451,6 +531,76 @@ export function updateDeltaLast(candles: CandleFlat[], otherPaneCount = 0): void
 export function clearDeltaPane(): void {
   removeSeries()
   hideLegend()
+  stopSpotPerp()
+}
+
+// ---- spot + perp ----------------------------------------------------------------
+
+const linePoints = (times: number[], vals: Array<number | null>) =>
+  times.map((t, i) => {
+    const v = vals[i]
+    return v == null ? { time: Math.floor(t / 1000) } : { time: Math.floor(t / 1000), value: v }
+  })
+
+/** Values at the last closed bar, for the checks (data-* on the legend). */
+let pairPrev: { spot: number | null; perp: number | null } = { spot: null, perp: null }
+
+function renderPair(candles: CandleFlat[], s: DeltaSettings): void {
+  ensureSeries()
+  const d = requestSpotPerp(state.symbol, state.tf, candles[0].t)
+  const times = candles.map((c) => c.t)
+  const def = tfDef(mdTf(state.tf))
+  const opts = {
+    barMs: barMs(candles),
+    visibleFrom: visibleFrom(),
+    // Resampled intervals (45m, 2D…): fold the base rows into the chart's buckets.
+    bucketOf: def.factor > 1 ? (t: number) => bucketIndex(t, def) : undefined,
+  }
+  const sp = alignedCvd(times, d?.spot ?? [], usdDelta, s.reset, opts)
+  const pp = alignedCvd(times, d?.perp ?? [], usdDelta, s.reset, opts)
+  series.setData(linePoints(times, sp.cvd))
+  series2?.setData(linePoints(times, pp.cvd))
+  // "Markets": a hidden line also drops out of the pane's autoscale.
+  series.applyOptions({ visible: s.pairShow !== 'perp' })
+  series2?.applyOptions({ visible: s.pairShow !== 'spot' })
+  setMarkers([])
+  last = null
+  drawn = { first: candles[0].t, last: candles[candles.length - 1].t }
+  layout()
+  const n = times.length
+  const hasPerp = !!d && d.perp.length > 0
+  pairPrev = { spot: n > 1 ? sp.cvd[n - 2] : null, perp: n > 1 ? pp.cvd[n - 2] : null }
+  const spotV = sp.cvd[n - 1]
+  // cvd / delta mirror the market on show (spot when both are).
+  const perpOnly = s.pairShow === 'perp'
+  snapshot = {
+    cvd: (perpOnly ? pp.cvd[n - 1] : spotV) ?? 0,
+    delta: (perpOnly ? pp.deltas[n - 1] : sp.deltas[n - 1]) ?? 0,
+    settings: s,
+    divergence: null,
+    unit: 'USD',
+    klineBars: n,
+    bars: n,
+    partialFrom: s.reset === 'session' && sessionStart(times[n - 1], barMs(candles)) < times[0] ? times[0] : null,
+    pair: {
+      spot: spotV,
+      perp: pp.cvd[n - 1],
+      lead: hasPerp && d!.spot.length ? leadOf(sp.deltas, pp.deltas, LEAD_BARS) : null,
+      perpSym: d?.perpSym ?? null,
+      spotNote: d?.spotNote ?? '',
+      perpNote: d?.perpNote ?? '',
+      loading: !d || d.loading,
+      show: s.pairShow,
+    },
+  }
+  snapListeners.forEach((fn) => fn())
+  renderLegend()
+}
+
+/** "+$1.23M" style USD amount, or "…" while nothing is there yet. */
+function usd(v: number | null | undefined): string {
+  if (v == null || !Number.isFinite(v)) return '…'
+  return (v >= 0 ? '+$' : '−$') + nfmt(Math.abs(v))
 }
 
 // ---- pane label + settings ------------------------------------------------------
@@ -484,6 +634,7 @@ function ensureLegend(): HTMLDivElement | null {
   legend.className = 'delta-legend'
   legend.innerHTML =
     '<span class="dl-name"></span><span class="dl-val"></span>' +
+    '<span class="dl-name dl-n2" hidden></span><span class="dl-val dl-v2" hidden></span><span class="dl-lead" hidden></span>' +
     '<button type="button" class="dl-gear" aria-label="Delta / CVD settings" title="Delta / CVD settings" aria-expanded="false">' +
     '<svg viewBox="0 0 24 24" width="12" height="12" aria-hidden="true"><circle cx="12" cy="12" r="3.1" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>' +
     '</button>'
@@ -516,10 +667,9 @@ function togglePop(): void {
       const el = e.target as HTMLInputElement | HTMLSelectElement
       const name = el.getAttribute('name')
       if (name === 'markers') setDeltaSettings({ markers: (el as HTMLInputElement).checked })
-      else if (name === 'view') {
-        const v = el.value
-        setDeltaSettings(v === 'delta' ? { mode: 'delta' } : { mode: 'cvd', style: v === 'candles' ? 'candles' : 'line' })
-      } else if (name === 'reset') setDeltaSettings({ reset: el.value as DeltaSettings['reset'] })
+      else if (name === 'view') setDeltaSettings(settingsForView(el.value))
+      else if (name === 'reset') setDeltaSettings({ reset: el.value as DeltaSettings['reset'] })
+      else if (name === 'pairShow' && isPairShow(el.value)) setDeltaSettings({ pairShow: el.value })
       fillPop()
     })
     document.addEventListener('pointerdown', (e) => {
@@ -539,7 +689,7 @@ function togglePop(): void {
 function fillPop(): void {
   if (!pop) return
   const s = getDeltaSettings()
-  const view = s.mode === 'delta' ? 'delta' : s.style === 'candles' ? 'candles' : 'cvd'
+  const view = viewOf(s)
   const opt = (v: string, label: string, cur: string) =>
     '<option value="' + v + '"' + (v === cur ? ' selected' : '') + '>' + label + '</option>'
   pop.innerHTML =
@@ -547,7 +697,15 @@ function fillPop(): void {
     opt('cvd', 'CVD line', view) +
     opt('candles', 'CVD candles', view) +
     opt('delta', 'Delta per bar', view) +
+    opt('spotPerp', 'Spot + Perp CVD', view) +
     '</select></label>' +
+    (view === 'spotPerp'
+      ? '<label><span>Markets</span><select name="pairShow">' +
+        opt('both', PAIR_SHOW_LABEL.both, s.pairShow) +
+        opt('spot', PAIR_SHOW_LABEL.spot, s.pairShow) +
+        opt('perp', PAIR_SHOW_LABEL.perp, s.pairShow) +
+        '</select></label>'
+      : '') +
     '<label><span>CVD reset</span><select name="reset"' +
     (s.mode === 'delta' ? ' disabled' : '') +
     '>' +
@@ -557,14 +715,31 @@ function fillPop(): void {
     '</select></label>' +
     '<label class="dl-check"><input type="checkbox" name="markers"' +
     (s.markers ? ' checked' : '') +
+    (view === 'spotPerp' ? ' disabled' : '') +
     '> Divergence + absorption marks</label>' +
-    '<small>Delta = taker buy − taker sell volume (Binance kline taker volume; the forming bar from the live trade tape).</small>'
+    (view === 'spotPerp'
+      ? '<small>Spot (orange) and perp (blue) CVD in USD notional: taker buy − taker sell quote volume from each market\'s Binance klines; the forming bar refreshes every 5 s. "perp-led" / "spot-led" when the two disagree over the last ' +
+        LEAD_BARS +
+        ' closed bars.</small>'
+      : '<small>Delta = taker buy − taker sell volume (Binance kline taker volume; the forming bar from the live trade tape).</small>')
 }
 
 function renderLegend(): void {
   const el = ensureLegend()
   if (!el || !snapshot) return
   const s = snapshot.settings
+  const n2 = el.querySelector('.dl-n2') as HTMLElement
+  const v2 = el.querySelector('.dl-v2') as HTMLElement
+  const leadEl = el.querySelector('.dl-lead') as HTMLElement
+  if (snapshot.pair) {
+    renderPairLegend(el, snapshot.pair, s, n2, v2, leadEl)
+    return
+  }
+  n2.hidden = true
+  v2.hidden = true
+  leadEl.hidden = true
+  delete el.dataset.spotPrev
+  delete el.dataset.perpPrev
   const name =
     s.mode === 'delta'
       ? 'Delta per bar'
@@ -580,6 +755,7 @@ function renderLegend(): void {
   const nameEl = el.querySelector('.dl-name') as HTMLElement
   const valEl = el.querySelector('.dl-val') as HTMLElement
   if (nameEl.textContent !== name) nameEl.textContent = name
+  if (nameEl.className !== 'dl-name') nameEl.className = 'dl-name'
   if (valEl.textContent !== val) valEl.textContent = val
   const cls = 'dl-val ' + (v > 0 ? 'up' : v < 0 ? 'dn' : '')
   if (valEl.className !== cls) valEl.className = cls
@@ -600,6 +776,74 @@ function renderLegend(): void {
     el.dataset.t = String(k.times[n - 1])
     el.dataset.from = String(snapshot.partialFrom ?? '')
     el.dataset.prev = String(k.values[n - 2])
+  }
+  placeLegend()
+}
+
+function setText(e: HTMLElement, text: string, cls?: string): void {
+  if (e.textContent !== text) e.textContent = text
+  if (cls != null && e.className !== cls) e.className = cls
+}
+
+function renderPairLegend(
+  el: HTMLDivElement,
+  p: CvdPair,
+  s: DeltaSettings,
+  n2: HTMLElement,
+  v2: HTMLElement,
+  leadEl: HTMLElement,
+): void {
+  const nameEl = el.querySelector('.dl-name:not(.dl-n2)') as HTMLElement
+  const valEl = el.querySelector('.dl-val:not(.dl-v2)') as HTMLElement
+  const dir = (v: number | null) => (v == null ? '' : v > 0 ? ' up' : v < 0 ? ' dn' : '')
+  const showSpot = p.show !== 'perp'
+  const showPerp = p.show !== 'spot'
+  // The first slot holds spot, or perp alone in "Perp only".
+  if (showSpot) {
+    setText(nameEl, 'Spot CVD', 'dl-name dl-spot')
+    setText(valEl, p.spotNote && p.spot == null ? p.spotNote : usd(p.spot), 'dl-val' + dir(p.spot))
+  } else {
+    setText(nameEl, 'Perp CVD', 'dl-name dl-perp')
+    setText(valEl, p.perpNote ? p.perpNote : usd(p.perp), 'dl-val' + (p.perpNote ? ' dl-note' : dir(p.perp)))
+  }
+  const second = showSpot && showPerp
+  n2.hidden = !second
+  v2.hidden = !second
+  if (second) {
+    setText(n2, 'Perp CVD', 'dl-name dl-n2 dl-perp')
+    setText(v2, p.perpNote ? p.perpNote : usd(p.perp), 'dl-val dl-v2' + (p.perpNote ? ' dl-note' : dir(p.perp)))
+  }
+  // Which market leads only means something with both on show.
+  const lead = second ? (p.lead?.lead ?? null) : null
+  leadEl.hidden = !lead
+  if (lead) setText(leadEl, lead, 'dl-lead ' + (lead === 'perp-led' ? 'perp' : 'spot'))
+  const reset =
+    s.reset === 'session' ? 'the session start (UTC day on intraday charts)' : s.reset === 'visible' ? 'the first bar on screen' : 'the first loaded bar'
+  el.title =
+    'Spot and perp CVD since ' +
+    reset +
+    ', in USD notional: taker buy minus taker sell quote volume from Binance spot and USDⓈ-M' +
+    (p.perpSym ? ' (' + p.perpSym + ')' : '') +
+    ' klines. The forming bar refreshes every 5 s.' +
+    (p.perpNote ? ' Perp: ' + p.perpNote + ', spot only.' : '') +
+    (p.lead && lead
+      ? ' Last ' +
+        p.lead.bars +
+        ' closed bars: perp ' +
+        usd(p.lead.perp) +
+        ', spot ' +
+        usd(p.lead.spot) +
+        ' — the two disagree and ' +
+        (lead === 'perp-led' ? 'perp' : 'spot') +
+        ' flow is the larger.'
+      : '')
+  if (el.style.display === 'none') el.style.display = ''
+  if (lastCandles.length > 1) {
+    el.dataset.t = String(lastCandles[lastCandles.length - 1].t)
+    el.dataset.from = String(snapshot?.partialFrom ?? '')
+    el.dataset.spotPrev = String(pairPrev.spot ?? '')
+    el.dataset.perpPrev = String(pairPrev.perp ?? '')
+    el.dataset.prev = String(pairPrev.spot ?? '')
   }
   placeLegend()
 }

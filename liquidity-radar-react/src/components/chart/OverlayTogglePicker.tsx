@@ -235,6 +235,14 @@ function VolumeProfileSettings() {
           onChange={(e) => setVolumeProfileSettings({ naked: e.target.checked })}
         />
       </label>
+      <label>
+        <span>Developing POC</span>
+        <input
+          type="checkbox"
+          checked={s.dpoc}
+          onChange={(e) => setVolumeProfileSettings({ dpoc: e.target.checked })}
+        />
+      </label>
       <small className="vp-note">
         Each bar&apos;s volume is spread evenly over its high–low (klines carry no per-price volume), so rows
         are an approximation. Buy / sell is Binance taker-buy volume. Naked POCs: earlier UTC days&apos; POCs

@@ -9,6 +9,7 @@ import {
   sessionPocs,
 } from './volumeProfile'
 import type { CandleFlat } from '../../services/market'
+import { normalizeVPSettings } from './overlayToggles'
 
 const H = 3600_000
 const DAY = 24 * H
@@ -94,5 +95,13 @@ describe('naked POCs', () => {
   it('pocPrice is the middle of the busiest row', () => {
     const vp = buildVolumeProfile([bar(0, 100, 110, 100, 105, 10)], 10, 0.7)!
     expect(pocPrice(vp)).toBeCloseTo(100.5)
+  })
+})
+
+describe('volume profile settings', () => {
+  it('developing POC starts off and survives a save', () => {
+    expect(normalizeVPSettings(null).dpoc).toBe(false)
+    expect(normalizeVPSettings({ v: 2, rows: 60, dpoc: true })).toMatchObject({ rows: 60, dpoc: true })
+    expect(normalizeVPSettings({ v: 2, dpoc: 'yes' as never }).dpoc).toBe(false)
   })
 })

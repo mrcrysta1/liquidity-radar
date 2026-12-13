@@ -3,7 +3,7 @@
 // a divergence flag when the latest confirmed price swing is not confirmed by
 // CVD (see detectDivergences in features/delta/cvd.ts).
 import { useEffect, useState } from 'react'
-import { getCvdSnapshot, onCvdSnapshot } from '../../features/charts/deltaPane'
+import { getCvdSnapshot, onCvdSnapshot, type CvdSnapshot } from '../../features/charts/deltaPane'
 import { RESET_LABEL } from '../../features/delta/deltaSettings'
 import { getShowDelta, onOverlayTogglesChange } from '../../features/charts/overlayToggles'
 import { nfmt } from '../../utils/format'
@@ -34,6 +34,7 @@ export function CvdBadge() {
   }, [])
 
   if (!show || !snap) return null
+  if (snap.pair) return <PairBadge pair={snap.pair} />
   const cvd = snap.cvd
   const color = cvd > 0 ? 'var(--green)' : cvd < 0 ? 'var(--red)' : 'var(--muted)'
   const reset = snap.settings.reset
@@ -74,6 +75,34 @@ export function CvdBadge() {
           }
         >
           {div === 'bullish' ? '↗ div' : '↘ div'}
+        </span>
+      )}
+    </span>
+  )
+}
+
+const usd = (v: number | null) => (v == null ? '…' : (v >= 0 ? '+$' : '−$') + nfmt(Math.abs(v)))
+const tone = (v: number | null) => (v == null || v === 0 ? 'var(--muted)' : v > 0 ? 'var(--green)' : 'var(--red)')
+
+/** "Spot + Perp CVD": both markets' CVD in USD notional, and which one leads. */
+function PairBadge({ pair }: { pair: NonNullable<CvdSnapshot['pair']> }) {
+  const both = pair.show === 'both'
+  const lead = both ? (pair.lead?.lead ?? null) : null
+  return (
+    <span
+      style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 'var(--text-xs)', marginLeft: 2 }}
+      title={
+        'Spot and perp CVD under the pane reset, in USD notional (taker buy minus taker sell quote volume, Binance klines).' +
+        (pair.perpNote ? ' Perp: ' + pair.perpNote + '.' : '')
+      }
+    >
+      {pair.show !== 'perp' && <span style={{ color: tone(pair.spot), fontWeight: 700 }}>S {usd(pair.spot)}</span>}
+      {pair.show !== 'spot' && (
+        <span style={{ color: tone(pair.perp), fontWeight: 700 }}>P {pair.perpNote ? '—' : usd(pair.perp)}</span>
+      )}
+      {lead && (
+        <span style={{ color: 'var(--muted)', border: '1px solid currentColor', borderRadius: 4, padding: '0 4px' }}>
+          {lead}
         </span>
       )}
     </span>
