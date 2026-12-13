@@ -53,6 +53,23 @@ Entry format:
   (not changed). The Platt calibration is fitted on the evaluation model's
   holdout and applied to the live model retrained on all data.
 
+## 2026-12-13 — Candle King MMC Toolkit updated to the owner's new version (v2)
+- Asked: "take the indicator copied last time, update it again from that file,
+  add it to our project, and run the project locally."
+- Done: the example's source replaced with the updated
+  `CandleKing/indicator/candleking_mmc_toolkit.pine` (55,368 characters, was
+  34,843), byte-for-byte (CRLF → LF only). The stored-script cap went
+  48,000 → 96,000 characters (`MAX_SCRIPT`, and the same cap in
+  alerts/rules.ts); at 48,000 the new version was cut off when saved with the
+  chart. The on-demand TradingView chunk budget went 36 → 46 KB gz (now 41).
+- Status/numbers: runs with no warnings and no engine change. Real BTCUSDT
+  15m, 1,000 bars: 0.55–0.76 s on 1m / 15m / 240; the 160-bar quick check
+  208 ms of its 600 ms limit. In Chrome on the dev server: added from
+  Pine scripts → Examples, the chart shows its v2 table (new rows: skipped
+  trades, trade status, trades today, hypothetical tracker); after a reload
+  the saved copy is the full 55,368 characters. Gates green.
+- Open: not checked on a phone.
+
 ## 2026-12-13 — Indicator settings from the chart legend (gear next to the eye)
 - Asked: "indicator settings, could we show them on the chart, like a button or
   icon along with the eye icon."
