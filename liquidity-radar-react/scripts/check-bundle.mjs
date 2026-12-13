@@ -45,7 +45,10 @@ const BUDGETS = [
   // Lazy ML chunks: loaded on demand (core 61, layers 51, cpu backend 33).
   { match: /tfjs-core|tfjs-layers|tfjs/, kb: 67 },
   // Lazy feature chunks, each opened on demand.
-  { match: /companionCharts/, kb: 74 },
+  // 74 → 80 (2026-12-13): the pro panes (#260) and the CVD / volume-profile
+  // / whale upgrade each added a few KB to this shared chart chunk; together
+  // they reached 76 KB gz.
+  { match: /companionCharts/, kb: 80 },
   { match: /^content-/, kb: 53 },
   { match: /^store-/, kb: 49 },
   { match: /AiAssistant/, kb: 41 },
