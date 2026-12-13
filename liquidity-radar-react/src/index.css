@@ -6316,3 +6316,30 @@ html.native-app :is(input,textarea,select,[contenteditable="true"]){-webkit-user
 @keyframes rq-fade{from{opacity:0}to{opacity:1}}
 @keyframes rq-fadeout{to{opacity:0;transform:scale(.92)}}
 @media(prefers-reduced-motion:reduce){.rq,.rq-scrim{animation:none}}
+
+/* Radar: direction model evidence + multi-timeframe heat table (confluence.ts, edge.ts) */
+.rd-dm-ring.dn .rd-gauge-fill{stroke:var(--red);filter:drop-shadow(0 0 4px rgb(var(--rRGB)/.6))}
+.rd-dm-ring.neutral .rd-gauge-fill{stroke:var(--muted);filter:none;opacity:.55}
+.rd-dm-ring .rd-dm-why{max-width:160px;text-align:center;font-size:var(--text-xs)}
+.rd-dm-side{display:flex;flex-direction:column;gap:10px;min-width:0}
+.rd-dm-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:6px 14px;margin:0;font-size:12px}
+.rd-dm-stats dt{font-size:var(--text-xs);color:var(--muted);text-transform:uppercase;letter-spacing:.05em}
+.rd-dm-stats dd{margin:2px 0 0;color:var(--txt)}
+.rd-dm-ev .rd-dm-note{display:block;margin:-4px 0 8px;font-size:var(--text-xs);color:var(--muted)}
+.rd-mtf-heat th[scope="row"]{text-align:left;font-weight:600;color:var(--muted);padding:6px 8px;border-top:1px solid var(--hair-1);white-space:nowrap}
+.rd-mtf-heat th[scope="col"]{text-align:center}
+.rd-mtf-heat th[scope="col"]:first-child{text-align:left}
+.rd-mtf-heat .rd-cell{text-align:center;font-family:var(--mono);font-weight:700;cursor:default}
+.rd-mtf-heat .rd-cell.up{color:var(--green);background:rgb(var(--gRGB)/.12)}
+.rd-mtf-heat .rd-cell.dn{color:var(--red);background:rgb(var(--rRGB)/.12)}
+.rd-mtf-heat .rd-cell.dim{color:var(--muted)}
+.rd-mtf-heat .rd-mtf-tf .rd-cell{font-family:inherit;font-size:12px}
+.rd-forming{margin-left:2px;color:var(--amber)}
+.rd-mtf-cons{display:flex;align-items:center;gap:10px;margin-top:10px;font-size:12.5px;color:var(--muted)}
+.rd-mtf-cons b{font-family:var(--mono);min-width:48px;text-align:right}
+.rd-mtf-bar{position:relative;flex:1;height:8px;border-radius:4px;background:var(--sunk-2);border:1px solid var(--hair-2);overflow:hidden}
+.rd-mtf-bar::after{content:"";position:absolute;left:50%;top:0;bottom:0;width:1px;background:var(--hair-2)}
+.rd-mtf-bar i{position:absolute;top:0;bottom:0}
+.rd-mtf-bar i.up{background:var(--green)}
+.rd-mtf-bar i.dn{background:var(--red)}
+@media(max-width:640px){.rd-mtf-heat th[scope="row"]{font-size:11px;padding:6px 4px}.rd-mtf-heat td{padding:6px 4px}}

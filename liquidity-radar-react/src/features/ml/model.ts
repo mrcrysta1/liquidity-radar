@@ -9,7 +9,8 @@ import * as tf from './tf'
 import type { CandleFlat } from '../../services/market'
 import { FEATURE_NAMES, buildDataset, closedBars, latestFeatures } from './features'
 import type { Sample } from './features'
-import { brierScore, majorityBaseline } from './edge'
+import { brierScore, expectedCalibrationError, majorityBaseline, plattFit, reliabilityBins } from './edge'
+import type { PlattCalibration, ReliabilityBin } from './edge'
 import { computeStandardizer, standardizeRows as standardize } from './standardize'
 import type { Standardizer } from './standardize'
 import { ensureCpuBackend } from './tfBackend'
@@ -39,11 +40,24 @@ export interface TrainedSummary {
   symbol: string
   tf: string
   horizon: number
+  /** Platt scaling fitted on the holdout's probabilities (null on a short holdout). */
+  calibration?: PlattCalibration | null
+  /** Holdout expected calibration error of the raw probabilities (0 = perfect). */
+  ece?: number | null
+  /** Holdout reliability table (5 buckets of raw P(up)). */
+  reliability?: ReliabilityBin[]
+  /** Open times of the first and last holdout bars. */
+  holdoutFrom?: number
+  holdoutTo?: number
+  /** Bars the model was trained on (after dropping the forming one). */
+  bars?: number
 }
 
 export function summarizeTrained(t: TrainedModel): TrainedSummary {
-  const { backtestAccuracy, backtestN, baselineAccuracy, backtestBrier, baseRateBrier, trainedAt, symbol, tf, horizon } = t
-  return { backtestAccuracy, backtestN, baselineAccuracy, backtestBrier, baseRateBrier, trainedAt, symbol, tf, horizon }
+  const { model: _m, standardizer: _s, ...summary } = t
+  void _m
+  void _s
+  return summary
 }
 
 export interface TrainedModel {
@@ -65,6 +79,17 @@ export interface TrainedModel {
   symbol: string
   tf: string
   horizon: number
+  /** Platt scaling fitted on the holdout's probabilities (null on a short holdout). */
+  calibration?: PlattCalibration | null
+  /** Holdout expected calibration error of the raw probabilities (0 = perfect). */
+  ece?: number | null
+  /** Holdout reliability table (5 buckets of raw P(up)). */
+  reliability?: ReliabilityBin[]
+  /** Open times of the first and last holdout bars. */
+  holdoutFrom?: number
+  holdoutTo?: number
+  /** Bars the model was trained on (after dropping the forming one). */
+  bars?: number
 }
 
 function buildModel(inputDim: number): tf.LayersModel {
@@ -189,6 +214,12 @@ export async function trainModel(
     symbol,
     tf: tfId,
     horizon,
+    calibration: plattFit(probs, testY),
+    ece: expectedCalibrationError(probs, testY),
+    reliability: reliabilityBins(probs, testY),
+    holdoutFrom: testSet[0]?.t ?? 0,
+    holdoutTo: testSet[testSet.length - 1]?.t ?? 0,
+    bars: candles.length,
   }
 }
 

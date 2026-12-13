@@ -66,3 +66,150 @@ export function holdoutSummary(h: {
   if (sk != null) out += `; probabilities ${sk > 0 ? 'beat' : 'do not beat'} the base rate (Brier skill ${sk >= 0 ? '+' : ''}${(sk * 100).toFixed(1)}%)`
   return out + '.'
 }
+
+// ---- calibration ---------------------------------------------------------
+
+/** One bucket of a reliability (calibration) table. */
+export interface ReliabilityBin {
+  lo: number
+  hi: number
+  n: number
+  /** Mean predicted P(up) of the samples in the bucket. */
+  meanP: number
+  /** How often those samples actually went up. */
+  observed: number
+}
+
+/** Reliability table: predictions bucketed by P(up), each bucket's mean prediction vs its hit rate. */
+export function reliabilityBins(p: number[], y: number[], bins = 5): ReliabilityBin[] {
+  const out: ReliabilityBin[] = Array.from({ length: bins }, (_, i) => ({
+    lo: i / bins,
+    hi: (i + 1) / bins,
+    n: 0,
+    meanP: 0,
+    observed: 0,
+  }))
+  if (p.length !== y.length) return out
+  for (let i = 0; i < p.length; i++) {
+    const b = out[Math.min(bins - 1, Math.max(0, Math.floor(p[i] * bins)))]
+    b.n++
+    b.meanP += p[i]
+    b.observed += y[i] ? 1 : 0
+  }
+  out.forEach((b) => {
+    if (b.n) {
+      b.meanP /= b.n
+      b.observed /= b.n
+    }
+  })
+  return out
+}
+
+/** Expected calibration error: the sample-weighted gap between predicted and observed rates (0 = perfectly calibrated). */
+export function expectedCalibrationError(p: number[], y: number[], bins = 5): number | null {
+  if (!p.length || p.length !== y.length) return null
+  return reliabilityBins(p, y, bins).reduce((s, b) => s + (b.n / p.length) * Math.abs(b.meanP - b.observed), 0)
+}
+
+/** Platt scaling: P = σ(a·logit(p) + b). */
+export interface PlattCalibration {
+  a: number
+  b: number
+}
+
+const logit = (p: number) => {
+  const q = Math.min(1 - 1e-6, Math.max(1e-6, p))
+  return Math.log(q / (1 - q))
+}
+
+/**
+ * Fits Platt scaling to holdout probabilities by Newton's method, with a small
+ * ridge pull toward the identity (a = 1, b = 0) so a short holdout cannot fit
+ * itself into extreme probabilities. Null with fewer than 20 samples.
+ */
+export function plattFit(p: number[], y: number[], ridge = 1): PlattCalibration | null {
+  if (p.length < 20 || p.length !== y.length) return null
+  let a = 1
+  let b = 0
+  const x = p.map(logit)
+  for (let it = 0; it < 50; it++) {
+    // gradient and Hessian of the penalised negative log-likelihood
+    let ga = ridge * (a - 1)
+    let gb = ridge * b
+    let haa = ridge
+    let hab = 0
+    let hbb = ridge
+    for (let i = 0; i < x.length; i++) {
+      const q = 1 / (1 + Math.exp(-(a * x[i] + b)))
+      const r = q - y[i]
+      const w = q * (1 - q)
+      ga += r * x[i]
+      gb += r
+      haa += w * x[i] * x[i]
+      hab += w * x[i]
+      hbb += w
+    }
+    const det = haa * hbb - hab * hab
+    if (!(Math.abs(det) > 1e-12)) break
+    const da = (hbb * ga - hab * gb) / det
+    const db = (haa * gb - hab * ga) / det
+    a -= da
+    b -= db
+    if (Math.abs(da) < 1e-9 && Math.abs(db) < 1e-9) break
+  }
+  return isFinite(a) && isFinite(b) ? { a, b } : null
+}
+
+export function plattApply(cal: PlattCalibration | null | undefined, p: number): number {
+  if (!cal) return p
+  return 1 / (1 + Math.exp(-(cal.a * logit(p) + cal.b)))
+}
+
+// ---- what the headline may say -------------------------------------------
+
+/** Calibrated P(up) between these reads as a coin flip: no call. */
+export const NO_TRADE_ZONE: readonly [number, number] = [0.45, 0.55]
+
+export type DirectionCall =
+  | { kind: 'edge'; pUp: number; side: 'up' | 'down' }
+  | { kind: 'no-edge'; pUp: number | null; reason: string }
+
+/**
+ * Whether the direction model may show a call, and which. It may only when
+ * the holdout says it is better than the trivial alternatives (its accuracy
+ * beats always-guessing the common direction by more than chance, and, when
+ * known, its probabilities beat the base rate's Brier score) AND the
+ * calibrated probability now is outside the no-trade zone. Otherwise the
+ * honest headline is "No edge", whatever the network outputs.
+ */
+export function directionCall(h: {
+  accuracy: number
+  baseline: number
+  n: number
+  brier?: number | null
+  baseRateBrier?: number | null
+  pUp: number | null
+  zone?: readonly [number, number]
+}): DirectionCall {
+  const zone = h.zone ?? NO_TRADE_ZONE
+  if (provenEdge(h.accuracy, h.baseline, h.n) <= 0)
+    return {
+      kind: 'no-edge',
+      pUp: h.pUp,
+      reason:
+        h.accuracy <= h.baseline
+          ? 'holdout accuracy does not beat always-guessing'
+          : 'lead over always-guessing is within chance',
+    }
+  const sk = brierSkill(h.brier ?? null, h.baseRateBrier ?? null)
+  if (sk != null && sk <= 0)
+    return { kind: 'no-edge', pUp: h.pUp, reason: 'probabilities do not beat the base rate (Brier)' }
+  if (h.pUp == null) return { kind: 'no-edge', pUp: null, reason: 'no live prediction yet' }
+  if (h.pUp > zone[0] && h.pUp < zone[1])
+    return {
+      kind: 'no-edge',
+      pUp: h.pUp,
+      reason: `P(up) inside the ${Math.round(zone[0] * 100)}–${Math.round(zone[1] * 100)}% no-trade zone`,
+    }
+  return { kind: 'edge', pUp: h.pUp, side: h.pUp >= 0.5 ? 'up' : 'down' }
+}

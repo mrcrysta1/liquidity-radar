@@ -18,6 +18,41 @@ Entry format:
 
 ---
 
+## 2026-12-13 — MTF confluence + direction model: correct, closed-bar, honest
+- Asked: "check Delta/CVD, whale bubbles, volume profile, depth heatmap, MTF
+  confluence, order book imbalance and ML direction work correctly, research
+  the internet, improve them to an advanced level". This entry covers the MTF
+  confluence and ML direction part (two other agents took the order-book and
+  Delta/CVD/volume-profile/whale parts).
+- Done (branch feature/mtf-ml-pro):
+  - MTF ("Multi-Timeframe Analysis" on the Radar, `confluence.ts`): rows used
+    to capture the coin and interval when the module loaded, so `/c/ETH?tf=15m`
+    showed BTC's rows and `/c/BTC?tf=1h` showed the 15m ladder. It now reads
+    `state.symbol` + the timeframe store on start and on every refresh. Closed
+    bars only (the forming bar is scored separately and only marked with a *).
+    Ladder = chart tf, next two higher, 4h, 1D (15m → 15m 30m 1h 4h 1D). Heat
+    table: EMA20/50, price vs EMA20, MACD hist, RSI 14, SuperTrend(10,3) ×
+    timeframes, tooltips with the raw numbers, a weighted consensus bar (higher
+    timeframes weigh more) and a signal only when ≥3 of 4 (¾ of 5) agree.
+  - Direction model card: the headline follows the holdout. It shows "No edge"
+    (grey, no "AI Signal Active", no LONG/SHORT gauge) unless holdout accuracy
+    beats always-guessing by more than chance, Brier beats the base rate and the
+    Platt-calibrated P(up) is outside 45–55%. Shows n, hit rate vs baseline,
+    Brier vs base rate, ECE, holdout dates, bars trained on, last trained. The
+    "Analysis Result" list is now "Rule checklist", labelled as separate from
+    the model. Reload fix: the model trained on the ~300 stored bars painted
+    first and never retrained when the full history landed (holdout 69 instead
+    of 119); it now retrains when the history grows by ≥25% and ≥40 bars.
+- Status/numbers: headless Chrome on a local preview build: `/c/ETH?tf=15m`
+  fresh and after reload showed ETH rows (15m 30m 1h 4h 1D) and
+  `/c/BTC?tf=1h` showed 1h 2h 4h 1D; RSI, MACD hist and distance to EMA20
+  matched my own calculation from data-api.binance.vision closed bars on every
+  cell. The ML card on BTC 1h and SOL 15m read "No edge" (e.g. 48.7% vs 52.1%
+  always-guess, n=119); after a reload it still trained on 499 bars, n=119.
+- Open: the Analysis tab and Neural page have their own separate MTF cards
+  (not changed). The Platt calibration is fitted on the evaluation model's
+  holdout and applied to the live model retrained on all data.
+
 ## 2026-12-13 — Indicator settings from the chart legend (gear next to the eye)
 - Asked: "indicator settings, could we show them on the chart, like a button or
   icon along with the eye icon."

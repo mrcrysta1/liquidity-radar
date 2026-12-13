@@ -63,6 +63,8 @@ export interface Sample {
   x: FeatureVector
   /** 1 if price rose over the horizon, 0 if it fell/flat. */
   y: number
+  /** Open time of the bar the sample was taken at (for the holdout's date range). */
+  t?: number
 }
 
 /**
@@ -78,7 +80,7 @@ export function buildDataset(candles: CandleFlat[], horizon = 3): Sample[] {
     const now = candles[i].c
     const future = candles[i + horizon].c
     if (!(now > 0)) continue
-    out.push({ x: f, y: future > now ? 1 : 0 })
+    out.push({ x: f, y: future > now ? 1 : 0, t: candles[i].t })
   }
   return out
 }
