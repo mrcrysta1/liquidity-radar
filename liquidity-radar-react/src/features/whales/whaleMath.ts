@@ -1,6 +1,6 @@
 // Pure whale-order maths, kept free of imports so the engine tests can load it
-// directly: rebuilding taker orders from aggTrades, the default size threshold,
-// and bubble sizing.
+// directly: rebuilding taker orders from aggTrades, the default size threshold
+// and sweep clustering. Bubble tiers and display merging: ./whaleDisplay.
 
 /** A Binance aggTrade as the REST API and websocket deliver it. */
 export type Agg = { a: number; p: string; q: string; T: number; m: boolean }
@@ -101,19 +101,6 @@ export function clusterOrders(orders: WhaleOrder[], windowMs: number): WhaleClus
     }
   }
   return out
-}
-
-const MIN_R = 3.5
-const MAX_R = 36
-
-/**
- * Bubble radius: area ∝ notional, anchored so the threshold order is MIN_R.
- * `scale` is the user's size slider (1 = default), applied to the radius and
- * to its cap alike so the proportions between bubbles never change.
- */
-export function bubbleRadius(usd: number, min: number, scale = 1): number {
-  const s = scale > 0 ? scale : 1
-  return Math.min(MAX_R * s, Math.max(MIN_R * s, MIN_R * s * Math.sqrt(usd / Math.max(1, min))))
 }
 
 // ---- unscanned-gap label and legend layout ---------------------------------

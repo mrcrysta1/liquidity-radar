@@ -18,6 +18,31 @@ Entry format:
 
 ---
 
+## 2026-12-13 — Whale bubbles redesign: CoinGlass-style tiers, behind the candles
+- Asked: "The whale order bubbles don't look good: they overlap the price and
+  the candles, it is a cheap-looking design. Follow CoinGlass's legend style
+  and improve these bubbles."
+- Done (feature/whale-bubbles-design): bubbles moved from a canvas over the
+  chart to a series primitive with zOrder 'bottom', so candles, the price line,
+  the last-price label and the price scale draw on top. Four size tiers scaled
+  from the coin threshold (BTC spot $50K / $250K / $1M / $5M+), each a fixed
+  radius step (3.5 / 6 / 9 / 13 px, top tier up to 18 px, cap 22 px desktop /
+  16 px phone). Light fill (alpha 0.14 to 0.28) and a 1 to 1.5 px outline in the
+  chart's buy/sell colours, no gradient. A "$1.2M" tag on the top tier only
+  where it fits. Display merging: same-side prints in one bar within 0.08% or
+  4 px join, at most 2 per bar and side, and a bubble more than 40% inside a
+  bigger same-side one joins it. Totals are exact sums. Legend chip shows the
+  tiers as half-buy/half-sell circles with $ floors; tap to hide or show a tier
+  (saved in `lr-whaleSettings.tiers`). The tooltip shows side, USD, coin size,
+  average price, orders and fills, time range and market. Pure helpers are in
+  `features/whales/whaleDisplay.ts`, with tests. Detection is unchanged.
+- Status/numbers (headless Chrome, production build, 6 s of panning): ETH 15m
+  went from 1,349 orders drawn as 1,349 circles (frame avg 109.5 ms, p95 200 ms)
+  to the same orders drawn as about 20 bubbles (avg 20.1 ms, p95 33 ms). BTC 1m
+  avg went from 31.1 ms to 19.7 ms. Long tasks: one page-load task of about
+  0.4 to 0.5 s in both builds.
+- Open: the owner should look at it on a phone.
+
 ## 2026-12-13 — Order book pro: deep local book, CoinGlass-style large orders, imbalance + heatmap rework
 - Asked: "check Delta/CVD, whale bubbles, volume profile, depth heatmap, MTF
   confluence, order book imbalance and ML direction work correctly, research

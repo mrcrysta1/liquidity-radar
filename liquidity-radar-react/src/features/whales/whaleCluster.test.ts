@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { bubbleRadius, clusterOrders, groupAggTrades, type WhaleOrder } from './whaleMath'
+import { clusterOrders, groupAggTrades, type WhaleOrder } from './whaleMath'
 import { WHALE_DEFAULTS, normalizeWhaleSettings } from './whaleSettings'
 
 const o = (a0: number, t: number, side: 'buy' | 'sell', usd: number, p = 100): WhaleOrder => ({
@@ -55,23 +55,18 @@ describe('clusterOrders', () => {
   })
 })
 
-describe('bubbleRadius scale', () => {
-  it('scales every bubble alike and keeps area proportional to notional', () => {
-    const a = bubbleRadius(400_000, 100_000, 1)
-    const b = bubbleRadius(400_000, 100_000, 2)
-    expect(b).toBeCloseTo(2 * a)
-    expect(bubbleRadius(100_000, 100_000, 1.5)).toBeCloseTo(3.5 * 1.5)
-    expect(bubbleRadius(400_000, 100_000)).toBe(a)
-  })
-})
-
 describe('whale settings', () => {
   it('defaults to a 100 ms cluster window and size 1', () => {
     expect(normalizeWhaleSettings(undefined)).toEqual(WHALE_DEFAULTS)
-    expect(WHALE_DEFAULTS).toEqual({ clusterMs: 100, size: 1 })
+    expect(WHALE_DEFAULTS).toEqual({ clusterMs: 100, size: 1, tiers: [true, true, true, true] })
   })
   it('clamps size and rejects windows outside the steps', () => {
-    expect(normalizeWhaleSettings({ clusterMs: 77, size: 9 })).toEqual({ clusterMs: 100, size: 2 })
-    expect(normalizeWhaleSettings({ clusterMs: 0, size: 0.1 })).toEqual({ clusterMs: 0, size: 0.5 })
+    const all = [true, true, true, true]
+    expect(normalizeWhaleSettings({ clusterMs: 77, size: 9 })).toEqual({ clusterMs: 100, size: 2, tiers: all })
+    expect(normalizeWhaleSettings({ clusterMs: 0, size: 0.1 })).toEqual({ clusterMs: 0, size: 0.5, tiers: all })
+  })
+  it('keeps saved tier toggles and fills missing ones as shown', () => {
+    expect(normalizeWhaleSettings({ tiers: [false] }).tiers).toEqual([false, true, true, true])
+    expect(normalizeWhaleSettings({ tiers: 'x' as unknown as boolean[] }).tiers).toEqual([true, true, true, true])
   })
 })
