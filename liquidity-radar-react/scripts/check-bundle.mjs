@@ -57,7 +57,12 @@ const BUDGETS = [
   // King toolkit alone is ~14 KB since its 2026-12-13 update): fetched only
   // when the Pine panel's example list mounts, never on first load.
   { match: /tvExamples/, kb: 46 },
-  // Everything else (largest: NeuralDashboard 13, chart render 13, engine app 12).
+  // The indicator renderer (features/charts/indicators/render.ts), on every
+  // chart. The pro panes (feature/pro-panes: placement overrides, maximize /
+  // restore, per-pane scale modes, the 40px minimum) took it just past the
+  // 16 KB default, to 16.4 KB gz (2026-12-13).
+  { match: /^render-/, kb: 18 },
+  // Everything else (largest: NeuralDashboard 13, engine app 12).
   { match: /.*/, kb: 16 },
 ]
 
