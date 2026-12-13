@@ -15,6 +15,7 @@ import { $, showToast } from '../../utils/dom'
 import { state } from '../../services/store'
 import { storageGet, storageSet } from '../../services/storage'
 import {
+  applyIndicatorScaleAction,
   attachIndicatorChart,
   blankIndicators,
   collapseIndicatorPane,
@@ -22,13 +23,36 @@ import {
   indicatorPaneCollapsed,
   indicatorPaneCount,
   indicatorPaneHosts,
+  indicatorPaneMaximized,
   indicatorPaneOf,
+  indicatorPaneScale,
+  indicatorPlacementEntries,
+  maximizeIndicatorPane,
   onIndicatorResult,
   refreshIndicatorColors,
   renderIndicators,
+  resetIndicatorPaneHeight,
+  resetIndicatorPaneLayout,
 } from './indicators/render'
-import { moveIndicator, onIndicatorsChange, removeIndicator, toggleIndicator } from './indicators/store'
-import { dropLineY, nudgeTarget, paneAt, reorderTarget } from './indicators/paneMath'
+import {
+  moveIndicator,
+  onIndicatorsChange,
+  removeIndicator,
+  setIndicatorPlacement,
+  toggleIndicator,
+} from './indicators/store'
+import {
+  SEPARATOR_PX,
+  dropLineY,
+  nudgeTarget,
+  paneAt,
+  paneMenuEntries,
+  reorderTarget,
+} from './indicators/paneMath'
+import type { PaneMenuAction } from './indicators/paneMath'
+import { normalizePlacement } from './indicators/graph'
+import type { PanePlacement } from './indicators/graph'
+import { openPaneMenu, paneMenuOpen } from './paneMenu'
 import { isReplayOn, onReplayChange, visibleCandles } from './replay'
 import { mountReplayOverlay } from './replayOverlay'
 import {
@@ -680,6 +704,7 @@ export function initChart(): void {
   // Pine barcolor(): the candles take the scripts' colours (./pine/barColors).
   onPineBarColors(repaintPriceSeries)
   wireLegendActions()
+  wirePaneEscape()
   initChartToolbar()
   initFullScreen()
   // Adding, editing or replaying an indicator redraws through the same path as
@@ -964,10 +989,12 @@ function renderPaneLegends(byPane: Map<number, Parameters<typeof legendRowsHtml>
     wrap.appendChild(box)
     wireLegendActions(box)
     wirePaneDrag(box)
+    wirePaneGestures(box)
   }
-  // The pane's owner gets the pane controls (move, fold); overlays drawn on
-  // it (an SMA of RSI) list under it with the usual eye and remove.
+  // The pane's owner gets the pane controls (move, fold, maximize); overlays
+  // drawn on it (an SMA of RSI) list under it with the usual eye and remove.
   const hosts = indicatorPaneHosts()
+  const maxed = indicatorPaneMaximized()
   const html = [...byPane.entries()]
     .map(([pane, rows]) => {
       const host = rows.find((r) => hosts.indexOf(r.uid) !== -1)?.uid
@@ -977,8 +1004,13 @@ function renderPaneLegends(byPane: Map<number, Parameters<typeof legendRowsHtml>
         (folded ? ' folded' : '') +
         '" data-pane="' +
         pane +
-        '">' +
-        legendRowsHtml(rows, host ? { uid: host, at: hosts.indexOf(host), of: hosts.length, folded } : undefined) +
+        '"' +
+        (host ? ' data-host="' + host + '"' : '') +
+        '>' +
+        legendRowsHtml(
+          rows,
+          host ? { uid: host, at: hosts.indexOf(host), of: hosts.length, folded, maxed: maxed === host } : undefined,
+        ) +
         '</div>'
       )
     })
@@ -986,8 +1018,15 @@ function renderPaneLegends(byPane: Map<number, Parameters<typeof legendRowsHtml>
   // Not while a pane row is being dragged: a touch keeps sending its events
   // to the grip it started on, and a rebuilt legend would detach that grip.
   if (html !== paneLegendHtml && !paneDragOn) {
+    // The rows are rebuilt with the live values: a focused button (the grip
+    // moved with the keyboard, a fold toggled by Enter) gets its focus back.
+    const f = document.activeElement as HTMLElement | null
+    const keep = f && box.contains(f) ? f.dataset : null
+    const act = keep?.act
+    const uid = keep?.uid
     box.innerHTML = html
     paneLegendHtml = html
+    if (act && uid) box.querySelector<HTMLElement>('[data-act="' + act + '"][data-uid="' + uid + '"]')?.focus()
   }
   placePaneLegends()
 }
@@ -1002,17 +1041,22 @@ function placePaneLegends(): void {
     let y = 0
     tops = chart.panes().map((p: Any) => {
       const top = y
-      y += p.getHeight() + 1
+      y += p.getHeight() + SEPARATOR_PX
       return top
     })
   } catch {
     return
   }
+  // A maximized pane hides the other panes' legends (theirs would pile up at
+  // its edges) and the price legend (#chartWrap.pane-max, index.css).
+  const maxed = indicatorPaneMaximized()
+  const wrap = $('chartWrap')
+  if (wrap && wrap.classList.contains('pane-max') !== !!maxed) wrap.classList.toggle('pane-max', !!maxed)
   // Style writes only on a change: this runs on every redraw, and a write
   // that changes nothing still invalidates layout for the next read.
   box.querySelectorAll<HTMLElement>('.pane-legend').forEach((el) => {
     const top = tops.at(Number(el.dataset.pane))
-    const display = top == null ? 'none' : ''
+    const display = top == null || (maxed && el.dataset.host !== maxed) ? 'none' : ''
     if (el.style.display !== display) el.style.display = display
     if (top != null) {
       const px = top + 4 + 'px'
@@ -1020,13 +1064,14 @@ function placePaneLegends(): void {
     }
   })
 }
-/** The pane owner's row: a grip to drag the pane, arrows and a fold button. */
+/** The pane owner's row: a grip to drag the pane, arrows, fold and maximize. */
 interface PaneHostRow {
   uid: string
   /** Its place among the indicator panes, and how many there are. */
   at: number
   of: number
   folded: boolean
+  maxed: boolean
 }
 const GRIP =
   '<svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><path d="M9 5h.01M15 5h.01M9 12h.01M15 12h.01M9 19h.01M15 19h.01" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>'
@@ -1038,6 +1083,12 @@ const FOLD =
   '<svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><path d="m6 9 6 6 6-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>'
 const UNFOLD =
   '<svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><path d="m6 15 6-6 6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+const MAXIMIZE =
+  '<svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+const RESTORE =
+  '<svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+const MORE =
+  '<svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><path d="M5 12h.01M12 12h.01M19 12h.01" stroke="currentColor" stroke-width="3.2" stroke-linecap="round"/></svg>'
 function paneButton(act: string, uid: string, label: string, icon: string, off = false, pressed?: boolean): string {
   return (
     '<button type="button" data-act="' +
@@ -1063,15 +1114,19 @@ function legendRowsHtml(rows: ReturnType<typeof indicatorLegend>, host?: PaneHos
         '<div class="leg-ind' +
         (r.hidden ? ' off' : '') +
         (host && r.uid === host.uid ? ' leg-host' : '') +
+        '" data-uid="' +
+        r.uid +
         '">' +
         (host && r.uid === host.uid
           ? '<button type="button" class="leg-grip" data-act="grip" data-uid="' +
             r.uid +
-            '" title="Drag to move pane" aria-label="Drag to move pane">' +
+            '" title="Drag to move pane (or focus and use the arrow keys; Enter opens the pane menu)" aria-label="Move pane: arrow keys move it, Enter opens the pane menu" aria-haspopup="menu">' +
             GRIP +
             '</button>'
           : '') +
-        '<i>' +
+        '<i' +
+        (host && r.uid === host.uid ? ' title="Double-click to maximize the pane"' : '') +
+        '>' +
         r.label +
         '</i>' +
         r.parts
@@ -1100,8 +1155,16 @@ function legendRowsHtml(rows: ReturnType<typeof indicatorLegend>, host?: PaneHos
               r.uid,
               host.folded ? 'Expand pane' : 'Collapse pane',
               host.folded ? UNFOLD : FOLD,
-              false,
+              host.maxed,
               host.folded,
+            ) +
+            paneButton(
+              'max',
+              r.uid,
+              host.maxed ? 'Restore pane (Esc)' : 'Maximize pane',
+              host.maxed ? RESTORE : MAXIMIZE,
+              false,
+              host.maxed,
             )
           : '') +
         '<button type="button" data-act="eye" data-uid="' +
@@ -1118,6 +1181,10 @@ function legendRowsHtml(rows: ReturnType<typeof indicatorLegend>, host?: PaneHos
         r.uid +
         '" title="Settings" aria-label="Indicator settings">' +
         GEAR +
+        '</button><button type="button" data-act="menu" data-uid="' +
+        r.uid +
+        '" title="More: move, scale, maximize" aria-label="Pane menu" aria-haspopup="menu">' +
+        MORE +
         '</button><button type="button" data-act="rm" data-uid="' +
         r.uid +
         '" title="Remove" aria-label="Remove indicator">' +
@@ -1127,8 +1194,9 @@ function legendRowsHtml(rows: ReturnType<typeof indicatorLegend>, host?: PaneHos
     .join('')
 }
 /** The legend's eye and remove buttons drive the indicator store, its gear
- *  opens that indicator's settings in the toolbar picker; a pane
- *  row's arrows reorder the panes and its chevron folds the pane. */
+ *  opens that indicator's settings in the toolbar picker, ⋯ the pane menu;
+ *  a pane row's arrows reorder the panes, its chevron folds the pane and
+ *  the corners button maximizes it. */
 function wireLegendActions(el: HTMLElement | null = $('legendOHLC')): void {
   if (!el) return
   el.addEventListener('click', (e) => {
@@ -1139,6 +1207,8 @@ function wireLegendActions(el: HTMLElement | null = $('legendOHLC')): void {
     const act = btn.dataset.act
     if (act === 'eye') toggleIndicator(uid)
     else if (act === 'gear') openIndicatorSettings(uid)
+    else if (act === 'menu') openPaneMenuFor(uid, btn)
+    else if (act === 'max') toggleMaximize(uid)
     else if (act === 'up' || act === 'down') {
       const t = nudgeTarget(indicatorPaneHosts(), uid, act === 'up' ? -1 : 1)
       if (t) moveIndicator(t.uid, t.before)
@@ -1147,6 +1217,119 @@ function wireLegendActions(el: HTMLElement | null = $('legendOHLC')): void {
       updateChartData(false)
     } else if (act === 'rm') removeIndicator(uid)
   })
+  // Right-click (or a long-press, see wirePaneGestures) on a row: its menu.
+  el.addEventListener('contextmenu', (e) => {
+    const row = (e.target as HTMLElement).closest('.leg-ind[data-uid]') as HTMLElement | null
+    const uid = row?.dataset.uid
+    if (!row || !uid) return
+    e.preventDefault()
+    e.stopPropagation()
+    openPaneMenuFor(uid, { x: e.clientX, y: e.clientY }, row.querySelector<HTMLElement>('[data-act="menu"]'))
+  })
+}
+
+/** Maximize a pane, or restore it when it already is. */
+function toggleMaximize(uid: string): void {
+  maximizeIndicatorPane(indicatorPaneMaximized() === uid ? null : uid)
+  updateChartData(false)
+  placePaneLegends()
+}
+
+/** Reset every indicator pane to the default heights (Panes menu, pane menu). */
+export function resetPaneLayout(): void {
+  resetIndicatorPaneLayout()
+  updateChartData(false)
+  placePaneLegends()
+}
+
+/** The pane menu of one indicator: its pane, what it owns, the scale as it is. */
+function openPaneMenuFor(uid: string, at: HTMLElement | { x: number; y: number }, back?: HTMLElement | null): void {
+  const wrap = $('chartWrap')
+  if (!wrap) return
+  const hosts = indicatorPaneHosts()
+  const isHost = hosts.includes(uid)
+  const sc = isHost ? indicatorPaneScale(uid) : null
+  const entries = paneMenuEntries({
+    at: indicatorPaneOf(uid),
+    panes: hosts.length,
+    host: isHost,
+    maximized: indicatorPaneMaximized() === uid,
+    folded: isHost && indicatorPaneCollapsed(uid),
+    auto: sc?.auto,
+    mode: sc?.mode,
+    invert: sc?.invert,
+  })
+  openPaneMenu({
+    container: wrap,
+    at,
+    entries,
+    label: 'Pane menu',
+    returnFocus: back ?? (at instanceof HTMLElement ? at : null),
+    onPick: (id) => runPaneAction(uid, id),
+  })
+}
+
+/**
+ * A pane menu item. "Move to" sets the instance's placement (./indicators/graph)
+ * and, for a new pane, its place in the store, which is the pane order; a
+ * move that lands where the indicator would go anyway clears the override.
+ */
+function runPaneAction(uid: string, act: PaneMenuAction): void {
+  const hosts = indicatorPaneHosts()
+  const at = indicatorPaneOf(uid)
+  const isHost = hosts.includes(uid)
+  const place = (want: PanePlacement, before?: string | null) =>
+    setIndicatorPlacement(uid, normalizePlacement(indicatorPlacementEntries(), uid, want), before)
+  const nudge = (dir: -1 | 1) => {
+    const t = nudgeTarget(hosts, uid, dir)
+    if (t) moveIndicator(t.uid, t.before)
+  }
+  switch (act) {
+    case 'move-up':
+      if (hosts[at - 2]) place({ with: hosts[at - 2] })
+      break
+    case 'move-down':
+      if (hosts[at]) place({ with: hosts[at] })
+      break
+    case 'new-above':
+      if (isHost) nudge(-1)
+      else place('new', at >= 1 ? hosts[at - 1] : (hosts[0] ?? null))
+      break
+    case 'new-below':
+      if (isHost) nudge(1)
+      else place('new', at >= 1 ? (hosts[at] ?? null) : (hosts[0] ?? null))
+      break
+    case 'move-main':
+      if (indicatorPaneMaximized() === uid) maximizeIndicatorPane(null)
+      place('main')
+      break
+    case 'scale-auto':
+    case 'scale-log':
+    case 'scale-pct':
+    case 'scale-idx':
+    case 'scale-invert':
+      applyIndicatorScaleAction(uid, act)
+      break
+    case 'maximize':
+      toggleMaximize(uid)
+      return
+    case 'collapse':
+      collapseIndicatorPane(uid)
+      break
+    case 'reset-height':
+      resetIndicatorPaneHeight(uid)
+      break
+    case 'reset-layout':
+      resetPaneLayout()
+      return
+    case 'settings':
+      openIndicatorSettings(uid)
+      return
+    case 'remove':
+      removeIndicator(uid)
+      return
+  }
+  updateChartData(false)
 }
 
 /** Top edge and height (px, from the chart's top) of each indicator pane, in pane order. */
@@ -1160,7 +1343,7 @@ function paneGeometry(): { tops: number[]; heights: number[] } {
     edges = chart.panes().map((p: Any) => {
       const h = p.getHeight()
       const e = { top: y, h }
-      y += h + 1
+      y += h + SEPARATOR_PX
       return e
     })
   } catch {
@@ -1177,8 +1360,12 @@ function paneGeometry(): { tops: number[]; heights: number[] } {
 /**
  * Dragging a pane row's grip (mouse or finger) moves the pane: a line marks
  * where it will land, and letting go reorders the instances (./paneMath).
+ * Escape during the drag cancels it (the order is only changed on the drop).
  * The move and release are read on the window: the legend rows are rebuilt
  * with the live values while the drag is on, so the grip itself may be gone.
+ *
+ * The grip also works from the keyboard: ArrowUp/ArrowDown move the pane,
+ * Enter or Space opens the pane menu.
  */
 function wirePaneDrag(box: HTMLElement): void {
   let drag: { uid: string; pid: number; hosts: string[]; from: number; to: number; line: HTMLElement } | null =
@@ -1195,8 +1382,8 @@ function wirePaneDrag(box: HTMLElement): void {
     drag.line.style.display = ly == null ? 'none' : ''
     if (ly != null) drag.line.style.top = ly + 'px'
   }
-  const end = (e: PointerEvent, apply: boolean) => {
-    if (!drag || e.pointerId !== drag.pid) return
+  const finish = (apply: boolean) => {
+    if (!drag) return
     const d = drag
     drag = null
     paneDragOn = false
@@ -1205,15 +1392,26 @@ function wirePaneDrag(box: HTMLElement): void {
     window.removeEventListener('pointermove', move)
     window.removeEventListener('pointerup', up)
     window.removeEventListener('pointercancel', cancel)
+    window.removeEventListener('keydown', onKey, true)
     const t = apply ? reorderTarget(d.hosts, d.uid, d.to) : null
     if (t) moveIndicator(t.uid, t.before)
   }
-  const up = (e: PointerEvent) => end(e, true)
-  const cancel = (e: PointerEvent) => end(e, false)
+  const up = (e: PointerEvent) => {
+    if (drag && e.pointerId === drag.pid) finish(true)
+  }
+  const cancel = (e: PointerEvent) => {
+    if (drag && e.pointerId === drag.pid) finish(false)
+  }
+  const onKey = (e: KeyboardEvent) => {
+    if (e.key !== 'Escape' || !drag) return
+    e.preventDefault()
+    e.stopPropagation()
+    finish(false)
+  }
   box.addEventListener('pointerdown', (e) => {
     const grip = (e.target as HTMLElement).closest('.leg-grip') as HTMLElement | null
     const uid = grip?.dataset.uid
-    if (!grip || !uid || !wrap || drag) return
+    if (!grip || !uid || !wrap || drag || e.button > 0) return
     const hosts = indicatorPaneHosts()
     const from = hosts.indexOf(uid)
     if (from < 0) return
@@ -1229,6 +1427,96 @@ function wirePaneDrag(box: HTMLElement): void {
     window.addEventListener('pointermove', move)
     window.addEventListener('pointerup', up)
     window.addEventListener('pointercancel', cancel)
+    window.addEventListener('keydown', onKey, true)
+  })
+  box.addEventListener('keydown', (e) => {
+    const grip = (e.target as HTMLElement).closest('.leg-grip') as HTMLElement | null
+    const uid = grip?.dataset.uid
+    if (!grip || !uid || e.altKey || e.ctrlKey || e.metaKey) return
+    if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+      e.preventDefault()
+      e.stopPropagation()
+      const t = nudgeTarget(indicatorPaneHosts(), uid, e.key === 'ArrowUp' ? -1 : 1)
+      if (t) moveIndicator(t.uid, t.before)
+      // The legend is rebuilt for the new order: keep the focus on this grip.
+      requestAnimationFrame(() => box.querySelector<HTMLElement>('.leg-grip[data-uid="' + uid + '"]')?.focus())
+    } else if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault()
+      e.stopPropagation()
+      openPaneMenuFor(uid, grip, grip)
+    }
+  })
+}
+
+/**
+ * Double-click (or double-tap) a pane owner's name: maximize (again: restore). A long press
+ * on a row (touch) opens its pane menu, as a right-click does with a mouse.
+ */
+function wirePaneGestures(box: HTMLElement): void {
+  // Two clicks read by hand rather than the dblclick event: the rows are
+  // rebuilt with every live value, and the browser fires no dblclick when
+  // the second click lands on a new node. A double-tap works the same way.
+  let last: { host: string; t: number; x: number; y: number } | null = null
+  // Read on pointerup: a click whose press and release hit different
+  // (rebuilt) nodes goes to their common parent instead.
+  box.addEventListener('pointerup', (e) => {
+    const t = e.target as HTMLElement
+    if (e.button !== 0 || t.closest('button')) return
+    const host = (t.closest('.pane-legend') as HTMLElement | null)?.dataset.host
+    if (!host || !t.closest('.leg-ind i')) return
+    const now = performance.now()
+    if (last && last.host === host && now - last.t < 450 && Math.hypot(e.clientX - last.x, e.clientY - last.y) < 10) {
+      last = null
+      e.preventDefault()
+      e.stopPropagation()
+      toggleMaximize(host)
+      return
+    }
+    last = { host, t: now, x: e.clientX, y: e.clientY }
+  })
+  let press: { id: number; x: number; y: number; timer: number } | null = null
+  const stop = () => {
+    if (press) clearTimeout(press.timer)
+    press = null
+  }
+  box.addEventListener('pointerdown', (e) => {
+    if (e.pointerType !== 'touch') return
+    const t = e.target as HTMLElement
+    const row = t.closest('.leg-ind[data-uid]') as HTMLElement | null
+    if (!row || t.closest('button')) return
+    stop()
+    const { clientX: x, clientY: y } = e
+    press = {
+      id: e.pointerId,
+      x,
+      y,
+      timer: window.setTimeout(() => {
+        press = null
+        const uid = row.dataset.uid
+        if (uid && row.isConnected) openPaneMenuFor(uid, { x, y }, row.querySelector<HTMLElement>('[data-act="menu"]'))
+      }, 550),
+    }
+  })
+  box.addEventListener('pointermove', (e) => {
+    if (press && e.pointerId === press.id && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 8) stop()
+  })
+  box.addEventListener('pointerup', stop)
+  box.addEventListener('pointercancel', stop)
+}
+
+/** Escape restores a maximized pane (when no menu or text field has it). */
+function wirePaneEscape(): void {
+  window.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || !indicatorPaneMaximized() || paneMenuOpen()) return
+    const t = e.target as HTMLElement | null
+    if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable))
+      return
+    // An open modal owns Escape (closed ones stay in the DOM, hidden).
+    const modal = [...document.querySelectorAll<HTMLElement>('[role="dialog"][aria-modal="true"]')]
+    if (modal.some((d) => d.offsetParent !== null)) return
+    maximizeIndicatorPane(null)
+    updateChartData(false)
+    placePaneLegends()
   })
 }
 /**
@@ -2675,7 +2963,8 @@ function setupDrawSelect(wrap: HTMLElement): void {
     function (e) {
       if (!chart || getDrawTool()) return
       const t = e.target as Element | null
-      if (t && t.closest('button, input, select, textarea, a, [role="button"], .sn-menu')) return
+      // Legend rows have their own menu (the pane menu).
+      if (t && t.closest('button, input, select, textarea, a, [role="button"], .sn-menu, .leg-ind')) return
       const [x, y] = local(e)
       const [cw] = drawCanvasSize()
       const [px0, px1] = plotSpan(cw)

@@ -36,6 +36,7 @@ import {
   type DeltaSettings,
 } from '../delta/deltaSettings'
 import { getShowDelta } from './overlayToggles'
+import { indicatorPaneMaximized } from './indicators/render'
 
 export type CvdDivergence = 'bullish' | 'bearish' | null
 
@@ -205,6 +206,9 @@ function removeSeries(): void {
 let freshPane = false
 function layout(): void {
   if (!chart || !series || !freshPane) return
+  // A maximized indicator pane keeps the chart: the strip gets its size on
+  // restore (freshPane stays set until then).
+  if (indicatorPaneMaximized()) return
   freshPane = false
   // A thin strip: half the height of an indicator pane.
   try {

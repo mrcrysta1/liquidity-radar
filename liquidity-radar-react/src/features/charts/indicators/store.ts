@@ -22,7 +22,8 @@ import {
   takesMtf,
   valueOutputs,
 } from './registry.ts'
-import { createsCycle, sourceRef } from './graph.ts'
+import { cleanPlacement, createsCycle, sourceRef } from './graph.ts'
+import type { PanePlacement } from './graph.ts'
 import { barStepMs, isMtfKey } from './mtf.ts'
 import { moveBefore } from './paneMath.ts'
 import {
@@ -58,6 +59,26 @@ export interface IndicatorInstance {
   tf?: string
   /** With `tf`: the live bar shows the last closed value, not the forming one. */
   tfWait?: boolean
+  /** Pane menu "Move to": where it draws instead of its def's pane (./graph
+   *  resolvePlacements); unset = the def's placement. */
+  pane?: PanePlacement
+}
+
+/** The placement field of a stored instance, cleaned (unset when absent). */
+const placementOf = (r: Record<string, unknown>): Partial<IndicatorInstance> => {
+  const p = cleanPlacement(r.pane)
+  return p ? { pane: p } : {}
+}
+/** Placements pointing at an instance that is not in `list` (or at itself) are dropped. */
+function dropDanglingPanes(list: IndicatorInstance[]): IndicatorInstance[] {
+  const uids = new Set(list.map((i) => i.uid))
+  return list.map((i) => {
+    const p = i.pane
+    if (!p || typeof p !== 'object' || (p.with !== i.uid && uids.has(p.with))) return i
+    const next = { ...i }
+    delete next.pane
+    return next
+  })
 }
 
 /** The multi-timeframe fields of a stored instance, cleaned. */
@@ -189,6 +210,11 @@ export function remapUids(raw: unknown, mkUid: () => string): unknown[] {
     o.uid = map.get(o.uid as string) ?? mkUid()
     const ref = typeof o.source === 'string' ? sourceRef(o.source) : null
     if (ref) o.source = map.has(ref.uid) ? map.get(ref.uid) + '.' + ref.key : 'close'
+    const p = cleanPlacement(o.pane)
+    if (p && typeof p === 'object') {
+      if (map.has(p.with)) o.pane = { with: map.get(p.with) }
+      else delete o.pane
+    }
     return o
   })
 }
@@ -277,6 +303,7 @@ export function sanitizeIndicators(raw: unknown, max = MAX, prefix = 'i'): Indic
         title: cleanTitle(typeof r.title === 'string' ? r.title : scriptTitle(r.script)),
         pineInputs: sanitizeInputs(r.pineInputs),
         ...sanitizeLook(r),
+        ...placementOf(r),
       })
       continue
     }
@@ -296,6 +323,7 @@ export function sanitizeIndicators(raw: unknown, max = MAX, prefix = 'i'): Indic
       visible: r.visible !== false,
       ...sanitizeMtf(r, def),
       ...sanitizeLook(r),
+      ...placementOf(r),
     })
   }
   // References are checked once every instance is known: a source may point
@@ -308,7 +336,7 @@ export function sanitizeIndicators(raw: unknown, max = MAX, prefix = 'i'): Indic
   out.forEach((inst) => {
     if (createsCycle(out, inst.uid, inst.source)) inst.source = 'close'
   })
-  return out
+  return dropDanglingPanes(out)
 }
 
 /** The persisted shape of a list of instances. */
@@ -325,6 +353,7 @@ export function serializeIndicators(items: IndicatorInstance[]): unknown[] {
           title: i.title,
           pineInputs: i.pineInputs || {},
           ...lookOf(i),
+          ...(i.pane ? { pane: i.pane } : {}),
         }
       : {
           uid: i.uid,
@@ -334,6 +363,7 @@ export function serializeIndicators(items: IndicatorInstance[]): unknown[] {
           visible: i.visible,
           ...mtfOf(i),
           ...lookOf(i),
+          ...(i.pane ? { pane: i.pane } : {}),
         },
   )
 }
@@ -358,6 +388,9 @@ export interface IndicatorStore {
   /** Reorder: put `uid` in front of `beforeUid` (null = last). The list order
    *  is the pane order, so this moves an indicator's pane up or down. */
   moveIndicator(uid: string, beforeUid: string | null): void
+  /** Pane menu "Move to": set (null clears) where `uid` draws and, when
+   *  `beforeUid` is given, reorder it in the same commit. */
+  setPlacement(uid: string, pane: PanePlacement | null, beforeUid?: string | null): void
   setParam(uid: string, key: string, value: number): void
   /** Sources `inst` may read: price fields, then every value output of the
    *  other instances that would not create a cycle. */
@@ -491,9 +524,28 @@ export function createIndicatorStore(opts: IndicatorStoreOptions): IndicatorStor
     removeIndicator(uidToDrop) {
       forgetPine(uidToDrop)
       // Anything built on the removed one goes back to reading price.
-      items = items
-        .filter((i) => i.uid !== uidToDrop)
-        .map((i) => (sourceRef(i.source)?.uid === uidToDrop ? { ...i, source: 'close' } : i))
+      items = dropDanglingPanes(
+        items
+          .filter((i) => i.uid !== uidToDrop)
+          .map((i) => (sourceRef(i.source)?.uid === uidToDrop ? { ...i, source: 'close' } : i)),
+      )
+      commit()
+    },
+    setPlacement(uidToPlace, pane, beforeUid) {
+      const at = items.findIndex((i) => i.uid === uidToPlace)
+      if (at < 0) return
+      const clean = pane ? cleanPlacement(pane) : undefined
+      const cur = items[at]
+      let next = items
+      if (JSON.stringify(cur.pane ?? null) !== JSON.stringify(clean ?? null)) {
+        const inst = { ...cur }
+        if (clean) inst.pane = clean
+        else delete inst.pane
+        next = items.map((i) => (i.uid === uidToPlace ? inst : i))
+      }
+      if (beforeUid !== undefined) next = moveBefore(next, uidToPlace, beforeUid)
+      if (next === items) return
+      items = dropDanglingPanes(next)
       commit()
     },
     toggleIndicator(uidToToggle) {
@@ -657,6 +709,8 @@ export const resetPineInputs = (u: string): void => main.resetPineInputs(u)
 export const removeIndicator = (u: string): void => main.removeIndicator(u)
 export const toggleIndicator = (u: string): void => main.toggleIndicator(u)
 export const moveIndicator = (u: string, before: string | null): void => main.moveIndicator(u, before)
+export const setIndicatorPlacement = (u: string, pane: PanePlacement | null, before?: string | null): void =>
+  main.setPlacement(u, pane, before)
 export const setParam = (u: string, key: string, value: number): void =>
   main.setParam(u, key, value)
 export const sourceOptions = (u: string): Array<{ key: string; label: string }> =>

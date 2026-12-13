@@ -39,6 +39,7 @@ import {
   isVpMode,
 } from '../../features/charts/volumeProfile'
 import { DeltaPaneSettings } from './DeltaPaneSettings'
+import { resetPaneLayout } from '../../features/charts/chartRender'
 
 type Pane = {
   id: string
@@ -317,6 +318,24 @@ export function OverlayTogglePicker() {
               })}
             </div>
           ))}
+          <div className="draw-menu-lbl">Layout</div>
+          <button
+            type="button"
+            role="menuitem"
+            className="pane-opt"
+            onClick={() => {
+              resetPaneLayout()
+              setOpen(false)
+            }}
+          >
+            <span className="pane-glyph" aria-hidden="true">
+              ⇕
+            </span>
+            <span className="pane-text">
+              <b>Reset pane layout</b>
+              <small>Default indicator pane heights, none folded or maximized</small>
+            </span>
+          </button>
         </div>
       )}
     </div>
