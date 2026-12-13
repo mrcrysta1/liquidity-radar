@@ -53,10 +53,10 @@ const BUDGETS = [
   // The Pine Script worker (its own thread, fetched when a script runs). It sat
   // at 28 KB; the v6 value casts (color(na), string(x)…) tipped it to 29.
   { match: /pine\.worker/, kb: 29 },
-  // The owner's TradingView ports (twelve Pine sources, ~33 KB gz; the Candle
-  // King toolkit alone is ~9 KB): fetched only when the Pine panel's example
-  // list mounts, never on first load.
-  { match: /tvExamples/, kb: 36 },
+  // The owner's TradingView ports (twelve Pine sources, ~41 KB gz; the Candle
+  // King toolkit alone is ~14 KB since its 2026-12-13 update): fetched only
+  // when the Pine panel's example list mounts, never on first load.
+  { match: /tvExamples/, kb: 46 },
   // The indicator renderer (features/charts/indicators/render.ts), on every
   // chart. The pro panes (feature/pro-panes: placement overrides, maximize /
   // restore, per-pane scale modes, the 40px minimum) took it just past the
