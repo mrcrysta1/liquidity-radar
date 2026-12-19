@@ -18,6 +18,42 @@ Entry format:
 
 ---
 
+## 2026-12-19 — Health check: Supabase blocked, bot idle, two stuck gold tiles
+- Asked: "Self Learning" stopped and the site shows errors; bot first — pull
+  from GitHub, check the analysis, list what needs fixing. Then: if we stop
+  using Supabase, what else can support the bot? Save the chat in the repo.
+- Done: no code changed (findings only, this entry).
+- Status/numbers:
+  - Supabase answered HTTP 402 "exceed_egress_quota" (data-out quota used
+    up). Every push-alerts run failed with it until at least 01:42 UTC today.
+    REST answered again around 06:30 UTC. Self Learning reads Supabase REST
+    from the browser, so it went blank while blocked.
+  - The bot never stopped: trading-bot.yml chains 5.5 h runs and talks to
+    Postgres directly (DATABASE_URL). 0 trades because live F1 is long-only
+    and all 24 markets are below EMA300.
+  - Track record: demo $5,000 → $4,250 (−15%) since Sep 26. F1 live 8
+    trades, −0.43R avg (too few to judge). Paper: ML 2865 trades (≈305
+    independent) +0.34R, 58% won, but tested history −0.044R ("retire?");
+    C2 short 146 (≈52 independent) +0.22R.
+  - Dashboard with XAUUSD (default): Liquidity tile stuck because
+    advancedData.fetchDeepOB asks spot api/v3/depth?symbol=XAUUSD → 400
+    (~15 tries a minute; gold has only a futures book). Cross-exchange tile
+    stuck on "Polling public venues…" because every venue is "no market" for
+    instruments and VenuesTile only shows rows with a price.
+- Supabase alternatives:
+  - Bot DB: any Postgres (Neon / Vercel Postgres, Railway, Render) with no
+    code change — run sql/001–014 there and swap DATABASE_URL.
+  - Self Learning data: a cached Vercel `/api/bot-summary` that computes on
+    the server. Today serverBot.ts pulls every closed bot_trades row per visit;
+    this is the real egress fix whichever database is used.
+  - Sign-in + profiles: Firebase Auth (project liquidity-radar-push exists),
+    Clerk or Auth.js; needs a new APK, riskiest move.
+  - user_settings + push_devices: Firestore or the new Postgres behind an API.
+  - Recommendation: stay on Supabase; 1) summary API, 2) if still short,
+    Supabase Pro (~$25/month) or move only the bot DB to Neon; keep auth.
+- Open: owner to pick the next step — summary API, gold tile fixes, C2
+  (short) live decision after a holdout test.
+
 ## 2026-12-14 — Gold ticker and book read "stale": store key fix (replaces #231)
 - Asked: merge the three finished PRs (#268 push alerts, #269 liquidations /
   whale thresholds / ML no-edge, #270 spot vs perp CVD + developing POC) and
