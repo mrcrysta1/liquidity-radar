@@ -18,6 +18,27 @@ Entry format:
 
 ---
 
+## 2026-12-20 — Bot: correlation-aware heat cap (measured, off by default)
+- Asked: the 24 coins move with BTC, so 4 open longs are nearly one bet;
+  design a correlation-aware cap, measure it on F1's history (2018→now,
+  limit chosen on 2018–2024, 2025–2026 unseen), implement it behind an env
+  var that stays off.
+- Done (branch feat/bot-correlation-cap): src/bot/correlation.ts (pure:
+  30-day 4h return correlation, sqrt(wᵀρw) of one side's open risk + the
+  new trade, ρ clipped to [0, 1], unknown = 1); trader.ts checks it after the
+  heat cap in both real-entry paths when `BOT_MAX_CORR_RISK` is set (store
+  openPositionsRisk); `npm run corr-cap` replays every F1 signal bar as the
+  bot's portfolio (one per market, alphabetical, 3-long side cap) with and
+  without it → docs/research/correlation-cap-2026-12-20.md.
+  trading-bot.yml unchanged (cap off).
+- Status/numbers: base design +233.2R / DD 41.8R, unseen −7.0R / DD 39.0R.
+  Pre-set pick (scale 1.50%) failed unseen (−9.6R / DD 37.3R). Refuse 1.75%
+  ahead of base and of a plain 2-long cap in both periods (design +251.2R /
+  DD 33.1R; unseen +1.1R / DD 29.7R) but not proven. ρ of a new long with the
+  open ones: median 0.59. Worker tests 306 pass (7 new).
+- Open: lead decides; if enabled, BOT_MAX_CORR_RISK=0.0175 (drawdown
+  reduction), watched on demo.
+
 ## 2026-12-14 — Gold ticker and book read "stale": store key fix (replaces #231)
 - Asked: merge the three finished PRs (#268 push alerts, #269 liquidations /
   whale thresholds / ML no-edge, #270 spot vs perp CVD + developing POC) and

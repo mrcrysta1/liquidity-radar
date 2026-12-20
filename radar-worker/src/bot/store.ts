@@ -370,6 +370,12 @@ export class BotStore {
     return out
   }
 
+  /** Every open real trade's market, side and risk at its initial stop (the correlation cap, correlation.ts). */
+  async openPositionsRisk(): Promise<Array<{ symbol: string; side: 1 | -1; riskUsd: number }>> {
+    const r = await this.db.query(`select symbol, side, coalesce(risk_usd, 0) as risk from bot_trades where status = 'open'`)
+    return r.rows.map((x) => ({ symbol: String(x.symbol), side: Number(x.side) > 0 ? (1 as const) : (-1 as const), riskUsd: Number(x.risk) || 0 }))
+  }
+
   // ---- shadow trades ----
 
   async insertShadow(s: NewShadow): Promise<number> {

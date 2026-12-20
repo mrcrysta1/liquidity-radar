@@ -25,6 +25,13 @@ export interface RiskConfig {
    */
   maxSideRisk?: number
   maxTotalRisk?: number
+  /**
+   * Correlation-aware heat (correlation.ts, BOT_MAX_CORR_RISK): the cap on
+   * sqrt(wᵀρw) of one direction's open risk plus the new trade, as a fraction
+   * of equity, with ρ the markets' 30-day correlation of 4h returns.
+   * Unset = off (the default).
+   */
+  maxCorrRisk?: number
 }
 
 /** Open risk (USDT at the stop) by direction, across all symbols. */
