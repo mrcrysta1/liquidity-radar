@@ -18,6 +18,31 @@ Entry format:
 
 ---
 
+## 2026-12-20 — Trading bot ready for an always-on host (not deployed)
+- Asked: prepare the testnet bot to run 24/7 on a small non-US host instead
+  of the chained 5 h 30 min GitHub Actions runs (US runners get HTTP 451 from
+  fapi.binance.com), so the owner only creates the account and pastes
+  secrets. Do not deploy, do not disable the workflow.
+- Done (branch chore/bot-always-on-host): radar-worker/Dockerfile
+  (node:24-slim, prod deps, non-root, `node src/bot.ts`; built from the repo
+  root because src/tape.ts imports the web app's whaleMath.ts), root
+  .dockerignore (allow-list), root fly.toml (Fly.io, fra, one 1 GB
+  shared-cpu-1x machine, restart always, SIGTERM + 90 s kill_timeout, all
+  BOT_* settings from trading-bot.yml without BOT_RUN_MINUTES, schema files
+  via release_command → radar-worker/scripts/apply-bot-schema.mjs),
+  docs/BOT-HOSTING.md (account, secrets, deploy with --ha=false, logs,
+  switch-over: disable trading-bot.yml + cancel runs before the first deploy,
+  keep bot-watchdog; rollback; Hetzner VPS alternative).
+- Status/numbers: no bot code change needed — with BOT_RUN_MINUTES unset the
+  loop has no deadline, SIGTERM/SIGINT finish the tick in flight (≤ 60 s) and
+  exit 0, clock re-syncs every 10 min, the db pool reconnects. Worker tests
+  299 pass. Docker is not installed on this PC, so the image was not built;
+  the image layout (radar-worker + whaleMath.ts, prod deps only) was copied
+  to a temp folder and `node src/bot.ts` loaded its whole import graph.
+  Fly price list: 1 GB ≈ $6.70/month before the $5 monthly usage credit.
+- Open: owner creates the Fly account and follows docs/BOT-HOSTING.md;
+  memory use over days is unmeasured (watch the first week, maybe 512 MB).
+
 ## 2026-12-14 — Gold ticker and book read "stale": store key fix (replaces #231)
 - Asked: merge the three finished PRs (#268 push alerts, #269 liquidations /
   whale thresholds / ML no-edge, #270 spot vs perp CVD + developing POC) and

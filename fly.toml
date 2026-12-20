@@ -1,0 +1,70 @@
+# Fly.io config for the testnet trading bot ONLY (radar-worker/src/bot.ts).
+# The website stays on Vercel. Not deployed yet: see docs/BOT-HOSTING.md.
+#
+# ONE machine, always: two machines are two bots trading the same account.
+# Deploy with:  fly deploy --ha=false
+# (--ha defaults to true and would create a spare machine.)
+#
+# Secrets (fly secrets set ...): DATABASE_URL, BINANCE_API_KEY,
+# BINANCE_API_SECRET, BOT_ALERT_WEBHOOK (optional), FRED_API_KEY (optional).
+# Everything in [env] is copied from .github/workflows/trading-bot.yml
+# ("Run the bot" step); keep the two in step. BOT_RUN_MINUTES is left out on
+# purpose: unset, the bot runs until it is stopped.
+
+app = "radar-bot"                 # change if the name is taken (fly apps create)
+primary_region = "fra"            # Frankfurt. NEVER a US region: Binance answers 451.
+
+kill_signal = "SIGTERM"
+# On SIGTERM the bot finishes the tick in flight before it exits (up to
+# BOT_SHUTDOWN_MS, 60 s), so a filled entry is never left without its stop.
+# Fly's default is 5 s.
+kill_timeout = 90
+
+[build]
+  dockerfile = "radar-worker/Dockerfile"
+
+[deploy]
+  # The idempotent schema files, applied before every release (as
+  # trading-bot.yml does before every run). If this fails the deploy stops and
+  # the running machine is left as it was.
+  release_command = "node scripts/apply-bot-schema.mjs"
+  # Stop the old machine, then start the new one: never two bots at once.
+  strategy = "rolling"
+
+[env]
+  # Garbage-collect well before the 1 GB machine runs out of memory.
+  NODE_OPTIONS = "--max-old-space-size=768"
+  BOT_STRATEGIES = "f1:live@*;c6:shadow@*;f1f:shadow@*;f1x:shadow@*;c2:shadow@*;x1:shadow@*;x2:shadow@*"
+  BOT_LEARN_BACKGROUND = "1"
+  BOT_MODE = "hybrid"
+  BOT_SYMBOLS = "BTCUSDT,ETHUSDT,SOLUSDT,BNBUSDT,AAVEUSDT,ADAUSDT,ARBUSDT,AVAXUSDT,BCHUSDT,DOTUSDT,ETCUSDT,INJUSDT,NEARUSDT,UNIUSDT,APTUSDT,ATOMUSDT,DOGEUSDT,FILUSDT,LINKUSDT,LTCUSDT,OPUSDT,SUIUSDT,TRXUSDT,XRPUSDT"
+  BOT_INTERVAL = "4h"
+  BOT_MIN_EV = "0.1"
+  BOT_MIN_MARGIN = "100"
+  RISK_PER_TRADE = "0.0075"
+  MAX_DAILY_LOSS = "0.045"
+  MAX_DRAWDOWN = "0.22"
+  BOT_SL_ATR = "1.5"
+  BOT_TP_ATR = "2.25"
+  BOT_HORIZON = "12"
+  BOT_MIN_RR = "1.3"
+  BOT_MAX_COST_R = "0.15"
+  BOT_COOLDOWN_MIN = "240"
+  BOT_MAX_OPEN = "4"
+  BOT_MAX_TRADES_DAY = "10"
+  BOT_MAX_SIDE_RISK = "0.024"
+  BOT_MAX_TOTAL_RISK = "0.0315"
+  BOT_SHADOW = "1"
+  BOT_SHADOW_MAX_OPEN = "13"
+  BOT_LEARN_EVERY_MIN = "240"
+  BOT_LEARN_EVERY_TRADES = "20"
+  # The same host as on GitHub Actions, so it is the same Demo account.
+  FUTURES_BASE = "https://testnet.binancefuture.com"
+
+# No [http_service]: the bot serves nothing, so Fly never auto-stops it.
+[[restart]]
+  policy = "always"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "1gb"

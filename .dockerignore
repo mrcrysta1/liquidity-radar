@@ -1,0 +1,12 @@
+# Docker build context = the repository root (radar-worker/Dockerfile, fly.toml).
+# Allow-list: only the trading bot and the one web-app file it imports.
+*
+!radar-worker/
+!liquidity-radar-react/src/features/whales/whaleMath.ts
+radar-worker/node_modules
+radar-worker/test
+radar-worker/.env
+radar-worker/.env.*
+radar-worker/backups
+radar-worker/.scratch
+radar-worker/*.log
