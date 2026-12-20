@@ -92,7 +92,7 @@
 # every 20 closed trades. Clear a tripped kill switch with npm run reset-risk.
 # Requires radar-worker/sql/005_bot_learning.sql, 006_bot_journal.sql,
 # 007_bot_trend.sql, 008_bot_strategies.sql, 009_market_context.sql,
-# 010_econ_events.sql, 011_news_signals.sql and 013_bot_private.sql (all applied by this workflow
+# 010_econ_events.sql, 011_news_signals.sql, 015_orderflow_bars.sql and 013_bot_private.sql (all applied by this workflow
 # on every run).
 #
 # MARKET CONTEXT (src/context/, research plan P3): every 15 min, in the
@@ -209,6 +209,12 @@ jobs:
         run: node scripts/apply-sql.mjs sql/011_news_signals.sql
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      # Order-flow recorder table (BOT_RECORD_ORDERFLOW below). Private: RLS on,
+      # no anon policy, anon/authenticated select revoked.
+      - name: Apply the order-flow schema
+        run: node scripts/apply-sql.mjs sql/015_orderflow_bars.sql
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
       # Last: narrows what the public anon key may read (private bot_state
       # keys, model weights). 005 re-creates its own policies on every run.
       - name: Apply the bot privacy rules
@@ -283,6 +289,14 @@ jobs:
           BOT_LEARN_EVERY_MIN: '240'
           BOT_LEARN_EVERY_TRADES: '20'
           FUTURES_BASE: https://testnet.binancefuture.com
+          # Order-flow recorder (src/bot/orderflow.ts, sql/015): DATA COLLECTION
+          # ONLY, no trading effect. 8 samples per 4h bar per market in the
+          # background (spot book ±0.5/1/2 %, sampled whale trades; perp book,
+          # OI, premium, long/short and liquidations where fapi/fstream are
+          # reachable — not on these US runners, so those columns stay null),
+          # one row per market per bar in orderflow_bars (~10 MB a year, never
+          # read by the website). '0' or unset turns it off.
+          BOT_RECORD_ORDERFLOW: '1'
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           BINANCE_API_KEY: ${{ secrets.BINANCE_API_KEY }}
           BINANCE_API_SECRET: ${{ secrets.BINANCE_API_SECRET }}
