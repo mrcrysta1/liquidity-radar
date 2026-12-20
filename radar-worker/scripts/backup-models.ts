@@ -3,6 +3,8 @@
 // into bot_backups and into a local file (radar-worker/backups/, not in git).
 // Then reads the stored copy back and checks it against the database.
 // Read-only for the bot's own tables. Needs DATABASE_URL (radar-worker/.env).
+// --weekly (trading-bot.yml, before each run): skips unless the newest backup
+// is 7+ days old, and skips a snapshot identical to the newest one.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { connect } from '../src/db.ts'
 import { compareWith, currentChampions, loadBackup, saveBackup, takeBackup } from '../src/bot/backup.ts'
@@ -11,10 +13,22 @@ if (existsSync('.env')) process.loadEnvFile('.env')
 if (!process.env.DATABASE_URL) throw new Error('DATABASE_URL is not set')
 const i = process.argv.indexOf('--label')
 const label = i > 0 ? process.argv[i + 1] : 'manual'
+const weekly = process.argv.includes('--weekly')
 const db = connect(process.env.DATABASE_URL)
 try {
   await db.query(readFileSync(new URL('../sql/012_bot_backups.sql', import.meta.url), 'utf8'))
+  const last = weekly
+    ? (await db.query(`select id, taken_at, digest from bot_backups where kind = 'models' order by taken_at desc limit 1`)).rows[0]
+    : undefined
+  if (last && Date.now() - new Date(last.taken_at).getTime() < 7 * 86_400_000) {
+    console.log(`backup #${last.id} is under 7 days old (${new Date(last.taken_at).toISOString()}): no weekly backup`)
+    process.exit(0)
+  }
   const b = await takeBackup(db)
+  if (last && last.digest === b.digest) {
+    console.log(`nothing learned since backup #${last.id} (same digest): no new backup`)
+    process.exit(0)
+  }
   const id = await saveBackup(db, b, label)
   mkdirSync('backups', { recursive: true })
   const file = `backups/models-${new Date(b.takenAt).toISOString().replace(/[:.]/g, '-')}.json`
