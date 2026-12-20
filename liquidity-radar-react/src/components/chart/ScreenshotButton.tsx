@@ -1,32 +1,10 @@
 // Camera button on the price-chart toolbar: saves the main chart, overlays
 // included, as a PNG — TradingView's "Take a snapshot".
-import { chartScreenshot } from '../../features/charts/chartRender'
-import { state } from '../../services/store'
-import { baseOf } from '../../utils/coins'
-import { showToast } from '../../utils/dom'
-
-function savePng(canvas: HTMLCanvasElement, name: string) {
-  canvas.toBlob((b) => {
-    if (!b) return
-    const url = URL.createObjectURL(b)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = name
-    a.click()
-    setTimeout(() => URL.revokeObjectURL(url), 2000)
-  }, 'image/png')
-}
+// The saving lives in features/charts/snapshot (Alt+S uses it too).
+import { takeChartSnapshot } from '../../features/charts/snapshot'
 
 export function ScreenshotButton() {
-  const shoot = () => {
-    const c = chartScreenshot()
-    if (!c) {
-      showToast('Chart is not ready yet')
-      return
-    }
-    const stamp = new Date().toISOString().slice(0, 16).replace(':', '')
-    savePng(c, baseOf(state.symbol) + '-' + state.tf + '-' + stamp + '.png')
-  }
+  const shoot = () => takeChartSnapshot()
   return (
     <button
       type="button"

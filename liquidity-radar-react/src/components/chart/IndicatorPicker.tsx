@@ -559,6 +559,18 @@ export function IndicatorPicker({
     })
   }, [store])
 
+  // "/" on the chart (features/keyboard) opens the main chart's picker, as on TradingView.
+  useEffect(() => {
+    if (store !== mainIndicatorStore || panel) return
+    const onOpen = () => {
+      setTab('catalog')
+      setEditing(null)
+      setOpen(true)
+    }
+    window.addEventListener('lr:chart-indicators', onOpen)
+    return () => window.removeEventListener('lr:chart-indicators', onOpen)
+  }, [store, panel])
+
   // A panel's menu floats (position: fixed) under its button, kept on screen.
   useLayoutEffect(() => {
     if (!open || !panel) return
