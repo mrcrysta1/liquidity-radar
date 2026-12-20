@@ -1145,6 +1145,30 @@ test('multi: probation halves the risk per trade', async () => {
   assert.ok(Math.abs(plan!.live!.riskPct - 0.0025) < 0.00002, 'the plan shows the halved risk')
 })
 
+test('multi: BOT_ALLOCATION invvol scales the risk per trade by the strategy share; off ignores it', async () => {
+  const rec = { mode: 'invvol', day: 0, weights: { f1: 0.2, f1x: 0.8 }, updated: 0 }
+  {
+    const { store, t } = await trendTrader({ allocation: 'invvol' })
+    await store.setState('allocation', rec)
+    await t.tick(true, Date.now())
+    const open = (await store.openTrade('BTCUSDT'))!
+    assert.ok(Math.abs(open.riskUsd / 10_000 - 0.001) < 0.00002, 'risk 0.5% x 0.2 = 0.1%: ' + open.riskUsd)
+  }
+  {
+    const { store, t } = await trendTrader()
+    await store.setState('allocation', rec)
+    await t.tick(true, Date.now())
+    const open = (await store.openTrade('BTCUSDT'))!
+    assert.ok(Math.abs(open.riskUsd / 10_000 - 0.005) < 0.00002, 'off (default): full risk: ' + open.riskUsd)
+  }
+  {
+    const { store, t } = await trendTrader({ allocation: 'invvol' })
+    await t.tick(true, Date.now())
+    const open = (await store.openTrade('BTCUSDT'))!
+    assert.ok(Math.abs(open.riskUsd / 10_000 - 0.005) < 0.00002, 'no weights stored yet: full risk: ' + open.riskUsd)
+  }
+})
+
 // ---- C2: the bear-market short, reading BTC ----
 
 /** The trend scenario upside down: a downtrend, a breakdown at S, a slide, a range and a close above it. */
