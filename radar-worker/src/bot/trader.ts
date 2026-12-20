@@ -61,6 +61,8 @@ import { checkTrendSetup } from './strategy.ts'
 import { STRATEGIES, parseStrategies, resolveRuleShadow, ruleStrategy, slotRuns } from './strategies.ts'
 import type { ManagedPos, RefBars, RuleStrategy, Signal, StrategySlot } from './strategies.ts'
 import { clampState, isLive, riskScale } from './health.ts'
+import { allocationScale } from './allocation.ts'
+import type { AllocationMode, AllocationRecord } from './allocation.ts'
 import type { HealthRecord, StrategyState } from './health.ts'
 
 /** Bars a rule strategy's decisions and shadows read: the most any of them needs. */
@@ -110,6 +112,12 @@ export interface TraderConfig {
    * f1:live,ml:shadow. Unset with strategy 'ml': the model alone, as before.
    */
   strategies?: StrategySlot[]
+  /**
+   * BOT_ALLOCATION (allocation.ts): 'invvol' scales each live rule strategy's
+   * risk per trade by its share of the budget (bot_state 'allocation'). Unset /
+   * 'off': every live strategy risks riskPerTrade, as before.
+   */
+  allocation?: AllocationMode
   risk: RiskConfig
   /** Hybrid mode: the only symbols that may place real orders (unset = all); the rest only shadow trade. */
   realSymbols?: string[]
@@ -1290,6 +1298,8 @@ export class SymbolTrader {
       }
       return refs
     }
+    const mode = this.cfg.allocation ?? 'off'
+    const alloc = mode === 'off' ? null : await this.store.getState<AllocationRecord | null>('allocation', null)
     for (const slot of this.slots ?? []) {
       const st = STRATEGIES[slot.id]
       if (!st || !slotRuns(slot, this.symbol)) continue
@@ -1313,7 +1323,7 @@ export class SymbolTrader {
         if (sg) await this.ruleShadow(st, b, sg, [paper], ref)
         continue
       }
-      const r = await this.ruleEntry(st, canEnter, now, b, sg, !planned, ref, riskScale(state))
+      const r = await this.ruleEntry(st, canEnter, now, b, sg, !planned, ref, riskScale(state), allocationScale(alloc, mode, slot.id))
       planned = true
       if (r === 'opened') holder = slot.id
       else if (sg && r.length) await this.ruleShadow(st, b, sg, r, ref)
@@ -1449,7 +1459,8 @@ export class SymbolTrader {
    * flat: a real entry if its signal fires and every rule passes. Returns
    * 'opened', or why a signal could not be taken (a shadow trade then); [] when
    * there was no signal. writePlan: this decision is the market's plan.
-   * scale: risk per trade multiplier (0.5 on probation, health.ts).
+   * healthScale: risk per trade multiplier (0.5 on probation, health.ts);
+   * allocScale: the strategy's share of the budget (BOT_ALLOCATION, allocation.ts).
    */
   private async ruleEntry(
     st: RuleStrategy,
@@ -1459,8 +1470,10 @@ export class SymbolTrader {
     sg: Signal | null,
     writePlan: boolean,
     ref: RefBars = {},
-    scale = 1,
+    healthScale = 1,
+    allocScale = 1,
   ): Promise<'opened' | string[]> {
+    const scale = healthScale * allocScale
     const i = b.length - 1
     const last = b[i]
     const step = INTERVAL_MS[this.cfg.interval]
@@ -1469,7 +1482,8 @@ export class SymbolTrader {
     // Without a signal, the stop an entry here would have had (for the plan on the website).
     const slDist = sg?.dist ?? st.stopDist(b, i)
     const cost = slDist > 0 ? costR(last.c, slDist, costs, 'sl') : Infinity
-    const summary = `${st.describe(b, i, ref)} · cost ${cost.toFixed(3)}R${scale !== 1 ? ` · risk ×${scale} (probation)` : ''}`
+    const scaleNote = [healthScale !== 1 ? `×${healthScale} (probation)` : '', allocScale !== 1 ? `×${+allocScale.toFixed(3)} (allocation)` : ''].filter(Boolean).join(' ')
+    const summary = `${st.describe(b, i, ref)} · cost ${cost.toFixed(3)}R${scaleNote ? ` · risk ${scaleNote}` : ''}`
     const equityNow = await this.ex.balanceUsdt().catch(() => null)
     const risk = scale === 1 ? this.cfg.risk : { ...this.cfg.risk, riskPerTrade: this.cfg.risk.riskPerTrade * scale }
     const preview = (eq: number) => sizePreview(eq, last.c, slDist, this.rules, risk, costs)

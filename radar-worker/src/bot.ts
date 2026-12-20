@@ -22,6 +22,8 @@ import { buildMetrics } from './bot/learning.ts'
 import { BarCache, INTERVAL_MS } from './bot/data.ts'
 import type { TraderConfig } from './bot/trader.ts'
 import { STRATEGIES, parseStrategies, refreshHealth } from './bot/strategies.ts'
+import { parseAllocation, refreshAllocation } from './bot/allocation.ts'
+import type { AllocationMode } from './bot/allocation.ts'
 import type { StrategySlot } from './bot/strategies.ts'
 import { c6Tick } from './bot/c6.ts'
 import { f1fTick } from './bot/f1f.ts'
@@ -60,6 +62,15 @@ const STRATEGY: TraderConfig['strategy'] = env.BOT_STRATEGY === 'trend' ? 'trend
 let SLOTS: StrategySlot[] | null
 try {
   SLOTS = parseStrategies(env.BOT_STRATEGIES, env.BOT_STRATEGY)
+} catch (e) {
+  console.error((e as Error).message)
+  process.exit(1)
+}
+// BOT_ALLOCATION: off (default) | invvol — split the risk budget between the
+// rule strategies by inverse volatility (bot/allocation.ts). Not set in trading-bot.yml.
+let ALLOCATION_MODE: AllocationMode
+try {
+  ALLOCATION_MODE = parseAllocation(env.BOT_ALLOCATION)
 } catch (e) {
   console.error((e as Error).message)
   process.exit(1)
@@ -123,6 +134,7 @@ const cfg: TraderConfig = {
   mode: MODE,
   strategy: STRATEGY,
   strategies: SLOTS ?? undefined,
+  allocation: ALLOCATION_MODE,
   realSymbols: REAL_SYMBOLS,
   // Closed bars kept between ticks, shared by every market: fetched when a new bar is due, not every tick.
   barCache: new BarCache(),
@@ -300,6 +312,7 @@ async function tick(): Promise<void> {
   if (SLOTS && (ONCE || now - lastHealthAt >= 60_000)) {
     lastHealthAt = now
     await refreshHealth(store, SLOTS, now).catch((e) => console.error('strategy health', (e as Error).message))
+    await refreshAllocation(store, SLOTS, ALLOCATION_MODE, now).catch((e) => console.error('strategy allocation', (e as Error).message))
   }
   // C6's model (bot/c6.ts): trained in the background once per 182 days on every market's history, kept in bot_state.
   if (C6_ON)

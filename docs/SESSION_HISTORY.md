@@ -35,6 +35,27 @@ Entry format:
 
 ---
 
+## 2026-12-20 — Self-learning strategy allocation (research)
+- Asked: shift the risk budget toward strategies doing well (bandit /
+  online learning) while keeping the total caps; pre-register, test on
+  unseen 2025-01 → now once; build it OFF by default only if it passes.
+- Done (branch research/strategy-allocation): plan committed first
+  (docs/research/strategy-allocation-plan-2026-12-20.md); allocators in
+  radar-worker/src/research/allocation.ts + `npm run strategy-allocation`;
+  results in docs/research/strategy-allocation-2026-12-20.md. The passing
+  allocator is in the bot as `BOT_ALLOCATION=invvol` (src/bot/allocation.ts),
+  default off, not set in trading-bot.yml.
+- Status/numbers (unseen, total R / max DD / return÷DD / w/o best month):
+  equal 35.6 / 59.2 / 0.60 / −16.3R; F1 only 31.9 / 72.9 / 0.44 / −34.0R;
+  Thompson 48.4 / 61.7 / 0.78 / −14.1R (fails turnover 0.79); Hedge 21.3 /
+  60.9 / 0.35 / −28.8R (fails); inverse-vol 47.2 / 57.2 / 0.83 / −11.4R
+  (passes). Weak pass: every portfolio's 2025–26 profit is one month
+  (Aug 2026); on design inverse-vol did not beat equal weight; the gain is
+  mostly spreading over trend variants designed after seeing 2026.
+- Open: do not enable now. With F1 the only live strategy, enabling would
+  cut F1's real risk to its ~15–20% share; only relevant if more trend
+  strategies are approved live.
+
 ## 2026-12-14 — Gold ticker and book read "stale": store key fix (replaces #231)
 - Asked: merge the three finished PRs (#268 push alerts, #269 liquidations /
   whale thresholds / ML no-edge, #270 spot vs perp CVD + developing POC) and
