@@ -18,6 +18,30 @@ Entry format:
 
 ---
 
+## 2026-12-20 — Bot learning status; gold tiles + Supabase data use fixed
+- Asked: can we open a second free Supabase account? Keep everything the bot
+  has learned; get the learning running like before. Then: fix the errors
+  and run the site.
+- Answered: a second account is not advised (terms risk, the quota resets
+  monthly, and the same reads would use it up again). Learned data is
+  intact: 3,687 model versions in bot_models, every paper trade, backups
+  #1/#2. The model ('ml') stopped learning on 2026-11-23 because it was
+  retired on purpose (69198ed, docs/research/ml-skill-2026-11-21.md), not
+  because of Supabase. Restart = take backup #3, add 'ml:shadow@*' to
+  BOT_STRATEGIES; waiting on the owner's yes.
+- Done (branch fix/site-errors-2026-12-20):
+  - Gold Liquidity tile: deep book from the perp (fapi XAUUSDT, limit 500)
+    instead of spot (400). Checked live: 92/100, ±1% $26M.
+  - Cross-Exchange tile: "No public venue lists XAUUSD." instead of waiting
+    forever; Liquidity says "no order book" for markets with no perp.
+  - Self Learning: trade history, model registry and research reads are
+    cached 5 min (was 10 s). An open page read ~1 MB every 2 min (journal)
+    plus ~1.6 MB every 10 min (metrics), roughly 40 MB/h, which is what used
+    up the free 5 GB egress.
+  - Legend squeeze in the phone screenshot: already fixed on master
+    (9be30e9, 2026-12-09); the phone was on an older web bundle.
+- Open: ML restart (owner's yes); summary API if egress still runs high.
+
 ## 2026-12-19 — Health check: Supabase blocked, bot idle, two stuck gold tiles
 - Asked: "Self Learning" stopped and the site shows errors; bot first — pull
   from GitHub, check the analysis, list what needs fixing. Then: if we stop

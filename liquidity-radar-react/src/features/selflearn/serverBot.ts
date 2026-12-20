@@ -71,11 +71,21 @@ export interface BotEvent {
 /** A fresh answer is reused this long: the cards that read the same rows at once (status bar, account, strategies) share one request. */
 export const REST_TTL_MS = 10_000
 
+/**
+ * Trade history, model registry and research rows change at most once per
+ * 4h bar, yet the Self Learning cards re-read them every 2–10 minutes (up to
+ * ~1 MB a read): reused this long, so an open page stops spending the
+ * database's data-out quota (the 2026-12-18 HTTP 402 egress block).
+ */
+export const HISTORY_TTL_MS = 5 * 60_000
+
+const dbGet = (path: string) =>
+  fetch(DB_URL + '/rest/v1/' + path, { headers: { apikey: DB_KEY!, Authorization: 'Bearer ' + DB_KEY }, signal: AbortSignal.timeout(15_000) })
+
 /** GET from the bot tables, through the shared cache with one retry (cachedGet.ts). */
-const rest = cachedGet(
-  (path) => fetch(DB_URL + '/rest/v1/' + path, { headers: { apikey: DB_KEY!, Authorization: 'Bearer ' + DB_KEY }, signal: AbortSignal.timeout(15_000) }),
-  { ttl: REST_TTL_MS },
-)
+const rest = cachedGet(dbGet, { ttl: REST_TTL_MS })
+/** The same for the heavy history reads (HISTORY_TTL_MS). */
+const restHistory = cachedGet(dbGet, { ttl: HISTORY_TTL_MS })
 
 export async function loadBot(): Promise<{ trades: BotTrade[]; events: BotEvent[] } | null> {
   if (!SERVER_BOT) return null
@@ -147,10 +157,10 @@ export async function loadOutcomes(): Promise<{ real: Outcome[]; shadow: Outcome
   if (!SERVER_BOT) return null
   const since = new Date(STRATEGY_SINCE).toISOString()
   const [real, shadow] = await Promise.all([
-    rest<Array<{ p_win: number; r_multiple: number | null; opened_at: string; exit_reason: string | null }>>(
+    restHistory<Array<{ p_win: number; r_multiple: number | null; opened_at: string; exit_reason: string | null }>>(
       `bot_trades?select=p_win,r_multiple,opened_at,exit_reason&status=eq.closed&p_win=not.is.null&opened_at=gte.${since}&order=opened_at.desc&limit=1000`,
     ),
-    rest<Array<{ p_cal: number; r_net: number | null; bar_time: string; exit_reason: string | null }>>(
+    restHistory<Array<{ p_cal: number; r_net: number | null; bar_time: string; exit_reason: string | null }>>(
       // The model's shadows only: a rule strategy's (008_bot_strategies.sql) have no win chance.
       `bot_shadow_trades?select=p_cal,r_net,bar_time,exit_reason&status=eq.closed&p_cal=not.is.null&bar_time=gte.${since}&order=bar_time.desc&limit=1000`,
     ),
@@ -228,9 +238,9 @@ export async function loadPlans(): Promise<BotPlan[] | null> {
 export async function loadJournal(limit = 500): Promise<JournalRow[] | null> {
   if (!SERVER_BOT) return null
   const [real, shadow, models] = await Promise.all([
-    rest<Array<Record<string, unknown>>>(`bot_trades?select=*&order=opened_at.desc&limit=${limit}`),
-    rest<Array<Record<string, unknown>>>(`bot_shadow_trades?select=*&order=bar_time.desc&limit=${limit}`),
-    rest<Array<Record<string, unknown>>>('bot_models?select=id,version&order=id.desc&limit=1000').catch(() => []),
+    restHistory<Array<Record<string, unknown>>>(`bot_trades?select=*&order=opened_at.desc&limit=${limit}`),
+    restHistory<Array<Record<string, unknown>>>(`bot_shadow_trades?select=*&order=bar_time.desc&limit=${limit}`),
+    restHistory<Array<Record<string, unknown>>>('bot_models?select=id,version&order=id.desc&limit=1000').catch(() => []),
   ])
   return buildJournal(real, shadow, models)
 }
@@ -245,7 +255,7 @@ async function restAll<T>(path: string, max: number, page = 1000): Promise<T[]> 
   const out: T[] = []
   while (out.length < max) {
     const want = Math.min(page, max - out.length)
-    const rows = await rest<T[]>(`${path}&limit=${want}&offset=${out.length}`)
+    const rows = await restHistory<T[]>(`${path}&limit=${want}&offset=${out.length}`)
     out.push(...rows)
     if (rows.length < want) break
   }
@@ -264,7 +274,7 @@ export async function loadModelMetrics(limit = 20_000): Promise<{ real: Array<Re
       limit,
     ),
     // Readable with the anon key (002_bot.sql; named columns only since 013_bot_private.sql, never the weights); an older schema without the registry columns just shows no registry.
-    rest<Array<Record<string, unknown>>>('bot_models?select=id,symbol,interval,version,role,created_at,promoted_at,gate_pass,holdout&order=id.desc&limit=2000').catch(() => []),
+    restHistory<Array<Record<string, unknown>>>('bot_models?select=id,symbol,interval,version,role,created_at,promoted_at,gate_pass,holdout&order=id.desc&limit=2000').catch(() => []),
   ])
   return { real, shadow, models }
 }
@@ -280,7 +290,7 @@ export async function loadReadiness(now = Date.now()): Promise<ReadinessInput | 
   const iso = (t: number) => new Date(t).toISOString()
   const ev = 'bot_events?select=t,symbol,level,msg&level=eq.error'
   const [trades, errors, stopEvents, equity, state] = await Promise.all([
-    rest<ReadinessTrade[]>('bot_trades?select=strategy,status,opened_at,closed_at,r_multiple,slippage_bps,sl_algo_id&strategy=not.is.null&order=opened_at.asc&limit=5000'),
+    restHistory<ReadinessTrade[]>('bot_trades?select=strategy,status,opened_at,closed_at,r_multiple,slippage_bps,sl_algo_id&strategy=not.is.null&order=opened_at.asc&limit=5000'),
     rest<ReadinessEvent[]>(`${ev}&t=gte.${iso(now - 7 * 86_400_000)}&order=t.desc&limit=1000`),
     rest<ReadinessEvent[]>(`${ev}&msg=ilike.${encodeURIComponent('*stop could not be placed*')}&order=t.desc&limit=1000`),
     rest<Array<{ t: string }>>(`bot_equity?select=t&t=gte.${iso(now - 15 * 86_400_000)}&order=t.asc&limit=1000`),
