@@ -9,6 +9,14 @@ as the work. Read the latest entries before starting anything.
 Entry format:
 
 ```
+## 2026-12-20 — Bot enhancement round (items 1–5)
+- Asked: do items 1–5 of the enhancement list, then report.
+- Item 1 (C2 short live next to F1): NOT going live. Paper since Nov 2:
+  141 trades +0.212R but only 30 entry days, 95% range −0.246 … +0.670;
+  whole history 2024–2026 negative. docs/research/c2-live-check-2026-12-20.md.
+- Items 2–5: separate PRs (funding archive, positioning ML study,
+  correlation cap, always-on host prep).
+
 ## YYYY-MM-DD — short title
 - Asked: what the owner ordered (their words, short)
 - Done: what shipped (PR numbers)
