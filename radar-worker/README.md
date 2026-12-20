@@ -154,6 +154,10 @@ bot refuses to start. There is no mainnet override.
   trades are one bet. Every other signal that passes the hard rules is a shadow
   trade whose reject reason says why (gate, EV, heat, not listed); up to
   horizon + 1 shadows per symbol are open at once, so none is dropped.
+- `BOT_VOL_SIZING=1` (off by default): F1's risk per trade × clip(target /
+  forecast 7-day vol, 0.5, 1.5), the forecast from the frozen ridge model in
+  `src/bot/vol-model.json` (docs/research/vol-sizing-2026-12-20.md; re-export
+  with `npm run vol-sizing -- --export`). The heat caps apply to the sized risk.
 
 **Trend strategy F1** (`BOT_STRATEGY=trend`, `src/bot/strategy.ts`, `sql/007_bot_trend.sql`)
 
