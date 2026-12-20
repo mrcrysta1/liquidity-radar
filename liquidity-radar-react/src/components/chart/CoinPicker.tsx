@@ -90,6 +90,8 @@ export interface CoinMenuProps {
   placeholder?: string
   /** Id for the search box (the header's is #coinSearch, for the "/" key). */
   inputId?: string
+  /** Text the search box opens with (a letter typed on the chart, as on TradingView). */
+  initialQuery?: string
   className?: string
   style?: CSSProperties
   menuRef?: React.Ref<HTMLDivElement>
@@ -104,11 +106,12 @@ export function CoinMenu({
   allowSynthetic = false,
   placeholder = 'Search coin, gold, forex, stock…',
   inputId,
+  initialQuery = '',
   className = '',
   style,
   menuRef,
 }: CoinMenuProps) {
-  const [query, setQuery] = useState('')
+  const [query, setQuery] = useState(initialQuery)
   const [hi, setHi] = useState(0)
   const [, setLoaded] = useState(0)
   const [remote, setRemote] = useState<YahooHit[]>([])
@@ -121,7 +124,13 @@ export function CoinMenu({
   useEffect(() => {
     // A frame later: a floating menu is hidden until it has been positioned,
     // and a hidden input cannot take focus.
-    const id = requestAnimationFrame(() => inputRef.current?.focus())
+    const id = requestAnimationFrame(() => {
+      const el = inputRef.current
+      if (!el) return
+      el.focus()
+      // Typed-in start text (from the chart's keyboard): keep typing after it.
+      if (el.value) el.setSelectionRange(el.value.length, el.value.length)
+    })
     if (!fixed) void loadExchangeInfo().then(() => setLoaded((n) => n + 1))
     return () => cancelAnimationFrame(id)
   }, [fixed])
@@ -335,7 +344,13 @@ export function CoinPicker({
   className = '',
   keepTab = false,
   allowSynthetic,
+  hotkeys = false,
 }: {
+  /**
+   * The main chart's picker: TradingView's symbol-search keys open it (a
+   * letter typed on the chart, Ctrl+K — features/keyboard dispatches them).
+   */
+  hotkeys?: boolean
   /** The selected symbol; defaults to the charted one. */
   value?: string
   /** Switch the chart without bringing up the Radar tab (the chart toolbar). */
@@ -360,9 +375,22 @@ export function CoinPicker({
   className?: string
 } = {}) {
   const [open, setOpen] = useState(false)
+  // Opened from the keyboard: the text to start with, and a fresh menu each time.
+  const [seed, setSeed] = useState<{ q: string; n: number } | null>(null)
   const [pos, setPos] = useState<CSSProperties | null>(null)
   const wrapRef = useRef<HTMLDivElement>(null)
   const menuRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (!hotkeys) return
+    const onSearch = (e: Event) => {
+      const q = (e as CustomEvent<{ query?: string }>).detail?.query
+      setSeed((s) => ({ q: typeof q === 'string' ? q : '', n: (s?.n ?? 0) + 1 }))
+      setOpen(true)
+    }
+    window.addEventListener('lr:chart-symbol-search', onSearch)
+    return () => window.removeEventListener('lr:chart-symbol-search', onSearch)
+  }, [hotkeys])
 
   // The engine mutates `state` imperatively (symbol, tickers), so poll it —
   // the same approach the chart side panel takes.
@@ -410,6 +438,8 @@ export function CoinPicker({
 
   const menu = open ? (
     <CoinMenu
+      key={seed?.n ?? 0}
+      initialQuery={seed?.q}
       value={cur}
       onPick={pick}
       onClose={() => setOpen(false)}
@@ -433,7 +463,10 @@ export function CoinPicker({
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-label={trigger ? undefined : label + ': ' + (r ? r.ticker : 'none') + ' — change'}
-        onClick={() => setOpen((o) => !o)}
+        onClick={() => {
+          setSeed(null)
+          setOpen((o) => !o)
+        }}
       >
         {trigger ??
           (r ? (

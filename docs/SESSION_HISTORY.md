@@ -35,6 +35,22 @@ Entry format:
 
 ---
 
+## 2026-12-21 — TradingView keyboard shortcuts on the chart
+- Asked: "add all the shortcuts in the chart just like TradingView, same
+  keyboard shortcuts".
+- Done (branch feat/tv-keyboard-shortcuts): features/keyboard extended (rules
+  in tvKeys.ts + tests). New: Alt+J h-ray, Alt+C cross line, Alt+Shift+R
+  rectangle, Alt+I invert, Alt+L log, Alt+P percent, Alt+A add alert, Alt+W
+  add to watchlist, Alt+S snapshot, Ctrl+↑/↓ zoom, ←/→ scroll a bar, Ctrl+K
+  symbol search, "/" = indicators on the chart, typing a letter (Charts tab /
+  full screen) opens symbol search pre-filled, typing a digit or "," opens an
+  interval box (5, 60, 4H, 1D, W…). Letters still switch tabs on other tabs.
+  No shortcut fires in inputs or with a modal open (Esc still works). "?"
+  sheet regrouped: Drawing, Scale & view, Chart, Symbol & interval, App.
+- Skipped (app lacks the feature): Ctrl+Alt+H hide all drawings, Alt+G go
+  to date.
+- Open: owner to try on desktop after merge.
+
 ## 2026-12-20 — Weekly bot report on Discord
 - Asked: "every week at 10 PM, report on my Discord what is good, what is
   bad, and suggestions for the bot". Zero budget: free pieces only.
