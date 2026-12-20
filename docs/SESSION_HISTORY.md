@@ -16,6 +16,22 @@ Entry format:
   whole history 2024–2026 negative. docs/research/c2-live-check-2026-12-20.md.
 - Items 2–5: separate PRs (funding archive, positioning ML study,
   correlation cap, always-on host prep).
+## 2026-12-20 — Model (ml) learning again, in paper, with weekly backups
+- Asked: "fix the bot without losing data" — the model should keep learning
+  like before; nothing learned may be lost or distorted.
+- Done (branch feat/bot-ml-restart): 'ml:shadow@*' is back in
+  BOT_STRATEGIES (paper only, never live). It starts from its saved
+  networks and corrections; old models are never deleted (a replaced
+  champion is marked 'retired'). New step before each run:
+  `npm run backup-models -- --weekly` saves a verified snapshot to
+  bot_backups when the newest is 7+ days old and something changed; a
+  failure never stops the bot. The first run after merge takes a new backup
+  (backup #2 is from 2026-11-23).
+- Status/numbers: the model's 8-year test is still −0.022R/trade after costs
+  (no measurable skill); running it again is for learning data, not a
+  go-live. F1 stays the only live strategy.
+- Open: after merge, check the run log for the new backup and for walk-forward /
+  challenger lines within ~45 min.
 
 ## YYYY-MM-DD — short title
 - Asked: what the owner ordered (their words, short)
