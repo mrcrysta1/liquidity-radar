@@ -39,7 +39,9 @@ Market-neutral cash-and-carry, positive funding only:
   before the rebalance are used.
 - **Eligible:** ≥ 30 days of funding history; spot and perp both trading,
   each with ≥ **$10M** average daily quote volume over the last 30 days;
-  trailing funding ≥ the **entry threshold**.
+  trailing funding ≥ the **entry threshold**; data guard: perp and spot
+  closes within 2% of each other on the decision day (after the 1000×
+  factor) — a bigger gap means a wrong spot/perp match or a broken market.
 - **Select** the top **N** eligible by trailing funding; new positions are
   sized equal-weight (equity / N); cash left over (fewer than N eligible)
   earns **0%** (conservative; it does not earn the T-bill rate).
