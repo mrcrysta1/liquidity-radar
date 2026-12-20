@@ -157,3 +157,21 @@ task, and the live bot and `trading-bot.yml` are not changed.
 - The archive's metrics are Binance's own aggregates; their exact
   timestamp convention (period start vs end) is not documented, hence the
   5-minute safety lag.
+
+## Addendum after the download, before any model was fitted (2026-12-20)
+
+`npm run ml2-positioning -- --data` downloads and checks the data only (no
+trade outcome, no model). What it showed:
+
+- **The archive does not start in 2020-09 for most markets.** Only BTCUSDT has
+  files from 2020-09-01. The other 19 older markets start on **2021-12-01**
+  (INJUSDT on 2022-08-17); the 404s before that are recorded as missing.
+  ARB, APT, OP and SUI start at their listing (2022-06 … 2023-05). Inside
+  those ranges there is one missing day (SUIUSDT 2023-12-13). No
+  1000-multiplier perp is involved.
+- With the 90-day z-score history, the altcoin trades therefore enter the
+  study from about **2022-03**, and the design period is in practice
+  2022-03 → 2024-12 (BTC from 2020-12). The design is smaller than planned.
+- **Nothing is changed** because of this: same inputs, same models, same
+  200-trade minimum, same periods and checks. A half-year without a
+  200-trade training set is simply not judged.
