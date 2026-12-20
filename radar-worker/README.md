@@ -282,6 +282,16 @@ same `DATABASE_URL` secret and posts if it is older than 30 min (the bot cannot
 report its own silence); it never starts or cancels a run. Without the secret
 both do nothing. Disable the watchdog too when you stop the bot on purpose.
 
+**Weekly report:** `.github/workflows/bot-weekly-report.yml` posts to the same
+webhook every Sunday 17:00 UTC (10 PM Pakistan time; or Actions → Run workflow):
+the week's equity, real trades per live strategy, paper strategies (flagging one
+that beat F1 over 20+ trades in 30 days), a ✅ Good / ⚠️ Bad list (heartbeat,
+halts, strategy state changes, errors vs the week before, drawdown vs
+MAX_DRAWDOWN, backup age, model training, slippage, vol sizing, F1 vs its
+research band) and up to 5 💡 suggestions. Fixed rules, no AI or paid service,
+read-only on the database (`src/bot/weekly.ts`). Preview locally without posting:
+`npm run weekly-report -- --dry`.
+
 The website's Self Learning tab shows the bot's trades and decisions (it reads
 the same Supabase tables) once `VITE_WHALE_DB_URL` / `VITE_WHALE_DB_KEY` are set.
 
