@@ -212,7 +212,7 @@ export function Shell() {
             {/* TradingView's top toolbar: symbol, intervals, chart type,
                 indicators and layout, then replay / snapshot / full screen. */}
             <div className="chart-toolbar tvb" role="toolbar" aria-label="Chart toolbar">
-              <CoinPicker keepTab />
+              <CoinPicker keepTab hotkeys />
               <CompareButton />
               {/* Filled and kept in sync by the engine; the picker above is its face. */}
               <select id="symSelect" hidden aria-hidden="true" tabIndex={-1}></select>

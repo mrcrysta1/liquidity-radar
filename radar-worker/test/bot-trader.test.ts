@@ -19,6 +19,7 @@ import { tickOrder } from '../src/bot/startup.ts'
 import { FEATURES_V2 } from '../src/bot/features.ts'
 import { c6State, f1FlatAt } from '../src/bot/c6.ts'
 import type { C6Model } from '../src/bot/c6.ts'
+import { loadVolModel, volSize } from '../src/bot/volsizing.ts'
 
 async function freshDb() {
   const pg = new PGlite()
@@ -1913,3 +1914,28 @@ test('entry: an order that fails is journaled (plan, event, shadow); one that fi
     assert.equal((await pg.query("select 1 from bot_events where msg like 'unrecorded position%'")).rows.length, 1)
   }
 })
+
+// ---- BOT_VOL_SIZING: F1 risk × clip(target / forecast vol) ----
+
+test('vol sizing off (default): F1 risk is unchanged', async () => {
+  const { store, t, cfg } = await trendTrader()
+  assert.equal(cfg.volSizing, undefined)
+  await t.tick(true, Date.now())
+  const open = (await store.openTrade('BTCUSDT'))!
+  assert.ok(Math.abs(open.riskUsd / 10_000 - 0.005) < 0.00002, 'risk 0.5%: ' + open.riskUsd)
+})
+
+for (const [want, k] of [[0.8, 0.8], [0.5, 0.1], [1.5, 10]] as const)
+  test(`vol sizing on: F1 risk × ${want} (target ${k} × forecast, clipped to [0.5, 1.5])`, async () => {
+    const h = trendHist()
+    const b = h.hist.slice(0, h.S + 1)
+    const m = loadVolModel()
+    const f = volSize(m, b, b, [], 14_400_000)!
+    assert.ok(f && f.forecast > 0)
+    const { store, t } = await trendTrader({ volSizing: { ...m, target: f.forecast * k }, fundingFn: async () => [] })
+    await t.tick(true, Date.now())
+    const open = (await store.openTrade('BTCUSDT'))!
+    assert.ok(Math.abs(open.riskUsd / 10_000 - 0.005 * want) < 0.00003, `risk ${0.5 * want}%: ` + open.riskUsd)
+    const plan = await store.getState<TradePlan | null>('plan:BTCUSDT', null)
+    assert.ok(Math.abs(plan!.live!.riskPct - 0.005 * want) < 0.00003, 'the plan shows the vol-sized risk')
+  })
