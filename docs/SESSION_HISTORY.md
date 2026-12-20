@@ -35,6 +35,15 @@ Entry format:
 
 ---
 
+## 2026-12-20 — Volatility sizing ON for the testnet bot
+- Asked: "continue" (yes to turning on vol sizing on testnet after A/B/C all
+  failed: #288 meta-label, #289 multi-speed F1, #290 funding carry).
+- Done (same PR #282): `BOT_VOL_SIZING: '1'` in trading-bot.yml. F1 risk per
+  trade × clip(target / forecast vol, 0.5, 1.5); heat cap, daily halt and kill
+  switch unchanged. Testnet only.
+- Open: after merge, watch the run log / journal for size multipliers and
+  compare drawdown vs plain F1 over the next weeks. Off = remove the line.
+
 ## 2026-12-20 — Volatility-forecast sizing for F1 (research + bot flag, off)
 - Asked: test whether ML vol forecasts (not direction) used for F1 position
   sizing improve risk-adjusted results; pre-register first; pool the vol
