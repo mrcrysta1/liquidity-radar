@@ -35,6 +35,37 @@ Entry format:
 
 ---
 
+## 2026-12-20 — Volatility sizing ON for the testnet bot
+- Asked: "continue" (yes to turning on vol sizing on testnet after A/B/C all
+  failed: #288 meta-label, #289 multi-speed F1, #290 funding carry).
+- Done (same PR #282): `BOT_VOL_SIZING: '1'` in trading-bot.yml. F1 risk per
+  trade × clip(target / forecast vol, 0.5, 1.5); heat cap, daily halt and kill
+  switch unchanged. Testnet only.
+- Open: after merge, watch the run log / journal for size multipliers and
+  compare drawdown vs plain F1 over the next weeks. Off = remove the line.
+
+## 2026-12-20 — Volatility-forecast sizing for F1 (research + bot flag, off)
+- Asked: test whether ML vol forecasts (not direction) used for F1 position
+  sizing improve risk-adjusted results; pre-register first; pool the vol
+  model over ~100 Binance perps vs the 24; if it passes, add it to the bot
+  behind an env var, off.
+- Done (branch research/vol-sizing, PR pending): plan
+  docs/research/vol-sizing-plan-2026-12-20.md committed before the run;
+  `npm run vol-sizing` (src/research/volsizing.ts, scripts/vol-sizing.ts);
+  results docs/research/vol-sizing-2026-12-20.md. Bot: `BOT_VOL_SIZING=1`
+  (src/bot/volsizing.ts + frozen src/bot/vol-model.json), F1 only, not
+  enabled in trading-bot.yml.
+- Status/numbers (unseen 2025-01 → 2026-11, F1 portfolio as the bot):
+  base −7.0R / DD 39.0R / worst month −13.9R; ridge-coin vol sizing
+  (pick) +3.1R / DD 28.9R / −11.5R, LOO 23/24 → passes. EWMA pick +5.7R /
+  DD 39.8R / −14.0R → fails (worst month by 0.1R). All 18 configs beat
+  base return/DD unseen, but gains are ~10R over ~300 trades (noise-sized).
+  Vol forecast QLIKE unseen: EWMA 0.333, ridge 24-only 0.274, pooled 0.262
+  (pooled better in 24/24 markets; MSE equal). Worker tests 317 pass.
+- Open: decide whether to try BOT_VOL_SIZING on demo; model is frozen
+  (re-export each half-year); funding falls back to 1 bps on US runners;
+  not tested together with the correlation cap (feat/bot-correlation-cap).
+
 ## 2026-12-14 — Gold ticker and book read "stale": store key fix (replaces #231)
 - Asked: merge the three finished PRs (#268 push alerts, #269 liquidations /
   whale thresholds / ML no-edge, #270 spot vs perp CVD + developing POC) and

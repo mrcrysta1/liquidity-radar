@@ -38,8 +38,10 @@
 // shadows are as before. A strategy with a gate (C6: the model's take / skip,
 // c6.ts) checks its signal first; a signal the gate turns down is neither a
 // real nor a shadow trade, only an event line.
-import { closedBars, INTERVAL_MS } from './data.ts'
-import type { BarCache } from './data.ts'
+import { closedBars, fundingRates, INTERVAL_MS } from './data.ts'
+import type { BarCache, Funding } from './data.ts'
+import { VOL_BARS, volSize } from './volsizing.ts'
+import type { VolModel } from './volsizing.ts'
 import { lastPrice } from '../binance.ts'
 import { FEATURES, WARMUP, costR, featureAt, indicators } from './features.ts'
 import { roundStep, roundTick } from './futures.ts'
@@ -144,6 +146,13 @@ export interface TraderConfig {
   barCache?: BarCache
   /** Injected for tests; defaults to the Binance spot ticker (public, unsigned). Prices non-USDT fees. */
   price?: (symbol: string) => Promise<number>
+  /**
+   * BOT_VOL_SIZING=1: F1's risk per trade × clip(target / forecast vol, 0.5, 1.5)
+   * (volsizing.ts, docs/research/vol-sizing-2026-12-20.md). Unset = off.
+   */
+  volSizing?: VolModel
+  /** Recent funding for vol sizing; defaults to the mainnet funding history (empty on failure). Injected for tests. */
+  fundingFn?: (symbol: string, startTime: number) => Promise<Funding[]>
 }
 
 export interface LearnConfig {
@@ -1313,10 +1322,32 @@ export class SymbolTrader {
         if (sg) await this.ruleShadow(st, b, sg, [paper], ref)
         continue
       }
-      const r = await this.ruleEntry(st, canEnter, now, b, sg, !planned, ref, riskScale(state))
+      const vol = sg && slot.id === 'f1' ? await this.volScale(b) : null
+      const r = await this.ruleEntry(st, canEnter, now, b, sg, !planned, ref, riskScale(state) * (vol?.scale ?? 1), vol ? [riskScale(state) !== 1 ? 'probation' : '', vol.note].filter(Boolean).join('; ') : undefined)
       planned = true
       if (r === 'opened') holder = slot.id
       else if (sg && r.length) await this.ruleShadow(st, b, sg, r, ref)
+    }
+  }
+
+  /**
+   * BOT_VOL_SIZING: F1's size multiplier on the latest bar of `b` from the
+   * forecast 7-day vol; null when off (or on another interval than 4h). Any
+   * failure sizes as usual (one warning).
+   */
+  private async volScale(b: Bar[]): Promise<{ scale: number; note: string } | null> {
+    const m = this.cfg.volSizing
+    if (!m || this.cfg.interval !== '4h') return null
+    const step = INTERVAL_MS['4h']
+    try {
+      const btc = this.symbol === 'BTCUSDT' ? b : await this.barsFn('BTCUSDT', '4h', VOL_BARS + 10)
+      const fund = await (this.cfg.fundingFn ?? fundingRates)(this.symbol, b[b.length - 1].t - 4 * 86_400_000).catch(() => [] as Funding[])
+      const v = volSize(m, b, btc, fund, step)
+      if (!v) return null
+      return { scale: v.scale, note: `vol sizing: forecast ${(v.forecast * 100).toFixed(2)}%/4h vs target ${(m.target * 100).toFixed(2)}%${fund.length ? '' : ', funding unread'}` }
+    } catch (e) {
+      await this.store.event('warn', this.symbol, `vol sizing unavailable (${(e as Error).message}) — usual size`)
+      return null
     }
   }
 
@@ -1460,6 +1491,7 @@ export class SymbolTrader {
     writePlan: boolean,
     ref: RefBars = {},
     scale = 1,
+    scaleNote?: string,
   ): Promise<'opened' | string[]> {
     const i = b.length - 1
     const last = b[i]
@@ -1469,7 +1501,8 @@ export class SymbolTrader {
     // Without a signal, the stop an entry here would have had (for the plan on the website).
     const slDist = sg?.dist ?? st.stopDist(b, i)
     const cost = slDist > 0 ? costR(last.c, slDist, costs, 'sl') : Infinity
-    const summary = `${st.describe(b, i, ref)} · cost ${cost.toFixed(3)}R${scale !== 1 ? ` · risk ×${scale} (probation)` : ''}`
+    const why = scaleNote ?? 'probation'
+    const summary = `${st.describe(b, i, ref)} · cost ${cost.toFixed(3)}R${scale !== 1 || scaleNote ? ` · risk ×${Number(scale.toFixed(3))} (${why})` : ''}`
     const equityNow = await this.ex.balanceUsdt().catch(() => null)
     const risk = scale === 1 ? this.cfg.risk : { ...this.cfg.risk, riskPerTrade: this.cfg.risk.riskPerTrade * scale }
     const preview = (eq: number) => sizePreview(eq, last.c, slDist, this.rules, risk, costs)
