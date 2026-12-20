@@ -35,6 +35,20 @@ Entry format:
 
 ---
 
+## 2026-12-20 — Weekly bot report on Discord
+- Asked: "every week at 10 PM, report on my Discord what is good, what is
+  bad, and suggestions for the bot". Zero budget: free pieces only.
+- Done (branch feat/bot-weekly-report): workflow `bot-weekly-report.yml`
+  (Sunday 17:00 UTC = 10 PM PKT, + manual run) runs
+  `npm run weekly-report` (radar-worker/scripts/weekly-report.ts,
+  src/bot/weekly.ts). Posts to the existing BOT_ALERT_WEBHOOK: week summary
+  (equity, real trades per live strategy, open positions), paper strategies
+  (flags one beating F1 over 20+ trades in 30 days), ✅ Good / ⚠️ Bad from
+  fixed rules, up to 5 💡 suggestions. Read-only on the DB; no AI or paid API.
+  `--dry` prints instead of posting. Tests: test/bot-weekly.test.ts.
+- Open: after merge, Actions → Bot weekly report → Run workflow once to see
+  it in Discord.
+
 ## 2026-12-20 — Volatility sizing ON for the testnet bot
 - Asked: "continue" (yes to turning on vol sizing on testnet after A/B/C all
   failed: #288 meta-label, #289 multi-speed F1, #290 funding carry).
