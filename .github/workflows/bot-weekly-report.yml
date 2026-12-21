@@ -1,0 +1,55 @@
+# Weekly bot report: every Sunday 17:00 UTC (10 PM Pakistan time) posts to the
+# BOT_ALERT_WEBHOOK secret (Discord) what was good, what was bad and up to 5
+# suggestions for the trading bot's last 7 days (radar-worker/scripts/weekly-report.ts,
+# src/bot/weekly.ts). Rule-based, no AI or paid API. Read-only on the database:
+# it never starts, cancels or changes the bot. Without the secret it does nothing.
+# Uses the DATABASE_URL secret the bot already has.
+name: Bot weekly report
+
+on:
+  schedule:
+    - cron: '0 17 * * 0'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bot-weekly-report
+  cancel-in-progress: true
+
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: radar-worker
+    steps:
+      - name: Webhook configured?
+        id: cfg
+        env:
+          BOT_ALERT_WEBHOOK: ${{ secrets.BOT_ALERT_WEBHOOK }}
+        run: |
+          if [ -n "$BOT_ALERT_WEBHOOK" ]; then echo on=true >> "$GITHUB_OUTPUT"; else echo "BOT_ALERT_WEBHOOK not set: nothing to do"; echo on=false >> "$GITHUB_OUTPUT"; fi
+        working-directory: .
+      - if: steps.cfg.outputs.on == 'true'
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - if: steps.cfg.outputs.on == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: radar-worker/package-lock.json
+      - if: steps.cfg.outputs.on == 'true'
+        run: npm ci --omit=dev
+      - if: steps.cfg.outputs.on == 'true'
+        name: Build and post the weekly report
+        run: npm run weekly-report
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          BOT_ALERT_WEBHOOK: ${{ secrets.BOT_ALERT_WEBHOOK }}
+          # Same as MAX_DRAWDOWN in trading-bot.yml (the drawdown check compares with it).
+          MAX_DRAWDOWN: '0.22'
