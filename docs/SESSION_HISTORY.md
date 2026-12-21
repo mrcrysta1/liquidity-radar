@@ -18,6 +18,29 @@ Entry format:
 
 ---
 
+## 2026-12-20 — Bot funding history from the Binance archive
+- Asked: the bot's runners (GitHub Actions, US) get HTTP 451 from
+  fapi.binance.com/fapi/v1/fundingRate, so F1F/C6 train without funding. Fall
+  back to data.binance.vision (not geo-blocked); no new dependency.
+- Done: `radar-worker/src/bot/fundingArchive.ts` + `fundingRates` in data.ts
+  now tries fapi, then the archive (after a 451 fapi is skipped for the rest
+  of the process; a 451 no longer burns 4 retries). Completed months = the real
+  monthly fundingRate zips (zip read with node:zlib). Current month (and last
+  month until its file is out) = rebuilt from daily 1m premiumIndexKlines with
+  F = P + clamp(I − P, ±0.05%), P weighted 1..n (later minutes weigh more), I
+  and the interval (8 h / 4 h) taken from the market's last real month (most
+  common rate: 0.01% for most, 0 for BNB and gold). Per-process cache of
+  parsed files; a 404 is re-asked after an hour. Sequential requests.
+- Status/numbers: rebuilt vs real fapi rates — Nov 2026, 10 markets, 990
+  settlements: MAE 0.11 bp, p95 0.47 bp (crypto majors MAE 0.02-0.10 bp; gold
+  worst, MAE 0.32 bp, max 3.9 bp). Dec 1-19 (live month), 6 markets, 384
+  settlements: MAE 0.08 bp, p95 0.34 bp. Average |rate| is ~0.5 bp. Worker
+  tests 309 pass (10 new in bot-funding-archive.test.ts).
+- Open: daily files appear ~09-10 UTC the next day, so the newest ~1-2 days of
+  settlements are a gap (not invented). Live F1F funding inputs need a
+  settlement ≤ 24 h old, so they still read 0 before ~10 UTC and use a staler
+  "last" rate after — while training now has funding. Watch for that skew.
+
 ## 2026-12-20 — Slippage no longer recorded as 0 when the fill is unseen
 - Asked: "why it failed … plz fix it" (after the round-2 research results).
 - Done (branch fix/entry-fill-slippage): when the exchange never shows the
