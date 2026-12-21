@@ -38,8 +38,10 @@
 // shadows are as before. A strategy with a gate (C6: the model's take / skip,
 // c6.ts) checks its signal first; a signal the gate turns down is neither a
 // real nor a shadow trade, only an event line.
-import { closedBars, INTERVAL_MS } from './data.ts'
-import type { BarCache } from './data.ts'
+import { closedBars, fundingRates, INTERVAL_MS } from './data.ts'
+import type { BarCache, Funding } from './data.ts'
+import { VOL_BARS, volSize } from './volsizing.ts'
+import type { VolModel } from './volsizing.ts'
 import { lastPrice } from '../binance.ts'
 import { FEATURES, WARMUP, costR, featureAt, indicators } from './features.ts'
 import { roundStep, roundTick } from './futures.ts'
@@ -144,6 +146,13 @@ export interface TraderConfig {
   barCache?: BarCache
   /** Injected for tests; defaults to the Binance spot ticker (public, unsigned). Prices non-USDT fees. */
   price?: (symbol: string) => Promise<number>
+  /**
+   * BOT_VOL_SIZING=1: F1's risk per trade × clip(target / forecast vol, 0.5, 1.5)
+   * (volsizing.ts, docs/research/vol-sizing-2026-12-20.md). Unset = off.
+   */
+  volSizing?: VolModel
+  /** Recent funding for vol sizing; defaults to the mainnet funding history (empty on failure). Injected for tests. */
+  fundingFn?: (symbol: string, startTime: number) => Promise<Funding[]>
 }
 
 export interface LearnConfig {
@@ -910,22 +919,23 @@ export class SymbolTrader {
   /**
    * The entry's average fill. The testnet answers a market order with
    * avgPrice 0, so read the order's own fills; the bar close only when there
-   * are none.
+   * are none. `known` is false then: the fill was not seen, so its slippage
+   * is unknown (null), not 0.
    */
-  private async entryFill(o: { orderId: number; avgPrice: string }, fallback: number): Promise<number> {
+  private async entryFill(o: { orderId: number; avgPrice: string }, fallback: number): Promise<{ price: number; known: boolean }> {
     const p = Number(o.avgPrice)
-    if (p > 0) return p
-    for (let k = 0; k < 3; k++) {
+    if (p > 0) return { price: p, known: true }
+    for (let k = 0; k < 5; k++) {
       try {
         const v = vwap((await this.ex.fills(this.symbol, Date.now() - 300_000)).filter((f) => f.orderId === o.orderId))
-        if (v > 0) return v
+        if (v > 0) return { price: v, known: true }
       } catch {
         // retried below, then the fallback
       }
-      await new Promise((res) => setTimeout(res, 500))
+      await new Promise((res) => setTimeout(res, 300 * (k + 1)))
     }
-    await this.store.event('warn', this.symbol, `order ${o.orderId}: fill price unavailable — the bar close ${fallback} is recorded as the entry`)
-    return fallback
+    await this.store.event('warn', this.symbol, `order ${o.orderId}: fill price unavailable — the bar close ${fallback} is recorded as the entry, slippage unknown`)
+    return { price: fallback, known: false }
   }
 
   /**
@@ -1134,7 +1144,7 @@ export class SymbolTrader {
       return false
     }
     const o = await this.ex.marketOrder(this.symbol, buy ? 'BUY' : 'SELL', sz.qty, false, `rb-in-${now}`)
-    const fill = await this.entryFill(o, last.c)
+    const { price: fill, known: fillKnown } = await this.entryFill(o, last.c)
     const qty = Number(o.executedQty) || Number(sz.qty)
     const sl = Number(roundTick(fill - side * slDist, this.rules.tickSize, this.rules.pricePrecision))
     const tp = Number(roundTick(fill + side * tpDist, this.rules.tickSize, this.rules.pricePrecision))
@@ -1168,7 +1178,7 @@ export class SymbolTrader {
         plannedEntry: last.c,
         plannedSl: last.c - side * slDist,
         plannedTp: last.c + side * tpDist,
-        slippageBps: slippageBps(side, last.c, fill),
+        slippageBps: fillKnown ? slippageBps(side, last.c, fill) : null,
       },
       strategy: 'ml',
     })
@@ -1313,10 +1323,32 @@ export class SymbolTrader {
         if (sg) await this.ruleShadow(st, b, sg, [paper], ref)
         continue
       }
-      const r = await this.ruleEntry(st, canEnter, now, b, sg, !planned, ref, riskScale(state))
+      const vol = sg && slot.id === 'f1' ? await this.volScale(b) : null
+      const r = await this.ruleEntry(st, canEnter, now, b, sg, !planned, ref, riskScale(state) * (vol?.scale ?? 1), vol ? [riskScale(state) !== 1 ? 'probation' : '', vol.note].filter(Boolean).join('; ') : undefined)
       planned = true
       if (r === 'opened') holder = slot.id
       else if (sg && r.length) await this.ruleShadow(st, b, sg, r, ref)
+    }
+  }
+
+  /**
+   * BOT_VOL_SIZING: F1's size multiplier on the latest bar of `b` from the
+   * forecast 7-day vol; null when off (or on another interval than 4h). Any
+   * failure sizes as usual (one warning).
+   */
+  private async volScale(b: Bar[]): Promise<{ scale: number; note: string } | null> {
+    const m = this.cfg.volSizing
+    if (!m || this.cfg.interval !== '4h') return null
+    const step = INTERVAL_MS['4h']
+    try {
+      const btc = this.symbol === 'BTCUSDT' ? b : await this.barsFn('BTCUSDT', '4h', VOL_BARS + 10)
+      const fund = await (this.cfg.fundingFn ?? fundingRates)(this.symbol, b[b.length - 1].t - 4 * 86_400_000).catch(() => [] as Funding[])
+      const v = volSize(m, b, btc, fund, step)
+      if (!v) return null
+      return { scale: v.scale, note: `vol sizing: forecast ${(v.forecast * 100).toFixed(2)}%/4h vs target ${(m.target * 100).toFixed(2)}%${fund.length ? '' : ', funding unread'}` }
+    } catch (e) {
+      await this.store.event('warn', this.symbol, `vol sizing unavailable (${(e as Error).message}) — usual size`)
+      return null
     }
   }
 
@@ -1460,6 +1492,7 @@ export class SymbolTrader {
     writePlan: boolean,
     ref: RefBars = {},
     scale = 1,
+    scaleNote?: string,
   ): Promise<'opened' | string[]> {
     const i = b.length - 1
     const last = b[i]
@@ -1469,7 +1502,8 @@ export class SymbolTrader {
     // Without a signal, the stop an entry here would have had (for the plan on the website).
     const slDist = sg?.dist ?? st.stopDist(b, i)
     const cost = slDist > 0 ? costR(last.c, slDist, costs, 'sl') : Infinity
-    const summary = `${st.describe(b, i, ref)} · cost ${cost.toFixed(3)}R${scale !== 1 ? ` · risk ×${scale} (probation)` : ''}`
+    const why = scaleNote ?? 'probation'
+    const summary = `${st.describe(b, i, ref)} · cost ${cost.toFixed(3)}R${scale !== 1 || scaleNote ? ` · risk ×${Number(scale.toFixed(3))} (${why})` : ''}`
     const equityNow = await this.ex.balanceUsdt().catch(() => null)
     const risk = scale === 1 ? this.cfg.risk : { ...this.cfg.risk, riskPerTrade: this.cfg.risk.riskPerTrade * scale }
     const preview = (eq: number) => sizePreview(eq, last.c, slDist, this.rules, risk, costs)
@@ -1550,7 +1584,7 @@ export class SymbolTrader {
       await skip([why], 'warn')
       return [why]
     }
-    const fill = await this.entryFill(o, last.c)
+    const { price: fill, known: fillKnown } = await this.entryFill(o, last.c)
     const qty = Number(o.executedQty) || Number(sz.qty)
     const sl = Number(roundTick(fill - side * slDist, this.rules.tickSize, this.rules.pricePrecision))
     const id = await this.store.insertTrade({
@@ -1572,7 +1606,7 @@ export class SymbolTrader {
       features: sg.features,
       entryOrderId: o.orderId,
       costR: cost,
-      journal: { interval: this.cfg.interval, decision: summary, plannedEntry: last.c, plannedSl: last.c - side * slDist, plannedTp: null, slippageBps: slippageBps(side, last.c, fill) },
+      journal: { interval: this.cfg.interval, decision: summary, plannedEntry: last.c, plannedSl: last.c - side * slDist, plannedTp: null, slippageBps: fillKnown ? slippageBps(side, last.c, fill) : null },
       strategy: st.id,
     })
     // The trail starts from the entry bar: the signal bar counts as seen.

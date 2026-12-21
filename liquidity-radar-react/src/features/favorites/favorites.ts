@@ -123,6 +123,8 @@ export function useWatchlists(): WatchlistsState {
   useSyncExternalStore(subscribe, getVersion)
   return lists
 }
+/** Every watchlist and the active one, outside React (Alt+W). */
+export const getWatchlists = (): WatchlistsState => lists
 /** Create a list (it becomes the active one); returns its id. */
 export function createWatchlist(name: string): string {
   const id = 'wl-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6)

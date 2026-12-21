@@ -12,6 +12,8 @@ import { state } from '../services/store'
 import { signalData } from '../features/signals'
 import { bookMetrics, fmtUsd, liquidityScore } from '../features/charts/sidePanels/metrics'
 import type { CrossExRow } from '../features/advanced/advancedData'
+import { RATIO_NA, isSynthetic } from '../services/syntheticSymbol'
+import { binancePerpOf, isInstrument } from '../constants/instruments'
 import { latestNews, newsLoadPhase, retryNews } from '../features/news/newsFeed'
 import { COINS } from '../constants/market'
 import { baseOf } from '../utils/coins'
@@ -265,6 +267,8 @@ function LiquidityTile() {
   } | null
   const tk = state.tickers[state.symbol] as { qvol?: number } | undefined
   const m = deep && deep.bids.length ? bookMetrics(deep.bids, deep.asks) : null
+  if (!m && (isSynthetic(state.symbol) || (isInstrument(state.symbol) && !binancePerpOf(state.symbol))))
+    return <Empty>No order book on Binance for {baseOf(state.symbol)}.</Empty>
   if (!m) return <TileSkeleton shape="score">Waiting for the deep order book…</TileSkeleton>
   const sc = liquidityScore(m, tk?.qvol)
   return (
@@ -329,7 +333,11 @@ function MoversTile() {
 }
 
 function VenuesTile() {
-  const live = ((state.crossEx as CrossExRow[] | null) ?? []).filter((r) => r.last != null)
+  const rows = (state.crossEx as CrossExRow[] | null) ?? []
+  const live = rows.filter((r) => r.last != null)
+  // Every venue answered "no market" (gold, FX, ratios): say so, don't poll forever.
+  if (!live.length && rows.length && rows.every((r) => r.err === 'no market' || r.err === RATIO_NA))
+    return <Empty>No public venue lists {baseOf(state.symbol)}.</Empty>
   if (!live.length)
     return (
       <TileSkeleton shape="big" rows={2}>
