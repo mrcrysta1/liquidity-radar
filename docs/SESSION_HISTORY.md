@@ -9,6 +9,27 @@ as the work. Read the latest entries before starting anything.
 Entry format:
 
 ```
+## YYYY-MM-DD — short title
+- Asked: what the owner ordered (their words, short)
+- Done: what shipped (PR numbers)
+- Status/numbers: measured facts, not promises
+- Open: what is left / waiting on the owner
+```
+
+---
+
+## 2026-12-20 — Slippage no longer recorded as 0 when the fill is unseen
+- Asked: "why it failed … plz fix it" (after the round-2 research results).
+- Done (branch fix/entry-fill-slippage): when the exchange never shows the
+  entry fill, the bot used the bar close as the entry and so recorded 0 bps
+  slippage. It now records slippage as unknown (null), and waits a little
+  longer for the fill (5 tries, 0.3–1.5 s) before giving up. Also moved the
+  ml-restart entry out of the format example block.
+- Status/numbers: 7 of 12 live F1 entries showed exactly 0 bps — those rows
+  are unchanged (old data is not rewritten). Trader tests 67/67 pass.
+- Open: the failed research ideas (regime, ranking, maker) are not bugs —
+  they made no money on unseen data; nothing to fix there.
+
 ## 2026-12-20 — Model (ml) learning again, in paper, with weekly backups
 - Asked: "fix the bot without losing data" — the model should keep learning
   like before; nothing learned may be lost or distorted.

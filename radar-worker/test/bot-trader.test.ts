@@ -159,8 +159,11 @@ class FakeExchange implements Exchange {
   }
   /** userTrades requests made: [startTime, endTime]. */
   fillReads: Array<[number, number | undefined]> = []
+  /** The exchange has not shown the fills yet. */
+  noFills = false
   async fills(_s: string, start: number, end?: number) {
     this.fillReads.push([start, end])
+    if (this.noFills) return []
     if (!this.sevenDayFills) return this.log.filter((f) => f.time >= start && (end == null || f.time <= end))
     const week = 7 * 86_400_000
     if (end != null && end - start > week) throw new Error('Binance 400 -1127: More than 7 days between startTime and endTime.')
@@ -1490,6 +1493,17 @@ test('trend: with avgPrice 0 from the exchange, the entry is the order fill, not
   assert.equal(Number(r.planned_entry), close)
   assert.ok(Number(r.slippage_bps) > 25 && Number(r.slippage_bps) < 35, 'about 30 bps paid: ' + r.slippage_bps)
   assert.ok(Math.abs(Number(r.risk_usd) - Number(r.qty) * (Number(r.entry) - Number(r.sl))) < 1e-6, 'risk from the real fill')
+})
+
+test('trend: a fill price never seen is recorded as unknown slippage, not 0', async () => {
+  const { ex, t, row, h, state } = await trendTrader()
+  const close = h.hist[state.idx - 1].c
+  ex.zeroAvgPrice = true
+  ex.noFills = true
+  await t.tick(true, Date.now())
+  const r = await row()
+  assert.equal(Number(r.entry), close, 'the bar close stands in for the entry')
+  assert.equal(r.slippage_bps, null, 'slippage unknown')
 })
 
 test('trend: funding settled while open is in the trade P&L', async () => {

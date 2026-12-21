@@ -919,22 +919,23 @@ export class SymbolTrader {
   /**
    * The entry's average fill. The testnet answers a market order with
    * avgPrice 0, so read the order's own fills; the bar close only when there
-   * are none.
+   * are none. `known` is false then: the fill was not seen, so its slippage
+   * is unknown (null), not 0.
    */
-  private async entryFill(o: { orderId: number; avgPrice: string }, fallback: number): Promise<number> {
+  private async entryFill(o: { orderId: number; avgPrice: string }, fallback: number): Promise<{ price: number; known: boolean }> {
     const p = Number(o.avgPrice)
-    if (p > 0) return p
-    for (let k = 0; k < 3; k++) {
+    if (p > 0) return { price: p, known: true }
+    for (let k = 0; k < 5; k++) {
       try {
         const v = vwap((await this.ex.fills(this.symbol, Date.now() - 300_000)).filter((f) => f.orderId === o.orderId))
-        if (v > 0) return v
+        if (v > 0) return { price: v, known: true }
       } catch {
         // retried below, then the fallback
       }
-      await new Promise((res) => setTimeout(res, 500))
+      await new Promise((res) => setTimeout(res, 300 * (k + 1)))
     }
-    await this.store.event('warn', this.symbol, `order ${o.orderId}: fill price unavailable — the bar close ${fallback} is recorded as the entry`)
-    return fallback
+    await this.store.event('warn', this.symbol, `order ${o.orderId}: fill price unavailable — the bar close ${fallback} is recorded as the entry, slippage unknown`)
+    return { price: fallback, known: false }
   }
 
   /**
@@ -1143,7 +1144,7 @@ export class SymbolTrader {
       return false
     }
     const o = await this.ex.marketOrder(this.symbol, buy ? 'BUY' : 'SELL', sz.qty, false, `rb-in-${now}`)
-    const fill = await this.entryFill(o, last.c)
+    const { price: fill, known: fillKnown } = await this.entryFill(o, last.c)
     const qty = Number(o.executedQty) || Number(sz.qty)
     const sl = Number(roundTick(fill - side * slDist, this.rules.tickSize, this.rules.pricePrecision))
     const tp = Number(roundTick(fill + side * tpDist, this.rules.tickSize, this.rules.pricePrecision))
@@ -1177,7 +1178,7 @@ export class SymbolTrader {
         plannedEntry: last.c,
         plannedSl: last.c - side * slDist,
         plannedTp: last.c + side * tpDist,
-        slippageBps: slippageBps(side, last.c, fill),
+        slippageBps: fillKnown ? slippageBps(side, last.c, fill) : null,
       },
       strategy: 'ml',
     })
@@ -1583,7 +1584,7 @@ export class SymbolTrader {
       await skip([why], 'warn')
       return [why]
     }
-    const fill = await this.entryFill(o, last.c)
+    const { price: fill, known: fillKnown } = await this.entryFill(o, last.c)
     const qty = Number(o.executedQty) || Number(sz.qty)
     const sl = Number(roundTick(fill - side * slDist, this.rules.tickSize, this.rules.pricePrecision))
     const id = await this.store.insertTrade({
@@ -1605,7 +1606,7 @@ export class SymbolTrader {
       features: sg.features,
       entryOrderId: o.orderId,
       costR: cost,
-      journal: { interval: this.cfg.interval, decision: summary, plannedEntry: last.c, plannedSl: last.c - side * slDist, plannedTp: null, slippageBps: slippageBps(side, last.c, fill) },
+      journal: { interval: this.cfg.interval, decision: summary, plannedEntry: last.c, plannedSl: last.c - side * slDist, plannedTp: null, slippageBps: fillKnown ? slippageBps(side, last.c, fill) : null },
       strategy: st.id,
     })
     // The trail starts from the entry bar: the signal bar counts as seen.
