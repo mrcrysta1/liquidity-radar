@@ -20,7 +20,7 @@ export class DrawRef {
     this.id = id
   }
 }
-export type DrawKind = 'label' | 'line' | 'box' | 'table' | 'linefill'
+export type DrawKind = 'label' | 'line' | 'box' | 'table' | 'linefill' | 'polyline'
 type XLoc = 'bar_index' | 'bar_time'
 type Extend = 'none' | 'left' | 'right' | 'both'
 
@@ -73,6 +73,15 @@ export interface PineTableCell {
   text_halign: string
   text_valign: string
   tooltip: string
+}
+/** polyline.new(points, …): drawn as its segments (curves and fills are not). */
+interface PolyObj {
+  pts: Array<{ x: number; y: number }>
+  xloc: XLoc
+  closed: boolean
+  color: string
+  style: string
+  width: number
 }
 /** linefill.new(line1, line2, color): the area between two lines, shaded. */
 interface FillObj {
@@ -254,7 +263,13 @@ export function createDrawings(h: Helpers) {
   const boxes = new Map<number, BoxObj>()
   const tables = new Map<number, TableObj>()
   const fills = new Map<number, FillObj>()
-  const limit = { label: DEFAULT_DRAW_LIMIT, line: DEFAULT_DRAW_LIMIT, box: DEFAULT_DRAW_LIMIT }
+  const polys = new Map<number, PolyObj>()
+  const limit = {
+    label: DEFAULT_DRAW_LIMIT,
+    line: DEFAULT_DRAW_LIMIT,
+    box: DEFAULT_DRAW_LIMIT,
+    polyline: DEFAULT_DRAW_LIMIT,
+  }
   const mapOf = (k: DrawKind): Map<number, object> =>
     k === 'label'
       ? labels
@@ -264,7 +279,9 @@ export function createDrawings(h: Helpers) {
           ? boxes
           : k === 'linefill'
             ? fills
-            : tables
+            : k === 'polyline'
+              ? polys
+              : tables
 
   const str = (v: unknown, def = '') => (v == null || (typeof v === 'number' && Number.isNaN(v)) ? def : String(v))
   const field = (k: string, v: unknown): unknown =>
@@ -299,8 +316,27 @@ export function createDrawings(h: Helpers) {
     const dot = f.indexOf('.')
     const kind = f.slice(0, dot) as DrawKind
     const fn = f.slice(dot + 1)
-    if (!['label', 'line', 'box', 'table', 'linefill'].includes(kind)) return NOT_DRAWING
+    if (!['label', 'line', 'box', 'table', 'linefill', 'polyline'].includes(kind)) return NOT_DRAWING
     if (kind === 'linefill') return fillCall(fn, a)
+    if (kind === 'polyline') {
+      if (fn === 'new') {
+        const pts = a(0, 'points')
+        return add('polyline', polys, {
+          pts: Array.isArray(pts) ? (pts as Array<{ x: number; y: number }>) : [],
+          closed: a(2, 'closed') === true || a(2, 'closed') === 1,
+          xloc: xlocOf(a(3, 'xloc')),
+          color: a(4, 'line_color') === undefined ? '#2962ff' : h.color(a(4, 'line_color')),
+          style: str(a(6, 'line_style'), 'solid'),
+          width: Math.max(1, h.num(a(7, 'line_width')) || 1),
+        })
+      }
+      if (fn === 'delete') {
+        const ref = a(0, 'id')
+        if (ref instanceof DrawRef && ref.kind === 'polyline') polys.delete(ref.id)
+        return null
+      }
+      return NOT_DRAWING
+    }
     if (fn === 'new') {
       if (kind === 'label') {
         const yloc = a(4, 'yloc')
@@ -486,17 +522,18 @@ export function createDrawings(h: Helpers) {
     return [...mapOf(kind).keys()].map((id) => new DrawRef(kind, id))
   }
 
-  function setLimits(l: { label?: number; line?: number; box?: number }): void {
+  function setLimits(l: { label?: number; line?: number; box?: number; polyline?: number }): void {
     const clamp = (v: number | undefined, d: number) =>
       v == null || !isFinite(v) ? d : Math.max(1, Math.min(MAX_DRAW_LIMIT, Math.floor(v)))
     limit.label = clamp(l.label, limit.label)
     limit.line = clamp(l.line, limit.line)
     limit.box = clamp(l.box, limit.box)
+    limit.polyline = clamp(l.polyline, limit.polyline)
   }
 
   /** Everything still alive, x positions as times over `bars`. */
   function output(bars: Bar[]): PineDrawingsOut | undefined {
-    if (!labels.size && !lines.size && !boxes.size && !tables.size) return undefined
+    if (!labels.size && !lines.size && !boxes.size && !tables.size && !polys.size) return undefined
     const lineOut = new Map<number, PineLineOut>()
     const n = bars.length
     const step = n > 1 ? bars[n - 1].t - bars[n - 2].t : 60000
@@ -553,6 +590,24 @@ export function createDrawings(h: Helpers) {
       }
       out.lines.push(lo)
       lineOut.set(id, lo)
+    }
+    for (const pl of polys.values()) {
+      const pts = pl.closed && pl.pts.length > 2 ? [...pl.pts, pl.pts[0]] : pl.pts
+      for (let i = 1; i < pts.length; i++) {
+        const p = pts[i - 1]
+        const q = pts[i]
+        if (!ok(p.x, p.y, q.x, q.y)) continue
+        out.lines.push({
+          t1: timeOf(p.x, pl.xloc),
+          y1: p.y,
+          t2: timeOf(q.x, pl.xloc),
+          y2: q.y,
+          extend: 'none',
+          color: pl.color,
+          style: pl.style,
+          width: pl.width,
+        })
+      }
     }
     for (const fl of fills.values()) {
       const la = lineOut.get(fl.line1)

@@ -838,6 +838,45 @@ ok(!feed.allowedUrl('https://api.allorigins.win/raw?url=x'), 'api allow: allorig
   Object.assign(process.env, saved)
 }
 
+// ------------------------------------------------- pine-lib: library loader
+{
+  const pl = await import(mod('api/pine-lib.mjs'))
+  ok(pl.PATH_RE.test('Trendoscope/utils/6'), 'pine-lib: a library path is accepted')
+  ok(!pl.PATH_RE.test('a/b') && !pl.PATH_RE.test('a/b/c') && !pl.PATH_RE.test('../x/1') && !pl.PATH_RE.test('a/b/1?x=1'), 'pine-lib: odd paths refused')
+  const rows = [
+    { script_id_part: 'PUB;old', name: 'utils', user: { username: 'Acme' }, version: '1' },
+    { script_id_part: 'PUB;new', name: 'utils', user: { username: 'Acme' }, version: '6' },
+    { script_id_part: 'PUB;other', name: 'utils', user: { username: 'Someone' }, version: '9' },
+    { script_id_part: 'javascript:x', name: 'utils', user: { username: 'Acme' }, version: '9' },
+  ]
+  ok(JSON.stringify(pl.pickPublications(rows, 'Acme', 'utils', 6)) === '["PUB;new"]', 'pine-lib: publication picked by author, name and version')
+  const same = { method: 'GET', headers: { 'sec-fetch-site': 'same-origin', 'x-forwarded-for': '198.51.100.7' } }
+  let r = mockRes()
+  await pl.default({ ...same, query: { path: '../etc/1' } }, r)
+  ok(r.statusCode === 400, 'pine-lib: bad path is a 400')
+  r = mockRes()
+  await pl.default({ method: 'GET', headers: { origin: 'https://evil.example' }, query: { path: 'Acme/utils/6' } }, r)
+  ok(r.statusCode === 403, 'pine-lib: foreign origin refused')
+  const list = 'https://www.tradingview.com/api/v1/scripts/?script_type=libraries&by=Acme&page=1'
+  const json = (o, status = 200) => () => new Response(JSON.stringify(o), { status })
+  mockFetch({
+    [list]: json({ results: rows, next: null }),
+    'https://pine-facade.tradingview.com/pine-facade/get/PUB%3Bnew/6': json({ source: 'library("utils")\r\nexport f() => 1', scriptAccess: 'open_no_auth' }),
+  })
+  r = mockRes()
+  await pl.default({ ...same, query: { path: 'Acme/utils/6' } }, r)
+  const body = JSON.parse(r.body || '{}')
+  ok(r.statusCode === 200 && body.source === 'library("utils")\nexport f() => 1', 'pine-lib: source returned, CRLF normalised')
+  ok(/s-maxage=86400/.test(r.headers['cache-control'] || ''), 'pine-lib: a library version is cached at the edge')
+  mockFetch({
+    'https://www.tradingview.com/api/v1/scripts/?script_type=libraries&by=Acme&page=1': json({ results: [{ ...rows[1], name: 'secret' }], next: null }),
+    'https://pine-facade.tradingview.com/pine-facade/get/PUB%3Bnew/6': json({ detail: 'no' }, 401),
+  })
+  r = mockRes()
+  await pl.default({ ...same, query: { path: 'Acme/secret/6' } }, r)
+  ok(r.statusCode === 403 && /closed-source/.test(JSON.parse(r.body).error), 'pine-lib: protected library reported as closed-source')
+}
+
 globalThis.fetch = realFetch
 console.error = realError
 
