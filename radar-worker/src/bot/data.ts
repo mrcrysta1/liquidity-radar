@@ -7,13 +7,17 @@
 // runners can reach (its closes track mainnet to ~0.002%; wicks differ more).
 import { barFromKline } from './features.ts'
 import type { Bar } from './features.ts'
+import { FundingArchive } from './fundingArchive.ts'
 
 const HOSTS = ['https://data-api.binance.vision', 'https://api.binance.com']
 const FUTURES_HOSTS = ['https://fapi.binance.com', 'https://testnet.binancefuture.com']
 /** Perpetual-only markets (no spot pair on Binance). */
 export const FUTURES_ONLY = new Set(['XAUUSDT', 'XAGUSDT'])
 
-async function get(path: string, hosts = HOSTS): Promise<unknown[][]> {
+/** Thrown for a refusal that retrying cannot fix (451: geo-blocked). */
+export class Refused extends Error {}
+
+async function get(path: string, hosts = HOSTS, stopOn: number[] = []): Promise<unknown[][]> {
   let err: unknown
   for (let attempt = 0; attempt < 4; attempt++) {
     for (const h of hosts) {
@@ -23,9 +27,11 @@ async function get(path: string, hosts = HOSTS): Promise<unknown[][]> {
           await new Promise((res) => setTimeout(res, (Number(r.headers.get('retry-after')) || 30) * 1000))
           continue
         }
+        if (stopOn.includes(r.status)) throw new Refused(path + ' → HTTP ' + r.status)
         if (!r.ok) throw new Error(path + ' → HTTP ' + r.status)
         return (await r.json()) as unknown[][]
       } catch (e) {
+        if (e instanceof Refused) throw e
         err = e
       }
     }
@@ -88,16 +94,48 @@ export interface Funding {
   rate: number
 }
 
+type FetchFunding = (symbol: string, startTime: number, endTime?: number) => Promise<Funding[]>
+
 /**
  * Funding settlements since `startTime`, oldest first, from the mainnet
- * futures host only (public; the testnet's rates are not the market's). The
- * research read the same endpoint. Throws when the host cannot be reached.
+ * futures host (public; the testnet's rates are not the market's). The
+ * research read the same endpoint. When it fails — HTTP 451 on GitHub's US
+ * runners — from Binance's archive host instead (fundingArchive.ts: real
+ * settlements for completed months, rebuilt ones for recent days). After a
+ * 451 the futures host is not asked again in this process. Throws when both
+ * fail.
  */
-export async function fundingRates(symbol: string, startTime: number, endTime = Date.now()): Promise<Funding[]> {
+export function withArchiveFallback(primary: FetchFunding, archive: Pick<FundingArchive, 'funding'>): FetchFunding {
+  let refused = false
+  return async (symbol, startTime, endTime = Date.now()) => {
+    let first: unknown = new Error('skipped after HTTP 451')
+    if (!refused) {
+      try {
+        return await primary(symbol, startTime, endTime)
+      } catch (e) {
+        first = e
+        if (e instanceof Refused) refused = true
+      }
+    }
+    try {
+      const rows = await archive.funding(symbol, startTime, endTime)
+      if (!rows.length && endTime - startTime > 3 * 86_400_000) throw new Error('no settlements for ' + symbol)
+      return rows
+    } catch (e) {
+      throw new Error(`${(first as Error).message}; archive: ${(e as Error).message}`)
+    }
+  }
+}
+
+export const fundingArchive = new FundingArchive()
+export const fundingRates: FetchFunding = withArchiveFallback(fapiFunding, fundingArchive)
+
+/** Settlements from fapi.binance.com; a 451 is thrown at once (no retries). */
+export async function fapiFunding(symbol: string, startTime: number, endTime = Date.now()): Promise<Funding[]> {
   const out: Funding[] = []
   let start = startTime
   while (start < endTime) {
-    const rows = (await get(`/fapi/v1/fundingRate?symbol=${symbol}&limit=1000&startTime=${start}&endTime=${endTime}`, ['https://fapi.binance.com'])) as unknown as Array<{ fundingTime: number; fundingRate: string }>
+    const rows = (await get(`/fapi/v1/fundingRate?symbol=${symbol}&limit=1000&startTime=${start}&endTime=${endTime}`, ['https://fapi.binance.com'], [451])) as unknown as Array<{ fundingTime: number; fundingRate: string }>
     for (const r of rows) out.push({ t: Number(r.fundingTime), rate: Number(r.fundingRate) })
     if (rows.length < 1000) break
     start = Number(rows[rows.length - 1].fundingTime) + 1

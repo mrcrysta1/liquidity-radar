@@ -27,6 +27,8 @@
     "ml-inputs": "node scripts/ml-inputs.ts",
     "ml2-eval": "node scripts/ml2-eval.ts",
     "f1-filter": "node scripts/f1-filter.ts",
+    "vol-sizing": "node scripts/vol-sizing.ts",
+    "weekly-report": "node scripts/weekly-report.ts",
     "corr-cap": "node scripts/corr-cap.ts"
   },
   "dependencies": {

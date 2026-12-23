@@ -19,6 +19,7 @@ import { tickOrder } from '../src/bot/startup.ts'
 import { FEATURES_V2 } from '../src/bot/features.ts'
 import { c6State, f1FlatAt } from '../src/bot/c6.ts'
 import type { C6Model } from '../src/bot/c6.ts'
+import { loadVolModel, volSize } from '../src/bot/volsizing.ts'
 
 async function freshDb() {
   const pg = new PGlite()
@@ -158,8 +159,11 @@ class FakeExchange implements Exchange {
   }
   /** userTrades requests made: [startTime, endTime]. */
   fillReads: Array<[number, number | undefined]> = []
+  /** The exchange has not shown the fills yet. */
+  noFills = false
   async fills(_s: string, start: number, end?: number) {
     this.fillReads.push([start, end])
+    if (this.noFills) return []
     if (!this.sevenDayFills) return this.log.filter((f) => f.time >= start && (end == null || f.time <= end))
     const week = 7 * 86_400_000
     if (end != null && end - start > week) throw new Error('Binance 400 -1127: More than 7 days between startTime and endTime.')
@@ -1491,6 +1495,17 @@ test('trend: with avgPrice 0 from the exchange, the entry is the order fill, not
   assert.ok(Math.abs(Number(r.risk_usd) - Number(r.qty) * (Number(r.entry) - Number(r.sl))) < 1e-6, 'risk from the real fill')
 })
 
+test('trend: a fill price never seen is recorded as unknown slippage, not 0', async () => {
+  const { ex, t, row, h, state } = await trendTrader()
+  const close = h.hist[state.idx - 1].c
+  ex.zeroAvgPrice = true
+  ex.noFills = true
+  await t.tick(true, Date.now())
+  const r = await row()
+  assert.equal(Number(r.entry), close, 'the bar close stands in for the entry')
+  assert.equal(r.slippage_bps, null, 'slippage unknown')
+})
+
 test('trend: funding settled while open is in the trade P&L', async () => {
   const { ex, t, row } = await trendTrader()
   await t.tick(true, Date.now())
@@ -1939,3 +1954,28 @@ test('trend: without BOT_MAX_CORR_RISK the same correlated long opens (off by de
   await t.tick(true, Date.now())
   assert.ok(await store.openTrade('BTCUSDT'))
 })
+
+// ---- BOT_VOL_SIZING: F1 risk × clip(target / forecast vol) ----
+
+test('vol sizing off (default): F1 risk is unchanged', async () => {
+  const { store, t, cfg } = await trendTrader()
+  assert.equal(cfg.volSizing, undefined)
+  await t.tick(true, Date.now())
+  const open = (await store.openTrade('BTCUSDT'))!
+  assert.ok(Math.abs(open.riskUsd / 10_000 - 0.005) < 0.00002, 'risk 0.5%: ' + open.riskUsd)
+})
+
+for (const [want, k] of [[0.8, 0.8], [0.5, 0.1], [1.5, 10]] as const)
+  test(`vol sizing on: F1 risk × ${want} (target ${k} × forecast, clipped to [0.5, 1.5])`, async () => {
+    const h = trendHist()
+    const b = h.hist.slice(0, h.S + 1)
+    const m = loadVolModel()
+    const f = volSize(m, b, b, [], 14_400_000)!
+    assert.ok(f && f.forecast > 0)
+    const { store, t } = await trendTrader({ volSizing: { ...m, target: f.forecast * k }, fundingFn: async () => [] })
+    await t.tick(true, Date.now())
+    const open = (await store.openTrade('BTCUSDT'))!
+    assert.ok(Math.abs(open.riskUsd / 10_000 - 0.005 * want) < 0.00003, `risk ${0.5 * want}%: ` + open.riskUsd)
+    const plan = await store.getState<TradePlan | null>('plan:BTCUSDT', null)
+    assert.ok(Math.abs(plan!.live!.riskPct - 0.005 * want) < 0.00003, 'the plan shows the vol-sized risk')
+  })

@@ -9,8 +9,9 @@
 // values), `type` declarations with fields, `method` declarations,
 // ternary, and/or/not,
 // comparisons, arithmetic, history `x[1]`, named args, `//` comments, line
-// continuation, dotted namespaces (ta.sma, input.int, color.red, math.max)
-// and #RRGGBB(AA) colour literals.
+// continuation, dotted namespaces (ta.sma, input.int, color.red, math.max),
+// #RRGGBB(AA) colour literals, `enum` declarations, `export` and
+// `import Author/Library/N as alias` (linked by ./link before a run).
 //
 // Kept free of runtime imports from the app so the engine tests can load it
 // straight under Node (type stripping only — no parameter properties/enums).
@@ -231,6 +232,8 @@ export type Expr =
 export interface FnParam {
   name: string
   def?: Expr
+  /** A type field's declared type (`line`, `Pivot`, `array<float>`). */
+  type?: string
 }
 export type Stmt =
   | { k: 'assign'; name: string; e: Expr; mode: 'var' | 'varip' | 'let' | 'reassign'; line: number }
@@ -247,6 +250,9 @@ export type Stmt =
       defaults?: Array<Expr | undefined>
       /** A `method` declaration: callable as `x.name(…)` on its first argument. */
       method?: boolean
+      /** Declared parameter types (`array<float>`, `Pattern`), by position — picks
+       *  between overloads that share a name. */
+      types?: Array<string | undefined>
       body: Stmt[]
       line: number
     }
@@ -254,6 +260,10 @@ export type Stmt =
   | { k: 'forin'; v: string; idx?: string; coll: Expr; body: Stmt[]; line: number }
   | { k: 'break' | 'continue'; line: number }
   | { k: 'type'; name: string; fields: FnParam[]; line: number }
+  /** `enum Theme` with its members (`DARK`, `LIGHT = "Light"`), in order. */
+  | { k: 'enum'; name: string; members: Array<{ key: string; title: string }>; line: number }
+  /** `import Author/Library/Version [as alias]` (resolved by ./link before a run). */
+  | { k: 'import'; path: string; alias: string; line: number }
 
 const TYPE_NAMES = [
   'float',
@@ -274,6 +284,28 @@ const TYPE_NAMES = [
   'chart.point',
 ]
 const QUALIFIER = /^(series|simple|const)$/
+/** Words that start a statement, so never a type before a name. */
+const KEYWORDS = new Set([
+  'if',
+  'else',
+  'for',
+  'while',
+  'switch',
+  'var',
+  'varip',
+  'method',
+  'type',
+  'enum',
+  'export',
+  'import',
+  'return',
+  'and',
+  'or',
+  'not',
+  'in',
+  'to',
+  'by',
+])
 
 export function parse(src: string): Stmt[] {
   const toks = lex(src)
@@ -281,9 +313,18 @@ export function parse(src: string): Stmt[] {
   const userTypes = new Set<string>()
   const isTypeName = (v: string) =>
     TYPE_NAMES.includes(v) || userTypes.has(v) || /^(array|matrix|map)</.test(v)
-  /** Skip a declaration's qualifier and type (`series float`, `Pivot`) before its name. */
-  const skipType = () => {
-    while (is('id') && at(1).t === 'id' && (isTypeName(peek().v) || QUALIFIER.test(peek().v))) next()
+  /**
+   * Skip a declaration's qualifier and type (`series float`, `Pivot`,
+   * `lib.Type`) before its name; returns the type, if one was written. Two
+   * names in a row can only be a type then a name.
+   */
+  const skipType = (): string | undefined => {
+    let ty: string | undefined
+    while (is('id') && at(1).t === 'id' && !KEYWORDS.has(peek().v)) {
+      const v = next().v
+      if (!QUALIFIER.test(v)) ty = v
+    }
+    return ty
   }
   let p = 0
   let nodeId = 0
@@ -377,13 +418,18 @@ export function parse(src: string): Stmt[] {
   }
 
   /** A parameter list `(a, float b = 2)`, or null when this is not one. */
-  function params(): { params: string[]; defaults: Array<Expr | undefined> } | null {
+  function params(): {
+    params: string[]
+    defaults: Array<Expr | undefined>
+    types: Array<string | undefined>
+  } | null {
     const ps: string[] = []
     const defaults: Array<Expr | undefined> = []
+    const types: Array<string | undefined> = []
     next() // (
     while (!is('op', ')')) {
       if (!is('id')) return null
-      skipType()
+      types[ps.length] = skipType()
       ps.push(next().v)
       if (is('op', '=')) {
         next()
@@ -393,7 +439,7 @@ export function parse(src: string): Stmt[] {
       else if (!is('op', ')')) return null
     }
     next()
-    return { params: ps, defaults }
+    return { params: ps, defaults, types }
   }
 
   function statement(): Stmt {
@@ -408,7 +454,46 @@ export function parse(src: string): Stmt[] {
       endStmt()
       return { k, line }
     }
-    if (is('id', 'export') && at(1).t === 'id' && /^(type|method)$/.test(at(1).v)) next()
+    // A library's `export` changes nothing here: every name is reachable.
+    if (is('id', 'export') && at(1).t === 'id') next()
+    if (is('id', 'import') && at(1).t === 'id' && at(2).t === 'op' && at(2).v === '/') {
+      next()
+      const author = next().v
+      expect('op', '/')
+      const lib = expect('id').v
+      expect('op', '/')
+      const ver = expect('num').v
+      let alias = lib
+      if (is('id', 'as')) {
+        next()
+        alias = expect('id').v
+      }
+      endStmt()
+      return { k: 'import', path: author + '/' + lib + '/' + ver, alias, line }
+    }
+    if (is('id', 'enum') && at(1).t === 'id' && at(2).t === 'nl') {
+      next()
+      const name = next().v
+      userTypes.add(name)
+      next() // nl
+      if (!is('indent')) fail(`Expected the members of enum '${name}' on indented lines`)
+      next()
+      const members: Array<{ key: string; title: string }> = []
+      while (!is('dedent') && !is('eof')) {
+        skipNl()
+        if (is('dedent') || is('eof')) break
+        const key = expect('id').v
+        let title = key
+        if (is('op', '=')) {
+          next()
+          title = expect('str').v
+        }
+        members.push({ key, title })
+        endStmt()
+      }
+      if (is('dedent')) next()
+      return { k: 'enum', name, members, line }
+    }
     if (is('id', 'type') && at(1).t === 'id' && at(2).t === 'nl') {
       next()
       const name = next().v
@@ -421,8 +506,9 @@ export function parse(src: string): Stmt[] {
         skipNl()
         if (is('dedent') || is('eof')) break
         if (is('id', 'varip')) next()
-        while (is('id') && at(1).t === 'id') next() // the field's type
-        const f: FnParam = { name: expect('id').v }
+        let ty: string | undefined
+        while (is('id') && at(1).t === 'id') ty = next().v // the field's type
+        const f: FnParam = { name: expect('id').v, type: ty }
         if (is('op', '=')) {
           next()
           f.def = expr()
@@ -509,13 +595,13 @@ export function parse(src: string): Stmt[] {
       is('id') &&
       QUALIFIER.test(peek().v) &&
       at(1).t === 'id' &&
-      isTypeName(at(1).v) &&
+      !KEYWORDS.has(at(1).v) &&
       at(2).t === 'id'
     )
       next()
     if (
       is('id') &&
-      isTypeName(peek().v) &&
+      (isTypeName(peek().v) || !KEYWORDS.has(peek().v)) &&
       at(1).t === 'id' &&
       at(2).t === 'op' &&
       at(2).v === '='

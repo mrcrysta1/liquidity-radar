@@ -157,6 +157,10 @@ bot refuses to start. There is no mainnet override.
   docs/research/correlation-cap-2026-12-20.md). Every other signal that passes the hard rules is a shadow
   trade whose reject reason says why (gate, EV, heat, not listed); up to
   horizon + 1 shadows per symbol are open at once, so none is dropped.
+- `BOT_VOL_SIZING=1` (off by default): F1's risk per trade × clip(target /
+  forecast 7-day vol, 0.5, 1.5), the forecast from the frozen ridge model in
+  `src/bot/vol-model.json` (docs/research/vol-sizing-2026-12-20.md; re-export
+  with `npm run vol-sizing -- --export`). The heat caps apply to the sized risk.
 
 **Trend strategy F1** (`BOT_STRATEGY=trend`, `src/bot/strategy.ts`, `sql/007_bot_trend.sql`)
 
@@ -280,6 +284,16 @@ slow webhook (5 s timeout) never affects trading. The workflow
 same `DATABASE_URL` secret and posts if it is older than 30 min (the bot cannot
 report its own silence); it never starts or cancels a run. Without the secret
 both do nothing. Disable the watchdog too when you stop the bot on purpose.
+
+**Weekly report:** `.github/workflows/bot-weekly-report.yml` posts to the same
+webhook every Sunday 17:00 UTC (10 PM Pakistan time; or Actions → Run workflow):
+the week's equity, real trades per live strategy, paper strategies (flagging one
+that beat F1 over 20+ trades in 30 days), a ✅ Good / ⚠️ Bad list (heartbeat,
+halts, strategy state changes, errors vs the week before, drawdown vs
+MAX_DRAWDOWN, backup age, model training, slippage, vol sizing, F1 vs its
+research band) and up to 5 💡 suggestions. Fixed rules, no AI or paid service,
+read-only on the database (`src/bot/weekly.ts`). Preview locally without posting:
+`npm run weekly-report -- --dry`.
 
 The website's Self Learning tab shows the bot's trades and decisions (it reads
 the same Supabase tables) once `VITE_WHALE_DB_URL` / `VITE_WHALE_DB_KEY` are set.
