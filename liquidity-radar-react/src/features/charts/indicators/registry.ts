@@ -69,6 +69,14 @@ import {
   wma,
   zscore,
 } from './math.ts'
+import {
+  SESSIONS,
+  boxSlots,
+  fairValueGaps,
+  latestZones,
+  sessionSeries,
+  structure,
+} from './smc.ts'
 
 /** TSC indicator: the "Show grades" choices and the minimum grade of each. */
 const TSC_SHOW = ['100% only', '100% and 50%', 'All (incl. weak)']
@@ -213,6 +221,44 @@ const RIBBON = [
   '#1E7CEC',
   '#0B6FEA',
 ]
+
+/** Sessions indicator: fill, high/low lines and label colours per session. */
+const SESSION_COLORS: Record<string, [string, string]> = {
+  as: ['rgba(171,71,188,.10)', 'rgba(171,71,188,.75)'],
+  ld: ['rgba(41,98,255,.10)', 'rgba(41,98,255,.75)'],
+  ny: ['rgba(255,152,0,.10)', 'rgba(255,152,0,.8)'],
+  lk: ['rgba(0,188,212,.12)', 'rgba(0,188,212,.8)'],
+  nk: ['rgba(242,54,69,.10)', 'rgba(242,54,69,.75)'],
+}
+const ON_OFF = ['Off', 'On']
+const sessionOutputs = (): OutputDef[] =>
+  SESSIONS.flatMap((s) => {
+    const [fill, line] = SESSION_COLORS[s.key]
+    return [
+      { key: s.key + 'F', label: s.label + ' box', color: fill, kind: 'cloud', between: [s.key + 'H', s.key + 'L'] },
+      { key: s.key + 'H', label: s.label + ' high', color: line, gaps: true, width: 1, dashed: true },
+      { key: s.key + 'L', label: s.label + ' low', color: line, gaps: true, width: 1, dashed: true },
+      {
+        key: s.key + 'T',
+        label: s.label + ' label',
+        color: line,
+        kind: 'signal',
+        marker: { shape: 'circle', position: 'aboveBar' },
+        labelFrom: { key: 'lbl', texts: [s.label] },
+      },
+    ] as OutputDef[]
+  })
+
+/** Smart-money boxes: series slots per side (the per-side count's maximum). */
+const SMC_SLOTS = 6
+const smcBoxes = (key: string, label: string, color: string): OutputDef[] =>
+  Array.from({ length: SMC_SLOTS }, (_, s) => ({
+    key: key + s,
+    label: label + ' ' + (s + 1),
+    color,
+    kind: 'cloud' as const,
+    between: [key + 'T' + s, key + 'B' + s] as [string, string],
+  }))
 
 /** Auto Fib levels, 0 → 1, in TradingView's default colours. */
 const FIB_COLORS = ['#787B86', '#F23645', '#FF9800', '#4CAF50', '#089981', '#00BCD4', '#787B86']
@@ -1115,6 +1161,110 @@ export const INDICATORS: IndicatorDef[] = [
     compute: (_s, c, p) => {
       const t = autoTrendlines(c, p.dev, p.depth, p.tol)
       return { res: t.res, sup: t.sup }
+    },
+  },
+  {
+    // Trading sessions by UTC clock (no DST): a box per day spanning each
+    // session's high and low, with its edges as dashed lines and a label.
+    // Time-of-day boxes mean nothing on daily and longer bars: empty there.
+    id: 'sessions',
+    name: 'Sessions / Killzones',
+    group: 'Trend',
+    params: [
+      { ...L('as', 'Asia 00-08 UTC', 1, 0, 1), options: ON_OFF },
+      { ...L('ld', 'London 07-16 UTC', 1, 0, 1), options: ON_OFF },
+      { ...L('ny', 'New York 12-21 UTC', 1, 0, 1), options: ON_OFF },
+      { ...L('lk', 'London open KZ 07-10 UTC', 0, 0, 1), options: ON_OFF },
+      { ...L('nk', 'NY open KZ 12-15 UTC', 0, 0, 1), options: ON_OFF },
+    ],
+    outputs: sessionOutputs(),
+    placement: 'overlay',
+    sourced: false,
+    noMtf: true,
+    compute: (_s, c, p) => {
+      // `lbl` only feeds the labels' text (index 0 of each session's texts).
+      const out: Record<string, Series> = { lbl: Array(c.length).fill(0) }
+      for (const s of SESSIONS) {
+        const on = (p[s.key] ?? 1) > 0
+        const r = on ? sessionSeries(c, s) : null
+        const none: Series = Array(c.length).fill(null)
+        out[s.key + 'H'] = r ? r.hi : none
+        out[s.key + 'L'] = r ? r.lo : none
+        out[s.key + 'T'] = r ? r.tag : none
+      }
+      return out
+    },
+  },
+  {
+    // Smart-money structure (./smc): order blocks left by breaks of the last
+    // swing and three-candle fair value gaps, each box running right until a
+    // close goes through it; BOS / CHoCH marked at the breaking bar.
+    id: 'smc',
+    name: 'Order Blocks + FVG (Smart Money)',
+    group: 'Trend',
+    params: [
+      L('len', 'Swing length', 5, 2, 50),
+      L('obs', 'Order blocks per side', 5, 0, SMC_SLOTS),
+      L('fvgs', 'FVGs per side', 5, 0, SMC_SLOTS),
+      F('fvgMin', 'Min FVG size %', 0.1, 0, 5, 0.01),
+      { ...L('mit', 'Show mitigated', 0, 0, 1), options: ON_OFF },
+      { ...L('labels', 'BOS / CHoCH labels', 1, 0, 1), options: ON_OFF },
+    ],
+    outputs: [
+      ...smcBoxes('obu', 'Bullish OB', 'rgba(8,153,129,.22)'),
+      ...smcBoxes('obd', 'Bearish OB', 'rgba(242,54,69,.22)'),
+      ...smcBoxes('fvu', 'Bullish FVG', 'rgba(0,188,212,.16)'),
+      ...smcBoxes('fvd', 'Bearish FVG', 'rgba(255,152,0,.16)'),
+      {
+        key: 'bosU',
+        label: 'Bullish break',
+        color: '#089981',
+        kind: 'signal',
+        marker: { shape: 'arrowUp', position: 'belowBar' },
+        labelFrom: { key: 'scode', texts: ['BOS', 'CHoCH'] },
+      },
+      {
+        key: 'bosD',
+        label: 'Bearish break',
+        color: '#F23645',
+        kind: 'signal',
+        marker: { shape: 'arrowDown', position: 'aboveBar' },
+        labelFrom: { key: 'scode', texts: ['BOS', 'CHoCH'] },
+      },
+    ],
+    placement: 'overlay',
+    sourced: false,
+    noMtf: true,
+    compute: (_s, c, p) => {
+      const n = c.length
+      const mit = (p.mit ?? 0) > 0
+      const st = structure(c, p.len ?? 5)
+      const fvg = fairValueGaps(c, p.fvgMin ?? 0.1)
+      const out: Record<string, Series> = {}
+      const put = (key: string, boxes: ReturnType<typeof latestZones>) => {
+        const sl = boxSlots(n, boxes, SMC_SLOTS)
+        for (let s = 0; s < SMC_SLOTS; s++) {
+          out[key + 'T' + s] = sl.top[s]
+          out[key + 'B' + s] = sl.bot[s]
+        }
+      }
+      put('obu', latestZones(st.blocks, true, p.obs ?? 5, mit))
+      put('obd', latestZones(st.blocks, false, p.obs ?? 5, mit))
+      put('fvu', latestZones(fvg, true, p.fvgs ?? 5, mit))
+      put('fvd', latestZones(fvg, false, p.fvgs ?? 5, mit))
+      const bosU: Series = Array(n).fill(null)
+      const bosD: Series = Array(n).fill(null)
+      // `scode` only feeds the markers' text: 0 BOS, 1 CHoCH.
+      const scode: Series = Array(n).fill(null)
+      if ((p.labels ?? 1) > 0)
+        for (const b of st.breaks) {
+          ;(b.bullish ? bosU : bosD)[b.i] = b.level
+          scode[b.i] = b.choch ? 1 : 0
+        }
+      out.bosU = bosU
+      out.bosD = bosD
+      out.scode = scode
+      return out
     },
   },
   {
