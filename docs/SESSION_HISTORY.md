@@ -26,6 +26,23 @@ Entry format:
 
 ---
 
+## 2026-12-20 — Research test B: F1 meta-labeling (size 0.5× / 1× / 1.5×) — FAIL
+- Asked: "yes start A and B" — B: let a small model size each F1 signal and
+  see if that beats plain F1 after costs.
+- Done (branch research/f1-meta-label): plan pre-registered and committed
+  before the run (docs/research/f1-meta-label-plan-2026-12-20.md); script
+  `npm run f1-meta-label` (radar-worker/scripts/f1-meta-label.ts, helpers
+  src/research/metalabel.ts + tests); report
+  docs/research/f1-meta-label-2026-12-20.md. Differs from the Nov 21 F1
+  filter: sizing not skipping (same average risk), paired per-trade test,
+  F1's recent hit rate + volatility-regime inputs, 3 candidates chosen by
+  purged/embargoed walk-forward CV on 2021–2024. Unseen 2025+ run once.
+- Status/numbers: FAIL (3 of 4 checks). Design +0.003R/trade (nothing).
+  Unseen sized 68.5R vs plain 31.9R, DD 60R vs 67R, but the difference
+  +0.038R/trade has a 95% range −0.018 … +0.095; all of it came from 2025,
+  2026 was −0.008R. No bot change, no env flag.
+- Open: nothing; F1 stays as is.
+
 ## 2026-12-20 — Cross-sectional (market-neutral) ranking research: FAILED
 - Asked: test ranking coins against each other (long the top, short the
   bottom, equal dollar) so the market's direction cancels; simple factors

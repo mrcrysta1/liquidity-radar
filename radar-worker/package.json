@@ -32,7 +32,8 @@
     "ml2-positioning": "node scripts/ml2-positioning.ts",
     "regime-switch": "node scripts/regime-switch.ts",
     "maker-entries": "node scripts/maker-entries.ts",
-    "xs-ranking": "node scripts/xs-ranking.ts"
+    "xs-ranking": "node scripts/xs-ranking.ts",
+    "f1-meta-label": "node scripts/f1-meta-label.ts"
   },
   "dependencies": {
     "pg": "^8.23.0"
