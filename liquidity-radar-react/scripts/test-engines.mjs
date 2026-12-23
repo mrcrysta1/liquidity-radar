@@ -2621,6 +2621,159 @@ if barstate.islast
   )
 }
 
+// ------------------------------------------------- pine: TradingView libraries
+// `import Author/Library/N as alias`: library sources come from the page
+// (stubbed here), are linked in front of the script, and their functions,
+// types, enums and methods work through the alias.
+{
+  const { runPine } = await import(src('features/charts/pine/runtime.ts'))
+  const { parse } = await import(src('features/charts/pine/parser.ts'))
+  const L = await import(src('features/charts/pine/link.ts'))
+  const c = Array.from({ length: 120 }, (_, i) => {
+    const o = 100 + Math.sin(i / 7) * 10 + i * 0.05
+    const cl = o + Math.cos(i / 3) * 2
+    return { t: 1_700_000_000_000 + i * 900_000, o, h: Math.max(o, cl) + 1, l: Math.min(o, cl) - 1, c: cl, v: 100 }
+  })
+  const lastOf = (r, i = 0) => r.plots[i].values[r.plots[i].values.length - 1]
+  const libs = {
+    'Acme/base/2': `//@version=6
+library('base', overlay = true)
+export enum Theme
+    DARK
+    LIGHT = "Light theme"
+export method colors(Theme t = Theme.DARK) =>
+    t == Theme.DARK ? 1 : 2
+export type Point
+    float price = 0.0
+    int bar = 0
+export double(float x) => x * 2
+helper(x) => x + 1
+export method bump(Point p) =>
+    p.price := helper(p.price)
+    p
+export method push(array<Point> arr, Point p, int maxItems) =>
+    arr.push(p)
+    while arr.size() > maxItems
+        arr.shift()
+    arr
+export method push(array<float> arr, float v, int maxItems) =>
+    arr.push(v * 10)
+    arr
+`,
+    'Acme/geo/1': `//@version=6
+library("geo")
+import Acme/base/2 as b
+export type Seg
+    b.Point a
+    b.Point z
+export method len(Seg s) =>
+    s.z.price - s.a.price
+export make(float x, float y) =>
+    Seg.new(b.Point.new(x), b.Point.new(y))
+`,
+  }
+
+  // Parsing: import / export / enum.
+  const st = parse(`import Acme/base/2 as b
+import Acme/geo/1
+export f(x) => x
+enum Side
+    up
+    down = "Down"
+`)
+  eq(
+    'pine lib: parse import (alias, default alias), export fn, enum',
+    [st[0].k, st[0].path, st[0].alias, st[1].alias, st[2].k, st[3].k, st[3].members],
+    ['import', 'Acme/base/2', 'b', 'geo', 'fn', 'enum', [{ key: 'up', title: 'up' }, { key: 'down', title: 'Down' }]],
+  )
+  eq('pine lib: importsOf', L.importsOf('import Acme/base/2 as b\n  import Acme/geo/1\n// import X/y/3'), ['Acme/base/2', 'Acme/geo/1'])
+  eq(
+    'pine lib: missingLibraries follows nested imports',
+    L.missingLibraries('import Acme/geo/1 as g', { 'Acme/geo/1': libs['Acme/geo/1'] }),
+    ['Acme/base/2'],
+  )
+
+  const r = runPine(
+    `//@version=6
+indicator("lib use", overlay = true)
+import Acme/base/2 as b
+import Acme/geo/1 as g
+theme = input.enum(b.Theme.LIGHT, "Theme")
+var pts = array.new<b.Point>()
+pts.push(b.Point.new(close, bar_index), 3)
+vals = array.new<float>()
+vals.push(1.0, 5)
+vals.push(2.0)
+p = b.Point.new(5.0).bump()
+s = g.make(1.0, 4.0)
+plot(b.double(close))
+plot(pts.size())
+plot(theme.colors())
+plot(p.price)
+plot(s.len())
+plot(vals.get(0) + vals.get(1))
+plot(str.length(str.tostring(theme)))`,
+    c,
+    {},
+    { libraries: libs },
+  )
+  eq('pine lib: exported function through the alias', lastOf(r, 0), c[c.length - 1].c * 2)
+  eq('pine lib: overloaded method picked by element type (array<Point>)', lastOf(r, 1), 3)
+  eq('pine lib: enum default + method on an enum', lastOf(r, 2), 2)
+  eq('pine lib: private helper inside a library method', lastOf(r, 3), 6)
+  eq('pine lib: nested import, type from another library', lastOf(r, 4), 3)
+  eq('pine lib: overload for array<float>, builtin push still builtin', lastOf(r, 5), 12)
+  eq('pine lib: str.tostring(enum) is its title', lastOf(r, 6), 'Light theme'.length)
+  const th = r.inputs.find((i) => i.key === 'Theme')
+  eq('pine lib: input.enum lists the members', [th?.type, th?.def, th?.options], ['string', 'Light theme', ['DARK', 'Light theme']])
+  const r2 = runPine(
+    `indicator("e")
+import Acme/base/2 as b
+theme = input.enum(b.Theme.LIGHT, "Theme")
+plot(theme.colors())`,
+    c,
+    { Theme: 'DARK' },
+    { libraries: libs },
+  )
+  eq('pine lib: input.enum override picks the member by title', lastOf(r2), 1)
+
+  const miss = (() => {
+    try {
+      runPine('indicator("m")\nimport Acme/geo/1 as g\nplot(close)', c, {}, { libraries: {} })
+    } catch (e) {
+      return e
+    }
+  })()
+  eq('pine lib: a missing library is a LibraryMissingError naming it', [miss?.name, miss?.paths], ['LibraryMissingError', ['Acme/geo/1']])
+
+  // chart.point drawings and polyline.
+  const rd = runPine(
+    `indicator("pts", overlay = true)
+if barstate.islast
+    a = chart.point.from_index(bar_index - 10, low)
+    z = chart.point.new(time, bar_index, high)
+    line.new(a, z, color = color.red)
+    label.new(z, "Z")
+    polyline.new(array.from(a, z, chart.point.from_index(bar_index - 5, close)), line_color = color.blue)`,
+    c,
+  )
+  eq(
+    'pine lib: chart.point line/label and polyline segments',
+    [rd.drawings?.lines.length, rd.drawings?.labels.length, rd.drawings?.labels[0].text, rd.warnings],
+    [3, 1, 'Z', []],
+  )
+
+  // Inline inputs titled '' each keep their own value.
+  const ri = runPine(
+    `indicator("i")
+a = input.int(1, '')
+b = input.int(2, '')
+plot(a * 10 + b)`,
+    c,
+  )
+  eq('pine lib: repeated empty input titles stay separate', [lastOf(ri), ri.inputs.length], [12, 2])
+}
+
 // ------------------------------------------------- per-panel indicator stores
 {
   // A Map-backed localStorage, seeded with a main-chart set saved before

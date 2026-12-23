@@ -284,6 +284,15 @@ export function zoomChart(dir: 1 | -1): void {
   clearRange()
   ts.setVisibleLogicalRange(zoomLogicalRange(r, dir > 0 ? ZOOM_STEP : 1 / ZOOM_STEP, !away))
 }
+/** ← / →: move the view by whole bars (positive = toward newer bars). */
+export function scrollChart(bars: number): void {
+  if (!deps || !bars) return
+  const ts = deps.chart.timeScale()
+  const r = ts.getVisibleLogicalRange()
+  if (!r) return
+  clearRange()
+  ts.setVisibleLogicalRange({ from: r.from + bars, to: r.to + bars })
+}
 export function scrollToRealTime(): void {
   deps?.chart.timeScale().scrollToRealTime()
 }
