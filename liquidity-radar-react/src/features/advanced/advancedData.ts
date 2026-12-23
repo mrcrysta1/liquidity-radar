@@ -3,7 +3,7 @@
 // positioning) and a cross-exchange fan-out. Uses the app's shared jget and
 // writes into the single app state object, matching services/marketData.ts.
 import { jget } from '../../api/client'
-import { isInstrument } from '../../constants/instruments'
+import { binancePerpOf, isInstrument } from '../../constants/instruments'
 import { isSynthetic, RATIO_NA } from '../../services/syntheticSymbol'
 import { state } from '../../services/store'
 import { cachedFunding } from '../../services/marketData'
@@ -53,10 +53,21 @@ export async function fetchDeepOB(): Promise<void> {
     state.deepOb = null
     return
   }
+  // An instrument (gold, silver…) has no spot book on Binance — spot answers
+  // 400 — only its USD-M perpetual's; one with no perpetual has no book here.
+  const instr = isInstrument(state.symbol)
+  if (instr && !binancePerpOf(state.symbol)) {
+    state.deepOb = null
+    return
+  }
   await symbolScoped(
     current,
     (sym) =>
-      jget('https://api.binance.com/api/v3/depth?symbol=' + sym + '&limit=500') as Promise<{
+      jget(
+        instr
+          ? 'https://fapi.binance.com/fapi/v1/depth?symbol=' + binancePerpOf(sym) + '&limit=500'
+          : 'https://api.binance.com/api/v3/depth?symbol=' + sym + '&limit=500',
+      ) as Promise<{
         bids: Array<[string | number, string | number]>
         asks: Array<[string | number, string | number]>
       }>,
