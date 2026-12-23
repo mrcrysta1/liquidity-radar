@@ -9,7 +9,9 @@ import {
   DRAW_TOOLS,
   clearAllDrawings,
   drawToolDef,
+  drawingCommand,
   drawingCount,
+  drawingList,
   favouriteTools,
   getDrawTool,
   getMagnetMode,
@@ -25,6 +27,12 @@ import {
   undoDrawing,
 } from '../../features/charts/drawTools'
 import type { MagnetMode } from '../../features/charts/drawTools'
+import {
+  getIndicators,
+  removeIndicator,
+  subscribeIndicators,
+  toggleIndicator,
+} from '../../features/charts/indicators/store'
 
 const S = {
   fill: 'none',
@@ -293,7 +301,13 @@ function ToolIcon({ id, size = 17 }: { id: string; size?: number }) {
       return (
         <svg {...p}>
           <path d="M3 5l5 13 4-9 4 6 5-3" stroke={c} {...S} />
-          <path d="M3 5l18 7M8 18l13-6" stroke={c} strokeWidth="1.2" strokeDasharray="3 3" fill="none" />
+          <path
+            d="M3 5l18 7M8 18l13-6"
+            stroke={c}
+            strokeWidth="1.2"
+            strokeDasharray="3 3"
+            fill="none"
+          />
         </svg>
       )
     case 'elliott5':
@@ -387,8 +401,20 @@ function ToolIcon({ id, size = 17 }: { id: string; size?: number }) {
     case 'fixedvp':
       return (
         <svg {...p}>
-          <path d="M4 3v18M20 3v18" stroke={c} strokeWidth="1.2" strokeDasharray="2 2" fill="none" />
-          <path d="M4 7h7M4 11h13M4 15h9M4 19h5" stroke={c} strokeWidth="2.2" strokeLinecap="round" fill="none" />
+          <path
+            d="M4 3v18M20 3v18"
+            stroke={c}
+            strokeWidth="1.2"
+            strokeDasharray="2 2"
+            fill="none"
+          />
+          <path
+            d="M4 7h7M4 11h13M4 15h9M4 19h5"
+            stroke={c}
+            strokeWidth="2.2"
+            strokeLinecap="round"
+            fill="none"
+          />
         </svg>
       )
     case 'note':
@@ -403,6 +429,30 @@ function ToolIcon({ id, size = 17 }: { id: string; size?: number }) {
         <svg {...p}>
           <path d="M6 21V4" stroke={c} {...S} />
           <path d="M6 4h12l-3 4 3 4H6" stroke={c} {...S} fill={c} fillOpacity=".35" />
+        </svg>
+      )
+    case 'eye':
+      return (
+        <svg {...p}>
+          <path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z" stroke="currentColor" {...S} />
+          <circle cx="12" cy="12" r="3" stroke="currentColor" {...S} />
+        </svg>
+      )
+    case 'eye-off':
+      return (
+        <svg {...p}>
+          <path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z" stroke="currentColor" {...S} />
+          <path d="M4 4 20 20" stroke="currentColor" {...S} />
+        </svg>
+      )
+    case 'trash':
+      return (
+        <svg {...p}>
+          <path
+            d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"
+            stroke="currentColor"
+            {...S}
+          />
         </svg>
       )
     case 'stay':
@@ -448,7 +498,13 @@ function ToolIcon({ id, size = 17 }: { id: string; size?: number }) {
       return (
         <svg {...p}>
           <rect x="3.5" y="3.5" width="17" height="17" stroke={c} strokeWidth="1.5" fill="none" />
-          <path d="M3.5 3.5l17 17M3.5 20.5l17-17" stroke={c} strokeWidth="1.1" strokeDasharray="3 3" fill="none" />
+          <path
+            d="M3.5 3.5l17 17M3.5 20.5l17-17"
+            stroke={c}
+            strokeWidth="1.1"
+            strokeDasharray="3 3"
+            fill="none"
+          />
           <path d="M12 3.5a8.5 8.5 0 0 1-8.5 8.5" stroke={c} strokeWidth="1.1" fill="none" />
         </svg>
       )
@@ -463,14 +519,26 @@ function ToolIcon({ id, size = 17 }: { id: string; size?: number }) {
       return (
         <svg {...p}>
           <path d="M3 19 8 6l3 7 5-10 5 14" stroke={c} {...S} />
-          <path d="M3 19 11 13M8 6l8-3" stroke={c} strokeWidth="1.1" strokeDasharray="2 2" fill="none" />
+          <path
+            d="M3 19 11 13M8 6l8-3"
+            stroke={c}
+            strokeWidth="1.1"
+            strokeDasharray="2 2"
+            fill="none"
+          />
         </svg>
       )
     case 'elliotttri':
       return (
         <svg {...p}>
           <path d="M2 20 6 5l3 12 3-9 3 6 3-4 3 3" stroke={c} {...S} />
-          <path d="M6 5l15 8M9 17l12-4" stroke={c} strokeWidth="1.1" strokeDasharray="2 2" fill="none" />
+          <path
+            d="M6 5l15 8M9 17l12-4"
+            stroke={c}
+            strokeWidth="1.1"
+            strokeDasharray="2 2"
+            fill="none"
+          />
         </svg>
       )
     case 'forecast':
@@ -485,15 +553,39 @@ function ToolIcon({ id, size = 17 }: { id: string; size?: number }) {
       return (
         <svg {...p}>
           <path d="M5 6v10M3 9h2M5 13h2M10 9v10M8 11h2M10 16h2" stroke={c} {...S} />
-          <path d="M15 4v10M13 7h2M15 11h2M20 7v10M18 9h2M20 14h2" stroke={c} strokeWidth="1.3" opacity=".55" fill="none" />
+          <path
+            d="M15 4v10M13 7h2M15 11h2M20 7v10M18 9h2M20 14h2"
+            stroke={c}
+            strokeWidth="1.3"
+            opacity=".55"
+            fill="none"
+          />
         </svg>
       )
     case 'ghostfeed':
       return (
         <svg {...p}>
           <rect x="3" y="12" width="3" height="6" stroke={c} strokeWidth="1.3" fill="none" />
-          <rect x="9" y="9" width="3" height="5" stroke={c} strokeWidth="1.3" fill="none" opacity=".75" />
-          <rect x="15" y="6" width="3" height="5" stroke={c} strokeWidth="1.3" fill="none" opacity=".5" />
+          <rect
+            x="9"
+            y="9"
+            width="3"
+            height="5"
+            stroke={c}
+            strokeWidth="1.3"
+            fill="none"
+            opacity=".75"
+          />
+          <rect
+            x="15"
+            y="6"
+            width="3"
+            height="5"
+            stroke={c}
+            strokeWidth="1.3"
+            fill="none"
+            opacity=".5"
+          />
           <path d="M4.5 10v2M10.5 7v2M16.5 4v2M19 4l2 2" stroke={c} strokeWidth="1.3" fill="none" />
         </svg>
       )
@@ -553,7 +645,9 @@ function ToolIcon({ id, size = 17 }: { id: string; size?: number }) {
         <svg {...p}>
           <path d="M6 4v8a6 6 0 0 0 12 0V4" stroke="currentColor" {...S} />
           <path d="M6 9h4M14 9h4" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
-          {id === 'magnet-strong' && <path d="M12 9.5v5" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" />}
+          {id === 'magnet-strong' && (
+            <path d="M12 9.5v5" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" />
+          )}
         </svg>
       )
     default:
@@ -576,6 +670,31 @@ const MAGNET_TIP: Record<MagnetMode, string> = {
   strong: 'Strong magnet — click to turn off',
 }
 
+/** Re-render when the indicator list changes (for the hide / remove all rows). */
+function useIndicatorsTick() {
+  const [, force] = useState(0)
+  useEffect(() => subscribeIndicators(() => force((n) => n + 1)), [])
+}
+const drawingsAllHidden = (): boolean => {
+  const l = drawingList()
+  return l.length > 0 && l.every((d) => d.hidden)
+}
+const indicatorsAllHidden = (): boolean => {
+  const l = getIndicators()
+  return l.length > 0 && l.every((i) => !i.visible)
+}
+const setDrawingsHidden = (hidden: boolean): void =>
+  drawingCommand({ kind: 'setAllHidden', hidden })
+const setIndicatorsHidden = (hidden: boolean): void =>
+  getIndicators().forEach((i) => {
+    if (i.visible === hidden) toggleIndicator(i.uid)
+  })
+function removeAllIndicators(): void {
+  const l = getIndicators()
+  if (!l.length || !window.confirm('Remove all ' + l.length + ' indicators from the chart?')) return
+  l.forEach((i) => removeIndicator(i.uid))
+}
+
 export function DrawToolPicker() {
   const [, force] = useState(0)
   const [open, setOpen] = useState(false)
@@ -586,6 +705,7 @@ export function DrawToolPicker() {
   useFitMenu(menuRef, open)
 
   useEffect(() => subscribeDrawTools(() => force((n) => n + 1)), [])
+  useIndicatorsTick()
 
   useDismiss(open, () => setOpen(false), { inside: [wrapRef] })
 
@@ -596,6 +716,10 @@ export function DrawToolPicker() {
   const count = drawingCount()
   const pending = pendingPoints()
   const q = query.trim().toLowerCase()
+  const favList = q ? [] : DRAW_TOOLS.filter((t) => isFavouriteTool(t.id))
+  const indCount = getIndicators().length
+  const drawHidden = drawingsAllHidden()
+  const indHidden = indicatorsAllHidden()
   const shown = DRAW_TOOLS.filter(
     (t) => t.id !== 'erase' && (!q || t.name.toLowerCase().includes(q)),
   )
@@ -646,12 +770,17 @@ export function DrawToolPicker() {
           </div>
 
           <div className="draw-scroll">
-            {DRAW_GROUPS.filter((g) => g !== 'Edit').map((g) => {
-              const list = shown.filter((t) => t.group === g)
+            {[
+              ...(favList.length ? [{ g: 'Favourites', list: favList }] : []),
+              ...DRAW_GROUPS.filter((g) => g !== 'Edit').map((g) => ({
+                g: g as string,
+                list: shown.filter((t) => t.group === g),
+              })),
+            ].map(({ g, list }) => {
               if (!list.length) return null
               return (
                 <div key={g}>
-                  <div className="draw-menu-lbl">{g}</div>
+                  <div className="draw-menu-lbl">{g === 'Favourites' ? '★ Favourites' : g}</div>
                   {list.map((t) => {
                     const fav = isFavouriteTool(t.id)
                     return (
@@ -676,8 +805,15 @@ export function DrawToolPicker() {
                           type="button"
                           className={'draw-fav' + (fav ? ' on' : '')}
                           aria-pressed={fav}
-                          aria-label={(fav ? 'Remove ' : 'Add ') + t.name + (fav ? ' from' : ' to') + ' favourites'}
-                          title={fav ? 'Remove from favourites' : 'Add to favourites (left toolbar)'}
+                          aria-label={
+                            (fav ? 'Remove ' : 'Add ') +
+                            t.name +
+                            (fav ? ' from' : ' to') +
+                            ' favourites'
+                          }
+                          title={
+                            fav ? 'Remove from favourites' : 'Add to favourites (left toolbar)'
+                          }
                           onClick={() => toggleFavouriteTool(t.id)}
                         >
                           <svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true">
@@ -751,6 +887,78 @@ export function DrawToolPicker() {
               </span>
               <span className={'draw-switch' + (stay ? ' on' : '')} aria-hidden="true">
                 <i />
+              </span>
+            </button>
+            <button
+              type="button"
+              role="menuitemcheckbox"
+              aria-checked={drawHidden}
+              disabled={!count}
+              className={'draw-opt' + (drawHidden ? ' sel' : '')}
+              onClick={() => setDrawingsHidden(!drawHidden)}
+            >
+              <span className="draw-opt-ico">
+                <ToolIcon id={drawHidden ? 'eye-off' : 'eye'} />
+              </span>
+              <span className="draw-opt-text">
+                <b>Hide all drawings</b>
+                <small>
+                  {drawHidden ? 'Click to show them again' : 'Hide every drawing on this coin'}
+                </small>
+              </span>
+              <span className={'draw-switch' + (drawHidden ? ' on' : '')} aria-hidden="true">
+                <i />
+              </span>
+            </button>
+            <button
+              type="button"
+              role="menuitemcheckbox"
+              aria-checked={indHidden}
+              disabled={!indCount}
+              className={'draw-opt' + (indHidden ? ' sel' : '')}
+              onClick={() => setIndicatorsHidden(!indHidden)}
+            >
+              <span className="draw-opt-ico">
+                <ToolIcon id={indHidden ? 'eye-off' : 'eye'} />
+              </span>
+              <span className="draw-opt-text">
+                <b>Hide all indicators</b>
+                <small>
+                  {indHidden ? 'Click to show them again' : 'Hide every indicator on the chart'}
+                </small>
+              </span>
+              <span className={'draw-switch' + (indHidden ? ' on' : '')} aria-hidden="true">
+                <i />
+              </span>
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              className="draw-opt"
+              disabled={!count}
+              onClick={clearAllDrawings}
+            >
+              <span className="draw-opt-ico">
+                <ToolIcon id="trash" />
+              </span>
+              <span className="draw-opt-text">
+                <b>Remove all drawings</b>
+                <small>Undo brings them back</small>
+              </span>
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              className="draw-opt"
+              disabled={!indCount}
+              onClick={removeAllIndicators}
+            >
+              <span className="draw-opt-ico">
+                <ToolIcon id="trash" />
+              </span>
+              <span className="draw-opt-text">
+                <b>Remove all indicators</b>
+                <small>Clears every indicator from the chart</small>
               </span>
             </button>
           </div>
@@ -847,6 +1055,12 @@ export function DrawQuickTools() {
 /** Left drawing toolbar, edit group: magnet snapping, stay in drawing mode and the eraser. */
 export function DrawEditTools() {
   useDrawTools()
+  useIndicatorsTick()
+  const hasDraw = drawingList().length > 0
+  const hasInd = getIndicators().length > 0
+  // "All hidden" once everything on the chart is hidden, like TradingView's eye.
+  const allHidden =
+    (hasDraw || hasInd) && (!hasDraw || drawingsAllHidden()) && (!hasInd || indicatorsAllHidden())
   const magnet = getMagnetMode()
   const stay = stayInDrawingMode()
   const erasing = getDrawTool() === 'erase'
@@ -882,6 +1096,24 @@ export function DrawEditTools() {
       >
         <ToolIcon id="erase" size={18} />
         <span className="tvb-tip">Eraser</span>
+      </button>
+      <button
+        type="button"
+        className={'chart-tool-btn tvb-icon draw-quick' + (allHidden ? ' on' : '')}
+        aria-pressed={allHidden}
+        aria-label={
+          allHidden ? 'Show all drawings and indicators' : 'Hide all drawings and indicators'
+        }
+        disabled={!hasDraw && !hasInd}
+        onClick={() => {
+          setDrawingsHidden(!allHidden)
+          setIndicatorsHidden(!allHidden)
+        }}
+      >
+        <ToolIcon id={allHidden ? 'eye-off' : 'eye'} size={18} />
+        <span className="tvb-tip">
+          {allHidden ? 'Show all drawings & indicators' : 'Hide all drawings & indicators'}
+        </span>
       </button>
     </>
   )
