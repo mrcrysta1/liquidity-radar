@@ -26,6 +26,23 @@ Entry format:
 
 ---
 
+## 2026-12-20 — Funding-rate carry checked (research test C): FAIL
+- Asked: why was funding-rate arbitrage skipped? Check it instead of
+  skipping it (long spot + short perp on persistently high-funding coins,
+  real costs, return on total capital, vs T-bills ~4%/yr).
+- Done (branch research/funding-carry): plan fixed first
+  (docs/research/funding-carry-plan-2026-12-20.md), script
+  radar-worker/scripts/funding-carry.ts (`npm run funding-carry`), Binance
+  archive data for all 936 USDT-M perps (481 with spot), design 2021–2024,
+  unseen 2025-01 → 2026-11 run once. Report:
+  docs/research/funding-carry-2026-12-20.md. Nothing in the bot changed.
+- Status/numbers: chosen variant (top 5, entry ≥ 20%/yr) made −5.6%/yr on
+  capital on unseen data (95% range −14.5% … −0.2%, drawdown −10.9%); all
+  6 variants lost money in 2025–2026. BTC + ETH carry made +1.9%/yr on
+  capital (below T-bills). Carry only paid in the 2021 bull market.
+- Open: nothing; do not build it. Revisit only if majors' funding goes
+  back above ~15%/yr for months.
+
 ## 2026-12-20 — Research test A: F1 at several trend speeds — FAILED
 - Asked: "yes start A and B" (A = does trading F1 at several trend speeds at
   once beat F1's single speed?).

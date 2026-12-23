@@ -34,7 +34,8 @@
     "maker-entries": "node scripts/maker-entries.ts",
     "xs-ranking": "node scripts/xs-ranking.ts",
     "f1-meta-label": "node scripts/f1-meta-label.ts",
-    "f1-multi-horizon": "node scripts/f1-multi-horizon.ts"
+    "f1-multi-horizon": "node scripts/f1-multi-horizon.ts",
+    "funding-carry": "node scripts/funding-carry.ts"
   },
   "dependencies": {
     "pg": "^8.23.0"
