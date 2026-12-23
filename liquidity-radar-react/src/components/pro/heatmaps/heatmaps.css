@@ -1,0 +1,63 @@
+/* Pro Desk: Heatmaps section (RSI heatmap, grid, divergence scanner). */
+.hm{display:flex;flex-direction:column;gap:12px;min-width:0}
+.hm .card{margin-bottom:0;min-width:0}
+.hm-status{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;font-size:var(--text-xs);color:var(--muted);padding:10px 14px}
+.hm-badges{display:flex;flex-wrap:wrap;gap:6px}
+.hm-badge{font:600 var(--text-2xs) var(--mono);padding:3px 8px;border-radius:999px;border:1px solid var(--border);color:var(--muted)}
+.hm-badge-warn{color:var(--amber);border-color:var(--amber)}
+
+.hm-summary{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.hm-sum{text-align:left;cursor:pointer;padding:10px 12px;font:var(--text-xs) var(--mono);color:var(--txt)}
+.hm-sum.on{border-color:var(--primary)}
+.hm-sum-tf{font-weight:700;color:var(--primary)}
+.hm-sum-row{display:flex;gap:10px;margin-top:4px;font-weight:600}
+.hm-sum-n{color:var(--dim);font-size:var(--text-2xs);margin-top:2px}
+@media (max-width:480px){.hm-summary{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+.hm-head{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;margin-bottom:8px}
+.hm-title{margin:0;font-size:14px;color:var(--txt)}
+.hm-controls{display:flex;flex-wrap:wrap;gap:6px}
+.hm-seg{display:inline-flex;flex-wrap:wrap;gap:4px;margin-bottom:6px}
+.hm-seg button{font:600 var(--text-2xs) var(--mono);color:var(--muted);background:transparent;border:1px solid var(--border);border-radius:6px;padding:4px 8px;cursor:pointer}
+.hm-seg button.on{color:var(--primary);border-color:var(--primary)}
+.hm-toggle{display:inline-flex;gap:6px;align-items:center;font-size:var(--text-xs);color:var(--muted);cursor:pointer}
+
+/* Scatter: drawn at the container's real pixel width, so text never scales. */
+.hm-scatter{width:100%;min-width:0;overflow:hidden}
+.hm-scatter svg{display:block}
+.hm-zone-ob{fill:var(--red);opacity:.1}
+.hm-zone-os{fill:var(--green);opacity:.1}
+.hm-axis{stroke:var(--border);stroke-width:1}
+.hm-axis-mid{stroke:var(--border);stroke-width:1;stroke-dasharray:3 3}
+.hm-tick{fill:var(--dim);font:10px var(--mono)}
+.hm-dot{cursor:pointer}
+.hm-dot circle{stroke:var(--card);stroke-width:1}
+.hm-dot text{fill:var(--muted);font:600 9px var(--mono);pointer-events:none}
+.hm-dot-mid circle{fill:var(--cyan);opacity:.75}
+.hm-dot-ob circle{fill:var(--red)}
+.hm-dot-os circle{fill:var(--green)}
+.hm-dot.on circle{stroke:var(--txt);stroke-width:2;opacity:1}
+.hm-dot.on text{fill:var(--txt)}
+
+.hm-detail{display:flex;flex-wrap:wrap;gap:10px;align-items:center;min-height:28px;font:var(--text-xs) var(--mono);color:var(--txt);margin-top:6px}
+.hm-muted{color:var(--dim)}
+.hm-z-ob{color:var(--red)}
+.hm-z-os{color:var(--green)}
+.hm-open,.hm-coin{font:600 var(--text-xs) var(--mono);color:var(--primary);background:transparent;border:0;padding:0;cursor:pointer}
+.hm-open{border:1px solid var(--primary);border-radius:6px;padding:3px 8px}
+.hm-coin:hover{text-decoration:underline}
+
+/* Grid cells: tint strength follows how far RSI is into a band. */
+.hm-sort{font:inherit;color:inherit;background:transparent;border:0;padding:0;cursor:pointer}
+.hm-cell{min-width:44px}
+.hm-ob2{background:color-mix(in srgb,var(--red) 38%,transparent)}
+.hm-ob{background:color-mix(in srgb,var(--red) 22%,transparent)}
+.hm-warm{background:color-mix(in srgb,var(--amber) 12%,transparent)}
+.hm-cool{background:color-mix(in srgb,var(--cyan) 12%,transparent)}
+.hm-os{background:color-mix(in srgb,var(--green) 22%,transparent)}
+.hm-os2{background:color-mix(in srgb,var(--green) 38%,transparent)}
+.hm-divn{color:var(--purple);font-weight:700}
+.hm-divs{max-height:420px;overflow-y:auto}
+.hm-str-strong{color:var(--txt);font-weight:700}
+.hm-str-moderate{color:var(--muted)}
+.hm-str-weak{color:var(--dim)}
