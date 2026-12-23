@@ -1,0 +1,64 @@
+/* Pro Desk > Options. Colours come from theme vars so light/dark both work. */
+.opt-wrap{display:flex;flex-direction:column;gap:12px;min-width:0}
+.opt-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;padding:10px 12px;font-size:var(--text-xs)}
+.opt-seg{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.opt-pick{display:flex;align-items:center;gap:6px;color:var(--muted);font:600 var(--text-xs) var(--mono)}
+.opt-pick select{font:var(--text-xs) var(--mono);color:var(--txt);background:var(--card);border:1px solid var(--border);border-radius:6px;padding:5px 6px;max-width:170px}
+.opt-spot{color:var(--muted);font-family:var(--mono)}
+.opt-spot b{color:var(--txt)}
+.opt-dim{color:var(--dim);font-size:var(--text-2xs);font-weight:400}
+.opt-badge{font-size:var(--text-2xs);border-radius:6px;padding:3px 7px;border:1px solid currentColor}
+.opt-bad{color:var(--red)}
+.opt-warn{color:var(--amber)}
+
+.opt-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px}
+.opt-stat{padding:10px 12px;min-width:0}
+.opt-k{color:var(--muted);font:600 var(--text-2xs) var(--mono);letter-spacing:.03em;text-transform:uppercase}
+.opt-v{color:var(--txt);font:700 20px var(--mono);margin:4px 0 2px}
+.opt-s{color:var(--muted);font-size:var(--text-2xs);font-family:var(--mono)}
+
+.opt-card{padding:12px;min-width:0}
+.opt-h{margin:0 0 6px;font-size:var(--text-xs);color:var(--txt);font-weight:700}
+.opt-legend{display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;color:var(--muted);font-size:var(--text-2xs);margin-bottom:4px}
+.opt-sw{display:inline-block;width:10px;height:10px;border-radius:2px;margin-left:4px}
+.opt-gex-scope{margin-bottom:4px}
+.opt-gex-scope .pro-tab{padding:4px 9px}
+
+.opt-svg{display:block;width:100%;height:auto;overflow:visible}
+.opt-axis{stroke:var(--border);stroke-width:1}
+.opt-grid{stroke:var(--border);stroke-width:1;stroke-dasharray:2 3;opacity:.6}
+.opt-tick{fill:var(--dim);font:11px var(--mono)}
+.opt-mlabel{font:600 11px var(--mono)}
+.opt-marker{stroke-width:1.5;stroke-dasharray:4 3}
+.opt-line{fill:none;stroke-width:2;stroke-linejoin:round}
+.opt-dot{stroke:var(--card);stroke-width:2}
+.opt-hit{fill:transparent}
+
+/* Series colours: fills for bars and legend swatches, strokes for lines. */
+.opt-call{fill:var(--green);background:var(--green)}
+.opt-put{fill:var(--red);background:var(--red)}
+.opt-gpos{fill:var(--green)}
+.opt-gneg{fill:var(--red)}
+.opt-dvol{background:var(--purple)}
+.opt-hv{background:var(--cyan)}
+.opt-l-call .opt-line{stroke:var(--green)}
+.opt-l-put .opt-line{stroke:var(--red)}
+.opt-l-atm .opt-line{stroke:var(--primary)}
+.opt-l-atm .opt-dot{fill:var(--primary)}
+.opt-l-dvol .opt-line{stroke:var(--purple)}
+.opt-l-hv .opt-line{stroke:var(--cyan)}
+.opt-m-spot .opt-marker{stroke:var(--cyan)}
+.opt-m-spot .opt-mlabel{fill:var(--cyan)}
+.opt-m-pain .opt-marker{stroke:var(--amber)}
+.opt-m-pain .opt-mlabel{fill:var(--amber)}
+.opt-m-spot-sw{background:var(--cyan)}
+.opt-m-pain-sw{background:var(--amber)}
+
+.opt-sel td{background:var(--hair-1)}
+.opt-card tbody tr{cursor:pointer}
+
+@media (max-width:640px){
+  .opt-stats{grid-template-columns:1fr 1fr}
+  .opt-v{font-size:17px}
+  .opt-tick,.opt-mlabel{font-size:14px}
+}
