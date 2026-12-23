@@ -26,6 +26,27 @@ Entry format:
 
 ---
 
+## 2026-12-23 — Pine: TradingView library imports (Auto Chart Patterns)
+- Asked: scripts that run on TradingView fail in our Pine block (e.g.
+  Trendoscope "Auto Chart Patterns": `Line 24, col 8: Unexpected
+  'Trendoscope'`); fix this whole class of errors.
+- Done (feature/pine-library-imports): `import Author/Lib/N [as x]` now works.
+  api/pine-lib.mjs looks the library up on TradingView and returns its source
+  (open-source only; protected ones get a "closed-source" error); the page
+  caches sources in localStorage and passes them to the run (worker too).
+  Engine: pine/link.ts links libraries in (names prefixed per library),
+  `export`, `enum` + input.enum + enum methods, overloads picked by declared
+  parameter types (array element types too), chart.point, line/label from
+  points, polyline (drawn as segments), array.lastindexof,
+  barstate.islastconfirmedhistory, chart.bg_color, log.*, positional
+  input options/min/max, inputs titled '' no longer share one value.
+- Status: the ACP script runs unchanged on BTCUSDT 1h and draws its patterns
+  (channels, wedges, triangles, pivot labels) on the live chart. ~5 s per 1000
+  bars on desktop (function-scope carry made lazy, math/array fast path);
+  library scripts get an 8 s worker budget, then the newest-bars window.
+- Open: /api/pine-lib only exists on Vercel (not `vite dev`); curved polylines
+  draw straight; closed-source libraries cannot be loaded.
+
 ## 2026-12-23 — Hide/show all + remove all + favourites in the drawing menu
 - Asked: hide/show all indicators and drawings in the drawing edit menu,
   remove-all options, and favourite drawing items; ship straight to production.
