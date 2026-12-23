@@ -15,6 +15,7 @@
 //
 // Kept free of app imports (Node runs it directly in the engine tests).
 import { parse, PineError } from './parser.ts'
+import { linkProgram } from './link.ts'
 import type { Expr, FnParam, Stmt } from './parser.ts'
 import { createBroker, DEFAULT_STRATEGY, STRATEGY_VARS } from './strategy.ts'
 import type { Broker, StrategyConfig, StrategyReport } from './strategy.ts'
@@ -139,6 +140,8 @@ export interface RunOptions {
   security?: Record<string, PineBar[]>
   /** Internal: this run evaluates request.security() expressions for `key`. */
   securityCtx?: { key: string; captures: Map<string, unknown[]> }
+  /** Sources of the TradingView libraries the script imports, by path ("Author/Library/7"). */
+  libraries?: Record<string, string>
 }
 
 type Val =
@@ -162,6 +165,16 @@ class PineObj {
     this.f = f
   }
 }
+/** A member of an `enum`: one shared object per member, so `==` is identity. */
+class PineEnum extends PineObj {
+  key: string
+  title: string
+  constructor(type: string, key: string, title: string) {
+    super(type, {})
+    this.key = key
+    this.title = title
+  }
+}
 /** break / continue unwind to the innermost loop. */
 class LoopSignal {
   loop: string
@@ -177,8 +190,11 @@ const CONTINUE = new LoopSignal('continue')
  */
 class PineArray {
   items: Val[]
-  constructor(items: Val[]) {
+  /** The element type when the script said it (`array.new<Pivot>`, `array.new_float`). */
+  elem?: string
+  constructor(items: Val[], elem?: string) {
     this.items = items
+    this.elem = elem
   }
 }
 /** A Pine map — a reference type, like arrays (`map.new<string, float>()`). */
@@ -194,7 +210,11 @@ interface FnRef {
   params: string[]
   defaults?: Array<Expr | undefined>
   method?: boolean
+  /** Declared parameter types, by position (see pickFn). */
+  types?: Array<string | undefined>
   body: Stmt[]
+  /** Every declaration sharing this name, this one included (overloads). */
+  alts?: FnRef[]
 }
 const NA = NaN
 /**
@@ -421,6 +441,9 @@ const CONSTS: Record<string, Val> = {
   'currency.USD': 'USD',
   'currency.USDT': 'USDT',
   'currency.NONE': '',
+  // The dark chart's own colours (TradingView's defaults).
+  'chart.bg_color': '#131722',
+  'chart.fg_color': '#d1d4dc',
   ...COLORS,
 }
 /** Accepted and ignored — the script still runs, the user is told. */
@@ -428,6 +451,9 @@ const IGNORED = new Set([
   'alert',
   'max_bars_back',
   'runtime.error',
+  'log.info',
+  'log.warning',
+  'log.error',
 ])
 /** Built-in ta.* series usable without parentheses (`ta.tr`, `ta.obv`, …). */
 const TA_VARS = [
@@ -508,6 +534,7 @@ const SERIES_NAMES = [
   'barstate.ishistory',
   'barstate.isconfirmed',
   'barstate.isnew',
+  'barstate.islastconfirmedhistory',
   'year',
   'month',
   'dayofmonth',
@@ -593,6 +620,7 @@ const ARRAY_FNS = [
   'first',
   'last',
   'indexof',
+  'lastindexof',
   'insert',
   'remove',
   'reverse',
@@ -644,7 +672,7 @@ export function runPine(
   inputOverrides: Record<string, InputValue> = {},
   opts: RunOptions = {},
 ): PineResult {
-  const prog = parse(source)
+  const prog = linkProgram(parse(source), opts.libraries)
   const n = candles.length
   const res: PineResult = {
     title: 'Pine script',
@@ -668,9 +696,14 @@ export function runPine(
   const inputKeys = new Map<string, PineInput>()
   /** input.*() results by call node (see invoke): inputs do not change during a run. */
   const inputMemo = new Map<number, Val>()
-  let inputOrdinal = 0
   const fns = new Map<string, FnRef>()
+  /** Declarations already registered (a declaration runs on every bar). */
+  const fnOf = new Map<Stmt, FnRef>()
   const types = new Map<string, FnParam[]>()
+  /** enum name → its members by key. */
+  const enums = new Map<string, Map<string, PineEnum>>()
+  /** Inputs by call node: titles repeat (`''` on every inline input) but keys must not. */
+  const inputKeyOf = new Map<number, string>()
   const drawings = createDrawings({
     color: (v) => (isColor(v as Val) ? normColor(v as string) : ''),
     num: (v) => num(v as Val),
@@ -684,9 +717,14 @@ export function runPine(
   const secRuns = new Map<string, { bars: PineBar[]; captures: Map<string, unknown[]>; align: Map<number, Int32Array> }>()
   const globals = new Map<string, Val[]>()
   const varInit = new Set<string>()
+  /** Global `var` names (the ones carry() moves to the next bar). */
+  const varGlobals = new Set<string>()
   const nodeBuf = new Map<string, Val[]>()
   const calls = new Map<string, CS>()
-  const fnScopes = new Map<string, Map<string, Val[]>>()
+  /** Function scopes by caller scope, then loop iteration + call node (see callUser). */
+  const scopeKids = new Map<Map<string, Val[]>, Map<string, Map<string, Val[]>>>()
+  /** The bar each function scope was last entered on (see callUser). */
+  const scopeBar = new Map<Map<string, Val[]>, number>()
   let bar = 0
   let scopePath = ''
   let localScope: Map<string, Val[]> | null = null
@@ -716,6 +754,22 @@ export function runPine(
     if ((++ops & 1023) === 0 && Date.now() > deadline)
       throw new PineError('Script took too long to run (loop too large?)', curLine)
   }
+  /**
+   * The settings key of an input call: its title, unless another input
+   * already has it (many inline inputs are titled '') — then title #n.
+   */
+  const inputKey = (node: Extract<Expr, { k: 'call' }>, titleArg: Val): string => {
+    let key = inputKeyOf.get(node.id)
+    if (key !== undefined) return key
+    // No title at all: "Input N", as before titles could repeat.
+    const base = titleArg == null ? `Input ${inputKeyOf.size + 1}` : isNa(titleArg) ? '' : String(titleArg)
+    const taken = new Set(inputKeyOf.values())
+    key = base && !taken.has(base) ? base : `${base || 'Input'} #${inputKeyOf.size + 1}`
+    inputKeyOf.set(node.id, key)
+    return key
+  }
+  const inputTitle = (titleArg: Val, key: string): string =>
+    titleArg == null || isNa(titleArg) || String(titleArg).trim() === '' ? key : String(titleArg).trim()
   /** str.tostring's formats: "#.##" / "0.00" patterns, format.mintick / percent / volume. */
   const fmtNum = (v: number, f?: string): string => {
     if (!isFinite(v)) return 'NaN'
@@ -784,6 +838,8 @@ export function runPine(
       case 'barstate.isconfirmed':
       case 'barstate.isnew':
         return 1
+      case 'barstate.islastconfirmedhistory':
+        return i === n - 1 ? 1 : 0
       case 'year':
         return new Date(candles[i].t).getUTCFullYear()
       case 'month':
@@ -819,6 +875,20 @@ export function runPine(
   }
   /** A declared variable in scope (not a namespace like `ta` or `color`). */
   const isVar = (name: string) => !!localScope?.has(name) || globals.has(name)
+  /** A dotted name split once: `a.b.c` → a, [b, c]; builtin when Pine itself names it. */
+  const paths = new Map<string, { head: string; flds: string[]; builtin: boolean }>()
+  const pathOf = (name: string, dot: number) => {
+    let p = paths.get(name)
+    if (!p) {
+      p = {
+        head: name.slice(0, dot),
+        flds: name.slice(dot + 1).split('.'),
+        builtin: name in CONSTS || name in SYMINFO || seriesAt(name, 0) !== undefined,
+      }
+      paths.set(name, p)
+    }
+    return p
+  }
   const lookup =(name: string, back = 0, line?: number, col?: number): Val => {
     const i = bar - back
     if (i < 0) return NA
@@ -830,12 +900,12 @@ export function runPine(
     if (g) return g[i] ?? NA
     // `p.price`: a field of an object held in a variable (`p.a.b` walks on).
     const dot = name.indexOf('.')
+    const path = dot > 0 ? pathOf(name, dot) : null
     // A variable that shadows a namespace (`color = …` then `color.red`)
     // still reads the namespace.
-    const builtinName = name in CONSTS || name in SYMINFO || seriesAt(name, 0) !== undefined
-    if (dot > 0 && isVar(name.slice(0, dot)) && !builtinName) {
-      let v = lookup(name.slice(0, dot), back, line, col)
-      for (const fld of name.slice(dot + 1).split('.')) {
+    if (path && isVar(path.head) && !path.builtin) {
+      let v = lookup(path.head, back, line, col)
+      for (const fld of path.flds) {
         if (!(v instanceof PineObj)) {
           if (isNa(v)) throw new PineError(`Cannot access field '${fld}' of an na object`, line ?? curLine, col)
           throw new PineError(`'${name.slice(0, dot)}' has no field '${fld}'`, line ?? curLine, col)
@@ -850,7 +920,20 @@ export function runPine(
       }
       return v
     }
-    const allOf = /^(label|line|box|table|linefill)\.all$/.exec(name)
+    if (dot > 0) {
+      const last = name.lastIndexOf('.')
+      const en = enums.get(name.slice(0, last))
+      if (en) {
+        const mem = en.get(name.slice(last + 1))
+        if (mem) return mem
+        throw new PineError(
+          `Enum '${name.slice(0, last)}' has no member '${name.slice(last + 1)}'`,
+          line ?? curLine,
+          col,
+        )
+      }
+    }
+    const allOf = name.endsWith('.all') ? /^(label|line|box|table|linefill|polyline)\.all$/.exec(name) : null
     if (allOf) return new PineArray(drawings.all(allOf[1] as DrawKind))
     const s = seriesAt(name, i)
     if (s !== undefined) return s
@@ -1477,6 +1560,8 @@ export function runPine(
     toradians: (x) => (x * Math.PI) / 180,
     random: (lo = 0, hi = 1) => lo + Math.random() * (hi - lo),
   }
+  /** math.* by full name: the commonest calls skip callBuiltin's long dispatch. */
+  const MATH = new Map(Object.entries(M).map(([k, g]) => ['math.' + k, g]))
 
   function taVar(name: string): number {
     const c = cs('var:' + name)
@@ -1575,7 +1660,8 @@ export function runPine(
       const size = Math.max(0, Math.floor(num(args[0] ?? named.size ?? 0)) || 0)
       if (size > 100000) fail('Array size ' + size + ' is over the 100000 limit')
       const init = args[1] !== undefined ? args[1] : (named.initial_value ?? NA)
-      return new PineArray(new Array(size).fill(init))
+      const elem = fn.startsWith('new_') ? fn.slice(4) : /^new<(.+)>$/.exec(fn)?.[1]
+      return new PineArray(new Array(size).fill(init), elem)
     }
     const arr = args[0] ?? named.id
     if (!(arr instanceof PineArray)) {
@@ -1630,13 +1716,15 @@ export function runPine(
         return it.some((x) => x === args[1] || (typeof x === 'number' && num(x) === num(args[1] ?? NA)))
       case 'indexof':
         return it.findIndex((x) => x === args[1] || (typeof x === 'number' && num(x) === num(args[1] ?? NA)))
+      case 'lastindexof':
+        return it.findLastIndex((x) => x === args[1] || (typeof x === 'number' && num(x) === num(args[1] ?? NA)))
       case 'slice': {
         const from = idx(args[1], it.length + 1)
         const to = idx(args[2] ?? it.length, it.length + 1)
-        return new PineArray(it.slice(from, Math.max(from, to)))
+        return new PineArray(it.slice(from, Math.max(from, to)), (arr as PineArray).elem)
       }
       case 'copy':
-        return new PineArray(it.slice())
+        return new PineArray(it.slice(), (arr as PineArray).elem)
       case 'concat': {
         const b = args[1]
         if (b instanceof PineArray) it.push(...b.items)
@@ -1694,8 +1782,8 @@ export function runPine(
     node: Extract<Expr, { k: 'call' }>,
     args: Val[],
     named: Record<string, Val>,
+    f = node.f,
   ): Val | typeof UNHANDLED {
-    const f = node.f
     const a = (i: number, nm?: string, def?: Val): Val =>
       args[i] !== undefined ? args[i] : nm && named[nm] !== undefined ? named[nm] : def
     const an = (i: number, nm?: string, def?: number) => num(a(i, nm, def))
@@ -1703,6 +1791,12 @@ export function runPine(
       const v = a(i, nm)
       return isColor(v) ? normColor(v) : def
     }
+    // Hot pure built-ins first (loops call them millions of times).
+    const mg = MATH.get(f)
+    if (mg) return mg(...args.map(num))
+    if (f.startsWith('array.')) return arrayCall(node, f.slice(6), args, named)
+    if (f === 'na') return isNa(a(0))
+    if (f === 'int') return Math.trunc(an(0))
     if (f === 'indicator' || f === 'study' || f === 'strategy') {
       if (bar === 0) {
         res.title = String(a(0, 'title', res.title))
@@ -1713,6 +1807,7 @@ export function runPine(
           label: lim('max_labels_count'),
           line: lim('max_lines_count'),
           box: lim('max_boxes_count'),
+          polyline: lim('max_polylines_count'),
         })
         if (f === 'strategy' && !broker) {
           const pick = <T extends string>(v: Val, ok: readonly T[], def: T): T =>
@@ -1885,6 +1980,26 @@ export function runPine(
       al.values[bar] = isNa(cond) ? null : truthy(cond)
       return null
     }
+    if (f === 'input.enum') {
+      const def = a(0, 'defval')
+      if (!(def instanceof PineEnum)) throw new PineError('input.enum needs an enum member as its default', node.line, node.col)
+      const members = [...(enums.get(def.type)?.values() ?? [])]
+      const listed = a(2, 'options')
+      const choices = Array.isArray(listed) ? listed.filter((m): m is PineEnum => m instanceof PineEnum) : members
+      const key = inputKey(node, a(1, 'title'))
+      if (!inputKeys.has(key)) {
+        inputKeys.set(key, {
+          key,
+          title: inputTitle(a(1, 'title'), key),
+          type: 'string',
+          def: def.title,
+          options: choices.map((m) => m.title),
+          group: named.group != null && !isNa(named.group) ? String(named.group) : undefined,
+        })
+      }
+      const ov = inputOverrides[key]
+      return (ov != null && choices.find((m) => m.title === String(ov))) || def
+    }
     if (f === 'input' || f.startsWith('input.')) {
       const kind: PineInput['type'] =
         f === 'input.int'
@@ -1904,11 +2019,18 @@ export function runPine(
                     ? 'bool'
                     : 'float'
       const def = a(0, 'defval', 0)
-      const title = String(a(1, 'title', `Input ${inputOrdinal + 1}`))
-      const key = title
+      const key = inputKey(node, a(1, 'title'))
+      const title = inputTitle(a(1, 'title'), key)
+      // TradingView's positional forms: input.int(def, title, options[]) or
+      // input.int(def, title, minval, maxval, step); input.string(def, title, options[]).
+      const third = a(2)
+      const posOptions = Array.isArray(third) ? third : undefined
+      const posNum = (i: number) => {
+        const v = args[i]
+        return (kind === 'int' || kind === 'float') && !posOptions && typeof v === 'number' ? v : undefined
+      }
       let inp = inputKeys.get(key)
       if (!inp) {
-        inputOrdinal++
         const srcArg = node.args[0] ?? node.named.defval
         inp = {
           key,
@@ -1922,10 +2044,14 @@ export function runPine(
               : typeof def === 'number' || typeof def === 'boolean' || typeof def === 'string'
                 ? def
                 : 0,
-          min: named.minval != null ? num(named.minval) : undefined,
-          max: named.maxval != null ? num(named.maxval) : undefined,
-          step: named.step != null ? num(named.step) : undefined,
-          options: Array.isArray(named.options) ? (named.options as Val[]).map(String) : undefined,
+          min: named.minval != null ? num(named.minval) : posNum(2),
+          max: named.maxval != null ? num(named.maxval) : posNum(3),
+          step: named.step != null ? num(named.step) : posNum(4),
+          options: Array.isArray(named.options)
+            ? (named.options as Val[]).map(String)
+            : posOptions && kind !== 'bool'
+              ? posOptions.map(String)
+              : undefined,
           group: named.group != null && !isNa(named.group) ? String(named.group) : undefined,
         }
         inputKeys.set(key, inp)
@@ -2048,13 +2174,80 @@ export function runPine(
       }
       return null
     }
-    if (/^(label|line|box|table|linefill)\./.test(f)) {
-      const r = drawings.call(f, (i, nm) => a(i, nm))
+    if (f.startsWith('chart.point.')) {
+      const pt = (time: Val, index: Val, price: Val) =>
+        new PineObj('chart.point', { time: num(time), index: num(index), price: num(price) })
+      switch (f) {
+        case 'chart.point.new':
+          return pt(a(0, 'time'), a(1, 'index'), a(2, 'price'))
+        case 'chart.point.from_index':
+          return pt(NA, a(0, 'index'), a(1, 'price'))
+        case 'chart.point.from_time':
+          return pt(a(0, 'time'), NA, a(1, 'price'))
+        case 'chart.point.now':
+          return pt(candles[bar].t, bar, a(0, 'price', Cc[bar]))
+        case 'chart.point.copy': {
+          const o = a(0, 'id')
+          return o instanceof PineObj ? new PineObj(o.type, { ...o.f }) : NA
+        }
+      }
+    }
+    if (/^(label|line|box|table|linefill|polyline)\./.test(f)) {
+      // chart.point forms: line.new(p1, p2, …), label.new(p, …), polyline.new(points, …).
+      let get = (i: number, nm: string): unknown => a(i, nm)
+      const isPt = (v: Val): v is PineObj => v instanceof PineObj && v.type === 'chart.point'
+      const xOf = (p: PineObj, xloc: Val) => (xloc === 'bar_time' ? p.f.time : p.f.index)
+      if (f === 'line.new' && isPt(a(0, 'first_point'))) {
+        const p1 = a(0, 'first_point') as PineObj
+        const p2 = a(1, 'second_point')
+        const xloc = a(2, 'xloc')
+        const pos = [
+          xOf(p1, xloc),
+          p1.f.price,
+          isPt(p2) ? xOf(p2, xloc) : NA,
+          isPt(p2) ? p2.f.price : NA,
+          xloc,
+          a(3, 'extend'),
+          a(4, 'color'),
+          a(5, 'style'),
+          a(6, 'width'),
+        ]
+        get = (i) => pos[i]
+      } else if (f === 'label.new' && isPt(a(0, 'point'))) {
+        const p = a(0, 'point') as PineObj
+        const xloc = a(2, 'xloc')
+        const pos = [xOf(p, xloc), p.f.price, a(1, 'text'), xloc, a(3, 'yloc'), a(4, 'color'), a(5, 'style'),
+          a(6, 'textcolor'), a(7, 'size'), a(8, 'textalign'), a(9, 'tooltip')]
+        get = (i) => pos[i]
+      } else if (f === 'polyline.new') {
+        const pts = a(0, 'points')
+        const xloc = a(3, 'xloc')
+        const xy = pts instanceof PineArray
+          ? pts.items.filter(isPt).map((p) => ({ x: num(xOf(p, xloc)), y: num(p.f.price) }))
+          : []
+        const pos = [xy, a(1, 'curved'), a(2, 'closed'), xloc, a(4, 'line_color'), a(5, 'fill_color'),
+          a(6, 'line_style'), a(7, 'line_width')]
+        get = (i) => pos[i]
+      } else if ((f === 'line.set_first_point' || f === 'line.set_second_point') && isPt(a(1, 'point'))) {
+        const ln = a(0, 'id')
+        const p = a(1, 'point') as PineObj
+        const xl = drawings.call('line.get_xloc', () => ln)
+        const which = f === 'line.set_first_point' ? '1' : '2'
+        drawings.call('line.set_xy' + which, (i) => (i === 0 ? ln : i === 1 ? xOf(p, xl as Val) : p.f.price))
+        return null
+      } else if (f === 'label.set_point' && isPt(a(1, 'point'))) {
+        const lb = a(0, 'id')
+        const p = a(1, 'point') as PineObj
+        const xl = drawings.call('label.get_xloc', () => lb)
+        drawings.call('label.set_xy', (i) => (i === 0 ? lb : i === 1 ? xOf(p, xl as Val) : p.f.price))
+        return null
+      }
+      const r = drawings.call(f, get)
       if (r !== NOT_DRAWING) return r as Val
       if (!res.warnings.includes(f)) res.warnings.push(f)
       return null
     }
-    if (IGNORED.has(f) || /^(polyline|chart\.point)\./.test(f)) {
+    if (IGNORED.has(f)) {
       if (!res.warnings.includes(f)) res.warnings.push(f)
       return null
     }
@@ -2080,6 +2273,7 @@ export function runPine(
     }
     if (f === 'str.tostring') {
       const v = a(0)
+      if (v instanceof PineEnum) return v.title
       return typeof v === 'number' ? fmtNum(v, a(1, 'format') as string | undefined) : String(v)
     }
     if (f === 'str.format')
@@ -2449,26 +2643,27 @@ export function runPine(
           // A method on an expression's value: `a.last().width()`.
           const rv = evalExpr(e.recv)
           const m = e.f.slice(1)
+          // An na field still has its declared type: `this.obj.delete()` on an na line.
+          const rt =
+            isNa(rv) && e.recv.k === 'get' && plainPath(e.recv.e)
+              ? fieldType(evalExpr(e.recv.e), e.recv.name)
+              : undefined
           const um = fns.get(m)
-          if (um?.method) return callUser(um, e, [rv])
-          if (rv instanceof PineObj && m === 'copy') return new PineObj(rv.type, { ...rv.f })
-          const ns =
-            rv instanceof PineArray
-              ? 'array'
-              : rv instanceof PineMap
-                ? 'map'
-                : rv instanceof DrawRef
-                  ? rv.kind
-                  : ''
-          if (!ns) {
-            if (isNa(rv)) throw new PineError(`Cannot call '${m}()' on an na value`, e.line, e.col)
-            throw new PineError(`Unknown method '${m}()'`, e.line, e.col)
+          if (um) {
+            const argv = [rv, ...e.args.map(evalExpr)]
+            const fn = pickFn(um, argv, e.named, true, rt)
+            if (fn) return callUser(fn, e, argv, true)
+            return builtinMethod(e, m, rv, argv.slice(1), undefined, rt)
           }
-          return invoke(e, ns + '.' + m, rv)
+          return builtinMethod(e, m, rv, undefined, undefined, rt)
         }
         if (e.f === 'request.security' || e.f === 'security') return security(e)
-        if (fns.has(e.f)) return callUser(fns.get(e.f)!, e)
-        let f = e.f
+        const uf = fns.get(e.f)
+        if (uf) {
+          const argv = e.args.map(evalExpr)
+          return callUser(pickFn(uf, argv, e.named, false) ?? uf, e, argv, true)
+        }
+        const f = e.f
         // Method syntax: `a.push(x)` is array.push(a, x), `lb.set_x(x)` is
         // label.set_x(lb, x), `p.area()` a user method on p; `Type.new(…)`
         // builds an object of a user type.
@@ -2483,35 +2678,179 @@ export function runPine(
             const o = e.args[0] ? evalExpr(e.args[0]) : NA
             return o instanceof PineObj ? new PineObj(o.type, { ...o.f }) : NA
           }
-          if (isVar(owner.split('.')[0])) {
+          const od0 = owner.indexOf('.')
+          if (isVar(od0 < 0 ? owner : owner.slice(0, od0))) {
             recv = lookup(owner, 0, e.line, e.col)
+            const od = owner.lastIndexOf('.')
+            const rt =
+              isNa(recv) && od > 0
+                ? fieldType(lookup(owner.slice(0, od), 0, e.line, e.col), owner.slice(od + 1))
+                : undefined
             const um = fns.get(m)
-            if (um?.method) return callUser(um, e, [recv])
-            if (recv instanceof PineObj && m === 'copy') return new PineObj(recv.type, { ...recv.f })
-            if (recv instanceof PineArray) f = 'array.' + m
-            else if (recv instanceof PineMap) f = 'map.' + m
-            else if (recv instanceof DrawRef) f = recv.kind + '.' + m
-            else recv = UNHANDLED
+            if (um) {
+              const argv = [recv, ...e.args.map(evalExpr)]
+              const fn = pickFn(um, argv, e.named, true, rt)
+              if (fn) return callUser(fn, e, argv, true)
+              return builtinMethod(e, m, recv, argv.slice(1), f, rt)
+            }
+            return builtinMethod(e, m, recv, undefined, f, rt)
           }
         }
         return invoke(e, f, recv)
       }
     }
   }
+  /** `x.m(…)` with no user method for x: array.m / map.m / line.m …, or copy(). */
+  /**
+   * `x.m(…)` with no user method for x: array.m / map.m / line.m …, or
+   * copy(). `f` (the call as written) is for a variable that shadows a
+   * namespace (`color = …` then `color.new(…)`).
+   */
+  function builtinMethod(
+    e: Extract<Expr, { k: 'call' }>,
+    m: string,
+    rv: Val,
+    argv?: Val[],
+    f?: string,
+    rt?: string,
+  ): Val {
+    if (rv instanceof PineObj && m === 'copy') return new PineObj(rv.type, { ...rv.f })
+    // `obj.delete()` on an na line / label / box is a no-op in Pine.
+    if (isNa(rv) && m === 'delete') return NA
+    const ns =
+      rv instanceof PineArray
+        ? 'array'
+        : rv instanceof PineMap
+          ? 'map'
+          : rv instanceof DrawRef
+            ? rv.kind
+            : rt && /^(line|label|box|table|linefill|polyline)$/.test(rt)
+              ? rt
+              : ''
+    if (!ns) {
+      if (f) return invoke(e, f, UNHANDLED, argv)
+      if (isNa(rv)) throw new PineError(`Cannot call '${m}()' on an na value`, e.line, e.col)
+      throw new PineError(`Unknown method '${m}()'`, e.line, e.col)
+    }
+    return invoke(e, ns + '.' + m, rv, argv)
+  }
+  /**
+   * How well `v` fits a declared parameter type: -1 does not fit, 0 cannot
+   * tell (na, an untyped parameter, an empty array), higher fits better.
+   */
+  const typeClass = new Map<string, { k: 'array' | 'map' | 'draw' | 'prim' | 'obj'; elem?: string }>()
+  function typeScore(v: Val, t: string | undefined): number {
+    if (!t || isNa(v)) return 0
+    let tc = typeClass.get(t)
+    if (!tc) {
+      const arr = /^array<(.+)>$/.exec(t)
+      tc = arr
+        ? { k: 'array', elem: arr[1] }
+        : /^(map|matrix)</.test(t)
+          ? { k: 'map' }
+          : /^(line|label|box|table|linefill|polyline)$/.test(t)
+            ? { k: 'draw' }
+            : /^(int|float|bool|string|color)$/.test(t)
+              ? { k: 'prim' }
+              : { k: 'obj' }
+      typeClass.set(t, tc)
+    }
+    if (tc.k === 'array') {
+      if (!(v instanceof PineArray)) return -1
+      const want = tc.elem!
+      if (v.elem) {
+        if (v.elem === want) return 3
+        const prim = /^(int|float)$/
+        return prim.test(v.elem) && prim.test(want) ? 2 : -1
+      }
+      const first = v.items.find((x) => !isNa(x))
+      if (first === undefined) return 1
+      const s = typeScore(first, want)
+      return s < 0 ? -1 : 1 + s
+    }
+    if (tc.k === 'map') return v instanceof PineMap ? 1 : -1
+    if (tc.k === 'draw') return v instanceof DrawRef && v.kind === t ? 2 : -1
+    if (tc.k === 'prim') {
+      if (v instanceof PineObj || v instanceof PineArray || v instanceof PineMap || v instanceof DrawRef)
+        return -1
+      const ok =
+        t === 'bool'
+          ? typeof v === 'boolean'
+          : t === 'string' || t === 'color'
+            ? typeof v === 'string'
+            : typeof v === 'number'
+      return ok ? 1 : 0
+    }
+    // A user type, an enum, chart.point.
+    return v instanceof PineObj && v.type === t ? 2 : -1
+  }
+  /**
+   * The declaration of `fn`'s name that fits these arguments best (by count,
+   * names and declared types), or null when none does. A lone declaration
+   * not called on a built-in value keeps the old lenient behaviour.
+   */
+  function pickFn(
+    fn: FnRef,
+    args: Val[],
+    named: Record<string, Expr>,
+    method: boolean,
+    recvType?: string,
+  ): FnRef | null {
+    const alts = fn.alts ?? [fn]
+    const recv = args[0]
+    const builtinRecv = recv instanceof PineArray || recv instanceof PineMap || recv instanceof DrawRef
+    // One declaration and nothing to tell apart: the old lenient call.
+    if (alts.length === 1 && !recvType && (!method || (fn.method && !builtinRecv))) return fn
+    let best: FnRef | null = null
+    let bestScore = -1
+    for (const c of alts) {
+      if (method && !c.method) continue
+      if (args.length > c.params.length) continue
+      let score = 0
+      for (const k in named) if (!c.params.includes(k)) score = -1
+      for (let i = args.length; i < c.params.length && score >= 0; i++)
+        if (!c.defaults?.[i] && !(c.params[i] in named)) score = -1
+      // An na receiver whose declared type is known must match it.
+      if (recvType && isNa(args[0]) && c.types?.[0] && c.types[0] !== recvType) score = -1
+      for (let i = 0; i < args.length && score >= 0; i++) {
+        const t = typeScore(args[i], c.types?.[i])
+        score = t < 0 ? -1 : score + t
+      }
+      if (score > bestScore) {
+        best = c
+        bestScore = score
+      }
+    }
+    return best
+  }
+  /** The declared type of field `name` on `obj`'s type, when it is a user type. */
+  function fieldType(obj: Val, name: string): string | undefined {
+    if (!(obj instanceof PineObj)) return undefined
+    return types.get(obj.type)?.find((fd) => fd.name === name)?.type
+  }
+  /** `a` / `a.b.c`: re-reading it has no side effects. */
+  function plainPath(x: Expr): boolean {
+    return x.k === 'id' || (x.k === 'get' && plainPath(x.e))
+  }
   /** Run built-in `f` for call node `e`, with `recv` (a method's receiver) first. */
-  function invoke(e: Extract<Expr, { k: 'call' }>, f: string, recv: Val | typeof UNHANDLED): Val {
+  function invoke(
+    e: Extract<Expr, { k: 'call' }>,
+    f: string,
+    recv: Val | typeof UNHANDLED,
+    pre?: Val[],
+  ): Val {
     // input.int/float/bool/string/color/…: constant for the whole run, so a call site is
     // evaluated once (scripts with many settings paid for every input on every bar).
     // input() and input.source() can return a series (close), so they always run.
     const memoInput = recv === UNHANDLED && f.startsWith('input.') && f !== 'input.source'
     if (memoInput && inputMemo.has(e.id)) return inputMemo.get(e.id)!
-    const args = e.args.map(evalExpr)
-    if (recv !== UNHANDLED) args.unshift(recv)
+    const given = pre ?? e.args.map(evalExpr)
+    const args = recv !== UNHANDLED ? [recv, ...given] : given
     const named: Record<string, Val> = {}
     for (const k in e.named) named[k] = evalExpr(e.named[k])
     let r: Val | typeof UNHANDLED
     try {
-      r = callBuiltin(f === e.f ? e : { ...e, f }, args, named)
+      r = callBuiltin(e, args, named, f)
     } catch (err) {
       // A slip inside a built-in (bad argument types) still names the call.
       if (err instanceof PineError) throw err
@@ -2538,9 +2877,10 @@ export function runPine(
     if (memoInput) inputMemo.set(e.id, r)
     return r
   }
-  function callUser(fn: FnRef, node: Extract<Expr, { k: 'call' }>, pre: Val[] = []): Val {
+  /** Call `fn`; `pre` are leading arguments (a method's receiver) or, with `all`, every positional one. */
+  function callUser(fn: FnRef, node: Extract<Expr, { k: 'call' }>, pre: Val[] = [], all = false): Val {
     if (depth > 64) throw new PineError(`Function '${fn.name}' calls itself too deeply`, node.line)
-    const args: Val[] = pre.concat(node.args.map(evalExpr))
+    const args: Val[] = all ? pre.slice() : pre.concat(node.args.map(evalExpr))
     for (const k in node.named) {
       const i = fn.params.indexOf(k)
       if (i < 0) throw new PineError(`'${fn.name}' has no parameter '${k}'`, node.line, node.col)
@@ -2552,11 +2892,31 @@ export function runPine(
     const saveScope = localScope
     const savePath = scopePath
     scopePath = `${scopePath}${loopIter}/${node.id}`
-    let scope = fnScopes.get(scopePath)
+    // Scopes hang off their caller's scope: keyed by the whole path string,
+    // every call hashed a long, freshly built key.
+    const parent = saveScope ?? globals
+    let kids = scopeKids.get(parent)
+    if (!kids) {
+      kids = new Map()
+      scopeKids.set(parent, kids)
+    }
+    const kidKey = loopIter + '/' + node.id
+    let scope = kids.get(kidKey)
     if (!scope) {
       scope = new Map()
-      fnScopes.set(scopePath, scope)
+      kids.set(kidKey, scope)
+    } else {
+      // A function's locals carry forward to the bars since its last call
+      // here (done on entry: walking every scope on every bar was quadratic
+      // for scripts that call functions inside loops).
+      const lb = scopeBar.get(scope)!
+      if (lb < bar)
+        for (const arr of scope.values()) {
+          const v = arr[lb]
+          if (v !== undefined) for (let k = lb + 1; k <= bar; k++) if (arr[k] === undefined) arr[k] = v
+        }
     }
+    scopeBar.set(scope, bar)
     localScope = scope
     fn.params.forEach((p, i) => store(scope!, p, args[i] ?? NA))
     let ret: Val = NA
@@ -2585,15 +2945,32 @@ export function runPine(
   }
   function execInner(s: Stmt): Val {
     switch (s.k) {
-      case 'fn':
-        fns.set(s.name, {
+      case 'fn': {
+        if (fnOf.has(s)) return NA
+        const ref: FnRef = {
           fn: true,
           name: s.name,
           params: s.params,
           defaults: s.defaults,
           method: s.method,
+          types: s.types,
           body: s.body,
-        })
+        }
+        fnOf.set(s, ref)
+        // Same name again: an overload (libraries declare `push` per element type).
+        const prev = fns.get(s.name)
+        if (prev) {
+          const alts = prev.alts ?? [prev]
+          alts.push(ref)
+          for (const r of alts) r.alts = alts
+        } else fns.set(s.name, ref)
+        return NA
+      }
+      case 'enum':
+        if (!enums.has(s.name))
+          enums.set(s.name, new Map(s.members.map((m) => [m.key, new PineEnum(s.name, m.key, m.title)])))
+        return NA
+      case 'import':
         return NA
       case 'type':
         types.set(s.name, s.fields)
@@ -2642,10 +3019,11 @@ export function runPine(
         return evalExpr(s.e)
       case 'assign': {
         const m = localScope ?? globals
-        const key = `${localScope ? scopePath : ''}:${s.name}`
         if (s.mode === 'var' || s.mode === 'varip') {
+          const key = `${localScope ? scopePath : ''}:${s.name}`
           if (!varInit.has(key)) {
             varInit.add(key)
+            if (!localScope) varGlobals.add(s.name)
             store(m, s.name, evalExpr(s.e))
           }
           return NA
@@ -2653,7 +3031,8 @@ export function runPine(
         const fdot = s.name.indexOf('.')
         if (fdot > 0 && isVar(s.name.slice(0, fdot))) {
           // `p.price := x`: set a field of the object in p.
-          const path = s.name.split('.')
+          const path = pathOf(s.name, fdot).flds.slice()
+          path.unshift(pathOf(s.name, fdot).head)
           const fld = path.pop()!
           const o = lookup(path.join('.'), 0, s.line)
           if (!(o instanceof PineObj)) throw new PineError(`Cannot set field '${fld}' of ${isNa(o) ? 'an na object' : "'" + path.join('.') + "'"}`, s.line)
@@ -2678,6 +3057,7 @@ export function runPine(
         if (s.mode === 'var') {
           varInit.add(key)
           s.names.forEach((nm) => varInit.add(`${localScope ? scopePath : ''}:${nm}`))
+          if (!localScope) s.names.forEach((nm) => varGlobals.add(nm))
         }
         const v = evalExpr(s.e)
         const m = localScope ?? globals
@@ -2741,15 +3121,13 @@ export function runPine(
     }
     return ret
   }
-  // `var` values (and a function's locals) carry forward to the next bar.
+  // `var` values carry forward to the next bar (a function's locals: see callUser).
   const carry = () => {
     if (bar === 0) return
-    for (const [k, arr] of globals)
-      if (arr[bar] === undefined && arr[bar - 1] !== undefined && varInit.has(`:${k}`))
-        arr[bar] = arr[bar - 1]
-    for (const [, sc] of fnScopes)
-      for (const [, arr] of sc)
-        if (arr[bar] === undefined && arr[bar - 1] !== undefined) arr[bar] = arr[bar - 1]
+    for (const k of varGlobals) {
+      const arr = globals.get(k)
+      if (arr && arr[bar] === undefined && arr[bar - 1] !== undefined) arr[bar] = arr[bar - 1]
+    }
   }
   for (bar = 0; bar < n; bar++) {
     carry()

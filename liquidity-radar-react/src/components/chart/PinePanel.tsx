@@ -108,8 +108,14 @@ export function PinePanel({ store = mainIndicatorStore }: { store?: IndicatorSto
 
   /** The last compile was a strategy() (Add then opens the tester). */
   const isStrategy = useRef(false)
-  const compile = (): boolean => {
+  /** `retry` runs again once the TradingView libraries the script imports have downloaded. */
+  const compile = (retry?: () => void): boolean => {
     const r = checkScript(code)
+    if (r.loading) {
+      setMsg({ kind: 'ok', text: r.error || 'Loading TradingView libraries…' })
+      void r.loading.then(() => (retry ? retry() : compile()))
+      return false
+    }
     if (r.error) {
       const m = /^Line (\d+)/.exec(r.error)
       setMsg({ kind: 'err', text: r.error, line: m ? Number(m[1]) : undefined })
@@ -133,7 +139,7 @@ export function PinePanel({ store = mainIndicatorStore }: { store?: IndicatorSto
   }
   const title = () => name.trim() || scriptTitle(code)
   const add = () => {
-    if (!compile()) return
+    if (!compile(add)) return
     if (indicatorCount() >= maxIndicators()) {
       setMsg({ kind: 'err', text: 'Indicator limit reached — remove one first.' })
       return
@@ -148,12 +154,12 @@ export function PinePanel({ store = mainIndicatorStore }: { store?: IndicatorSto
     }
   }
   const update = () => {
-    if (!inst || !compile()) return
+    if (!inst || !compile(update)) return
     updatePineScript(inst.uid, code, title())
     setMsg({ kind: 'ok', text: 'Updated "' + title() + '" on the chart.' })
   }
   const save = () => {
-    if (!compile()) return
+    if (!compile(save)) return
     const it = saveScript(title(), code, savedId)
     if (!it) {
       setMsg({ kind: 'err', text: 'My scripts is full — delete one first.' })
@@ -287,7 +293,7 @@ export function PinePanel({ store = mainIndicatorStore }: { store?: IndicatorSto
       </div>
 
       <div className="pine-actions">
-        <button type="button" className="pine-btn" onClick={compile}>
+        <button type="button" className="pine-btn" onClick={() => compile()}>
           Compile
         </button>
         {inst ? (
