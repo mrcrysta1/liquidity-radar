@@ -253,6 +253,8 @@ export type DrawingCommand =
   | { kind: 'clone' }
   | { kind: 'order'; to: 'front' | 'back' }
   | { kind: 'editText' }
+  /** Hide or show every drawing on the coin at once. */
+  | { kind: 'setAllHidden'; hidden: boolean }
 let onCommand: ((cmd: DrawingCommand) => void) | null = null
 export function onDrawingCommand(fn: (cmd: DrawingCommand) => void): void {
   onCommand = fn

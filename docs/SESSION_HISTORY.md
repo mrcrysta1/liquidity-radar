@@ -46,6 +46,14 @@ Entry format:
   library scripts get an 8 s worker budget, then the newest-bars window.
 - Open: /api/pine-lib only exists on Vercel (not `vite dev`); curved polylines
   draw straight; closed-source libraries cannot be loaded.
+## 2026-12-23 — Hide/show all + remove all + favourites in the drawing menu
+- Asked: hide/show all indicators and drawings in the drawing edit menu,
+  remove-all options, and favourite drawing items; ship straight to production.
+- Done: drawing menu Edit section gets Hide all drawings, Hide all indicators,
+  Remove all drawings (undo restores), Remove all indicators (confirm); a
+  Favourites group at the top of the menu; eye button on the left toolbar
+  hides/shows drawings + indicators together. New chart command setAllHidden.
+- Checks: tsc, eslint, 328/328 tests, build all pass.
 
 ## 2026-12-20 — Bot funding history from the Binance archive
 - Asked: the bot's runners (GitHub Actions, US) get HTTP 451 from
