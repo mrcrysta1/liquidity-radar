@@ -1,0 +1,20 @@
+// The Pro Desk's sections. Each one lives in its own folder and is loaded
+// only when its sub-tab is opened, so adding a section never grows the
+// first screen.
+import type { ComponentType } from 'react'
+
+export type ProSection = {
+  id: string
+  label: string
+  sub: string
+  load: () => Promise<ComponentType>
+}
+
+export const PRO_SECTIONS: ProSection[] = [
+  { id: 'derivatives', label: 'Derivatives', sub: 'Funding, open interest, long/short, basis and taker flow across exchanges', load: () => import('./derivatives').then((m) => m.DerivativesPanel) },
+  { id: 'options', label: 'Options', sub: 'Deribit options: max pain, open interest by strike, put/call, IV smile, DVOL', load: () => import('./options').then((m) => m.OptionsPanel) },
+  { id: 'whales', label: 'Whale Tracker', sub: 'Top Hyperliquid wallets: open positions, entry, liquidation price, PnL', load: () => import('./whales').then((m) => m.WhalesPanel) },
+  { id: 'heatmaps', label: 'Heatmaps', sub: 'RSI heatmap and divergence scanner across coins and timeframes', load: () => import('./heatmaps').then((m) => m.HeatmapsPanel) },
+  { id: 'macro', label: 'Macro', sub: 'Stablecoin supply, Coinbase premium, treasuries and cycle indicators', load: () => import('./macro').then((m) => m.MacroPanel) },
+  { id: 'tools', label: 'Trader Tools', sub: 'Position size, liquidation price and PnL calculators, plus your trade journal', load: () => import('./tools').then((m) => m.ToolsPanel) },
+]

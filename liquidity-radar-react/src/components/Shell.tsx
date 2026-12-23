@@ -138,6 +138,8 @@ import { WhenTab } from './WhenTab'
 import { WhenIdle } from './WhenIdle'
 const loadSettings = () => import('./SettingsPage')
 const loadScreener = () => import('./screener/Screener')
+const loadProDesk = () => import('./pro/ProDesk')
+const ProDesk = lazy(() => loadProDesk().then((m) => ({ default: m.ProDesk })))
 const SettingsPage = lazy(() => loadSettings().then((m) => ({ default: m.SettingsPage })))
 const Screener = lazy(() => loadScreener().then((m) => ({ default: m.Screener })))
 const AiAssistant = lazy(() => import('./chat/AiAssistant').then((m) => ({ default: m.AiAssistant })))
@@ -380,6 +382,11 @@ export function Shell() {
         <Guard name="Market"><WhenTab tab="market"><MarketTab /></WhenTab></Guard>
       </section>
       
+      <section className="tab-section" id="tab-pro">
+        <DashHead zone="analytics" name="Pro Desk" sub="Derivatives, options, whales, heatmaps, macro and trader tools from free public data" />
+        <Guard name="Pro Desk"><WhenTab tab="pro" prefetch={loadProDesk}><Suspense fallback={<TabLoading />}><ProDesk /></Suspense></WhenTab></Guard>
+      </section>
+
       <section className="tab-section" id="tab-bubbles">
         <Guard name="Bubbles"><WhenTab tab="bubbles" prefetch={loadBubbles}><Suspense fallback={<TabLoading />}><BubblesCanvas /></Suspense></WhenTab></Guard>
       </section>

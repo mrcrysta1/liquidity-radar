@@ -27,6 +27,7 @@ type TabId =
   | 'news'
   | 'neuralnet'
   | 'selflearn'
+  | 'pro'
   | 'settings'
 
 const S = {
@@ -85,6 +86,13 @@ function NavIcon({ id }: { id: TabId }) {
           <rect x="5" y="11" width="3.4" height="6.6" rx="1" {...S} />
           <rect x="10.3" y="6.6" width="3.4" height="11" rx="1" {...S} />
           <rect x="15.6" y="9" width="3.4" height="8.6" rx="1" {...S} />
+        </svg>
+      )
+    case 'pro':
+      return (
+        <svg {...p}>
+          <path d="M4 19V9m5 10V5m5 14v-7m5 7V8" {...S} />
+          <path d="M3 19.5h18" {...S} opacity=".55" />
         </svg>
       )
     case 'bubbles':
@@ -153,6 +161,7 @@ const NAV: Array<{ id: TabId; label: string; key: string; group: string }> = [
   { id: 'signals', label: 'Signals', key: 'S', group: 'trade' },
   { id: 'screener', label: 'Screener', key: '', group: 'trade' },
   { id: 'analysis', label: 'Analysis', key: 'A', group: 'trade' },
+  { id: 'pro', label: 'Pro Desk', key: 'P', group: 'trade' },
   { id: 'neuralnet', label: 'Neural Net', key: '', group: 'trade' },
   { id: 'selflearn', label: 'Self Learning', key: '', group: 'trade' },
   { id: 'market', label: 'Market', key: 'M', group: 'explore' },

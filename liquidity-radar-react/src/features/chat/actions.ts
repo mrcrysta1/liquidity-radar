@@ -25,6 +25,7 @@ export const TABS: Array<{ id: string; label: string; what: string; words: strin
   { id: 'analysis', label: 'Analysis', what: 'liquidation heatmap, volume profile, order flow, liquidation levels, Fibonacci zones', words: ['analysis', 'heatmap', 'liquidation heatmap'] },
   { id: 'neuralnet', label: 'Neural Net', what: 'model predictions, AI insights, market sentiment, top movers', words: ['neural net', 'neural', 'ai prediction', 'predictions'] },
   { id: 'selflearn', label: 'Self Learning', what: 'paper-trading engine, its models, trades, learning log, server bot', words: ['self learning', 'self-learning', 'paper trading', 'learning lab', 'bot'] },
+  { id: 'pro', label: 'Pro Desk', what: 'cross-exchange funding, open interest, long/short, basis, options max pain and IV, Hyperliquid whale positions, RSI heatmap, stablecoins, position size and liquidation calculators, trade journal', words: ['pro desk', 'pro', 'derivatives', 'options', 'max pain', 'whale tracker', 'rsi heatmap', 'calculator', 'journal'] },
   { id: 'market', label: 'Market', what: 'top coins, futures, meme coins, gainers and losers', words: ['market', 'markets', 'gainers', 'losers', 'top coins'] },
   { id: 'bubbles', label: 'Bubbles', what: 'visual bubble map of movers', words: ['bubbles', 'bubble'] },
   { id: 'news', label: 'News', what: 'crypto news with sentiment, trending coins, economic calendar', words: ['news', 'headlines', 'calendar', 'economic calendar'] },
