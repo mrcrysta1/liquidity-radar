@@ -26,6 +26,22 @@ Entry format:
 
 ---
 
+## 2026-12-20 — Regime switching test: not passed
+- Asked: run each strategy only in the BTC regimes where it worked (flat
+  otherwise); pre-register, design to 2024, test 2025 → now once.
+- Done (branch research/regime-switch): plan
+  docs/research/regime-switch-plan-2026-12-20.md committed before the run;
+  src/research/regime.ts + scripts/regime-switch.ts (`npm run
+  regime-switch`), tests test/research-regime.test.ts (no look-ahead in
+  both regime classifiers); results docs/research/regime-switch-2026-12-20.md.
+- Status/numbers: map (BTC EMA(300) × volatility) bull-calm X2, bull-volatile
+  C6, bear-calm F1X + C2 short, bear-volatile C6. Unseen: 67.7R, +0.051R per
+  trade (−0.136 … +0.237), return/DD 1.01 vs F1 alone 31.9R, +0.033R, 0.48.
+  Failed 2 of 5 checks: positive in only 3 of 8 quarters, and the map is not
+  stable (bear-volatile long). No bot change; trading-bot.yml untouched.
+- Open: nothing; the k-means variant did better but is secondary and also
+  unstable — only a new pre-registered test could pursue it.
+
 ## 2026-12-20 — Positioning filter study on F1 and C2 (research, not passed)
 - Asked: a pre-registered study using Binance's 5-minute futures positioning
   archive (OI, top-trader / account long-short ratios, taker volume ratio) as
