@@ -31,6 +31,8 @@ import { newsAlertTick } from './news/alerts.ts'
 import { mlEvalTick } from './research/calib.ts'
 import { reportTick } from './research/report.ts'
 import { Alerts } from './bot/alerts.ts'
+import { loadVolModel } from './bot/volsizing.ts'
+import { OrderflowRecorder, saveRows } from './bot/orderflow.ts'
 
 if (existsSync('.env')) process.loadEnvFile('.env')
 const env = process.env
@@ -126,6 +128,8 @@ const cfg: TraderConfig = {
   realSymbols: REAL_SYMBOLS,
   // Closed bars kept between ticks, shared by every market: fetched when a new bar is due, not every tick.
   barCache: new BarCache(),
+  // BOT_VOL_SIZING=1: F1 risk × clip(target / forecast 7-day vol, 0.5, 1.5) (docs/research/vol-sizing-2026-12-20.md). Off by default.
+  volSizing: env.BOT_VOL_SIZING === '1' ? loadVolModel() : undefined,
   // Each plan also shows how it would be sized on a small real-money account.
   previewEquity: num(env.BOT_PREVIEW_EQUITY, 100),
   risk: {
@@ -176,7 +180,7 @@ for (let attempt = 1; ; attempt++) {
   }
 }
 if (HANDOFF) console.log(new Date().toISOString(), `bot run started · until ${new Date(DEADLINE).toISOString()}`)
-else if (!ONCE) await store.event('info', null, `bot starting on ${ex.base} (${ex.isTestnet ? 'TESTNET' : 'MAINNET'}) · mode ${cfg.mode}${SLOTS ? ' · strategies ' + SLOTS.map((s) => `${s.id}:${s.state}${s.symbols ? `@${s.symbols.length} markets` : "@all"}`).join(', ') : ''} · ${SYMBOLS.join(', ')} · ${cfg.interval} bars · risk ${(cfg.risk.riskPerTrade * 100).toFixed(2)}%/trade · bracket ${BRACKET.slAtr}/${BRACKET.tpAtr} ATR over ${BRACKET.horizon} bars · max ${cfg.setup.maxOpen} open, ${cfg.setup.maxTradesPerDay}/day${cfg.mode === 'hybrid' ? ` · real: ${REAL_SYMBOLS.join(', ')} · heat ≤ ${(cfg.risk.maxSideRisk! * 100).toFixed(1)}%/side, ${(cfg.risk.maxTotalRisk! * 100).toFixed(1)}% total` : ''}`)
+else if (!ONCE) await store.event('info', null, `bot starting on ${ex.base} (${ex.isTestnet ? 'TESTNET' : 'MAINNET'}) · mode ${cfg.mode}${SLOTS ? ' · strategies ' + SLOTS.map((s) => `${s.id}:${s.state}${s.symbols ? `@${s.symbols.length} markets` : "@all"}`).join(', ') : ''} · ${SYMBOLS.join(', ')} · ${cfg.interval} bars · risk ${(cfg.risk.riskPerTrade * 100).toFixed(2)}%/trade · bracket ${BRACKET.slAtr}/${BRACKET.tpAtr} ATR over ${BRACKET.horizon} bars · max ${cfg.setup.maxOpen} open, ${cfg.setup.maxTradesPerDay}/day${cfg.mode === 'hybrid' ? ` · real: ${REAL_SYMBOLS.join(', ')} · heat ≤ ${(cfg.risk.maxSideRisk! * 100).toFixed(1)}%/side, ${(cfg.risk.maxTotalRisk! * 100).toFixed(1)}% total` : ''}${cfg.volSizing ? ` · F1 vol sizing on (model ${cfg.volSizing.version})` : ''}`)
 
 // Each market starts on its own: one whose setup fails (a slow link, or a
 // rejection such as -4067) is retried with a bounded backoff from the trading
@@ -202,6 +206,18 @@ if (ONCE && setupQueue.ready.length === 0 && !(await store.openSymbols().catch((
   await db.end().catch(() => {})
   process.exit(1)
 }
+
+// BOT_RECORD_ORDERFLOW=1: record the order-flow features Binance keeps no history
+// of (book depth, whale trades, perp OI / premium / long-short, liquidations)
+// into orderflow_bars, one row per market per bar (bot/orderflow.ts). Data
+// collection only, in the background: it never delays or changes a trade.
+const orderflow =
+  env.BOT_RECORD_ORDERFLOW === '1' && !ONCE && cfg.interval === '4h'
+    ? new OrderflowRecorder(SYMBOLS, {
+        stepMs: INTERVAL_MS[cfg.interval],
+        write: (rows) => saveRows(db, rows),
+      })
+    : null
 
 let stopping = false
 let lastEquityAt = 0
@@ -255,6 +271,8 @@ async function mirrorAccount(now: number): Promise<void> {
 }
 async function tick(): Promise<void> {
   const now = Date.now()
+  // Synchronous and never throws: it only schedules its background samples and writes.
+  orderflow?.tick(now)
   const control = await store.getState<{ enabled?: boolean }>('control', { enabled: true })
   // A missing USDT row or a failed read is "unknown", not 0: reading it as 0
   // would trip the drawdown kill switch. The limits cannot be checked, so no
@@ -352,6 +370,7 @@ async function loop(): Promise<void> {
 async function shutdown(): Promise<void> {
   if (stopping) return
   stopping = true
+  orderflow?.stop()
   // Let the tick in flight finish first (no new entries start once stopping is
   // set): exiting mid-tick could leave a filled entry without its stop. The
   // next run's stop check (trader.ts ensureStop) is the second line of defence.
