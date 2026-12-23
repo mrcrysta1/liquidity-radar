@@ -30,7 +30,8 @@
     "vol-sizing": "node scripts/vol-sizing.ts",
     "weekly-report": "node scripts/weekly-report.ts",
     "ml2-positioning": "node scripts/ml2-positioning.ts",
-    "regime-switch": "node scripts/regime-switch.ts"
+    "regime-switch": "node scripts/regime-switch.ts",
+    "maker-entries": "node scripts/maker-entries.ts"
   },
   "dependencies": {
     "pg": "^8.23.0"

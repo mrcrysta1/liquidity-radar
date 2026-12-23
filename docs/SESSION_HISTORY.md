@@ -26,6 +26,26 @@ Entry format:
 
 ---
 
+## 2026-12-20 — Maker (post-only) entries for F1: measured, not implemented
+- Asked: cut execution cost by entering F1 with a post-only limit (maker fee)
+  instead of a market order, but measure first: live slippage and fees, then
+  simulate on history (k ticks, wait N min, then market). Choose k/N on data
+  before 2025 and report 2025 → now separately. Implement behind an off-by-default
+  env var only if the unseen net saving is positive.
+- Done (branch feat/bot-maker-entries): research only, no bot change.
+  docs/research/maker-entries-2026-12-20.md, `npm run maker-entries`
+  (scripts/maker-entries.ts, src/research/maker.ts + test).
+- Status/numbers: live F1 (12 testnet trades): fee 0.04% per leg
+  (0.0095R per trade), entry slippage mean 9 bps / median 0 (0.0086R). The
+  stop is about 8% wide, so a cost leg is worth very little in R. Best setting
+  (limit at the price, wait 60 min, then market): fill rate 97.6% / 96.1%,
+  saving +0.0034R design and +0.0025R unseen (range −0.0026 … +0.0075).
+  That is zero, and fragile (N ≤ 30: ≈ 0). Missed entries cost −0.17R each
+  because the breakout keeps running. Upper bound with every entry filled:
+  +0.0096R.
+- Open: rerun if mainnet entry slippage turns out ≥ 5 bps (at 5 bps the
+  saving is +0.008R, significant).
+
 ## 2026-12-20 — Regime switching test: not passed
 - Asked: run each strategy only in the BTC regimes where it worked (flat
   otherwise); pre-register, design to 2024, test 2025 → now once.
