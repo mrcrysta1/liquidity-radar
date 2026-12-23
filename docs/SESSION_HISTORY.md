@@ -26,6 +26,38 @@ Entry format:
 
 ---
 
+## 2026-12-20 — Bot: order-flow recorder (data collection only)
+- Asked: start recording, from now on, the order-flow features Binance keeps
+  no history of (book depth/imbalance, whale trades, perp liquidations / book
+  / OI / premium), one compact row per market per 4h bar, so a model can
+  learn from them in 3–6 months; private table, small storage, never delay
+  trading; on in trading-bot.yml.
+- Done (branch feat/bot-orderflow-recorder): src/bot/orderflow.ts
+  (OrderflowRecorder: 8 samples per bar per market, staggered 5 s apart,
+  serial in the background; tick() only schedules; writes fire-and-forget
+  with error logging) + sql/015_orderflow_bars.sql (RLS on, no anon policy,
+  anon/authenticated revoked). bot.ts calls it at the top of every tick
+  behind `BOT_RECORD_ORDERFLOW=1`; trading-bot.yml applies 015 and sets it on.
+  Columns: spot USD within ±0.5/1/2 % per side, spread, ±1 % imbalance at the
+  last sample, sampled aggTrades (deduped by id) with whale buys/sells at a
+  fixed per-market size; perp USD within ±0.1/0.25 % (the 1000-level REST book
+  reaches only ~±0.27 % on BTC), OI in USD, premium, global long/short ratio;
+  liquidations from !forceOrder@arr with the stream's coverage of the bar.
+  Not recorded: anything klines/funding/premium klines give historically
+  (taker volume, CVD, funding).
+- Status/numbers: GitHub's US runners get the spot columns only (fapi and
+  fstream are HTTP 451 → perp and liquidation columns null; perp re-probed
+  hourly, socket with backoff to 10 min). 144 rows a day, ~200 B each →
+  ~10 MB a year. Spot load ~1.7k weight per sampling round (BTC/ETH need the
+  5000-level book, weight 250), ~13.6k per bar, under 1k/min at peak (limit
+  6000). Worker tests 308 pass (9 new: stubbed fetch / WebSocket, PGlite
+  for 015). A live probe (2-min bars, BTC/ETH/TRX, from a non-US PC) filled
+  every column family, perp and liquidations included.
+- Open: on Fly.io (#277) the perp + liquidation columns fill too: add
+  015_orderflow_bars to scripts/apply-bot-schema.mjs and
+  BOT_RECORD_ORDERFLOW = "1" to fly.toml (whichever PR merges second).
+  A bar in progress at a run hand-over is written partially (n_spot < 8).
+
 ## 2026-12-23 — Pine: TradingView library imports (Auto Chart Patterns)
 - Asked: scripts that run on TradingView fail in our Pine block (e.g.
   Trendoscope "Auto Chart Patterns": `Line 24, col 8: Unexpected

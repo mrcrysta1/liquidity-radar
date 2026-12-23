@@ -32,6 +32,7 @@ import { mlEvalTick } from './research/calib.ts'
 import { reportTick } from './research/report.ts'
 import { Alerts } from './bot/alerts.ts'
 import { loadVolModel } from './bot/volsizing.ts'
+import { OrderflowRecorder, saveRows } from './bot/orderflow.ts'
 
 if (existsSync('.env')) process.loadEnvFile('.env')
 const env = process.env
@@ -206,6 +207,18 @@ if (ONCE && setupQueue.ready.length === 0 && !(await store.openSymbols().catch((
   process.exit(1)
 }
 
+// BOT_RECORD_ORDERFLOW=1: record the order-flow features Binance keeps no history
+// of (book depth, whale trades, perp OI / premium / long-short, liquidations)
+// into orderflow_bars, one row per market per bar (bot/orderflow.ts). Data
+// collection only, in the background: it never delays or changes a trade.
+const orderflow =
+  env.BOT_RECORD_ORDERFLOW === '1' && !ONCE && cfg.interval === '4h'
+    ? new OrderflowRecorder(SYMBOLS, {
+        stepMs: INTERVAL_MS[cfg.interval],
+        write: (rows) => saveRows(db, rows),
+      })
+    : null
+
 let stopping = false
 let lastEquityAt = 0
 /** Last equity actually read; shown in the heartbeat when a read fails. */
@@ -258,6 +271,8 @@ async function mirrorAccount(now: number): Promise<void> {
 }
 async function tick(): Promise<void> {
   const now = Date.now()
+  // Synchronous and never throws: it only schedules its background samples and writes.
+  orderflow?.tick(now)
   const control = await store.getState<{ enabled?: boolean }>('control', { enabled: true })
   // A missing USDT row or a failed read is "unknown", not 0: reading it as 0
   // would trip the drawdown kill switch. The limits cannot be checked, so no
@@ -355,6 +370,7 @@ async function loop(): Promise<void> {
 async function shutdown(): Promise<void> {
   if (stopping) return
   stopping = true
+  orderflow?.stop()
   // Let the tick in flight finish first (no new entries start once stopping is
   // set): exiting mid-tick could leave a filled entry without its stop. The
   // next run's stop check (trader.ts ensureStop) is the second line of defence.
