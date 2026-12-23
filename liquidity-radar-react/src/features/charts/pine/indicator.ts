@@ -23,6 +23,7 @@ import type { Series } from '../indicators/math'
 import { runPine } from './runtime.ts'
 import type { InputValue, PineInput, PineResult, PineShape, StrategyReport } from './runtime.ts'
 import { onSecurityData, requestSecurity, securityData } from './securityFeed.ts'
+import { isLibraryLoading, librariesFor, loadLibraries, onLibrariesLoaded } from './libraries.ts'
 
 export const PINE_TYPE = 'pine'
 /** Longest script kept (characters) — it is persisted with the chart. 32000 → 48000 for
@@ -76,8 +77,14 @@ export function scriptTitle(src: string): string {
   return cleanTitle(m ? m[1] : 'Pine script')
 }
 
+/** Bumped when TradingView libraries arrive: scripts that import them run again. */
+let libGen = 0
+const hasImports = (src: string) => /^[ \t]*import[ \t]/m.test(src)
 const signature = (inst: PineInstance) =>
-  (inst.script || '') + '\u0000' + JSON.stringify(inst.pineInputs || {})
+  (inst.script || '') +
+  '\u0000' +
+  JSON.stringify(inst.pineInputs || {}) +
+  (hasImports(inst.script || '') ? '\u0000' + libGen : '')
 
 function outputKind(style: string): OutputDef['kind'] {
   if (style === 'histogram' || style === 'columns') return 'histogram'
@@ -324,11 +331,17 @@ export function pineMeta(inst: PineInstance): Built {
   const hit = meta.get(sig)
   if (hit) return hit
   let b: Built
+  // Library-based scripts (pattern scanners) are heavy: a short probe is
+  // enough to learn their inputs and outputs, and it runs on the page.
+  const probe = hasImports(inst.script || '') ? probeCandles().slice(-40) : probeCandles()
   try {
     b = build(
       inst,
-      runPine(inst.script || '', probeCandles(), inst.pineInputs, { maxMs: 600 }),
-      probeCandles(),
+      runPine(inst.script || '', probe, inst.pineInputs, {
+        maxMs: hasImports(inst.script || '') ? 2000 : 600,
+        libraries: librariesFor(inst.script || ''),
+      }),
+      probe,
     )
   } catch (e) {
     b = failed(inst, e, /overlay\s*=\s*true/.test(inst.script || ''), [])
@@ -338,12 +351,25 @@ export function pineMeta(inst: PineInstance): Built {
   return b
 }
 
-/** Compile + probe-run a source: null when it runs, else the error text. */
-export function checkScript(src: string): { error: string | null; result?: PineResult } {
+/**
+ * Compile + probe-run a source: null when it runs, else the error text.
+ * `loading` is set while the TradingView libraries it imports download:
+ * check again when it resolves.
+ */
+export function checkScript(src: string): {
+  error: string | null
+  result?: PineResult
+  loading?: Promise<void>
+} {
   try {
-    return { error: null, result: runPine(src, probeCandles(), {}, { maxMs: 1500 }) }
+    const libraries = librariesFor(src)
+    return {
+      error: null,
+      result: runPine(src, probeCandles(), {}, { maxMs: libraries ? 4000 : 1500, libraries }),
+    }
   } catch (e) {
-    return { error: e instanceof Error ? e.message : String(e) }
+    const error = e instanceof Error ? e.message : String(e)
+    return isLibraryLoading(e) ? { error, loading: loadLibraries(src) } : { error }
   }
 }
 
@@ -412,12 +438,28 @@ function mintickOf(candles: CandleFlat[]): number {
   const d = a >= 100 ? 2 : a >= 1 ? 4 : a >= 0.01 ? 5 : a >= 0.0001 ? 6 : 8
   return Number((10 ** -d).toFixed(d))
 }
-function runOpts(candles: CandleFlat[], uid?: string) {
+function runOpts(candles: CandleFlat[], uid?: string, script = '') {
   const keys = uid ? secKeys.get(uid) : undefined
   const security =
     keys && candles.length ? securityData(keys, candles[0].t, candles[candles.length - 1].t) : undefined
-  return { ticker: chartSym, period: chartPeriod, mintick: mintickOf(candles), security }
+  // Throws while an imported library is still downloading (see ./libraries).
+  const libraries = librariesFor(script)
+  return { ticker: chartSym, period: chartPeriod, mintick: mintickOf(candles), security, libraries }
 }
+/**
+ * Worker budget: scripts built on TradingView libraries (pattern scanners
+ * and the like) do far more per bar than a plain indicator; they run off
+ * the page, so they get more room before the newest-bars window kicks in.
+ */
+const workerMs = (script: string) => (hasImports(script) ? WORKER_MAX_MS * 2 : WORKER_MAX_MS)
+
+// Libraries arrived: forget probe results that failed for want of them and redraw.
+onLibrariesLoaded(() => {
+  libGen++
+  meta.clear()
+  resultListeners.slice().forEach((fn) => fn())
+  queueMicrotask(() => statusListeners.slice().forEach((fn) => fn()))
+})
 
 // ---- request.security(): bars fetched on the page (./securityFeed) ----
 /** The keys each instance's last run asked for. */
@@ -552,7 +594,7 @@ function onWorkerResult(msg: {
         script: job.inst.script || '',
         candles: slice.map((k) => ({ t: k.t, o: k.o, h: k.h, l: k.l, c: k.c, v: k.v })),
         inputs: job.inst.pineInputs || {},
-        opts: { ...runOpts(slice, job.inst.uid), maxMs: WORKER_MAX_MS },
+        opts: { ...runOpts(slice, job.inst.uid, job.inst.script), maxMs: workerMs(job.inst.script || '') },
       })
       return
     }
@@ -604,6 +646,15 @@ export function pineLive(inst: PineInstance, candles: CandleFlat[]): IndicatorDe
     if (win && win.sig !== sig) windowOf.delete(inst.uid)
     const run = win && win.sig === sig && candles.length > win.n ? candles.slice(-win.n) : candles
     const bars = run.map((k) => ({ t: k.t, o: k.o, h: k.h, l: k.l, c: k.c, v: k.v }))
+    let opts: ReturnType<typeof runOpts>
+    try {
+      opts = runOpts(run, inst.uid, inst.script)
+    } catch (e) {
+      // An imported library is still downloading (or failed): say so until it lands.
+      const m = pineMeta(inst)
+      store(inst, failed(inst, e, m.status.overlay, m.status.inputs), 0, { sig, shape, last })
+      return live.get(inst.uid)!.def
+    }
     jobs.set(id, { inst, sig, shape, last, candles: run, window: run.length < candles.length ? run.length : undefined })
     inFlight.set(inst.uid, id)
     w.postMessage({
@@ -611,14 +662,14 @@ export function pineLive(inst: PineInstance, candles: CandleFlat[]): IndicatorDe
       script: inst.script || '',
       candles: bars,
       inputs: inst.pineInputs || {},
-      opts: { ...runOpts(run, inst.uid), maxMs: WORKER_MAX_MS },
+      opts: { ...opts, maxMs: workerMs(inst.script || '') },
     })
     return shown
   }
   const t0 = Date.now()
   let b: Built
   try {
-    const r = runPine(inst.script || '', candles, inst.pineInputs, runOpts(candles, inst.uid))
+    const r = runPine(inst.script || '', candles, inst.pineInputs, runOpts(candles, inst.uid, inst.script))
     b = build(inst, r, candles)
     afterRun(inst.uid, r, candles)
   } catch (e) {

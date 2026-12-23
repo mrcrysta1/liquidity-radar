@@ -265,6 +265,18 @@ describe('HomeDashboard', () => {
     expect(within(t).getByText(/Coinbase 65,465\.40/)).toBeInTheDocument()
   })
 
+  it('venues and liquidity tiles: a market no venue lists says so instead of waiting forever', () => {
+    state.symbol = 'EURUSD'
+    state.crossEx = [
+      { id: 'binance', name: 'Binance', kind: 'spot', usd: false, err: 'no market' },
+      { id: 'coinbase', name: 'Coinbase', kind: 'spot', usd: true, err: 'no market' },
+    ] as unknown as typeof state.crossEx
+    render(<HomeDashboard />)
+    expect(within(tile('Cross-Exchange')).getByText('No public venue lists EURUSD.')).toBeInTheDocument()
+    expect(within(tile('Liquidity')).getByText('No order book on Binance for EURUSD.')).toBeInTheDocument()
+    expect(screen.queryByText('Polling public venues…')).toBeNull()
+  })
+
   it('liquidations tile: last-hour totals by side', () => {
     fillState()
     render(<HomeDashboard />)
