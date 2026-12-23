@@ -31,7 +31,8 @@
     "weekly-report": "node scripts/weekly-report.ts",
     "ml2-positioning": "node scripts/ml2-positioning.ts",
     "regime-switch": "node scripts/regime-switch.ts",
-    "maker-entries": "node scripts/maker-entries.ts"
+    "maker-entries": "node scripts/maker-entries.ts",
+    "xs-ranking": "node scripts/xs-ranking.ts"
   },
   "dependencies": {
     "pg": "^8.23.0"

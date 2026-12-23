@@ -26,6 +26,28 @@ Entry format:
 
 ---
 
+## 2026-12-20 — Cross-sectional (market-neutral) ranking research: FAILED
+- Asked: test ranking coins against each other (long the top, short the
+  bottom, equal dollar) so the market's direction cancels; simple factors
+  (momentum, reversal, volatility, funding carry, volume change) and an ML
+  ranker; bot's 24 markets and a point-in-time top-80 perp universe; design
+  ≤ 2024-12, unseen 2025-01 → now run once; paper design only if it passes.
+- Done (branch research/xs-ranking): plan pre-registered and committed first
+  (docs/research/xs-ranking-plan-2026-12-20.md); radar-worker/src/research/xs.ts
+  (ranking, legs, beta-neutral sizing, drift/turnover/cost simulator, Sharpe,
+  beta, weekly block bootstrap, ridge) + scripts/xs-ranking.ts / xs-data.ts
+  (`npm run xs-ranking`, `-- --unseen`, `-- --diag`); Binance perp daily
+  klines + funding cached in radar-worker/.scratch/xs; 11 unit tests.
+  Results: docs/research/xs-ranking-2026-12-20.md.
+- Status/numbers (unseen, after 0.10%/leg + real funding): U24 factor
+  composite Sharpe −1.27 (−29%/yr, DD 54%, β −0.10); U24 ML GBDT +0.60
+  (+13%/yr, DD 26%, β −0.23, range includes 0); U80 factor composite +0.11
+  (−0.3%/yr, DD 31%, β −0.12); U80 ML GBDT −0.34 (−16%/yr, DD 42%, β +0.09).
+  All four FAIL; betas stayed small, but no relative skill survives costs.
+- Open: none — stops as planned (no second round, nothing wired into the
+  bot). Possible new proposal only: funding-carry alone, or an ML target of
+  volatility-scaled return instead of rank.
+
 ## 2026-12-20 — Maker (post-only) entries for F1: measured, not implemented
 - Asked: cut execution cost by entering F1 with a post-only limit (maker fee)
   instead of a market order, but measure first: live slippage and fees, then
