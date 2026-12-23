@@ -10,6 +10,8 @@ import { aggregateByCoin, nearLiquidation, parseAccount, parseFills, parseLeader
 import type { Account, CoinBias, Fill, LeaderRow, Position } from './math'
 
 export const LEADERBOARD_URL = 'https://stats-data.hyperliquid.xyz/Mainnet/leaderboard'
+const PROXY_BASE: string = (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_PROXY_BASE ?? ''
+const LEADERBOARD_PROXY = PROXY_BASE + '/api/hl-leaderboard'
 export const INFO_URL = 'https://api.hyperliquid.xyz/info'
 export const LEADERBOARD_TTL_MS = 5 * 60_000
 export const SWEEP_TTL_MS = 2 * 60_000
@@ -25,7 +27,11 @@ export function fetchLeaderboard(force = false): Promise<{ at: number; rows: Lea
   if (!lbInflight) {
     // 40 MB takes a while on a slow line; the default 12 s timeout would
     // abort it every time.
-    lbInflight = jget(LEADERBOARD_URL, 120_000)
+    // The app's own /api/hl-leaderboard serves a trimmed, CDN-cached copy
+    // (a few hundred KB); the raw file is the fallback when that route is
+    // missing (plain vite dev) or down.
+    lbInflight = jget(LEADERBOARD_PROXY, 20_000)
+      .catch(() => jget(LEADERBOARD_URL, 120_000))
       .then((raw) => {
         const rows = parseLeaderboard(raw, 100)
         if (!rows.length) throw new Error('empty leaderboard')

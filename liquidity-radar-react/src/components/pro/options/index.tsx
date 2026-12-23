@@ -277,7 +277,7 @@ export function OptionsPanel() {
           </div>
           <SignedBars bars={gexBars} markers={markers.slice(0, 1)} upCls="opt-gpos" downCls="opt-gneg" ariaLabel="Gamma exposure by strike" />
           <div className="pro-note">
-            Estimate, assumes dealers short calls/long puts. Black-Scholes gamma (r = 0) from Deribit mark IV × OI × spot² × 1%, in USD per 1% move. Up =
+            Estimate, uses the common convention that dealers are long calls / short puts. Black-Scholes gamma (r = 0) from Deribit mark IV × OI × spot² × 1%, in USD per 1% move. Up =
             positive dealer gamma, down = negative. Real dealer positions are not public.
           </div>
         </div>

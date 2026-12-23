@@ -5,7 +5,7 @@
 // reopening the tab or a re-scan does not re-spend weight.
 import { jget } from '../../../api/client'
 import { rsiSeries } from '../../../utils/indicators'
-import { RSI_PERIOD, findDivergences, pickUniverse } from './rsiMath'
+import { RSI_PERIOD, cryptoPerpSet, findDivergences, pickUniverse } from './rsiMath'
 import type { Divergence, TickerRow } from './rsiMath'
 
 export const FAPI = 'https://fapi.binance.com/fapi/v1'
@@ -30,13 +30,29 @@ type CacheEntry<T> = { at: number; value: T }
 const tickerCache: { entry: CacheEntry<TickerRow[]> | null } = { entry: null }
 const tfCache = new Map<string, CacheEntry<TfResult>>()
 
+// Crypto-only filter, read once per 6 hours; without it (call failed) the
+// scan still runs, just unfiltered.
+const INFO_MS = 6 * 60 * 60_000
+let cryptoSet: { at: number; value: Set<string> | null } | null = null
+async function loadCryptoSet(isStale?: () => boolean): Promise<Set<string> | null> {
+  if (cryptoSet && Date.now() - cryptoSet.at < INFO_MS) return cryptoSet.value
+  try {
+    const value = cryptoPerpSet(await jget(FAPI + '/exchangeInfo', { isStale, to: 20_000 }))
+    cryptoSet = { at: Date.now(), value }
+    return value
+  } catch {
+    return cryptoSet?.value ?? null
+  }
+}
+
 export async function loadUniverse(isStale?: () => boolean): Promise<{ rows: TickerRow[]; at: number }> {
   const c = tickerCache.entry
   if (c && Date.now() - c.at < CACHE_MS) return { rows: c.value, at: c.at }
   // The whole-market ticker is Binance's expensive call (weight 40 on Binance's schedule): once per
   // 3 minutes at most.
+  const allow = await loadCryptoSet(isStale)
   const raw = await jget(FAPI + '/ticker/24hr', { isStale })
-  const rows = pickUniverse(raw, UNIVERSE_SIZE)
+  const rows = pickUniverse(raw, UNIVERSE_SIZE, Date.now(), allow)
   if (!rows.length) throw new Error('empty ticker answer')
   const at = Date.now()
   tickerCache.entry = { at, value: rows }

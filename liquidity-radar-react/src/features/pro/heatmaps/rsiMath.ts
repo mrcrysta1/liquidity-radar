@@ -38,15 +38,17 @@ const STABLE = /^(USDC|FDUSD|TUSD|BUSD|USDP|DAI|USDE|USD1|RLUSD|PYUSD)USDT$/
  * Top `n` USDT perpetuals by 24h quote volume from Binance's /ticker/24hr.
  * Dated quarterlies (BTCUSDT_260327) and stablecoins are dropped, and so are
  * rows whose closeTime is over a day old: delisted contracts keep a frozen
- * row in that endpoint.
+ * row in that endpoint. With `allow`, only those symbols count (the crypto
+ * perps — Binance also lists stock, ETF and commodity "TradFi" perps).
  */
-export function pickUniverse(raw: unknown, n = 40, now = Date.now()): TickerRow[] {
+export function pickUniverse(raw: unknown, n = 40, now = Date.now(), allow?: ReadonlySet<string> | null): TickerRow[] {
   if (!Array.isArray(raw)) return []
   const rows: TickerRow[] = []
   for (const r of raw as Array<Record<string, unknown>>) {
     if (!r || typeof r.symbol !== 'string') continue
     const sym = r.symbol
     if (!/^[A-Z0-9]+USDT$/.test(sym) || STABLE.test(sym)) continue
+    if (allow && !allow.has(sym)) continue
     const closeTime = Number(r.closeTime)
     if (Number.isFinite(closeTime) && now - closeTime > 86_400_000) continue
     const qv = Number(r.quoteVolume)
@@ -197,4 +199,20 @@ export function countZones(values: Array<number | null | undefined>): ZoneCount 
     c.total++
   }
   return c
+}
+
+/**
+ * Symbols of Binance's crypto USDT perpetuals from /fapi/v1/exchangeInfo:
+ * underlyingType COIN, contractType PERPETUAL, status TRADING. Stock, ETF,
+ * FX and commodity perps (underlyingType EQUITY / COMMODITY / ...) are left
+ * out. Null when the answer is not an exchangeInfo.
+ */
+export function cryptoPerpSet(raw: unknown): Set<string> | null {
+  const list = (raw as { symbols?: unknown })?.symbols
+  if (!Array.isArray(list)) return null
+  const out = new Set<string>()
+  for (const s of list as Array<Record<string, unknown>>) {
+    if (s && s.underlyingType === 'COIN' && s.contractType === 'PERPETUAL' && s.status === 'TRADING' && typeof s.symbol === 'string') out.add(s.symbol)
+  }
+  return out.size ? out : null
 }

@@ -1,7 +1,7 @@
 // features/pro/heatmaps/rsiMath: universe pick, RSI zones, pivots and
 // divergence for the Pro Desk RSI heatmap.
 import { describe, expect, it } from 'vitest'
-import { countZones, divStrength, findDivergences, findPivots, lastRsi, pickUniverse, rsiZone } from './rsiMath'
+import { countZones, cryptoPerpSet, divStrength, findDivergences, findPivots, lastRsi, pickUniverse, rsiZone } from './rsiMath'
 
 const NOW = 1_800_000_000_000
 const tick = (symbol: string, qv: number, extra: Record<string, unknown> = {}) => ({
@@ -138,5 +138,24 @@ describe('findDivergences', () => {
   it('handles short and empty input', () => {
     expect(findDivergences([], [], [])).toEqual([])
     expect(findDivergences([1, 2], [2, 3], [50, 50])).toEqual([])
+  })
+})
+
+describe('crypto-only universe', () => {
+  it('keeps COIN perpetuals and drops TradFi perps', () => {
+    const info = {
+      symbols: [
+        { symbol: 'BTCUSDT', underlyingType: 'COIN', contractType: 'PERPETUAL', status: 'TRADING' },
+        { symbol: 'NVDAUSDT', underlyingType: 'EQUITY', contractType: 'TRADIFI_PERPETUAL', status: 'TRADING' },
+        { symbol: 'XAUUSDT', underlyingType: 'COMMODITY', contractType: 'TRADIFI_PERPETUAL', status: 'TRADING' },
+        { symbol: 'OLDUSDT', underlyingType: 'COIN', contractType: 'PERPETUAL', status: 'SETTLING' },
+      ],
+    }
+    const allow = cryptoPerpSet(info)
+    expect([...(allow ?? [])]).toEqual(['BTCUSDT'])
+    expect(cryptoPerpSet({})).toBeNull()
+    const now = Date.now()
+    const t = (symbol: string, qv: number) => ({ symbol, quoteVolume: String(qv), priceChangePercent: '1', lastPrice: '1', closeTime: now })
+    expect(pickUniverse([t('NVDAUSDT', 9), t('BTCUSDT', 5)], 40, now, allow).map((r) => r.symbol)).toEqual(['BTCUSDT'])
   })
 })

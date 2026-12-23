@@ -225,8 +225,9 @@ export function bsGamma(spot: number, strike: number, ivPct: number, tYears: num
 export type GexStrike = { strike: number; call: number; put: number; net: number }
 
 // Dealer gamma exposure by strike in USD per 1% move in spot
-// (gamma x OI x S^2 x 0.01). An ESTIMATE: it assumes dealers are short
-// every call and long every put, so calls count negative and puts positive.
+// (gamma x OI x S^2 x 0.01). An ESTIMATE using the common convention that
+// dealers are long the calls and short the puts customers trade, so calls
+// count positive and puts negative (positive net = dealers dampen moves).
 // Real dealer positioning is not public.
 export function gexByStrike(rows: OptionRow[], spot: number, nowMs: number): GexStrike[] {
   const m = new Map<number, GexStrike>()
@@ -236,8 +237,8 @@ export function gexByStrike(rows: OptionRow[], spot: number, nowMs: number): Gex
     const g = bsGamma(spot, r.strike, r.markIv, t)
     const usd = g * r.oi * spot * spot * 0.01
     const s = m.get(r.strike) ?? { strike: r.strike, call: 0, put: 0, net: 0 }
-    if (r.type === 'C') s.call -= usd
-    else s.put += usd
+    if (r.type === 'C') s.call += usd
+    else s.put -= usd
     s.net = s.call + s.put
     m.set(r.strike, s)
   }

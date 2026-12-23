@@ -156,14 +156,14 @@ describe('Black-Scholes gamma and GEX', () => {
     expect(bsGamma(100, 100, 0, 1)).toBe(0)
     expect(bsGamma(100, 100, 20, 0)).toBe(0)
   })
-  it('counts calls negative and puts positive (dealers short calls / long puts)', () => {
+  it('counts calls positive and puts negative (dealers long calls / short puts)', () => {
     const now = EXP - YEAR_MS
     const g = gexByStrike([row(100, 'C', 2, 20), row(100, 'P', 1, 20), row(120, 'C', 0, 20), row(130, 'P', 5, null)], 100, now)
     expect(g).toHaveLength(1)
     const unit = 0.019848 * 100 * 100 * 0.01
-    expect(g[0].call).toBeCloseTo(-2 * unit, 3)
-    expect(g[0].put).toBeCloseTo(unit, 3)
-    expect(g[0].net).toBeCloseTo(-unit, 3)
+    expect(g[0].call).toBeCloseTo(2 * unit, 3)
+    expect(g[0].put).toBeCloseTo(-unit, 3)
+    expect(g[0].net).toBeCloseTo(unit, 3)
   })
 })
 
