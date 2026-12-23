@@ -1,0 +1,59 @@
+/* Pro Desk: Trader Tools (calculators + journal). Theme vars only, so light
+   and dark both work; every grid collapses to one column on a phone. */
+.tl-panel{display:flex;flex-direction:column;gap:12px;min-width:0}
+.tl-panel .card{margin-bottom:0}
+.tl-card{min-width:0;display:flex;flex-direction:column;gap:10px}
+.tl-h{margin:0;font:700 var(--text-sm,13px) var(--mono);letter-spacing:.03em;color:var(--txt)}
+.tl-h4{margin:6px 0 4px;font:600 var(--text-xs) var(--mono);color:var(--muted)}
+.tl-form{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:8px 10px}
+.tl-field{display:flex;flex-direction:column;gap:3px;min-width:0}
+.tl-wide{grid-column:1/-1}
+.tl-lbl{color:var(--muted);font-size:var(--text-xs)}
+.tl-inwrap{display:flex;align-items:stretch;min-width:0;border:1px solid var(--border);border-radius:8px;background:var(--sunk-1);overflow:hidden}
+.tl-inwrap:focus-within{border-color:var(--primary)}
+.tl-in,.tl-sel{min-width:0;font:var(--text-xs) var(--mono);color:var(--txt);background:var(--sunk-1);border:1px solid var(--border);border-radius:8px;padding:7px 8px}
+.tl-inwrap .tl-in,.tl-inwrap .tl-sel{border:0;border-radius:0;background:transparent}
+.tl-inwrap .tl-in{flex:1 1 auto;width:100%}
+.tl-inwrap .tl-sel{flex:0 1 auto;border-left:1px solid var(--border);color:var(--muted)}
+.tl-in:focus,.tl-sel:focus{outline:none;border-color:var(--primary)}
+.tl-sel option{background:var(--card);color:var(--txt)}
+.tl-full{width:100%}
+.tl-notes{resize:vertical;font-family:inherit;width:100%}
+.tl-unit{flex:0 0 auto;align-self:center;padding:0 8px;color:var(--dim);font:var(--text-xs) var(--mono)}
+.tl-seg{display:inline-flex;border:1px solid var(--border);border-radius:8px;overflow:hidden;align-self:flex-start}
+.tl-segbtn{font:600 var(--text-xs) var(--mono);padding:6px 14px;background:transparent;color:var(--muted);border:0;cursor:pointer}
+.tl-segbtn.on.long{color:var(--green);background:rgb(var(--gRGB)/.12)}
+.tl-segbtn.on.short{color:var(--red);background:rgb(var(--rRGB)/.12)}
+.tl-btn{font:600 var(--text-xs) var(--mono);color:var(--txt);background:var(--card);border:1px solid var(--border);border-radius:8px;padding:6px 10px;cursor:pointer;white-space:nowrap}
+.tl-btn:hover:not(:disabled){border-color:var(--primary);color:var(--primary)}
+.tl-btn:disabled{opacity:.45;cursor:default}
+.tl-primary{background:var(--primary);border-color:var(--primary);color:var(--on-primary)}
+.tl-primary:hover:not(:disabled){color:var(--on-primary);filter:brightness(1.08)}
+.tl-danger:hover:not(:disabled){border-color:var(--red);color:var(--red)}
+.tl-sm{padding:3px 8px}
+.tl-live{border:0;border-left:1px solid var(--border);border-radius:0;color:var(--cyan);background:transparent}
+.tl-outs{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:8px;padding:10px;border:1px solid var(--hair-2);border-radius:10px;background:var(--sunk-1)}
+.tl-out,.tl-stat{display:flex;flex-direction:column;gap:2px;min-width:0}
+.tl-val{font:700 var(--text-sm,13px) var(--mono);color:var(--txt);overflow-wrap:anywhere}
+.tl-err{margin:0;color:var(--amber);font-size:var(--text-xs)}
+.tl-ok{margin:0;color:var(--green);font-size:var(--text-xs)}
+.tl-jhead{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px}
+.tl-actions{display:flex;flex-wrap:wrap;gap:6px}
+.tl-formbtns{display:flex;flex-wrap:wrap;gap:8px}
+.tl-stats{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;padding:10px;border:1px solid var(--hair-2);border-radius:10px;background:var(--sunk-1)}
+.tl-curve{display:block;width:100%;height:160px;border:1px solid var(--hair-2);border-radius:10px;background:var(--sunk-1)}
+.tl-curve-zero{stroke:var(--dim);stroke-width:1;stroke-dasharray:4 4;vector-effect:non-scaling-stroke}
+.tl-curve-line{fill:none;stroke-width:2;stroke-linejoin:round}
+.tl-curve-line.up{stroke:var(--green)}
+.tl-curve-line.down{stroke:var(--red)}
+.tl-groups{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px;min-width:0}
+.tl-group{min-width:0}
+.tl-rowbtns{display:flex;gap:4px;justify-content:flex-end}
+.tl-trades tr.tl-editing td{background:rgb(var(--pRGB)/.08)}
+@media (max-width:640px){
+  .tl-form{grid-template-columns:1fr 1fr}
+  .tl-groups{grid-template-columns:1fr}
+}
+@media (max-width:380px){
+  .tl-form{grid-template-columns:1fr}
+}

@@ -1,4 +1,15 @@
-// Pro Desk section: Trader Tools. Placeholder until the section is built.
+// Pro Desk section: Trader Tools. Four calculators and a manual trade
+// journal, all client-side — the only market input is the charted symbol's
+// live price, offered as a starting entry.
+import { Calculators } from './Calculators'
+import { Journal } from './Journal'
+import './tools.css'
+
 export function ToolsPanel() {
-  return <div className="card pro-empty">Trader Tools is coming soon.</div>
+  return (
+    <div className="tl-panel">
+      <Calculators />
+      <Journal />
+    </div>
+  )
 }
