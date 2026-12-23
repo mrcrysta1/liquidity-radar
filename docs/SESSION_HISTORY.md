@@ -26,6 +26,28 @@ Entry format:
 
 ---
 
+## 2026-12-20 — Positioning filter study on F1 and C2 (research, not passed)
+- Asked: a pre-registered study using Binance's 5-minute futures positioning
+  archive (OI, top-trader / account long-short ratios, taker volume ratio) as
+  a take/skip filter on F1's long breakouts and C2's short breakdowns; run
+  once on the 2025+ holdout; do not touch the live bot.
+- Done (branch research/ml2-positioning): plan written and committed before
+  any result (docs/research/ml2-positioning-plan-2026-12-20.md, with a
+  data-only addendum); src/research/positioning.ts (zip reader, archive
+  parser, 4h-close sampling with a 5-min lag, 7 inputs, C2 shape inputs),
+  scripts/ml2-positioning.ts (`npm run ml2-positioning`, `-- --data` for the
+  download only; cache in radar-worker/.cache/metrics, gitignored), 7 unit
+  tests. Results: docs/research/ml2-positioning-2026-12-20.md.
+- Status/numbers: NOT PASSED for either. F1 holdout (957 trades): taken
+  +0.163R vs F1 +0.033R, skipped −0.027R, gap +0.189R (−0.186 … +0.565);
+  design skipped +0.120R (throws away profit) — 3/5 checks. The same trades
+  without positioning inputs did as well (gap +0.240R). C2 holdout (1133):
+  C2 alone −0.016R, taken −0.095R, skipped +0.039R — 0/5. Archive coverage:
+  BTC from 2020-09, other older coins only from 2021-12 (INJ 2022-08), so the
+  design was judged only from 2023-07. Worker tests 306 pass.
+- Open: nothing; by the plan no second round on this holdout. No shadow
+  strategy proposed.
+
 ## 2026-12-20 — Bot: order-flow recorder (data collection only)
 - Asked: start recording, from now on, the order-flow features Binance keeps
   no history of (book depth/imbalance, whale trades, perp liquidations / book

@@ -28,7 +28,8 @@
     "ml2-eval": "node scripts/ml2-eval.ts",
     "f1-filter": "node scripts/f1-filter.ts",
     "vol-sizing": "node scripts/vol-sizing.ts",
-    "weekly-report": "node scripts/weekly-report.ts"
+    "weekly-report": "node scripts/weekly-report.ts",
+    "ml2-positioning": "node scripts/ml2-positioning.ts"
   },
   "dependencies": {
     "pg": "^8.23.0"
