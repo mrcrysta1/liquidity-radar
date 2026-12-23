@@ -388,7 +388,7 @@ export const CONCEPTS: LearnSection = {
         { tip: 'Combine with structure: an FVG left by the move that broke structure is a common pullback entry area.' },
         { warn: 'On low timeframes FVGs appear constantly. Many are filled straight through without any reaction.' },
       ],
-      inApp: 'Analysis → Liquidity Heatmap → FVG view',
+      inApp: 'Analysis → Liquidity Heatmap → FVG view · Charts → Indicators → Order Blocks + FVG (Smart Money)',
       tags: ['fvg', 'fair value gap', 'imbalance', 'inefficiency', 'gap'],
     },
     {
@@ -405,10 +405,10 @@ export const CONCEPTS: LearnSection = {
             'A close through the block invalidates it.',
           ],
         },
-        { tip: 'The app does not draw order blocks automatically; its Analysis “Order Blocks” shortcut opens the FVG view, which shows the imbalances such blocks usually leave behind.' },
+        { tip: 'The chart’s “Order Blocks + FVG (Smart Money)” indicator draws them automatically: the last opposite candle before a close beyond the latest swing, kept until a close goes through it, with BOS / CHoCH marked at the break.' },
         { warn: 'Order blocks are a discretionary idea with no single agreed definition — two traders often mark different blocks on the same chart.' },
       ],
-      inApp: 'Analysis → Order Blocks shortcut (opens the heatmap’s FVG view)',
+      inApp: 'Charts → Indicators → Order Blocks + FVG (Smart Money)',
       tags: ['order block', 'ob', 'smart money', 'smc', 'supply', 'demand'],
     },
     {
