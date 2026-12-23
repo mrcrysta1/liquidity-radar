@@ -2115,6 +2115,15 @@ function runDrawingCommand(cmd: DrawingCommand): void {
     case 'editText':
       editDrawingText(sel)
       return
+    case 'setAllHidden': {
+      list.forEach((d) => {
+        if (cmd.hidden) d.hidden = true
+        else delete d.hidden
+      })
+      if (cmd.hidden) chartState._sel = -1
+      saveDrawings()
+      break
+    }
   }
   redrawDrawings()
 }
