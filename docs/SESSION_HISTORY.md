@@ -26,6 +26,20 @@ Entry format:
 
 ---
 
+## 2026-12-20 — Research test A: F1 at several trend speeds — FAILED
+- Asked: "yes start A and B" (A = does trading F1 at several trend speeds at
+  once beat F1's single speed?).
+- Done (branch research/f1-multi-horizon): plan pre-registered and committed
+  before the run (docs/research/f1-multi-horizon-plan-2026-12-20.md), script
+  radar-worker/scripts/f1-multi-horizon.ts (npm run f1-multi-horizon), report
+  docs/research/f1-multi-horizon-2026-12-20.md. Blend = EMA100/20, EMA300/20
+  (F1), EMA600/55, each 1/3 R, conservative costs + real funding.
+- Status/numbers: not passed. Design 2018-07..2024: blend +0.206R/trade vs F1
+  +0.212, 470R vs 513R. Unseen 2025..2026-12 (run once): blend +0.015R vs F1
+  +0.033, 14R vs 32R; blend − F1 −0.73R/month (95% −2.64 … +1.18). Drawdown
+  only slightly lower (69.9R vs 72.9R). Bot unchanged.
+- Open: test B is separate.
+
 ## 2026-12-20 — Research test B: F1 meta-labeling (size 0.5× / 1× / 1.5×) — FAIL
 - Asked: "yes start A and B" — B: let a small model size each F1 signal and
   see if that beats plain F1 after costs.
