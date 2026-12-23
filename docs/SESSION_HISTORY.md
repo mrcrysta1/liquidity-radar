@@ -47,6 +47,134 @@ Entry format:
 - Open: lead decides; if enabled, BOT_MAX_CORR_RISK=0.0175 (drawdown
   reduction), watched on demo.
 
+## 2026-12-20 — Funding-rate carry checked (research test C): FAIL
+- Asked: why was funding-rate arbitrage skipped? Check it instead of
+  skipping it (long spot + short perp on persistently high-funding coins,
+  real costs, return on total capital, vs T-bills ~4%/yr).
+- Done (branch research/funding-carry): plan fixed first
+  (docs/research/funding-carry-plan-2026-12-20.md), script
+  radar-worker/scripts/funding-carry.ts (`npm run funding-carry`), Binance
+  archive data for all 936 USDT-M perps (481 with spot), design 2021–2024,
+  unseen 2025-01 → 2026-11 run once. Report:
+  docs/research/funding-carry-2026-12-20.md. Nothing in the bot changed.
+- Status/numbers: chosen variant (top 5, entry ≥ 20%/yr) made −5.6%/yr on
+  capital on unseen data (95% range −14.5% … −0.2%, drawdown −10.9%); all
+  6 variants lost money in 2025–2026. BTC + ETH carry made +1.9%/yr on
+  capital (below T-bills). Carry only paid in the 2021 bull market.
+- Open: nothing; do not build it. Revisit only if majors' funding goes
+  back above ~15%/yr for months.
+
+## 2026-12-20 — Research test A: F1 at several trend speeds — FAILED
+- Asked: "yes start A and B" (A = does trading F1 at several trend speeds at
+  once beat F1's single speed?).
+- Done (branch research/f1-multi-horizon): plan pre-registered and committed
+  before the run (docs/research/f1-multi-horizon-plan-2026-12-20.md), script
+  radar-worker/scripts/f1-multi-horizon.ts (npm run f1-multi-horizon), report
+  docs/research/f1-multi-horizon-2026-12-20.md. Blend = EMA100/20, EMA300/20
+  (F1), EMA600/55, each 1/3 R, conservative costs + real funding.
+- Status/numbers: not passed. Design 2018-07..2024: blend +0.206R/trade vs F1
+  +0.212, 470R vs 513R. Unseen 2025..2026-12 (run once): blend +0.015R vs F1
+  +0.033, 14R vs 32R; blend − F1 −0.73R/month (95% −2.64 … +1.18). Drawdown
+  only slightly lower (69.9R vs 72.9R). Bot unchanged.
+- Open: test B is separate.
+
+## 2026-12-20 — Research test B: F1 meta-labeling (size 0.5× / 1× / 1.5×) — FAIL
+- Asked: "yes start A and B" — B: let a small model size each F1 signal and
+  see if that beats plain F1 after costs.
+- Done (branch research/f1-meta-label): plan pre-registered and committed
+  before the run (docs/research/f1-meta-label-plan-2026-12-20.md); script
+  `npm run f1-meta-label` (radar-worker/scripts/f1-meta-label.ts, helpers
+  src/research/metalabel.ts + tests); report
+  docs/research/f1-meta-label-2026-12-20.md. Differs from the Nov 21 F1
+  filter: sizing not skipping (same average risk), paired per-trade test,
+  F1's recent hit rate + volatility-regime inputs, 3 candidates chosen by
+  purged/embargoed walk-forward CV on 2021–2024. Unseen 2025+ run once.
+- Status/numbers: FAIL (3 of 4 checks). Design +0.003R/trade (nothing).
+  Unseen sized 68.5R vs plain 31.9R, DD 60R vs 67R, but the difference
+  +0.038R/trade has a 95% range −0.018 … +0.095; all of it came from 2025,
+  2026 was −0.008R. No bot change, no env flag.
+- Open: nothing; F1 stays as is.
+
+## 2026-12-20 — Cross-sectional (market-neutral) ranking research: FAILED
+- Asked: test ranking coins against each other (long the top, short the
+  bottom, equal dollar) so the market's direction cancels; simple factors
+  (momentum, reversal, volatility, funding carry, volume change) and an ML
+  ranker; bot's 24 markets and a point-in-time top-80 perp universe; design
+  ≤ 2024-12, unseen 2025-01 → now run once; paper design only if it passes.
+- Done (branch research/xs-ranking): plan pre-registered and committed first
+  (docs/research/xs-ranking-plan-2026-12-20.md); radar-worker/src/research/xs.ts
+  (ranking, legs, beta-neutral sizing, drift/turnover/cost simulator, Sharpe,
+  beta, weekly block bootstrap, ridge) + scripts/xs-ranking.ts / xs-data.ts
+  (`npm run xs-ranking`, `-- --unseen`, `-- --diag`); Binance perp daily
+  klines + funding cached in radar-worker/.scratch/xs; 11 unit tests.
+  Results: docs/research/xs-ranking-2026-12-20.md.
+- Status/numbers (unseen, after 0.10%/leg + real funding): U24 factor
+  composite Sharpe −1.27 (−29%/yr, DD 54%, β −0.10); U24 ML GBDT +0.60
+  (+13%/yr, DD 26%, β −0.23, range includes 0); U80 factor composite +0.11
+  (−0.3%/yr, DD 31%, β −0.12); U80 ML GBDT −0.34 (−16%/yr, DD 42%, β +0.09).
+  All four FAIL; betas stayed small, but no relative skill survives costs.
+- Open: none — stops as planned (no second round, nothing wired into the
+  bot). Possible new proposal only: funding-carry alone, or an ML target of
+  volatility-scaled return instead of rank.
+
+## 2026-12-20 — Maker (post-only) entries for F1: measured, not implemented
+- Asked: cut execution cost by entering F1 with a post-only limit (maker fee)
+  instead of a market order, but measure first: live slippage and fees, then
+  simulate on history (k ticks, wait N min, then market). Choose k/N on data
+  before 2025 and report 2025 → now separately. Implement behind an off-by-default
+  env var only if the unseen net saving is positive.
+- Done (branch feat/bot-maker-entries): research only, no bot change.
+  docs/research/maker-entries-2026-12-20.md, `npm run maker-entries`
+  (scripts/maker-entries.ts, src/research/maker.ts + test).
+- Status/numbers: live F1 (12 testnet trades): fee 0.04% per leg
+  (0.0095R per trade), entry slippage mean 9 bps / median 0 (0.0086R). The
+  stop is about 8% wide, so a cost leg is worth very little in R. Best setting
+  (limit at the price, wait 60 min, then market): fill rate 97.6% / 96.1%,
+  saving +0.0034R design and +0.0025R unseen (range −0.0026 … +0.0075).
+  That is zero, and fragile (N ≤ 30: ≈ 0). Missed entries cost −0.17R each
+  because the breakout keeps running. Upper bound with every entry filled:
+  +0.0096R.
+- Open: rerun if mainnet entry slippage turns out ≥ 5 bps (at 5 bps the
+  saving is +0.008R, significant).
+
+## 2026-12-20 — Regime switching test: not passed
+- Asked: run each strategy only in the BTC regimes where it worked (flat
+  otherwise); pre-register, design to 2024, test 2025 → now once.
+- Done (branch research/regime-switch): plan
+  docs/research/regime-switch-plan-2026-12-20.md committed before the run;
+  src/research/regime.ts + scripts/regime-switch.ts (`npm run
+  regime-switch`), tests test/research-regime.test.ts (no look-ahead in
+  both regime classifiers); results docs/research/regime-switch-2026-12-20.md.
+- Status/numbers: map (BTC EMA(300) × volatility) bull-calm X2, bull-volatile
+  C6, bear-calm F1X + C2 short, bear-volatile C6. Unseen: 67.7R, +0.051R per
+  trade (−0.136 … +0.237), return/DD 1.01 vs F1 alone 31.9R, +0.033R, 0.48.
+  Failed 2 of 5 checks: positive in only 3 of 8 quarters, and the map is not
+  stable (bear-volatile long). No bot change; trading-bot.yml untouched.
+- Open: nothing; the k-means variant did better but is secondary and also
+  unstable — only a new pre-registered test could pursue it.
+
+## 2026-12-20 — Positioning filter study on F1 and C2 (research, not passed)
+- Asked: a pre-registered study using Binance's 5-minute futures positioning
+  archive (OI, top-trader / account long-short ratios, taker volume ratio) as
+  a take/skip filter on F1's long breakouts and C2's short breakdowns; run
+  once on the 2025+ holdout; do not touch the live bot.
+- Done (branch research/ml2-positioning): plan written and committed before
+  any result (docs/research/ml2-positioning-plan-2026-12-20.md, with a
+  data-only addendum); src/research/positioning.ts (zip reader, archive
+  parser, 4h-close sampling with a 5-min lag, 7 inputs, C2 shape inputs),
+  scripts/ml2-positioning.ts (`npm run ml2-positioning`, `-- --data` for the
+  download only; cache in radar-worker/.cache/metrics, gitignored), 7 unit
+  tests. Results: docs/research/ml2-positioning-2026-12-20.md.
+- Status/numbers: NOT PASSED for either. F1 holdout (957 trades): taken
+  +0.163R vs F1 +0.033R, skipped −0.027R, gap +0.189R (−0.186 … +0.565);
+  design skipped +0.120R (throws away profit) — 3/5 checks. The same trades
+  without positioning inputs did as well (gap +0.240R). C2 holdout (1133):
+  C2 alone −0.016R, taken −0.095R, skipped +0.039R — 0/5. Archive coverage:
+  BTC from 2020-09, other older coins only from 2021-12 (INJ 2022-08), so the
+  design was judged only from 2023-07. Worker tests 306 pass.
+- Open: nothing; by the plan no second round on this holdout. No shadow
+  strategy proposed.
+
 ## 2026-12-20 — Bot: order-flow recorder (data collection only)
 - Asked: start recording, from now on, the order-flow features Binance keeps
   no history of (book depth/imbalance, whale trades, perp liquidations / book

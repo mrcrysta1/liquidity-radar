@@ -29,6 +29,13 @@
     "f1-filter": "node scripts/f1-filter.ts",
     "vol-sizing": "node scripts/vol-sizing.ts",
     "weekly-report": "node scripts/weekly-report.ts",
+    "ml2-positioning": "node scripts/ml2-positioning.ts",
+    "regime-switch": "node scripts/regime-switch.ts",
+    "maker-entries": "node scripts/maker-entries.ts",
+    "xs-ranking": "node scripts/xs-ranking.ts",
+    "f1-meta-label": "node scripts/f1-meta-label.ts",
+    "f1-multi-horizon": "node scripts/f1-multi-horizon.ts",
+    "funding-carry": "node scripts/funding-carry.ts",
     "corr-cap": "node scripts/corr-cap.ts"
   },
   "dependencies": {
