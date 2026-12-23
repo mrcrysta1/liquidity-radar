@@ -46,6 +46,7 @@ Entry format:
   library scripts get an 8 s worker budget, then the newest-bars window.
 - Open: /api/pine-lib only exists on Vercel (not `vite dev`); curved polylines
   draw straight; closed-source libraries cannot be loaded.
+
 ## 2026-12-23 — Hide/show all + remove all + favourites in the drawing menu
 - Asked: hide/show all indicators and drawings in the drawing edit menu,
   remove-all options, and favourite drawing items; ship straight to production.
