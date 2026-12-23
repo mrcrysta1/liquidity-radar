@@ -1,0 +1,55 @@
+/* Pro Desk: Whale Tracker. Shared table/grid bits come from pro.css. */
+.wh{display:flex;flex-direction:column;gap:12px;min-width:0}
+.wh-card{min-width:0;padding:12px}
+.wh-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.wh-head h3{margin:0;font-size:14px;color:var(--txt)}
+.wh-sub{margin:14px 0 2px;font-size:13px;color:var(--txt)}
+.wh-addr{font-family:var(--mono)}
+.wh-status{font-size:var(--text-xs);color:var(--muted);margin:4px 0 8px}
+.wh-status.wh-err{color:var(--red)}
+.wh-status.wh-stale{color:var(--amber)}
+.wh-dim{color:var(--dim);font-size:var(--text-xs)}
+.wh-warn{color:var(--amber);font-weight:600}
+.wh-tall{max-height:440px;overflow-y:auto}
+.wh-tall thead th{position:sticky;top:0;background:var(--card);z-index:1}
+
+.wh-actions{display:flex;gap:6px;flex-wrap:wrap}
+.wh-btn{font:600 var(--text-xs) var(--mono);color:var(--muted);background:transparent;border:1px solid var(--border);border-radius:8px;padding:6px 10px;cursor:pointer;text-decoration:none;white-space:nowrap}
+.wh-btn:hover{color:var(--txt);border-color:var(--primary)}
+.wh-btn.on{color:var(--amber);border-color:var(--amber)}
+
+.wh-search{display:flex;gap:8px;min-width:0}
+.wh-search input{flex:1;min-width:0;font:var(--text-xs) var(--mono);color:var(--txt);background:transparent;border:1px solid var(--border);border-radius:8px;padding:8px 10px}
+.wh-search input:focus{outline:none;border-color:var(--primary)}
+.wh-search input[aria-invalid="true"]{border-color:var(--red)}
+
+.wh-watch{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:10px}
+.wh-watch-label{font-size:var(--text-xs);color:var(--muted);font-weight:600;margin-right:2px}
+.wh-chip{display:inline-flex;align-items:center;border:1px solid var(--border);border-radius:999px;overflow:hidden}
+.wh-chip.on{border-color:var(--primary)}
+.wh-chip button{font:var(--text-xs) var(--mono);color:var(--txt);background:transparent;border:0;padding:4px 8px;cursor:pointer}
+.wh-chip button+button{color:var(--dim);border-left:1px solid var(--border);padding:4px 7px}
+.wh-chip button:hover{color:var(--primary)}
+
+.wh-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px;margin-bottom:10px}
+.wh-stats div{border:1px solid var(--border);border-radius:8px;padding:8px 10px;display:flex;flex-direction:column;gap:2px;min-width:0}
+.wh-stats span{font-size:var(--text-2xs);color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
+.wh-stats b{font:600 14px var(--mono);color:var(--txt)}
+
+.wh-total{display:flex;flex-wrap:wrap;gap:12px;font:600 var(--text-xs) var(--mono);margin-bottom:6px}
+
+.wh-roi{font-size:var(--text-xs);color:var(--muted)}
+.wh-roi select{font:var(--text-xs) var(--mono);color:var(--txt);background:var(--card);border:1px solid var(--border);border-radius:6px;padding:3px 4px}
+.wh-sort{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer}
+.wh-sort.on{color:var(--primary)}
+.wh-sort.on::after{content:' ▼';font-size:8px}
+
+.wh-row{cursor:pointer}
+.wh-row:hover td{background:var(--hair-1)}
+.wh-row.on td{background:color-mix(in srgb,var(--primary) 10%,transparent)}
+.wh-link{font:inherit;color:var(--primary);background:none;border:0;padding:0;cursor:pointer}
+.wh-rank{display:inline-block;min-width:22px;color:var(--dim)}
+
+/* Long/short split bar: green share is long, red rest is short; width tracks size. */
+.wh-bar{display:inline-block;vertical-align:middle;height:6px;border-radius:3px;background:var(--red);overflow:hidden;margin-right:6px}
+.wh-bar-l{display:block;height:100%;background:var(--green)}
