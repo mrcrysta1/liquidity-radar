@@ -56,12 +56,17 @@ const BUDGETS = [
   // POC, +3.2 KB on its own): 92 KB gz with both, plus headroom.
   { match: /companionCharts/, kb: 95 },
   { match: /^content-/, kb: 53 },
-  { match: /^store-/, kb: 49 },
+  // 49 → 54 (2026-12-23, feature/pine-library-imports): the Pine runtime it
+  // carries learned TradingView library imports (linker, overloads by type,
+  // enums, chart.point, polyline): 52 KB gz measured.
+  { match: /^store-/, kb: 54 },
   { match: /AiAssistant/, kb: 41 },
   { match: /BubblesCanvas/, kb: 33 },
   // The Pine Script worker (its own thread, fetched when a script runs). It sat
   // at 28 KB; the v6 value casts (color(na), string(x)…) tipped it to 29.
-  { match: /pine\.worker/, kb: 29 },
+  // 29 → 34 (2026-12-23): TradingView library imports (see store- above),
+  // 32 KB gz measured.
+  { match: /pine\.worker/, kb: 34 },
   // The owner's TradingView ports (twelve Pine sources, ~41 KB gz; the Candle
   // King toolkit alone is ~14 KB since its 2026-12-13 update): fetched only
   // when the Pine panel's example list mounts, never on first load.

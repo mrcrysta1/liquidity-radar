@@ -31,6 +31,7 @@ import { newsAlertTick } from './news/alerts.ts'
 import { mlEvalTick } from './research/calib.ts'
 import { reportTick } from './research/report.ts'
 import { Alerts } from './bot/alerts.ts'
+import { loadVolModel } from './bot/volsizing.ts'
 import { OrderflowRecorder, saveRows } from './bot/orderflow.ts'
 
 if (existsSync('.env')) process.loadEnvFile('.env')
@@ -127,6 +128,8 @@ const cfg: TraderConfig = {
   realSymbols: REAL_SYMBOLS,
   // Closed bars kept between ticks, shared by every market: fetched when a new bar is due, not every tick.
   barCache: new BarCache(),
+  // BOT_VOL_SIZING=1: F1 risk × clip(target / forecast 7-day vol, 0.5, 1.5) (docs/research/vol-sizing-2026-12-20.md). Off by default.
+  volSizing: env.BOT_VOL_SIZING === '1' ? loadVolModel() : undefined,
   // Each plan also shows how it would be sized on a small real-money account.
   previewEquity: num(env.BOT_PREVIEW_EQUITY, 100),
   risk: {
@@ -177,7 +180,7 @@ for (let attempt = 1; ; attempt++) {
   }
 }
 if (HANDOFF) console.log(new Date().toISOString(), `bot run started · until ${new Date(DEADLINE).toISOString()}`)
-else if (!ONCE) await store.event('info', null, `bot starting on ${ex.base} (${ex.isTestnet ? 'TESTNET' : 'MAINNET'}) · mode ${cfg.mode}${SLOTS ? ' · strategies ' + SLOTS.map((s) => `${s.id}:${s.state}${s.symbols ? `@${s.symbols.length} markets` : "@all"}`).join(', ') : ''} · ${SYMBOLS.join(', ')} · ${cfg.interval} bars · risk ${(cfg.risk.riskPerTrade * 100).toFixed(2)}%/trade · bracket ${BRACKET.slAtr}/${BRACKET.tpAtr} ATR over ${BRACKET.horizon} bars · max ${cfg.setup.maxOpen} open, ${cfg.setup.maxTradesPerDay}/day${cfg.mode === 'hybrid' ? ` · real: ${REAL_SYMBOLS.join(', ')} · heat ≤ ${(cfg.risk.maxSideRisk! * 100).toFixed(1)}%/side, ${(cfg.risk.maxTotalRisk! * 100).toFixed(1)}% total` : ''}`)
+else if (!ONCE) await store.event('info', null, `bot starting on ${ex.base} (${ex.isTestnet ? 'TESTNET' : 'MAINNET'}) · mode ${cfg.mode}${SLOTS ? ' · strategies ' + SLOTS.map((s) => `${s.id}:${s.state}${s.symbols ? `@${s.symbols.length} markets` : "@all"}`).join(', ') : ''} · ${SYMBOLS.join(', ')} · ${cfg.interval} bars · risk ${(cfg.risk.riskPerTrade * 100).toFixed(2)}%/trade · bracket ${BRACKET.slAtr}/${BRACKET.tpAtr} ATR over ${BRACKET.horizon} bars · max ${cfg.setup.maxOpen} open, ${cfg.setup.maxTradesPerDay}/day${cfg.mode === 'hybrid' ? ` · real: ${REAL_SYMBOLS.join(', ')} · heat ≤ ${(cfg.risk.maxSideRisk! * 100).toFixed(1)}%/side, ${(cfg.risk.maxTotalRisk! * 100).toFixed(1)}% total` : ''}${cfg.volSizing ? ` · F1 vol sizing on (model ${cfg.volSizing.version})` : ''}`)
 
 // Each market starts on its own: one whose setup fails (a slow link, or a
 // rejection such as -4067) is retried with a bounded backoff from the trading

@@ -9,6 +9,14 @@ as the work. Read the latest entries before starting anything.
 Entry format:
 
 ```
+## 2026-12-20 — Bot enhancement round (items 1–5)
+- Asked: do items 1–5 of the enhancement list, then report.
+- Item 1 (C2 short live next to F1): NOT going live. Paper since Nov 2:
+  141 trades +0.212R but only 30 entry days, 95% range −0.246 … +0.670;
+  whole history 2024–2026 negative. docs/research/c2-live-check-2026-12-20.md.
+- Items 2–5: separate PRs (funding archive, positioning ML study,
+  correlation cap, always-on host prep).
+
 ## YYYY-MM-DD — short title
 - Asked: what the owner ordered (their words, short)
 - Done: what shipped (PR numbers)
@@ -49,6 +57,218 @@ Entry format:
   015_orderflow_bars to scripts/apply-bot-schema.mjs and
   BOT_RECORD_ORDERFLOW = "1" to fly.toml (whichever PR merges second).
   A bar in progress at a run hand-over is written partially (n_spot < 8).
+
+## 2026-12-23 — Pine: TradingView library imports (Auto Chart Patterns)
+- Asked: scripts that run on TradingView fail in our Pine block (e.g.
+  Trendoscope "Auto Chart Patterns": `Line 24, col 8: Unexpected
+  'Trendoscope'`); fix this whole class of errors.
+- Done (feature/pine-library-imports): `import Author/Lib/N [as x]` now works.
+  api/pine-lib.mjs looks the library up on TradingView and returns its source
+  (open-source only; protected ones get a "closed-source" error); the page
+  caches sources in localStorage and passes them to the run (worker too).
+  Engine: pine/link.ts links libraries in (names prefixed per library),
+  `export`, `enum` + input.enum + enum methods, overloads picked by declared
+  parameter types (array element types too), chart.point, line/label from
+  points, polyline (drawn as segments), array.lastindexof,
+  barstate.islastconfirmedhistory, chart.bg_color, log.*, positional
+  input options/min/max, inputs titled '' no longer share one value.
+- Status: the ACP script runs unchanged on BTCUSDT 1h and draws its patterns
+  (channels, wedges, triangles, pivot labels) on the live chart. ~5 s per 1000
+  bars on desktop (function-scope carry made lazy, math/array fast path);
+  library scripts get an 8 s worker budget, then the newest-bars window.
+- Open: /api/pine-lib only exists on Vercel (not `vite dev`); curved polylines
+  draw straight; closed-source libraries cannot be loaded.
+
+## 2026-12-23 — Hide/show all + remove all + favourites in the drawing menu
+- Asked: hide/show all indicators and drawings in the drawing edit menu,
+  remove-all options, and favourite drawing items; ship straight to production.
+- Done: drawing menu Edit section gets Hide all drawings, Hide all indicators,
+  Remove all drawings (undo restores), Remove all indicators (confirm); a
+  Favourites group at the top of the menu; eye button on the left toolbar
+  hides/shows drawings + indicators together. New chart command setAllHidden.
+- Checks: tsc, eslint, 328/328 tests, build all pass.
+
+## 2026-12-20 — Bot funding history from the Binance archive
+- Asked: the bot's runners (GitHub Actions, US) get HTTP 451 from
+  fapi.binance.com/fapi/v1/fundingRate, so F1F/C6 train without funding. Fall
+  back to data.binance.vision (not geo-blocked); no new dependency.
+- Done: `radar-worker/src/bot/fundingArchive.ts` + `fundingRates` in data.ts
+  now tries fapi, then the archive (after a 451 fapi is skipped for the rest
+  of the process; a 451 no longer burns 4 retries). Completed months = the real
+  monthly fundingRate zips (zip read with node:zlib). Current month (and last
+  month until its file is out) = rebuilt from daily 1m premiumIndexKlines with
+  F = P + clamp(I − P, ±0.05%), P weighted 1..n (later minutes weigh more), I
+  and the interval (8 h / 4 h) taken from the market's last real month (most
+  common rate: 0.01% for most, 0 for BNB and gold). Per-process cache of
+  parsed files; a 404 is re-asked after an hour. Sequential requests.
+- Status/numbers: rebuilt vs real fapi rates — Nov 2026, 10 markets, 990
+  settlements: MAE 0.11 bp, p95 0.47 bp (crypto majors MAE 0.02-0.10 bp; gold
+  worst, MAE 0.32 bp, max 3.9 bp). Dec 1-19 (live month), 6 markets, 384
+  settlements: MAE 0.08 bp, p95 0.34 bp. Average |rate| is ~0.5 bp. Worker
+  tests 309 pass (10 new in bot-funding-archive.test.ts).
+- Open: daily files appear ~09-10 UTC the next day, so the newest ~1-2 days of
+  settlements are a gap (not invented). Live F1F funding inputs need a
+  settlement ≤ 24 h old, so they still read 0 before ~10 UTC and use a staler
+  "last" rate after — while training now has funding. Watch for that skew.
+
+## 2026-12-20 — Slippage no longer recorded as 0 when the fill is unseen
+- Asked: "why it failed … plz fix it" (after the round-2 research results).
+- Done (branch fix/entry-fill-slippage): when the exchange never shows the
+  entry fill, the bot used the bar close as the entry and so recorded 0 bps
+  slippage. It now records slippage as unknown (null), and waits a little
+  longer for the fill (5 tries, 0.3–1.5 s) before giving up. Also moved the
+  ml-restart entry out of the format example block.
+- Status/numbers: 7 of 12 live F1 entries showed exactly 0 bps — those rows
+  are unchanged (old data is not rewritten). Trader tests 67/67 pass.
+- Open: the failed research ideas (regime, ranking, maker) are not bugs —
+  they made no money on unseen data; nothing to fix there.
+
+## 2026-12-20 — Model (ml) learning again, in paper, with weekly backups
+- Asked: "fix the bot without losing data" — the model should keep learning
+  like before; nothing learned may be lost or distorted.
+- Done (branch feat/bot-ml-restart): 'ml:shadow@*' is back in
+  BOT_STRATEGIES (paper only, never live). It starts from its saved
+  networks and corrections; old models are never deleted (a replaced
+  champion is marked 'retired'). New step before each run:
+  `npm run backup-models -- --weekly` saves a verified snapshot to
+  bot_backups when the newest is 7+ days old and something changed; a
+  failure never stops the bot. The first run after merge takes a new backup
+  (backup #2 is from 2026-11-23).
+- Status/numbers: the model's 8-year test is still −0.022R/trade after costs
+  (no measurable skill); running it again is for learning data, not a
+  go-live. F1 stays the only live strategy.
+- Open: after merge, check the run log for the new backup and for walk-forward /
+  challenger lines within ~45 min.
+
+## YYYY-MM-DD — short title
+- Asked: what the owner ordered (their words, short)
+- Done: what shipped (PR numbers)
+- Status/numbers: measured facts, not promises
+- Open: what is left / waiting on the owner
+```
+
+---
+
+## 2026-12-20 — Bot learning status; gold tiles + Supabase data use fixed
+- Asked: can we open a second free Supabase account? Keep everything the bot
+  has learned; get the learning running like before. Then: fix the errors
+  and run the site.
+- Answered: a second account is not advised (terms risk, the quota resets
+  monthly, and the same reads would use it up again). Learned data is
+  intact: 3,687 model versions in bot_models, every paper trade, backups
+  #1/#2. The model ('ml') stopped learning on 2026-11-23 because it was
+  retired on purpose (69198ed, docs/research/ml-skill-2026-11-21.md), not
+  because of Supabase. Restart = take backup #3, add 'ml:shadow@*' to
+  BOT_STRATEGIES; waiting on the owner's yes.
+- Done (branch fix/site-errors-2026-12-20):
+  - Gold Liquidity tile: deep book from the perp (fapi XAUUSDT, limit 500)
+    instead of spot (400). Checked live: 92/100, ±1% $26M.
+  - Cross-Exchange tile: "No public venue lists XAUUSD." instead of waiting
+    forever; Liquidity says "no order book" for markets with no perp.
+  - Self Learning: trade history, model registry and research reads are
+    cached 5 min (was 10 s). An open page read ~1 MB every 2 min (journal)
+    plus ~1.6 MB every 10 min (metrics), roughly 40 MB/h, which is what used
+    up the free 5 GB egress.
+  - Legend squeeze in the phone screenshot: already fixed on master
+    (9be30e9, 2026-12-09); the phone was on an older web bundle.
+- Open: ML restart (owner's yes); summary API if egress still runs high.
+
+## 2026-12-19 — Health check: Supabase blocked, bot idle, two stuck gold tiles
+- Asked: "Self Learning" stopped and the site shows errors; bot first — pull
+  from GitHub, check the analysis, list what needs fixing. Then: if we stop
+  using Supabase, what else can support the bot? Save the chat in the repo.
+- Done: no code changed (findings only, this entry).
+- Status/numbers:
+  - Supabase answered HTTP 402 "exceed_egress_quota" (data-out quota used
+    up). Every push-alerts run failed with it until at least 01:42 UTC today.
+    REST answered again around 06:30 UTC. Self Learning reads Supabase REST
+    from the browser, so it went blank while blocked.
+  - The bot never stopped: trading-bot.yml chains 5.5 h runs and talks to
+    Postgres directly (DATABASE_URL). 0 trades because live F1 is long-only
+    and all 24 markets are below EMA300.
+  - Track record: demo $5,000 → $4,250 (−15%) since Sep 26. F1 live 8
+    trades, −0.43R avg (too few to judge). Paper: ML 2865 trades (≈305
+    independent) +0.34R, 58% won, but tested history −0.044R ("retire?");
+    C2 short 146 (≈52 independent) +0.22R.
+  - Dashboard with XAUUSD (default): Liquidity tile stuck because
+    advancedData.fetchDeepOB asks spot api/v3/depth?symbol=XAUUSD → 400
+    (~15 tries a minute; gold has only a futures book). Cross-exchange tile
+    stuck on "Polling public venues…" because every venue is "no market" for
+    instruments and VenuesTile only shows rows with a price.
+- Supabase alternatives:
+  - Bot DB: any Postgres (Neon / Vercel Postgres, Railway, Render) with no
+    code change — run sql/001–014 there and swap DATABASE_URL.
+  - Self Learning data: a cached Vercel `/api/bot-summary` that computes on
+    the server. Today serverBot.ts pulls every closed bot_trades row per visit;
+    this is the real egress fix whichever database is used.
+  - Sign-in + profiles: Firebase Auth (project liquidity-radar-push exists),
+    Clerk or Auth.js; needs a new APK, riskiest move.
+  - user_settings + push_devices: Firestore or the new Postgres behind an API.
+  - Recommendation: stay on Supabase; 1) summary API, 2) if still short,
+    Supabase Pro (~$25/month) or move only the bot DB to Neon; keep auth.
+- Open: owner to pick the next step — summary API, gold tile fixes, C2
+  (short) live decision after a holdout test.
+
+## 2026-12-21 — TradingView keyboard shortcuts on the chart
+- Asked: "add all the shortcuts in the chart just like TradingView, same
+  keyboard shortcuts".
+- Done (branch feat/tv-keyboard-shortcuts): features/keyboard extended (rules
+  in tvKeys.ts + tests). New: Alt+J h-ray, Alt+C cross line, Alt+Shift+R
+  rectangle, Alt+I invert, Alt+L log, Alt+P percent, Alt+A add alert, Alt+W
+  add to watchlist, Alt+S snapshot, Ctrl+↑/↓ zoom, ←/→ scroll a bar, Ctrl+K
+  symbol search, "/" = indicators on the chart, typing a letter (Charts tab /
+  full screen) opens symbol search pre-filled, typing a digit or "," opens an
+  interval box (5, 60, 4H, 1D, W…). Letters still switch tabs on other tabs.
+  No shortcut fires in inputs or with a modal open (Esc still works). "?"
+  sheet regrouped: Drawing, Scale & view, Chart, Symbol & interval, App.
+- Skipped (app lacks the feature): Ctrl+Alt+H hide all drawings, Alt+G go
+  to date.
+- Open: owner to try on desktop after merge.
+
+## 2026-12-20 — Weekly bot report on Discord
+- Asked: "every week at 10 PM, report on my Discord what is good, what is
+  bad, and suggestions for the bot". Zero budget: free pieces only.
+- Done (branch feat/bot-weekly-report): workflow `bot-weekly-report.yml`
+  (Sunday 17:00 UTC = 10 PM PKT, + manual run) runs
+  `npm run weekly-report` (radar-worker/scripts/weekly-report.ts,
+  src/bot/weekly.ts). Posts to the existing BOT_ALERT_WEBHOOK: week summary
+  (equity, real trades per live strategy, open positions), paper strategies
+  (flags one beating F1 over 20+ trades in 30 days), ✅ Good / ⚠️ Bad from
+  fixed rules, up to 5 💡 suggestions. Read-only on the DB; no AI or paid API.
+  `--dry` prints instead of posting. Tests: test/bot-weekly.test.ts.
+- Open: after merge, Actions → Bot weekly report → Run workflow once to see
+  it in Discord.
+
+## 2026-12-20 — Volatility sizing ON for the testnet bot
+- Asked: "continue" (yes to turning on vol sizing on testnet after A/B/C all
+  failed: #288 meta-label, #289 multi-speed F1, #290 funding carry).
+- Done (same PR #282): `BOT_VOL_SIZING: '1'` in trading-bot.yml. F1 risk per
+  trade × clip(target / forecast vol, 0.5, 1.5); heat cap, daily halt and kill
+  switch unchanged. Testnet only.
+- Open: after merge, watch the run log / journal for size multipliers and
+  compare drawdown vs plain F1 over the next weeks. Off = remove the line.
+
+## 2026-12-20 — Volatility-forecast sizing for F1 (research + bot flag, off)
+- Asked: test whether ML vol forecasts (not direction) used for F1 position
+  sizing improve risk-adjusted results; pre-register first; pool the vol
+  model over ~100 Binance perps vs the 24; if it passes, add it to the bot
+  behind an env var, off.
+- Done (branch research/vol-sizing, PR pending): plan
+  docs/research/vol-sizing-plan-2026-12-20.md committed before the run;
+  `npm run vol-sizing` (src/research/volsizing.ts, scripts/vol-sizing.ts);
+  results docs/research/vol-sizing-2026-12-20.md. Bot: `BOT_VOL_SIZING=1`
+  (src/bot/volsizing.ts + frozen src/bot/vol-model.json), F1 only, not
+  enabled in trading-bot.yml.
+- Status/numbers (unseen 2025-01 → 2026-11, F1 portfolio as the bot):
+  base −7.0R / DD 39.0R / worst month −13.9R; ridge-coin vol sizing
+  (pick) +3.1R / DD 28.9R / −11.5R, LOO 23/24 → passes. EWMA pick +5.7R /
+  DD 39.8R / −14.0R → fails (worst month by 0.1R). All 18 configs beat
+  base return/DD unseen, but gains are ~10R over ~300 trades (noise-sized).
+  Vol forecast QLIKE unseen: EWMA 0.333, ridge 24-only 0.274, pooled 0.262
+  (pooled better in 24/24 markets; MSE equal). Worker tests 317 pass.
+- Open: decide whether to try BOT_VOL_SIZING on demo; model is frozen
+  (re-export each half-year); funding falls back to 1 bps on US runners;
+  not tested together with the correlation cap (feat/bot-correlation-cap).
 
 ## 2026-12-14 — Gold ticker and book read "stale": store key fix (replaces #231)
 - Asked: merge the three finished PRs (#268 push alerts, #269 liquidations /
