@@ -207,6 +207,33 @@ Entry format:
   BOT_RECORD_ORDERFLOW = "1" to fly.toml (whichever PR merges second).
   A bar in progress at a run hand-over is written partially (n_spot < 8).
 
+## 2026-12-24 — Pro Desk: CoinGlass/TradingView-style pro features
+- Asked: make the app the best trading tool — research CoinGlass, CoinGecko,
+  TradingView Premium etc., add the most useful advanced features, use
+  multiple models; then "merge it to production when done".
+- Done: gap analysis (existing app vs competitor feature sets, free APIs
+  only), then 7 parallel agents. New **Pro Desk** tab (key P) with:
+  Derivatives (Binance/Bybit/Hyperliquid funding table + arb spread, OI by
+  exchange, L/S global/top/positions + Bybit, taker ratio, basis incl.
+  quarterly, OI-vs-price regime); Options (Deribit max pain, OI by strike,
+  P/C, IV smile, ATM term structure, approx 25d skew, DVOL vs realised, GEX
+  estimate); Whale Tracker (Hyperliquid leaderboard, wallet positions/fills,
+  whale long/short per coin, near-liquidation list, watch list); Heatmaps
+  (RSI(14) heatmap + grid for top 40 crypto perps on 15m/1h/4h/1d,
+  regular/hidden divergence scanner); Macro (stablecoin supply, Coinbase
+  premium, public BTC treasuries, Pi Cycle / 200WMA / Mayer, global cap,
+  sectors, DEX volume); Trader Tools (position size, liquidation price,
+  PnL/ROE, funding cost calculators + local trade journal with stats,
+  equity curve, CSV/JSON). Chart indicators: Sessions/Killzones and Order
+  Blocks + FVG (Smart Money). New /api/hl-leaderboard trims Hyperliquid's
+  ~40 MB leaderboard server-side (CDN cached 5 min).
+- Checks: lint, tsc, engine 2617 + api 239 + vitest 431 tests, build,
+  bundle budgets, smoke all pass; headless browser sweep of every section
+  at 1366px and 360px: live data, no horizontal overflow, no JS errors.
+- Not free, not built: spot ETF flows, exchange reserves/netflows,
+  CoinGlass's own liquidation model. Liquidation price calc uses a flat
+  maintenance rate (tier brackets need an API key).
+
 ## 2026-12-23 — Pine: TradingView library imports (Auto Chart Patterns)
 - Asked: scripts that run on TradingView fail in our Pine block (e.g.
   Trendoscope "Auto Chart Patterns": `Line 24, col 8: Unexpected

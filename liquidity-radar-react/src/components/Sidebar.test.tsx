@@ -25,6 +25,7 @@ const TABS = [
   'news',
   'neuralnet',
   'selflearn',
+  'pro',
   'settings',
 ]
 
@@ -149,7 +150,7 @@ describe('Sidebar', () => {
     expect(more).toHaveAttribute('aria-expanded', 'true')
     expect(document.body).toHaveClass('sheet-open')
     // The eight remaining sections live in the sheet.
-    expect(sheet.querySelectorAll('.navsheet-item')).toHaveLength(8)
+    expect(sheet.querySelectorAll('.navsheet-item')).toHaveLength(9)
     fireEvent.click(within(sheet).getByRole('button', { name: /Settings/ }))
     expect(getActiveTab()).toBe('settings')
     expect(sheet).not.toHaveClass('show')

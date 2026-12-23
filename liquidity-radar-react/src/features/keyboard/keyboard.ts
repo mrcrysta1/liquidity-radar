@@ -163,6 +163,7 @@ export const SHORTCUT_TABS: Record<string, string> = {
   s: 'signals',
   m: 'market',
   b: 'bubbles',
+  p: 'pro',
   a: 'analysis',
   n: 'news',
 }

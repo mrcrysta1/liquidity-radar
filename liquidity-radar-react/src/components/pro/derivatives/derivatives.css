@@ -1,0 +1,44 @@
+/* Pro Desk Derivatives section. Shared table/grid rules live in pro.css. */
+.deriv{display:flex;flex-direction:column;gap:12px;min-width:0}
+.deriv-picker{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.deriv-form{display:flex;gap:6px;flex:1 1 180px;min-width:0;max-width:260px}
+.deriv-form input{flex:1;min-width:0;font:var(--text-xs) var(--mono);color:var(--txt);background:var(--card);border:1px solid var(--border);border-radius:8px;padding:7px 10px}
+.deriv-form input:focus{outline:none;border-color:var(--primary)}
+.deriv-cur{font:600 var(--text-xs) var(--mono);color:var(--primary)}
+.deriv-card{min-width:0;display:flex;flex-direction:column;gap:8px}
+.deriv-head{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:4px 10px}
+.deriv-head h3{margin:0;font-size:14px;color:var(--txt)}
+.deriv-src{font-size:var(--text-2xs);color:var(--dim)}
+.deriv-status{font-size:var(--text-xs);color:var(--muted)}
+.deriv-err{color:var(--red)}
+.deriv-stale{color:var(--amber)}
+.deriv-dim{color:var(--dim)}
+.deriv-toolbar{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:6px}
+.deriv-seg{display:inline-flex;border:1px solid var(--border);border-radius:8px;overflow:hidden}
+.deriv-seg button{font:600 var(--text-2xs) var(--mono);color:var(--muted);background:transparent;border:0;padding:5px 9px;cursor:pointer}
+.deriv-seg button.on{color:var(--primary);background:color-mix(in srgb,var(--primary) 12%,transparent)}
+.deriv-fund tbody tr{cursor:pointer}
+.deriv-fund tbody tr:hover td{background:color-mix(in srgb,var(--primary) 5%,transparent)}
+.deriv-fund tr.deriv-sel td{background:color-mix(in srgb,var(--primary) 10%,transparent)}
+.deriv-coin{font:600 var(--text-xs) var(--mono);color:var(--txt);background:none;border:0;padding:0;cursor:pointer}
+.deriv-hot{font-weight:700;background:color-mix(in srgb,var(--amber) 16%,transparent)}
+.deriv-bars{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
+.deriv-bars li{display:grid;grid-template-columns:84px 1fr auto;align-items:center;gap:8px;font:var(--text-xs) var(--mono);color:var(--txt)}
+.deriv-bar-track{height:8px;border-radius:4px;background:color-mix(in srgb,var(--muted) 18%,transparent);overflow:hidden}
+.deriv-bar-fill{display:block;height:100%;background:var(--cyan);border-radius:4px}
+.deriv-bar-val{text-align:right;white-space:nowrap}
+.deriv-total{font:var(--text-xs) var(--mono);color:var(--txt)}
+.deriv-spark{display:inline-block;vertical-align:middle}
+.deriv-spark-cell{width:124px}
+.deriv-line{fill:none;stroke:var(--cyan);stroke-width:1.5;vector-effect:non-scaling-stroke}
+.deriv-line2{fill:none;stroke:var(--amber);stroke-width:1.5;vector-effect:non-scaling-stroke}
+.deriv-dual{width:100%;height:80px;display:block}
+.deriv-legend{display:flex;flex-wrap:wrap;gap:4px 14px;font:var(--text-xs) var(--mono);color:var(--txt)}
+.deriv-key{display:inline-block;width:12px;height:2px;background:var(--cyan);vertical-align:middle}
+.deriv-key2{background:var(--amber)}
+.deriv-regime{margin:0;font-size:var(--text-xs);color:var(--txt)}
+@media (max-width:480px){
+  .deriv-bars li{grid-template-columns:70px 1fr auto}
+  .deriv-spark-cell{width:84px}
+  .deriv-spark-cell svg{width:80px}
+}

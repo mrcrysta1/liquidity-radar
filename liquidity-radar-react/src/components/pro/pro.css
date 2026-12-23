@@ -1,0 +1,17 @@
+/* Pro Desk shell: sub-tab strip and shared bits every section may use. */
+.pro-desk{display:flex;flex-direction:column;gap:12px;min-width:0}
+.pro-tabs{display:flex;gap:6px;overflow-x:auto;scrollbar-width:thin;padding-bottom:2px}
+.pro-tab{flex:0 0 auto;font:600 var(--text-xs) var(--mono);letter-spacing:.03em;color:var(--muted);background:var(--card);border:1px solid var(--border);border-radius:8px;padding:7px 12px;cursor:pointer}
+.pro-tab:hover{color:var(--txt);border-color:var(--border2)}
+.pro-tab.active{color:var(--primary);border-color:var(--primary)}
+.pro-sub{margin:0;color:var(--muted);font-size:var(--text-xs)}
+.pro-empty{padding:24px;color:var(--muted);text-align:center}
+.pro-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:12px}
+.pro-table{width:100%;border-collapse:collapse;font:var(--text-xs) var(--mono)}
+.pro-table th{color:var(--muted);font-weight:600;text-align:right;padding:6px 8px;border-bottom:1px solid var(--border);white-space:nowrap}
+.pro-table td{text-align:right;padding:6px 8px;border-bottom:1px solid var(--hair-1);white-space:nowrap;color:var(--txt)}
+.pro-table th:first-child,.pro-table td:first-child{text-align:left}
+.pro-up{color:var(--green)}
+.pro-down{color:var(--red)}
+.pro-note{color:var(--dim);font-size:var(--text-2xs);margin-top:6px}
+@media (max-width:640px){.pro-grid{grid-template-columns:1fr}}

@@ -45,6 +45,7 @@ const TABS = [
   'news',
   'neuralnet',
   'selflearn',
+  'pro',
   'settings',
 ]
 
