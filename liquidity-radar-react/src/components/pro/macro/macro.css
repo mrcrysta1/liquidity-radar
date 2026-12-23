@@ -1,0 +1,171 @@
+/* Pro Desk / Macro cards. Shared table/grid/colour classes come from pro.css. */
+.mc-grid {
+  align-items: start;
+}
+.mc-card {
+  margin: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.mc-wide {
+  grid-column: 1/-1;
+}
+.mc-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.mc-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--txt);
+  letter-spacing: 0.02em;
+}
+.mc-age {
+  font: var(--text-xs) var(--mono);
+  color: var(--dim);
+}
+.mc-age.mc-stale {
+  color: var(--amber);
+}
+.mc-err {
+  font-size: var(--text-xs);
+  color: var(--red);
+}
+.mc-loading,
+.mc-chart-empty {
+  font-size: var(--text-xs);
+  color: var(--muted);
+  padding: 10px 0;
+}
+.mc-flat {
+  color: var(--muted);
+}
+.mc-warn {
+  color: var(--amber);
+}
+.mc-dim {
+  color: var(--dim);
+}
+
+.mc-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  gap: 10px;
+}
+.mc-stat {
+  min-width: 0;
+}
+.mc-stat-l {
+  font-size: var(--text-xs);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--dim);
+  font-weight: 600;
+}
+.mc-stat-v {
+  font: 700 18px var(--mono);
+  color: var(--txt);
+  margin-top: 4px;
+  overflow-wrap: anywhere;
+}
+.mc-stat-s {
+  font-size: var(--text-xs);
+  color: var(--muted);
+  margin-top: 2px;
+}
+
+.mc-chart {
+  margin: 0;
+}
+.mc-chart svg {
+  display: block;
+  width: 100%;
+  overflow: visible;
+}
+.mc-line {
+  fill: none;
+  stroke: var(--primary);
+  stroke-width: 1.6;
+  stroke-linejoin: round;
+}
+.mc-zero {
+  stroke: var(--border);
+  stroke-dasharray: 3 3;
+  vector-effect: non-scaling-stroke;
+}
+.mc-axis {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font: var(--text-xs) var(--mono);
+  color: var(--dim);
+  margin-top: 4px;
+}
+
+.mc-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+.mc-split > * {
+  min-width: 0;
+}
+
+.mc-cycle {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.mc-cy-row {
+  border-left: 2px solid var(--border);
+  padding-left: 10px;
+}
+.mc-cy-name {
+  font-size: var(--text-xs);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--dim);
+  font-weight: 600;
+}
+.mc-cy-val {
+  font: 700 15px var(--mono);
+  color: var(--txt);
+  margin-top: 2px;
+}
+.mc-cy-sub {
+  font: var(--text-xs) var(--mono);
+  color: var(--muted);
+  margin-top: 2px;
+  overflow-wrap: anywhere;
+}
+.mc-cy-zone {
+  font-size: var(--text-xs);
+  margin-top: 3px;
+}
+
+.mc-name {
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@media (max-width: 860px) {
+  .mc-split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 420px) {
+  .mc-stat-v {
+    font-size: 16px;
+  }
+  .mc-name {
+    max-width: 120px;
+  }
+}
