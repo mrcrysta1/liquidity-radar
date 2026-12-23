@@ -151,7 +151,10 @@ bot refuses to start. There is no mainnet override.
   is in `BOT_REAL_SYMBOLS` (default all), and only while open risk across all
   symbols stays ≤ `BOT_MAX_SIDE_RISK` per direction (1.5%) and ≤
   `BOT_MAX_TOTAL_RISK` in total (2%) — the majors move together, so same-side
-  trades are one bet. Every other signal that passes the hard rules is a shadow
+  trades are one bet. Optional, off unless set: `BOT_MAX_CORR_RISK` caps the
+  correlation-weighted risk of one direction, sqrt(wᵀρw) with ρ from 30 days
+  of 4h returns (src/bot/correlation.ts; research
+  docs/research/correlation-cap-2026-12-20.md). Every other signal that passes the hard rules is a shadow
   trade whose reject reason says why (gate, EV, heat, not listed); up to
   horizon + 1 shadows per symbol are open at once, so none is dropped.
 - `BOT_VOL_SIZING=1` (off by default): F1's risk per trade × clip(target /

@@ -142,6 +142,8 @@ const cfg: TraderConfig = {
     // Portfolio heat caps (hybrid): open risk per direction and in total, fractions of equity.
     maxSideRisk: num(env.BOT_MAX_SIDE_RISK, DEFAULT_TRADER.risk.maxSideRisk ?? 0.015),
     maxTotalRisk: num(env.BOT_MAX_TOTAL_RISK, DEFAULT_TRADER.risk.maxTotalRisk ?? 0.02),
+    // Correlation-aware heat (correlation.ts): off unless set (docs/research/correlation-cap-2026-12-20.md).
+    maxCorrRisk: env.BOT_MAX_CORR_RISK ? num(env.BOT_MAX_CORR_RISK, 0) || undefined : undefined,
   },
 }
 
@@ -180,7 +182,7 @@ for (let attempt = 1; ; attempt++) {
   }
 }
 if (HANDOFF) console.log(new Date().toISOString(), `bot run started · until ${new Date(DEADLINE).toISOString()}`)
-else if (!ONCE) await store.event('info', null, `bot starting on ${ex.base} (${ex.isTestnet ? 'TESTNET' : 'MAINNET'}) · mode ${cfg.mode}${SLOTS ? ' · strategies ' + SLOTS.map((s) => `${s.id}:${s.state}${s.symbols ? `@${s.symbols.length} markets` : "@all"}`).join(', ') : ''} · ${SYMBOLS.join(', ')} · ${cfg.interval} bars · risk ${(cfg.risk.riskPerTrade * 100).toFixed(2)}%/trade · bracket ${BRACKET.slAtr}/${BRACKET.tpAtr} ATR over ${BRACKET.horizon} bars · max ${cfg.setup.maxOpen} open, ${cfg.setup.maxTradesPerDay}/day${cfg.mode === 'hybrid' ? ` · real: ${REAL_SYMBOLS.join(', ')} · heat ≤ ${(cfg.risk.maxSideRisk! * 100).toFixed(1)}%/side, ${(cfg.risk.maxTotalRisk! * 100).toFixed(1)}% total` : ''}${cfg.volSizing ? ` · F1 vol sizing on (model ${cfg.volSizing.version})` : ''}`)
+else if (!ONCE) await store.event('info', null, `bot starting on ${ex.base} (${ex.isTestnet ? 'TESTNET' : 'MAINNET'}) · mode ${cfg.mode}${SLOTS ? ' · strategies ' + SLOTS.map((s) => `${s.id}:${s.state}${s.symbols ? `@${s.symbols.length} markets` : "@all"}`).join(', ') : ''} · ${SYMBOLS.join(', ')} · ${cfg.interval} bars · risk ${(cfg.risk.riskPerTrade * 100).toFixed(2)}%/trade · bracket ${BRACKET.slAtr}/${BRACKET.tpAtr} ATR over ${BRACKET.horizon} bars · max ${cfg.setup.maxOpen} open, ${cfg.setup.maxTradesPerDay}/day${cfg.mode === 'hybrid' ? ` · real: ${REAL_SYMBOLS.join(', ')} · heat ≤ ${(cfg.risk.maxSideRisk! * 100).toFixed(1)}%/side, ${(cfg.risk.maxTotalRisk! * 100).toFixed(1)}% total${cfg.risk.maxCorrRisk ? `, ${(cfg.risk.maxCorrRisk * 100).toFixed(2)}% correlated` : ''}` : ''}${cfg.volSizing ? ` · F1 vol sizing on (model ${cfg.volSizing.version})` : ''}`)
 
 // Each market starts on its own: one whose setup fails (a slow link, or a
 // rejection such as -4067) is retried with a bounded backoff from the trading

@@ -47,6 +47,7 @@ import { FEATURES, WARMUP, costR, featureAt, indicators } from './features.ts'
 import { roundStep, roundTick } from './futures.ts'
 import type { AlgoOrder, Fill, Position, SymbolRules } from './futures.ts'
 import { heatCheck, size } from './risk.ts'
+import { CORR_WINDOW, corrCheck } from './correlation.ts'
 import type { RiskConfig } from './risk.ts'
 import type { BotStore, ModelRow, OpenTrade } from './store.ts'
 import { DEFAULT_GATE, DEFAULT_WF, decide, fitModel, gate, walkForward } from './walkforward.ts'
@@ -1127,7 +1128,7 @@ export class SymbolTrader {
     // trade row before the next decides, so trades opened earlier in the same
     // tick are counted.
     if (hybrid) {
-      const hot = heatCheck(await this.store.openRisk(), side, sz.riskUsd, equity, this.cfg.risk)
+      const hot = heatCheck(await this.store.openRisk(), side, sz.riskUsd, equity, this.cfg.risk) ?? (await this.corrHeat(side, sz.riskUsd, equity, b))
       if (hot) {
         plan.reasons = [hot]
         const note = await shadow([hot])
@@ -1329,6 +1330,25 @@ export class SymbolTrader {
       if (r === 'opened') holder = slot.id
       else if (sg && r.length) await this.ruleShadow(st, b, sg, r, ref)
     }
+  }
+
+  /**
+   * Correlation-aware heat (BOT_MAX_CORR_RISK; off when unset): the effective
+   * risk of the open trades on `side` plus this one, from each market's last
+   * 30 days of 4h returns (correlation.ts). `b` is this market's bars up to the
+   * signal bar. A market whose bars cannot be read counts as correlation 1.
+   */
+  private async corrHeat(side: 1 | -1, riskUsd: number, equity: number, b: Bar[]): Promise<string | null> {
+    const cap = this.cfg.risk.maxCorrRisk
+    if (cap == null || !(cap > 0) || !b.length) return null
+    const open = (await this.store.openPositionsRisk()).filter((p) => p.side === side && p.symbol !== this.symbol)
+    if (!open.length) return null
+    const bars: Record<string, Bar[] | undefined> = { [this.symbol]: b }
+    for (const p of open) {
+      if (p.symbol in bars) continue
+      bars[p.symbol] = await this.barsFn(p.symbol, this.cfg.interval, CORR_WINDOW + 2).catch(() => undefined)
+    }
+    return corrCheck(open, { symbol: this.symbol, side, riskUsd }, (s) => bars[s], b[b.length - 1].t, equity, cap)
   }
 
   /**
@@ -1561,7 +1581,7 @@ export class SymbolTrader {
       return [sz.reason || 'size is zero']
     }
     // Portfolio heat: open risk at the initial stops, across all symbols (research: 1.5% per side).
-    const hot = heatCheck(await this.store.openRisk(), side, sz.riskUsd, equity, this.cfg.risk)
+    const hot = heatCheck(await this.store.openRisk(), side, sz.riskUsd, equity, this.cfg.risk) ?? (await this.corrHeat(side, sz.riskUsd, equity, b.slice(0, i + 1)))
     if (hot) {
       await skip([hot])
       return [hot]

@@ -1915,6 +1915,46 @@ test('entry: an order that fails is journaled (plan, event, shadow); one that fi
   }
 })
 
+test('trend: the correlation cap (BOT_MAX_CORR_RISK) refuses a long that moves with the open one, allows an unrelated one', async () => {
+  // One long (ETH) and one short open elsewhere, 0.5% each; the F1 entry adds ~0.5%.
+  // The heat cap (1.5% per side) has room; a 0.8% correlated cap does not when ETH moves like BTC.
+  const h = trendHist()
+  let seed = 11
+  const rnd = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 2 ** 32 - 0.5) * 0.04
+  let c = 100
+  const unrelated: Bar[] = h.hist.map((b) => {
+    c *= Math.exp(rnd())
+    return { ...b, o: c, h: c, l: c, c }
+  })
+  for (const eth of ['same', 'unrelated'] as const) {
+    const state = { idx: h.S + 1 }
+    const { store, ex, t } = await trendTrader({
+      risk: { ...DEFAULT_TRADER.risk, maxCorrRisk: 0.008 },
+      setup: { ...setup('hybrid').cfg.setup, maxOpen: 10 },
+      bars: async (s, _i, n) => (s === 'ETHUSDT' && eth === 'unrelated' ? unrelated : h.hist).slice(0, state.idx).slice(-n),
+    })
+    await openElsewhere(store, t.model!.id, 1, 50)
+    await t.tick(true, Date.now())
+    if (eth === 'unrelated') {
+      assert.ok(await store.openTrade('BTCUSDT'), 'unrelated ETH: the entry fits')
+      continue
+    }
+    assert.equal(await store.openTrade('BTCUSDT'), null)
+    assert.equal(ex.pos.amt, 0, 'no order sent')
+    const plan = await store.getState<TradePlan | null>('plan:BTCUSDT', null)
+    assert.equal(plan?.status, 'skipped')
+    assert.match(plan!.reasons[0], /^correlated risk: long book 0\.50% effective \+ BTCUSDT → 1\.\d\d% > 0\.80% cap$/)
+  }
+})
+
+test('trend: without BOT_MAX_CORR_RISK the same correlated long opens (off by default)', async () => {
+  const { store, t } = await trendTrader({ setup: { ...setup('hybrid').cfg.setup, maxOpen: 10 } })
+  assert.equal(DEFAULT_TRADER.risk.maxCorrRisk, undefined)
+  await openElsewhere(store, t.model!.id, 1, 50)
+  await t.tick(true, Date.now())
+  assert.ok(await store.openTrade('BTCUSDT'))
+})
+
 // ---- BOT_VOL_SIZING: F1 risk × clip(target / forecast vol) ----
 
 test('vol sizing off (default): F1 risk is unchanged', async () => {
