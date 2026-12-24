@@ -28,7 +28,7 @@ const run = (plots: Record<string, Array<number | null>>, extra: Partial<PineRes
   title: 't',
   shortTitle: 't',
   overlay: false,
-  plots: Object.entries(plots).map(([key, values]) => ({ key, title: key.toUpperCase(), style: 'line', color: '#fff', linewidth: 1, values })),
+  plots: Object.entries(plots).map(([key, values]) => ({ key, title: key.toUpperCase(), style: 'line', color: '#fff', linewidth: 1, display: 'all', values })),
   hlines: [],
   shapes: [],
   inputs: [],
