@@ -6,6 +6,14 @@ import { Fragment, useEffect, useRef, useState } from 'react'
 import { CvdBadge } from './CvdBadge'
 import { WallsPanel } from './WallsPanel'
 import { LiqPanel } from './LiqPanel'
+import { LiqLevelsPanel, OptLevelsPanel } from './ProLevelsPanel'
+import {
+  getShowLiqLevels,
+  getShowOptLevels,
+  onProLevelsSettingsChange,
+  setShowLiqLevels,
+  setShowOptLevels,
+} from '../../features/charts/proLevels/proLevelsSettings'
 import { getShowLiquidations, onLiqSettingsChange, setShowLiquidations } from '../../features/liquidations/liqSettings'
 import { getShowWalls, onWallSettingsChange, setShowWalls } from '../../features/orderbook/wallSettings'
 import { useFitMenu } from './useFitMenu'
@@ -82,6 +90,24 @@ const PANES: Pane[] = [
     group: 'On the chart',
     get: getShowLiquidations,
     set: setShowLiquidations,
+  },
+  {
+    id: 'liqlv',
+    glyph: '≡',
+    name: 'Liquidation levels',
+    hint: 'Estimated liquidation clusters from the Pro Desk map (Binance perp)',
+    group: 'On the chart',
+    get: getShowLiqLevels,
+    set: setShowLiqLevels,
+  },
+  {
+    id: 'optlv',
+    glyph: 'OPT',
+    name: 'Options levels',
+    hint: 'Deribit max pain, top call / put OI strikes, GEX flip (BTC, ETH)',
+    group: 'On the chart',
+    get: getShowOptLevels,
+    set: setShowOptLevels,
   },
   {
     id: 'vp',
@@ -291,6 +317,7 @@ export function OverlayTogglePicker() {
   useEffect(() => onOverlayTogglesChange(() => force((n) => n + 1)), [])
   useEffect(() => onWallSettingsChange(() => force((n) => n + 1)), [])
   useEffect(() => onLiqSettingsChange(() => force((n) => n + 1)), [])
+  useEffect(() => onProLevelsSettingsChange(() => force((n) => n + 1)), [])
 
   useDismiss(open, () => setOpen(false), { inside: [wrapRef] })
 
@@ -346,6 +373,8 @@ export function OverlayTogglePicker() {
                     {p.id === 'vp' && on && <VolumeProfileSettings />}
                     {p.id === 'walls' && on && <WallsPanel />}
                     {p.id === 'liqs' && on && <LiqPanel />}
+                    {p.id === 'liqlv' && on && <LiqLevelsPanel />}
+                    {p.id === 'optlv' && on && <OptLevelsPanel />}
                     {p.id === 'delta' && on && <DeltaPaneSettings />}
                   </Fragment>
                 )

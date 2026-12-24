@@ -42,6 +42,21 @@ Entry format:
 - Open: PR to master; tile's limit=25/1 futures/data URLs still differ from
   the section's limit=48 ones (weight-free, left alone).
 
+## 2026-12-24 — Chart overlays: Liquidation levels + Options levels (Pro Desk data on the chart)
+- Asked: two chart overlay indicators — estimated liquidation clusters (Pro Desk map) and Deribit
+  options levels (max pain, top 3 call/put OI strikes, GEX flip) — toggleable, hidden for unsupported
+  symbols, no errors offline. Branch feature/chart-pro-levels (no PR yet).
+- Done: Panes & overlays → "Liquidation levels" and "Options levels" (both OFF by default: each polls
+  every 5 min). One series primitive (features/charts/proLevels/) draws red long bands below / green
+  short bands above sized by USD with "$size · leverage mix" tags, and dashed option lines with
+  price-scale labels (amber max pain, red calls, green puts, violet GEX flip). Expiry: nearest /
+  nearest monthly / all. Reuses fetchMapData+buildLevels+bucketize and the Deribit book; new pure
+  gexFlip + isMonthlyExpiry in optionsMath (tested).
+- Why a layer, not a registry indicator: indicators/registry.ts is synchronous candle maths (also run
+  in the worker); these levels come from other venues on their own clock, like liqOverlay.
+- Status: lint/tsc/vitest (83 related tests)/build pass; headless Chrome checked dark, light, 360px
+  and SOL (options notice). Open: merge, confirm on device.
+
 ## 2026-12-20 — Bot: correlation-aware heat cap (measured, off by default)
 - Asked: the 24 coins move with BTC, so 4 open longs are nearly one bet;
   design a correlation-aware cap, measure it on F1's history (2018→now,
