@@ -1,6 +1,7 @@
 // The landing page: a dashboard of the whole app — price, signals, book
-// quality, movers, venues, liquidations, sentiment, headlines, a watchlist
-// and a market overview — each with a way through to its full section.
+// quality, movers, venues, liquidations, sentiment, headlines, a watchlist,
+// a market overview and a Pro Desk snapshot — each with a way through to its
+// full section.
 //
 // Almost every widget reads the live state the full sections already keep, so
 // they cost no extra requests. The few that need data nobody else fetches
@@ -37,6 +38,8 @@ import {
 import type { Range } from '../features/home/homeData'
 import { CoinBadge } from './common/CoinBadge'
 import { Sk, TileSkeleton } from './home/Skeleton'
+// Small: its fetchers import the Pro Desk parsers lazily (features/home/proSnapshot).
+import { ProSnapshotTile } from './home/ProSnapshotTile'
 
 const w = window as unknown as { switchTab?: (t: string) => void; setSymbol?: (s: string) => void }
 const go = (tab: string) => w.switchTab?.(tab)
@@ -631,6 +634,7 @@ const LINKS: Array<{ label: string; tab: string; icon: HomeIconId }> = [
   { label: 'Whale Tracker', tab: 'radar', icon: 'whale' },
   { label: 'Top Gainers/Losers', tab: 'market', icon: 'movers' },
   { label: 'Bubbles', tab: 'bubbles', icon: 'bubbles' },
+  { label: 'Pro Desk', tab: 'pro', icon: 'pro' },
   { label: 'Economic Calendar', tab: 'news', icon: 'calendar' },
 ]
 
@@ -711,6 +715,9 @@ export function HomeDashboard() {
         </Tile>
         <Tile area="overview" title="Market Overview" icon="overview" defer>
           <MarketOverviewTile now={now} />
+        </Tile>
+        <Tile area="pro" title="Pro Snapshot" icon="pro" tab="pro" cta="Pro Desk" defer>
+          <ProSnapshotTile />
         </Tile>
       </div>
       <nav className="quick-links" aria-label="Shortcuts">

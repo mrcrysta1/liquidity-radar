@@ -42,6 +42,12 @@ vi.mock('../features/home/homeData', () => ({
   refreshSeries: (sym: string, r: string) => home.refreshSeries(sym, r),
 }))
 
+// The Pro snapshot tile has its own test (home/ProSnapshotTile.test.tsx);
+// here it only has to be there, so its fetch never answers.
+vi.mock('../features/home/proSnapshot', () => ({
+  loadProSnapshot: () => new Promise(() => {}),
+}))
+
 import { state } from '../services/store'
 import { HomeDashboard, HomeHero } from './HomeDashboard'
 
@@ -177,13 +183,16 @@ describe('HomeDashboard', () => {
     expect(home.refreshSeries).toHaveBeenCalledWith('BTCUSDT', '1D')
   })
 
-  it('renders ten tiles and the shortcut row', () => {
+  it('renders eleven tiles and the shortcut row', () => {
     render(<HomeDashboard />)
-    expect(document.querySelectorAll('.dash-grid > .dt')).toHaveLength(10)
+    expect(document.querySelectorAll('.dash-grid > .dt')).toHaveLength(11)
+    expect(screen.getByText(/Reading funding, open interest and options/)).toBeInTheDocument()
     const links = screen.getByRole('navigation', { name: 'Shortcuts' })
-    expect(within(links).getAllByRole('button')).toHaveLength(6)
+    expect(within(links).getAllByRole('button')).toHaveLength(7)
     fireEvent.click(within(links).getByRole('button', { name: /Economic Calendar/ }))
     expect(w.switchTab).toHaveBeenCalledWith('news')
+    fireEvent.click(within(links).getByRole('button', { name: /Pro Desk/ }))
+    expect(w.switchTab).toHaveBeenCalledWith('pro')
   })
 
   it('price tile: last, 24h change, range and volume for the focused coin', () => {

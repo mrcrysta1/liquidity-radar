@@ -1,0 +1,64 @@
+/* Pro Desk Liquidation Map section. Shared table/grid rules live in pro.css. */
+.lm{display:flex;flex-direction:column;gap:12px;min-width:0}
+.lm-picker{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.lm-form{display:flex;gap:6px;flex:1 1 180px;min-width:0;max-width:260px}
+.lm-form input{flex:1;min-width:0;font:var(--text-xs) var(--mono);color:var(--txt);background:var(--card);border:1px solid var(--border);border-radius:8px;padding:7px 10px}
+.lm-form input:focus{outline:none;border-color:var(--primary)}
+.lm-cur{font:600 var(--text-xs) var(--mono);color:var(--primary)}
+.lm-card{min-width:0;display:flex;flex-direction:column;gap:8px}
+.lm-head{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:4px 10px}
+.lm-head h3{margin:0;font-size:14px;color:var(--txt)}
+.lm-est{font:700 var(--text-2xs) var(--mono);letter-spacing:.05em;color:var(--amber);border:1px solid var(--amber);border-radius:4px;padding:1px 5px;margin-left:6px;vertical-align:middle}
+.lm-src{font-size:var(--text-2xs);color:var(--dim)}
+.lm-status{font-size:var(--text-xs);color:var(--muted)}
+.lm-err{color:var(--red)}
+.lm-stale{color:var(--amber)}
+.lm-dim{color:var(--dim)}
+.lm-toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px}
+.lm-seg{display:inline-flex;border:1px solid var(--border);border-radius:8px;overflow:hidden}
+.lm-seg button{font:600 var(--text-2xs) var(--mono);color:var(--muted);background:transparent;border:0;padding:5px 9px;cursor:pointer}
+.lm-seg button.on{color:var(--primary);background:color-mix(in srgb,var(--primary) 12%,transparent)}
+.lm-label{font:var(--text-2xs) var(--mono);color:var(--muted)}
+.lm-tiers{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.lm-tier{display:inline-flex;align-items:center;gap:4px;font:var(--text-2xs) var(--mono);color:var(--txt)}
+.lm-tier input{width:44px;font:var(--text-2xs) var(--mono);color:var(--txt);background:var(--card);border:1px solid var(--border);border-radius:6px;padding:3px 4px;text-align:right}
+.lm-sw{display:inline-block;width:10px;height:10px;border-radius:2px}
+.lm-t0{fill:var(--primary);background:var(--primary)}
+.lm-t1{fill:var(--cyan);background:var(--cyan)}
+.lm-t2{fill:var(--purple);background:var(--purple)}
+.lm-t3{fill:var(--amber);background:var(--amber)}
+.lm-chart{position:relative;width:100%;min-width:0}
+.lm-chart svg{display:block;width:100%;touch-action:pan-y}
+.lm-axis{stroke:var(--border);stroke-width:1}
+.lm-tick{fill:var(--muted);font:10px var(--mono)}
+.lm-price{stroke:var(--txt);stroke-width:1;stroke-dasharray:4 3}
+.lm-price-lbl{fill:var(--txt);font:600 10px var(--mono)}
+.lm-cum-long{fill:none;stroke:var(--red);stroke-width:1.6}
+.lm-cum-short{fill:none;stroke:var(--green);stroke-width:1.6}
+.lm-hover{fill:color-mix(in srgb,var(--txt) 8%,transparent)}
+.lm-call{font:600 10px var(--mono)}
+.lm-call-up{fill:var(--green)}
+.lm-call-dn{fill:var(--red)}
+.lm-read{min-height:2.6em;font:var(--text-xs) var(--mono);color:var(--txt)}
+.lm-legend{display:flex;flex-wrap:wrap;gap:4px 12px;font:var(--text-2xs) var(--mono);color:var(--txt);align-items:center}
+.lm-key{display:inline-block;width:14px;height:2px;vertical-align:middle;margin-right:4px}
+.lm-key-long{background:var(--red)}
+.lm-key-short{background:var(--green)}
+.lm-callouts{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px}
+.lm-callout{border:1px solid var(--border);border-radius:8px;padding:8px 10px;font:var(--text-xs) var(--mono);color:var(--txt)}
+.lm-callout b{display:block;font-size:14px}
+.lm-chips{display:flex;flex-wrap:wrap;gap:6px}
+.lm-chip{font:600 var(--text-2xs) var(--mono);border:1px solid var(--border);border-radius:999px;padding:2px 8px;color:var(--muted)}
+.lm-chip.open{color:var(--green);border-color:color-mix(in srgb,var(--green) 50%,var(--border))}
+.lm-chip.retrying,.lm-chip.connecting{color:var(--amber)}
+.lm-chip.unavailable{color:var(--red)}
+.lm-stack{display:flex;height:8px;min-width:80px;border-radius:4px;overflow:hidden;background:color-mix(in srgb,var(--muted) 18%,transparent)}
+.lm-stack span{display:block;height:100%}
+.lm-stack .l{background:var(--red)}
+.lm-stack .s{background:var(--green)}
+.lm-bar-cell{width:40%}
+.lm-big{font:var(--text-xs) var(--mono);color:var(--txt)}
+.lm-tape-sel{font:var(--text-2xs) var(--mono);color:var(--txt);background:var(--card);border:1px solid var(--border);border-radius:6px;padding:3px 6px}
+.lm-tape{max-height:420px;overflow:auto}
+.lm-tape tr.lm-huge td{font-weight:700}
+@media (max-width:480px){.lm-bar-cell{width:auto}.lm-stack{min-width:60px}}

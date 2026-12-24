@@ -207,6 +207,26 @@ Entry format:
   BOT_RECORD_ORDERFLOW = "1" to fly.toml (whichever PR merges second).
   A bar in progress at a run hand-over is written partially (n_spot < 8).
 
+## 2026-12-24 — Pro Desk round 2 (keep working)
+- Asked: "keep working", then "merge it to production when done".
+- Done (5 parallel agents + integration): Liquidation Map section
+  (estimated liq levels from Binance OI deltas x leverage mix, cumulative
+  curves, biggest clusters; live liquidations Binance + Bybit + OKX with
+  1h/4h/session totals and tape); Perp Screener (515 crypto USDT perps:
+  price, 1h/24h, volume, funding/APR, countdown, Bybit + HL OI, OI change,
+  basis, vol/OI, presets, paging); Derivatives alert kind (funding, OI
+  change over 5/15/60 min, liquidation cascade, long/short ratio) through
+  the existing notify path; Dashboard "Pro snapshot" tile + Pro Desk quick
+  link (top funding limited to coins on all 3 venues); QA: 1000x / k-prefix
+  coins in Derivatives and Liq Map, chart cloud fills no longer bridge gaps
+  between session/OB boxes, light theme checked.
+- Checks: lint, tsc, engine 2617 + api 239 + vitest 519, build, bundle,
+  smoke all pass; browser sweep 1366/360 of new sections + tile, 0 errors,
+  no overflow. Max pain cross-checked by hand (25DEC26 = $60k is real:
+  quarterly with heavy legacy call OI).
+- Open: liquidation totals start when the panel opens (no free history);
+  OI change in the screener needs an hour of snapshots in that browser.
+
 ## 2026-12-24 — Pro Desk: CoinGlass/TradingView-style pro features
 - Asked: make the app the best trading tool — research CoinGlass, CoinGecko,
   TradingView Premium etc., add the most useful advanced features, use

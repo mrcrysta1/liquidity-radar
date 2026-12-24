@@ -12,6 +12,8 @@ export type ProSection = {
 
 export const PRO_SECTIONS: ProSection[] = [
   { id: 'derivatives', label: 'Derivatives', sub: 'Funding, open interest, long/short, basis and taker flow across exchanges', load: () => import('./derivatives').then((m) => m.DerivativesPanel) },
+  { id: 'liqmap', label: 'Liquidation Map', sub: 'Estimated liquidation levels by leverage, plus live liquidations across exchanges', load: () => import('./liqmap').then((m) => m.LiqMapPanel) },
+  { id: 'perps', label: 'Perp Screener', sub: 'Every perpetual in one table: price, open interest change, funding, long/short and volume', load: () => import('./perps').then((m) => m.PerpsPanel) },
   { id: 'options', label: 'Options', sub: 'Deribit options: max pain, open interest by strike, put/call, IV smile, DVOL', load: () => import('./options').then((m) => m.OptionsPanel) },
   { id: 'whales', label: 'Whale Tracker', sub: 'Top Hyperliquid wallets: open positions, entry, liquidation price, PnL', load: () => import('./whales').then((m) => m.WhalesPanel) },
   { id: 'heatmaps', label: 'Heatmaps', sub: 'RSI heatmap and divergence scanner across coins and timeframes', load: () => import('./heatmaps').then((m) => m.HeatmapsPanel) },
