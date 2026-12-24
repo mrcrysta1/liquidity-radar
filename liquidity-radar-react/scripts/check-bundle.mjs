@@ -61,8 +61,11 @@ const BUDGETS = [
   // enums, chart.point, polyline): 52 KB gz measured.
   // 54 → 62 (2026-12-24, feature/pine-lang-parity): matrix.*, the array gaps,
   // timestamp()/timezones, plot/plotshape arguments, logs, indicator(timeframe=)
-  // alignment: 60 KB gz measured.
-  { match: /^store-/, kb: 62 },
+  // alignment: 60 KB gz measured. 62 → 64 (2026-12-24,
+  // feature/data-window-sources): Pine input.source bound to indicator
+  // outputs (graph refs, source binding, removal fallback + notices), plot
+  // display / precision / format, status-line parts, Data Window rows.
+  { match: /^store-/, kb: 64 },
   { match: /AiAssistant/, kb: 41 },
   { match: /BubblesCanvas/, kb: 33 },
   // The Pine Script worker (its own thread, fetched when a script runs). It sat

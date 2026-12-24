@@ -90,7 +90,25 @@ const tscLineOutputs = (key: string, label: string, color: string, dim: string):
     { key: key + 'O' + k, label: label + ' normal-bar end', color: dim, gaps: true, width: 1, dashed: true },
   ]).flat()
 
-export type SourceKey ='close' | 'open' | 'high' | 'low' | 'hl2' | 'hlc3' | 'ohlc4' | 'volume'
+export type SourceKey = 'close' | 'open' | 'high' | 'low' | 'hl2' | 'hlc3' | 'ohlc4' | 'volume'
+/**
+ * Where a plot shows (Pine's display.*): 'all' (default) everywhere; 'none'
+ * nowhere; 'pane' the line only; 'data_window' / 'status_line' only those
+ * read-outs, no line; 'price_scale' the line and its axis label.
+ */
+export type PlotDisplay = 'all' | 'none' | 'pane' | 'data_window' | 'status_line' | 'price_scale'
+export type DisplayPlace = 'pane' | 'status_line' | 'data_window' | 'price_scale'
+/** Is this output shown at `where`? Unset display = 'all'. */
+export function showsIn(out: { display?: PlotDisplay }, where: DisplayPlace): boolean {
+  const d = out.display
+  if (!d || d === 'all') return true
+  if (d === 'none') return false
+  // A plot kept only for its axis label still needs its line to hang on.
+  if (where === 'pane') return d === 'pane' || d === 'price_scale'
+  return d === where
+}
+/** Value format of an indicator (Pine format.*): counts read as 1.2M, percents get a %. */
+export type ValueFormat = 'price' | 'volume' | 'percent'
 /** Volume Profile's range choices, by `mode` param value. */
 export const VP_RANGE_MODES = ['Visible range', 'Session', 'Fixed lookback']
 
@@ -140,6 +158,8 @@ export interface OutputDef {
   /** Null bars break the line (whitespace) instead of being skipped, so one
    *  series can draw separate segments: pivot periods, pattern outlines. */
   gaps?: boolean
+  /** Where the output shows (see PlotDisplay); unset = everywhere. */
+  display?: PlotDisplay
   /** Price-pane line that still shows its value (and label) on the axis. */
   axisLabel?: boolean
   /** signal: marker text read per bar from another (undrawn) output of the
@@ -181,6 +201,10 @@ export interface IndicatorDef {
   }>
   /** true when the indicator reads a configurable price source. */
   sourced: boolean
+  /** Decimals for the legend, data window and axis (Pine indicator(precision=)); unset = fitted. */
+  precision?: number
+  /** How values read (Pine indicator(format=)); unset = price. */
+  format?: ValueFormat
   /** No higher-timeframe input: drawings tied to the chart's own bars
    *  (ZigZag turns, patterns, trendlines, the volume profile). */
   noMtf?: boolean
@@ -450,6 +474,7 @@ export const INDICATORS: IndicatorDef[] = [
     group: 'Volume',
     params: [],
     outputs: [{ key: 'v', label: 'Volume', color: 'rgba(91,168,245,.5)', kind: 'histogram' }],
+    format: 'volume',
     placement: 'pane',
     sourced: false,
     compute: (_s, c) => ({ v: c.map((k) => k.v) }),
@@ -460,6 +485,7 @@ export const INDICATORS: IndicatorDef[] = [
     group: 'Volume',
     params: [],
     outputs: [{ key: 'v', label: 'OBV', color: '#5BA8F5' }],
+    format: 'volume',
     placement: 'pane',
     sourced: false,
     compute: (_s, c) => ({ v: obv(c) }),
@@ -1381,6 +1407,24 @@ export function defaultParams(def: IndicatorDef): Record<string, number> {
     p[x.key] = x.default
   })
   return p
+}
+
+/**
+ * TradingView's argument summary: "14, close" for RSI(14) on close — the
+ * params in order, then the source for a sourced indicator (`sourceLabel`,
+ * when the caller knows it: "RSI 14" for an RSI of another indicator).
+ */
+export function instanceArgs(
+  def: IndicatorDef,
+  params: Record<string, number>,
+  sourceLabel?: string,
+): string {
+  const parts = def.params.map((x) => {
+    const v = params[x.key] ?? x.default
+    return String(x.options ? (x.options[v] ?? v) : v)
+  })
+  if (def.sourced && sourceLabel) parts.push(sourceLabel)
+  return parts.join(', ')
 }
 
 /** "EMA 20", "MACD 12/26/9" — the label shown on the chip and in the legend. */

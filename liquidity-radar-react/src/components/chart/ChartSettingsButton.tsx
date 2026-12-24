@@ -138,6 +138,8 @@ function SectionBody({ section }: { section: Section }): ReactNode {
         <Toggle k="legendOhlc" label="OHLC values" hint="Open, high, low and close of the bar" />
         <Toggle k="legendChange" label="Bar change" hint="Change from the previous close, and %" />
         <Toggle k="legendVolume" label="Volume" />
+        <Toggle k="legendIndTitles" label="Indicator titles" hint="The name of each indicator" />
+        <Toggle k="legendIndArgs" label="Indicator arguments" hint="Its settings in brackets: (14, close)" />
         <Toggle k="legendIndicators" label="Indicator values" hint="Names stay; the numbers hide" />
         <Toggle
           k="legendMetrics"

@@ -6532,3 +6532,28 @@ html.native-app :is(input,textarea,select,[contenteditable="true"]){-webkit-user
 .liq-tiers{display:flex;flex-wrap:wrap;gap:4px}
 .liq-tier{padding:2px 8px;border-radius:999px;border:1px solid var(--border);background:transparent;color:var(--dim);font:600 var(--text-2xs)/1.6 var(--mono);cursor:pointer}
 .liq-tier.on{border-color:var(--primary);color:var(--txt)}
+
+/* ---- Status line switches (chart settings > Status line, and per indicator on its Visibility tab).
+   The legend row is "<i><span.leg-t>RSI</span><span.leg-a> (14, close)</span></i><b>value</b>"; the
+   chart-wide switches hide by a class on <html>, the per-instance ones by a class on the row. */
+.legend .leg-ind .leg-a,#chartWrap .pane-legend .leg-ind .leg-a{color:var(--dim)}
+html.cs-hide-indt .legend .leg-t,html.cs-hide-indt #chartWrap .pane-legend .leg-t,
+html.cs-hide-inda .legend .leg-a,html.cs-hide-inda #chartWrap .pane-legend .leg-a,
+.leg-ind.leg-not .leg-t,.leg-ind.leg-noa .leg-a,.leg-ind.leg-nov b{display:none}
+/* A row with only its name hidden keeps the row's height and gap sane. */
+.leg-ind.leg-not .leg-a{margin-left:-4px}
+.ind-settings .ind-vis-sec{margin-top:6px;font-size:var(--text-2xs);font-weight:700;letter-spacing:.09em;text-transform:uppercase;color:var(--dim)}
+
+/* ---- Data window (components/chart/DataWindowPanel) */
+.dw{display:flex;flex-direction:column;font-family:var(--mono);font-size:var(--text-xs)}
+.dw-time{display:flex;justify-content:space-between;align-items:baseline;gap:8px;padding:0 0 6px;color:var(--txt);font-weight:700}
+.dw-time small{font-family:'Inter',sans-serif;font-weight:600;font-size:var(--text-2xs);letter-spacing:.08em;text-transform:uppercase;color:var(--green)}
+.dw-row{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:2.5px 0;border-bottom:1px solid var(--hair-1)}
+.dw-k{display:flex;align-items:center;gap:6px;min-width:0;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dw-k i{flex:none;width:8px;height:8px;border-radius:2px}
+.dw-v{flex:none;color:var(--txt);font-variant-numeric:tabular-nums;white-space:nowrap}
+.dw-na{color:var(--dim)}
+.dw-grp{margin-top:9px}
+.dw-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:5px;padding:0 0 2px;font-family:'Inter',sans-serif;font-size:11px;font-weight:700;color:var(--txt)}
+.dw-head small{font-weight:400;color:var(--dim)}
+.dw-grp.off .dw-head{color:var(--dim);text-decoration:line-through}

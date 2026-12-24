@@ -194,6 +194,12 @@ export interface RunOptions {
   visible?: { left: number; right: number }
   /** Internal: this run is the indicator(timeframe=) run over that timeframe's bars. */
   tfRun?: boolean
+  /**
+   * Series an input.source may name besides the OHLC fields: another
+   * indicator's output on the chart, keyed as the input value spells it
+   * (`uid.outputKey`), one value per candle (../indicators/graph).
+   */
+  sources?: Record<string, ArrayLike<number | null | undefined>>
 }
 
 type Val =
@@ -1280,8 +1286,13 @@ export function runPine(
       case 'session.islastbar':
       case 'session.islastbar_regular':
         return dayOf(candles[i].t + periodMs) !== dayOf(candles[i].t) ? 1 : 0
-      default:
-        return undefined
+      default: {
+        // An indicator's output bound to input.source (RunOptions.sources).
+        const ext = opts.sources?.[name]
+        if (!ext) return undefined
+        const v = ext[i]
+        return v == null || !isFinite(v) ? NA : v
+      }
     }
   }
   const cs = (id: number | string, extra = '') => {

@@ -21,6 +21,7 @@ import { marketRow } from '../markets/catalog'
 import { state } from '../../services/store'
 import { baseOf } from '../../utils/coins'
 import {
+  CHART_DATA_WINDOW_EVENT,
   CHART_INDICATORS_EVENT,
   CHART_SYMBOL_SEARCH_EVENT,
   chartKeyAction,
@@ -67,6 +68,7 @@ const SHORTCUTS: Array<[string, Array<[string, string]>]> = [
       ['Alt+A', 'Add alert'],
       ['Alt+W', 'Add symbol to watchlist'],
       ['Alt+S', 'Take a snapshot'],
+      ['Alt+D', 'Data window'],
       ['Ctrl+S', 'Save layout'],
       ['/', 'Indicators'],
       ['Shift+→ / ←', 'Step bar replay'],
@@ -302,6 +304,9 @@ function runChartAction(a: ChartAction): boolean {
     case 'symbolSearch':
       typed = ''
       window.dispatchEvent(new CustomEvent(CHART_SYMBOL_SEARCH_EVENT, { detail: { query: '' } }))
+      return true
+    case 'dataWindow':
+      window.dispatchEvent(new Event(CHART_DATA_WINDOW_EVENT))
       return true
   }
 }

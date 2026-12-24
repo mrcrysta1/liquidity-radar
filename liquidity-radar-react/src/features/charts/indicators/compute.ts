@@ -8,7 +8,7 @@
 // (../pine/indicator) and live on the page.
 import type { CandleFlat } from '../../../services/market'
 import type { Series } from './math'
-import { computeAll, sourceRef } from './graph.ts'
+import { computeAll, depRefs, sourceRef } from './graph.ts'
 import type { Computed, Frame, GraphInstance } from './graph.ts'
 import { indicatorDef, sourceSeries, takesMtf } from './registry.ts'
 import type { IndicatorDef } from './registry.ts'
@@ -84,13 +84,16 @@ export function computeBuiltins<I extends ComputeItem>(
 
 /**
  * True when a catalogue instance reads a Pine script's output, directly or
- * through a chain: those can only be computed where the script's def is
- * (the page), so the whole set stays there.
+ * through a chain, or a script reads an indicator's: those can only be
+ * computed where the script's def is (the page), so the whole set stays there.
  */
 export function readsPine(items: ComputeItem[]): boolean {
   const byUid = new Map(items.map((i) => [i.uid, i]))
   for (const inst of items) {
-    if (inst.type === PINE) continue
+    if (inst.type === PINE) {
+      if (depRefs(inst).some((r) => byUid.has(r.uid))) return true
+      continue
+    }
     const seen = new Set<string>()
     let ref = sourceRef(inst.source)
     while (ref && !seen.has(ref.uid)) {

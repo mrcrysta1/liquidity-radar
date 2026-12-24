@@ -28,12 +28,16 @@ import {
   instanceDef,
   pokeIndicatorStores,
   shownOnTf,
+  statusShown,
   tfGroupFor,
 } from './store'
-import { indicatorDef, instanceLabel, sourceSeries, takesMtf, valueOutputs } from './registry'
-import type { IndicatorDef, OutputDef } from './registry'
-import { computeAll, resolvePlacements } from './graph'
+import type { StatusPart } from './store'
+import { indicatorDef, instanceArgs, instanceLabel, showsIn, sourceSeries, takesMtf, valueOutputs } from './registry'
+import type { IndicatorDef, OutputDef, ValueFormat } from './registry'
+import { computeAll, depRefs, resolvePlacements } from './graph'
 import type { Computed, PlaceEntry, Placed } from './graph'
+import { dataGroups, instanceSourceLabel, pineArgs, precisionOf } from './dataWindow'
+import type { DataGroup } from './dataWindow'
 import { cloudView } from './cloud'
 import { vprofileView } from './vprofile'
 import { mtfApplies, mtfBarsNeeded, mtfLabel } from './mtf'
@@ -44,6 +48,7 @@ import { state } from '../../../services/store'
 import { narrowPlot, volumeColor } from '../chartPalette'
 import { chartSettings } from '../chartSettings'
 import { PINE_TYPE, pineLive, pineStatus, subscribePine } from '../pine/indicator'
+import type { PineSources } from '../pine/indicator'
 import { createPineDrawings } from '../pine/overlay'
 import { priceFormatFor } from '../../../utils/format'
 import { storageGet, storageSet } from '../../../services/storage'
@@ -188,6 +193,8 @@ export interface IndicatorRenderer {
    *  asks the worker for nothing new (the chart's own refresh does). */
   render(candles: CandleFlat[], fromResult?: boolean): void
   legend(candles: CandleFlat[], at?: number): LegendEntry[]
+  /** Every indicator's values at bar `at` (the live bar when unset), for the Data Window. */
+  dataWindow(candles: CandleFlat[], at?: number): DataGroup[]
   refreshColors(): void
   clear(): void
   blank(): void
@@ -394,9 +401,25 @@ export function createIndicatorRenderer(
     return out
   }
 
-  /** The def for an instance: Pine scripts are built from their run. */
-  const defOf = (inst: IndicatorInstance, c: CandleFlat[]) =>
-    inst.type === PINE_TYPE ? pineLive(inst, c) : indicatorDef(inst.type)
+  /** The def for an instance: Pine scripts are built from their run, over
+   *  the outputs their input.source values name (computed first by `dep`). */
+  const defOf = (
+    inst: IndicatorInstance,
+    c: CandleFlat[],
+    dep: (uid: string) => Computed<IndicatorInstance> | null,
+  ) => (inst.type === PINE_TYPE ? pineLive(inst, c, pineSources(inst, dep)) : indicatorDef(inst.type))
+  function pineSources(
+    inst: IndicatorInstance,
+    dep: (uid: string) => Computed<IndicatorInstance> | null,
+  ): PineSources | undefined {
+    let out: PineSources | undefined
+    depRefs(inst).forEach((r) => {
+      if (!r.input) return
+      const series = dep(r.uid)?.outputs[r.key]
+      if (series) (out ??= {})[r.uid + '.' + r.key] = series
+    })
+    return out
+  }
   /** Everything computed here, on the page: the path without a worker. */
   function computeHere(items: IndicatorInstance[], candles: CandleFlat[]): Active[] {
     return computeAll(items, candles, defOf, sourceSeries, framer(candles))
@@ -801,7 +824,7 @@ export function createIndicatorRenderer(
     const common = {
       priceScaleId: ps,
       // Auto Fib's levels name themselves on the price axis, as TradingView's.
-      lastValueVisible: paneLabel(inPane, out),
+      lastValueVisible: paneLabel(inPane, out) && showsIn(out, 'price_scale'),
       priceLineVisible: false,
       crosshairMarkerVisible: false,
       title: inPane || out.axisLabel ? out.label : '',
@@ -1015,7 +1038,7 @@ export function createIndicatorRenderer(
     h.rev = chan.version
     // A later page-computed draw must not take the update() shortcut on these counts.
     h.n = undefined
-    if (!cloud) syncPaneFormat(h, a, inst.precision)
+    if (!cloud) syncPaneFormat(h, a, precisionOf(inst, def))
     return true
   }
 
@@ -1059,14 +1082,17 @@ export function createIndicatorRenderer(
         panes.push(scaleId)
       let lineHost: Held | null = null
       const pineHost: { h: Held | null; rank: number } = { h: null, rank: -1 }
+      const fixedPrec = precisionOf(inst, def)
       def.outputs.forEach((out) => {
+        // Pine display.none / data_window / status_line: read-outs only, no line.
+        if (!showsIn(out, 'pane')) return
         const key = keyOf(inst, out.key)
         wanted.add(key)
         const kind = out.kind || 'line'
         let h = held.get(key)
         // A precision taken off again leaves a series rebuilt rather than
         // guessing the format it had before.
-        const unfixed = h?.fixedPrec != null && inst.precision == null
+        const unfixed = h?.fixedPrec != null && fixedPrec == null
         let restyled = false
         if (!h || h.scaleId !== scaleId || h.ps !== ps || h.kind !== kind || unfixed) {
           if (h) {
@@ -1214,7 +1240,7 @@ export function createIndicatorRenderer(
             })
           })
         pushData(h, data, force)
-        syncPaneFormat(h, values, inst.precision)
+        syncPaneFormat(h, values, fixedPrec)
         // lightweight-charts v5: markers are a plugin on the series.
         if (out.kind === 'signal') {
           // The plugin pads the autoscale by a marker's height plus its text
@@ -1454,50 +1480,88 @@ export function createIndicatorRenderer(
 
   /** Volume-scale indicators; everything else is a price or an oscillator. */
   const BIG_SCALE = ['volume', 'obv']
+  const isBig = (def: IndicatorDef) => BIG_SCALE.indexOf(def.id) !== -1 || def.format === 'volume'
+  /** The label of another instance on this chart, for "RSI (14, EMA 20)". */
+  const labelOf = (uid: string): string | undefined => {
+    const dep = getItems().find((x) => x.uid === uid)
+    const def = dep ? instanceDef(dep) : null
+    return def ? instanceLabel(def, dep!.params) : undefined
+  }
+  /** "14, close" — a built-in's params and source; a script's inputs. */
+  const argsOf = (inst: IndicatorInstance, def: IndicatorDef): string =>
+    inst.type === PINE_TYPE
+      ? pineArgs(pineStatus(inst).inputs, inst.pineInputs, labelOf)
+      : instanceArgs(def, inst.params, def.sourced ? instanceSourceLabel(inst, labelOf) : undefined)
+  /** The bar a read-out is for: under the crosshair, else the live bar. */
+  const barAt = (candles: CandleFlat[], at?: number) =>
+    at != null && at >= 0 && at < candles.length ? at : candles.length - 1
   function indicatorLegend(candles: CandleFlat[], at?: number): LegendEntry[] {
     if (!candles.length) return []
-    // `at`: the bar under the crosshair; the live bar otherwise.
-    const i = at != null && at >= 0 && at < candles.length ? at : candles.length - 1
+    const i = barAt(candles, at)
     const out: LegendEntry[] = []
     const step = barStepMs(candles)
     const tf = tfGroupFor(step)
+    const row = (inst: IndicatorInstance, def: IndicatorDef, name: string, parts: LegendEntry['parts'], hidden?: boolean) => {
+      const status = {} as Record<StatusPart, boolean>
+      for (const k of ['title', 'args', 'values'] as StatusPart[]) status[k] = statusShown(inst, k)
+      const args = argsOf(inst, def)
+      const entry: LegendEntry = { uid: inst.uid, label: instanceLabel(def, inst.params), name, args, status, parts }
+      if (hidden) entry.hidden = true
+      return entry
+    }
     computeActive(candles).forEach(({ inst, def, outputs: outs }) => {
       if (!shownOnTf(inst, tf)) return
-      const big = BIG_SCALE.indexOf(def.id) !== -1
+      const big = isBig(def)
+      const precision = precisionOf(inst, def)
       const parts = valueOutputs(def)
-        .filter((o) => outputLook(inst, o).visible)
+        // Pine display.none / pane / data_window keep a plot off the status line.
+        .filter((o) => showsIn(o, 'status_line') && outputLook(inst, o).visible)
         .map((o) => ({
           label: o.label,
           value: outs[o.key]?.[i] as number,
           color: outputLook(inst, o).color,
           big,
-          // The Style tab's precision reads the same in the legend.
-          ...(inst.precision != null ? { precision: inst.precision } : {}),
+          // The Style tab's (or the script's) precision reads the same in the legend.
+          ...(precision != null ? { precision } : {}),
+          ...(def.format === 'percent' ? { format: 'percent' as const } : {}),
         }))
         .filter((p) => p.value != null && isFinite(p.value))
       // A higher-timeframe input names its timeframe ("RSI 14 · 1h").
-      const label =
-        instanceLabel(def, inst.params) +
-        (inst.tf && inst.type !== PINE_TYPE && takesMtf(def) && mtfApplies(inst.tf, step)
+      const mtf =
+        inst.tf && inst.type !== PINE_TYPE && takesMtf(def) && mtfApplies(inst.tf, step)
           ? ' · ' + mtfLabel(inst.tf)
-          : '')
-      if (parts.length) out.push({ uid: inst.uid, label, parts })
+          : ''
+      if (parts.length) out.push(row(inst, def, def.name + mtf, parts))
       // A Pine script that failed shows as a badge rather than disappearing.
       else if (inst.type === PINE_TYPE && pineStatus(inst).error)
-        out.push({ uid: inst.uid, label: def.name + ' ⚠ error', parts: [] })
+        out.push(row(inst, def, def.name + ' ⚠ error', []))
       // No value on this bar (volume profile, ZigZag between turns, a
       // drawings-only Pine script): still listed, for its eye / settings /
       // remove controls. It used to vanish and read as "not working".
-      else out.push({ uid: inst.uid, label, parts: [] })
+      else out.push(row(inst, def, def.name + mtf, []))
     })
     // Hidden ones stay listed, greyed out, so the legend's eye can bring them back.
     getItems().forEach((inst) => {
       if (inst.visible) return
       const def = instanceDef(inst)
-      if (def)
-        out.push({ uid: inst.uid, label: instanceLabel(def, inst.params), parts: [], hidden: true })
+      if (def) out.push(row(inst, def, def.name, [], true))
     })
     return out
+  }
+
+  /** The Data Window's groups: every shown instance's values at the bar, then the hidden ones. */
+  function dataWindow(candles: CandleFlat[], at?: number): DataGroup[] {
+    if (!candles.length) return []
+    const i = barAt(candles, at)
+    const tf = tfGroupFor(barStepMs(candles))
+    const acts = computeActive(candles).filter((a) => shownOnTf(a.inst, tf) && !a.pending)
+    const groups = dataGroups(acts, i, outputLook, labelOf, isBig, argsOf)
+    getItems().forEach((inst) => {
+      if (inst.visible) return
+      const def = instanceDef(inst)
+      if (def) groups.push({ uid: inst.uid, name: def.name, args: argsOf(inst, def), rows: [], hidden: true })
+    })
+    return groups
   }
 
   /**
@@ -1540,7 +1604,9 @@ export function createIndicatorRenderer(
         h.rev = undefined
         // Clouds and signal carriers never show a label.
         if (out.kind !== 'cloud' && out.kind !== 'signal')
-          h.series.applyOptions({ lastValueVisible: paneLabel(h.scaleId !== 'right', out) })
+          h.series.applyOptions({
+            lastValueVisible: paneLabel(h.scaleId !== 'right', out) && showsIn(out, 'price_scale'),
+          })
       })
     })
   }
@@ -1571,6 +1637,7 @@ export function createIndicatorRenderer(
     attach: attachIndicatorChart,
     render: renderIndicators,
     legend: indicatorLegend,
+    dataWindow,
     refreshColors: refreshIndicatorColors,
     clear: clearIndicators,
     blank: blankIndicators,
@@ -1602,12 +1669,26 @@ export function createIndicatorRenderer(
 export interface LegendEntry {
   /** The instance, for the legend's show/hide and remove actions. */
   uid: string
+  /** "RSI 14" — name and params as one string (chips, menus). */
   label: string
+  /** The name alone ("RSI", with " · 1h" for a higher-timeframe input)… */
+  name: string
+  /** …and the argument summary ("14, close"), so the status-line switches
+   *  (chart settings, and per instance) can show or hide each. */
+  args: string
+  status: Record<StatusPart, boolean>
   /** Switched off: listed without values. */
   hidden?: boolean
   /** `big` marks a count-scale value (volume, OBV) that reads better as 1.2M. */
-  /** `precision`: decimals chosen on the instance's Style tab, if any. */
-  parts: Array<{ label: string; value: number; color: string; big: boolean; precision?: number }>
+  /** `precision`: decimals chosen on the instance's Style tab (or by the script), if any. */
+  parts: Array<{
+    label: string
+    value: number
+    color: string
+    big: boolean
+    precision?: number
+    format?: ValueFormat
+  }>
 }
 
 // ---------------------------------------------------------------- main chart
@@ -1640,6 +1721,9 @@ export const renderIndicators = (candles: CandleFlat[], fromResult = false): voi
   main.render(candles, fromResult)
 export const indicatorLegend = (candles: CandleFlat[], at?: number): LegendEntry[] =>
   main.legend(candles, at)
+/** The main chart's Data Window groups at bar `at` (the live bar when unset). */
+export const indicatorDataWindow = (candles: CandleFlat[], at?: number): DataGroup[] =>
+  main.dataWindow(candles, at)
 /** Re-tint every series — called when the palette or light/dark mode changes. */
 export const refreshIndicatorColors = (): void => main.refreshColors()
 export const clearIndicators = (): void => main.clear()

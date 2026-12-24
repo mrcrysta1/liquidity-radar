@@ -28,6 +28,9 @@ export interface ChartSettings {
   legendChange: boolean
   legendVolume: boolean
   legendIndicators: boolean
+  /** Indicator names and their argument summaries ("RSI" / "(14, close)") in the legend. */
+  legendIndTitles: boolean
+  legendIndArgs: boolean
   /** CoinGlass row: open interest, funding, long/short, liquidations, spread. */
   legendMetrics: boolean
   // Scales.
@@ -62,6 +65,8 @@ export const DEFAULT_SETTINGS: ChartSettings = {
   legendChange: true,
   legendVolume: true,
   legendIndicators: true,
+  legendIndTitles: true,
+  legendIndArgs: true,
   legendMetrics: true,
   priceLabels: 'aligned',
   countdown: true,
@@ -204,6 +209,8 @@ export function legendHideClasses(st: ChartSettings): Record<string, boolean> {
     'cs-hide-chg': !st.legendChange,
     'cs-hide-vol': !st.legendVolume,
     'cs-hide-indv': !st.legendIndicators,
+    'cs-hide-indt': !st.legendIndTitles,
+    'cs-hide-inda': !st.legendIndArgs,
     'cs-hide-mx': !st.legendMetrics,
   }
 }

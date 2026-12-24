@@ -1,8 +1,9 @@
 // Right-hand side panel on the price-action chart: an icon rail that opens
 // Order book, Liquidity, Futures, Structure or Watchlist — the Pro terminal's side tabs,
 // built on this app's own market state.
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
+import { CHART_DATA_WINDOW_EVENT } from '../../features/keyboard/tvKeys'
 import { state } from '../../services/store'
 import { cfmt, pfmt } from '../../utils/format'
 import { calcATR, calcRSI } from '../../utils/indicators'
@@ -22,7 +23,10 @@ import { WatchlistPanel } from './WatchlistPanel'
 import { ChartIntel } from '../charts/ChartsViews'
 import { DrawingObjectsPanel } from './DrawingObjectsPanel'
 
-type TabId = 'book' | 'liquidity' | 'futures' | 'structure' | 'watchlist' | 'intel' | 'objects'
+// The Data Window is rarely open; it loads when first picked (Alt+D or its rail button).
+const DataWindowPanel = lazy(() => import('./DataWindowPanel').then((m) => ({ default: m.DataWindowPanel })))
+
+type TabId = 'book' | 'liquidity' | 'futures' | 'structure' | 'watchlist' | 'intel' | 'objects' | 'data'
 
 const S = {
   fill: 'none',
@@ -87,6 +91,13 @@ function TabIcon({ id }: { id: TabId }) {
         <path d="M15.5 5H21v5.5" stroke="var(--amber)" {...S} />
       </svg>
     )
+  if (id === 'data')
+    return (
+      <svg {...p}>
+        <rect x="3.5" y="4" width="17" height="16" rx="2" stroke="var(--cyan)" {...S} />
+        <path d="M7 9h4M7 12.5h4M7 16h4M14 9h3M14 12.5h3M14 16h3" stroke="var(--cyan)" {...S} />
+      </svg>
+    )
   return (
     <svg {...p}>
       <path d="M3 19l4-8 4 5 3.5-9 3 7 3.5-4" stroke="var(--purple)" {...S} />
@@ -104,6 +115,7 @@ const TABS: Array<{ id: TabId; label: string }> = [
   { id: 'watchlist', label: 'Watchlist' },
   { id: 'intel', label: 'Chart intelligence' },
   { id: 'objects', label: 'Objects' },
+  { id: 'data', label: 'Data window' },
 ]
 
 /**
@@ -161,6 +173,12 @@ export function ChartSidePanel({ tools }: { tools?: ReactNode }) {
     storageSetRaw(OPEN_KEY, '1')
     storageSetRaw(TAB_KEY, id)
   }
+  // Alt+D (features/keyboard) toggles the Data Window like its rail button.
+  useEffect(() => {
+    const onKey = () => pick('data')
+    window.addEventListener(CHART_DATA_WINDOW_EVENT, onKey)
+    return () => window.removeEventListener(CHART_DATA_WINDOW_EVENT, onKey)
+  })
 
   return (
     <div className={'chart-side' + (open ? ' open' : '')} ref={rootRef}>
@@ -227,6 +245,11 @@ export function ChartSidePanel({ tools }: { tools?: ReactNode }) {
             {tab === 'watchlist' && <WatchlistPanel />}
             {tab === 'intel' && <ChartIntel />}
             {tab === 'objects' && <DrawingObjectsPanel />}
+            {tab === 'data' && (
+              <Suspense fallback={<div className="cs-empty">Loading…</div>}>
+                <DataWindowPanel />
+              </Suspense>
+            )}
           </div>
         </div>
       )}
