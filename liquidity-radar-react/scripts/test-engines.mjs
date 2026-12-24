@@ -2313,6 +2313,32 @@ plot(na(k) and s == "a" ? 1 : 0)`, c)
     // A longer script is cut when it is stored with the chart (and would no longer parse).
     ok('pine example fits the stored-script cap: ' + ex.name, ex.script.length <= P.MAX_SCRIPT, ex.script.length)
   })
+  // Pine Screener: a bundled example through the screener evaluator for three fake symbols.
+  {
+    const S = await import(src('features/screener/pineScreen.ts'))
+    const ma = PINE_EXAMPLES.find((x) => x.id === 'ex_ma_strategy')
+    const cfg = { script: ma.script, inputs: { Fast: 5, Slow: 12 }, condition: { kind: 'strategy', dir: 'any', within: 400 }, columns: [], closedBar: true, maxMs: 4000, tf: '1h' }
+    const fake = { AAAUSDT: mk(300), BBBUSDT: mk(300).map((k) => ({ ...k, o: k.o * 3, h: k.h * 3, l: k.l * 3, c: k.c * 3 })), CCCUSDT: mk(300).slice(0, 2) }
+    const rows = Object.entries(fake).map(([sym, bars]) => S.screenSymbol(runPine, cfg, sym, bars, sym === 'AAAUSDT' ? { symbol: sym, last: 42, pct: 1.5, qvol: 1 } : null))
+    eq('screener: one row per symbol, in order', rows.map((r) => r.symbol), Object.keys(fake))
+    ok('screener: the strategy example signals on the sine fixture', rows[0].match && (rows[0].signal === 'long' || rows[0].signal === 'short'), rows[0])
+    eq('screener: a ticker supplies price and 24h change', [rows[0].price, rows[0].pct], [42, 1.5])
+    near('screener: without a ticker the closed bar close is the price', rows[1].price, fake.BBBUSDT[298].c, 1e-9)
+    near('screener: 24h change from the candles (24 bars back at 1h)', rows[1].pct, ((fake.BBBUSDT[298].c - fake.BBBUSDT[274].c) / fake.BBBUSDT[274].c) * 100, 1e-9)
+    ok('screener: scaled prices give the same signal', rows[1].match === rows[0].match && rows[1].barsSince === rows[0].barsSince, rows[1])
+    ok('screener: a symbol with too few candles is an error row, not a throw', rows[2].error && !rows[2].match, rows[2])
+    const plotCfg = { ...cfg, condition: { kind: 'plot', plot: 'nope', op: 'gt', rhs: { kind: 'value', value: 0 } } }
+    const bad = S.screenSymbol(runPine, { ...plotCfg, script: 'indicator("b")\nplot(nope)' }, 'XUSDT', fake.AAAUSDT, null)
+    ok('screener: a script error is captured per symbol', /Undeclared identifier/.test(bad.error || ''), bad.error)
+    // Plot keys from the run itself feed the plot condition and the columns.
+    const r = runPine(ma.script, fake.AAAUSDT, cfg.inputs, {})
+    const [fast, slow] = r.plots.map((p) => p.key)
+    const cross = S.screenSymbol(runPine, { ...cfg, condition: { kind: 'plot', plot: fast, op: 'gt', rhs: { kind: 'plot', plot: slow } }, columns: [fast, slow] }, 'AAAUSDT', fake.AAAUSDT, null)
+    eq('screener: plot > plot matches the series on the closed bar', cross.match, r.plots[0].values[298] > r.plots[1].values[298])
+    near('screener: plot columns carry the closed-bar values', cross.values[0], r.plots[0].values[298], 1e-9)
+    const alert = S.screenSymbol(runPine, { ...cfg, condition: { kind: 'alert', index: 0 } }, 'AAAUSDT', fake.AAAUSDT, null)
+    ok('screener: alertcondition bars-since is a number on the fixture', typeof alert.barsSince === 'number', alert)
+  }
   // input.*() is evaluated once per call site; input() / input.source() stay per-bar series.
   {
     const memo = runPine('indicator("m")\nn = input.int(5, "N", group = "G1")\ns = input(close, "S")\nk = input.source(open, "K")\nplot(n)\nplot(s)\nplot(k)', long, { N: 7 })
