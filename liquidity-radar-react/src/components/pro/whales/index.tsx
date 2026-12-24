@@ -1,12 +1,16 @@
 // Pro Desk section: Whale Tracker. Hyperliquid's biggest active wallets, their
 // open positions, where whales lean per coin, and whose liquidation price is
 // close. All numbers come straight from Hyperliquid's public endpoints.
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import { SWEEP_TTL_MS, SWEEP_WALLETS, LEADERBOARD_TTL_MS, fetchAccount, fetchFills, fetchLeaderboard, fetchSweep, loadWatch, saveWatch } from '../../../features/pro/whales/api'
 import type { Sweep } from '../../../features/pro/whales/api'
 import { fmtPct, fmtPx, fmtSize, fmtUsd, liqDistance, normAddress, shortAddr } from '../../../features/pro/whales/math'
 import type { Account, Fill, LeaderRow, PerfWindow } from '../../../features/pro/whales/math'
+import { WATCH_POLL_MS, useWatchAlerts } from '../../../features/pro/whales/useWatchAlerts'
+import { describeEvent } from '../../../features/pro/whales/watchDiff'
+import type { WatchEvent } from '../../../features/pro/whales/watchDiff'
+import { Tape } from './Tape'
 import './whales.css'
 
 const WALLET_POLL_MS = 30_000
@@ -314,7 +318,12 @@ function WalletView({ address, watched, onToggleWatch, onClose }: { address: str
 }
 
 function SweepView({ res, progress, onPick }: { res: Res<Sweep>; progress: [number, number] | null; onPick: (a: string) => void }) {
-  const s = res.data
+  // The leaderboard refreshes every 5 min and its top-30 order shifts, which
+  // starts a new sweep under a new key; keep the last finished sweep on screen
+  // while that one reads its 30 wallets instead of blanking both tables.
+  const [last, setLast] = useState<Sweep | null>(null)
+  if (res.data && res.data !== last) setLast(res.data)
+  const s = res.data ?? last
   const maxGross = s ? Math.max(1, ...s.byCoin.map((c) => c.long + c.short)) : 1
   return (
     <div className="pro-grid">
@@ -322,9 +331,9 @@ function SweepView({ res, progress, onPick }: { res: Res<Sweep>; progress: [numb
         <div className="wh-head">
           <h3>Whale positions</h3>
         </div>
-        {!s && progress && !res.error ? (
+        {!res.data && progress && !res.error ? (
           <div className="wh-status">
-            Reading wallets {progress[0]}/{progress[1]}…
+            {s ? 'Refreshing — reading' : 'Reading'} wallets {progress[0]}/{progress[1]}…
           </div>
         ) : (
           <Status res={res} label="whale positions" every={SWEEP_TTL_MS} />
@@ -427,12 +436,58 @@ function SweepView({ res, progress, onPick }: { res: Res<Sweep>; progress: [numb
             </table>
           </div>
         ))}
-        {!s && <div className="wh-status">Waiting for whale positions…</div>}
+        {!s && <div className="wh-status">{res.error ? 'Waiting for whale positions — the sweep is retrying.' : 'Waiting for whale positions…'}</div>}
         <div className="pro-note">
           Positions from the same {SWEEP_WALLETS}-wallet sweep whose liquidation price is within 5% of mark (longs
           liquidate below, shorts above). Mark is derived from position value, so it lags the live price by up to 2 min.
         </div>
       </div>
+    </div>
+  )
+}
+
+/** Watch-list alert status and the log of what fired this session. */
+function WatchAlertsLog({ watch, nameOf, onPick }: { watch: string[]; nameOf: (a: string) => string | null | undefined; onPick: (a: string) => void }) {
+  const alerts = useWatchAlerts(watch, nameOf)
+  const now = Math.max(useNow(), alerts.checkedAt)
+  if (!watch.length) return null
+  const tTime = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+  return (
+    <div className="wh-alerts">
+      <div className="wh-alerts-head">
+        <b>Alerts</b>
+        <span className="wh-status" style={{ margin: 0 }}>
+          {alerts.checking
+            ? `Checking ${watch.length} wallet${watch.length === 1 ? '' : 's'}…`
+            : alerts.checkedAt
+              ? `Checked ${ago(alerts.checkedAt, now)} · every ${WATCH_POLL_MS / 1000} s while open`
+              : 'Starting…'}
+          {alerts.failed.length > 0 && <span className="wh-err"> · {alerts.failed.length} wallet(s) did not answer</span>}
+        </span>
+      </div>
+      {alerts.events.length === 0 ? (
+        <div className="wh-dim">
+          You’ll get a toast when a watched wallet opens, closes or flips a position, or comes within 5% of liquidation.
+          Positions already open when you started watching are the baseline.
+        </div>
+      ) : (
+        <ul>
+          {alerts.events.map((e: WatchEvent, i) => {
+            const d = describeEvent(e, nameOf(e.address))
+            return (
+              <li key={e.time + e.address + e.coin + e.kind + i} className={e.kind}>
+                <time>{tTime(e.time)}</time>
+                <span>
+                  <button type="button" className="wh-link" onClick={() => onPick(e.address)} title={e.address}>
+                    {d.title}
+                  </button>{' '}
+                  — {d.body}
+                </span>
+              </li>
+            )
+          })}
+        </ul>
+      )}
     </div>
   )
 }
@@ -468,6 +523,12 @@ export function WhalesPanel() {
     setWatch(next)
     saveWatch(next)
   }
+
+  // Leaderboard + watch list = "known whales" for the tape, and display names
+  // for toasts. Rebuilt only when either list changes.
+  const names = useMemo(() => new Map((lb.data ?? []).map((r) => [r.address, r.name])), [lb.data])
+  const known = useMemo(() => new Set([...names.keys(), ...watch]), [names, watch])
+  const nameOf = (a: string) => names.get(a)
 
   return (
     <div className="wh">
@@ -507,7 +568,10 @@ export function WhalesPanel() {
             ))
           )}
         </div>
+        <WatchAlertsLog watch={watch} nameOf={nameOf} onPick={open} />
       </div>
+
+      <Tape known={known} nameOf={nameOf} onPick={open} />
 
       {selected && (
         <WalletView
