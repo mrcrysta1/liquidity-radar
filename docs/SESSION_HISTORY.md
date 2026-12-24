@@ -26,6 +26,25 @@ Entry format:
 
 ---
 
+## 2026-12-24 — Pro Desk round 4 + math review fixes
+- Asked: "keep working", then "merge it to production when done".
+- Done (5 Fable agents + integration): Setups section (6 rule scans:
+  short squeeze, long flush, OI divergence, funding flip, volume breakout,
+  RSI confluence; 0-100 strength; per-browser forward track record);
+  Correlations section (matrix, beta/vol vs BTC, rolling corr, volatility by
+  hour x weekday); Derivatives history (funding heatmap 25 coins x 30
+  settlements, OI history Binance + Bybit, L/S history); journal CSV import
+  (Binance fills -> round trips, Bybit closed P&L) + "My journal trades"
+  chart overlay + R histogram/streaks/hold time; deep links /pro/<section>
+  ?coin= with Copy link, WAI-ARIA tabs, th scope, P in shortcut sheet.
+- Math review (separate agent) found 2 bugs, fixed here: OI regime/score
+  used USD OI (moves with price) -> now contracts in Derivatives card,
+  Briefing, AI chat and Setups; Bybit OI in "OI by venue" was both-sides
+  (2x) -> singleOpenInterestValue.
+- Checks: lint, tsc, engine 2617 + api 239 + vitest 763, build, bundle
+  (index 79/80 KB gz), smoke all pass; deep link + Setups + Correlations
+  checked live in headless Chrome.
+
 ## 2026-12-24 — Pro Desk round 3 (integration)
 - Asked: "keep working and improving, use your best model" (agents ran on
   Fable 5.1), then "merge it to production when done".

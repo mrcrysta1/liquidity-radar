@@ -90,6 +90,7 @@ const SHORTCUTS: Array<[string, Array<[string, string]>]> = [
       ['S', 'Signals'],
       ['M', 'Market'],
       ['B', 'Bubbles'],
+      ['P', 'Pro Desk'],
       ['A', 'Analysis'],
       ['N', 'News'],
       ['T', 'Radar AI'],
@@ -120,7 +121,9 @@ function showShortcuts(): void {
           '</dl></section>',
       ).join('') +
       '<section><p class="kbd-note">On the Charts tab (and in full screen) a letter opens symbol search, as on ' +
-      'TradingView; on the other tabs the letters switch tabs.</p></section>'
+      'TradingView; on the other tabs the letters switch tabs.</p>' +
+      '<p class="kbd-note">Links: <code>/c/BTC?tf=15m</code> opens the chart on a coin and interval; ' +
+      '<code>/pro/derivatives?coin=ETH</code> opens a Pro Desk section (its Copy link button writes one).</p></section>'
     dlg.querySelector('button')!.addEventListener('click', () => dlg!.close())
     // A click on the backdrop (outside the box) closes it too.
     dlg.addEventListener('click', (e) => {

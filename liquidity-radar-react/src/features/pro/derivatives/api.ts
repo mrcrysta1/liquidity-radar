@@ -61,8 +61,12 @@ export async function fetchOi(coin: string): Promise<OiByVenue> {
   }
   let bybit = Number.NaN
   if (by.status === 'fulfilled') {
-    const list = (by.value as { result?: { list?: { openInterestValue?: unknown }[] } }).result?.list
-    if (list?.[0]) bybit = num(list[0].openInterestValue)
+    const list = (by.value as { result?: { list?: { openInterestValue?: unknown; singleOpenInterestValue?: unknown }[] } }).result?.list
+    // openInterestValue counts both sides; Binance and Hyperliquid report one.
+    if (list?.[0]) {
+      bybit = num(list[0].singleOpenInterestValue)
+      if (!Number.isFinite(bybit)) bybit = num(list[0].openInterestValue)
+    }
   }
   // Hyperliquid: meta.universe[i].name lines up with assetCtxs[i]; OI is in coins.
   let hyperliquid = Number.NaN
@@ -91,7 +95,8 @@ export type Sentiment = {
 
 const LIMIT = 48
 
-function binanceSeries(raw: unknown, field: string): Point[] {
+/** A Binance futures/data answer ([{timestamp, <field>}]) as points, oldest first. */
+export function binanceSeries(raw: unknown, field: string): Point[] {
   if (!Array.isArray(raw)) return []
   return raw
     .map((r: Record<string, unknown>) => ({ t: num(r.timestamp), v: num(r[field]) }))
@@ -165,24 +170,27 @@ export async function fetchBasis(coin: string): Promise<Basis> {
   return { perp, quarter }
 }
 
-export type OiHist = { t: number; oiUsd: number; price: number }[]
+// `coins` is open interest in coins (contracts x multiplier). Use it for
+// "did positions grow?": oiUsd moves with price even when no one opens.
+export type OiHist = { t: number; oiUsd: number; coins: number; price: number }[]
 
 /**
- * 1h open interest history. The price is implied as OI value ÷ OI contracts
- * (Binance's mark at each snapshot), which saves a separate klines call.
- * For a 1000-unit contract that is the per-contract mark, restated per coin.
+ * Open interest history (1h × 48 by default; the history card asks for 1h or
+ * 4h × 200). The price is implied as OI value ÷ OI contracts (Binance's mark
+ * at each snapshot), which saves a separate klines call. For a 1000-unit
+ * contract that is the per-contract mark, restated per coin.
  */
-export async function fetchOiHist(coin: string): Promise<OiHist> {
+export async function fetchOiHist(coin: string, period: '1h' | '4h' = '1h', limit = LIMIT): Promise<OiHist> {
   const { sym, mult } = binanceContract(coin)
-  const raw = await jget(`${FAPI}/futures/data/openInterestHist?symbol=${sym}&period=1h&limit=${LIMIT}`)
+  const raw = await jget(`${FAPI}/futures/data/openInterestHist?symbol=${sym}&period=${period}&limit=${limit}`)
   if (!Array.isArray(raw)) throw new Error('bad openInterestHist')
   const out = raw
     .map((r: Record<string, unknown>) => {
       const oi = num(r.sumOpenInterest)
       const oiUsd = num(r.sumOpenInterestValue)
-      return { t: num(r.timestamp), oiUsd, price: oi > 0 ? perCoin(oiUsd / oi, mult) : Number.NaN }
+      return { t: num(r.timestamp), oiUsd, coins: oi * mult, price: oi > 0 ? perCoin(oiUsd / oi, mult) : Number.NaN }
     })
-    .filter((p) => Number.isFinite(p.t) && Number.isFinite(p.oiUsd) && Number.isFinite(p.price))
+    .filter((p) => Number.isFinite(p.t) && Number.isFinite(p.oiUsd) && p.coins > 0 && Number.isFinite(p.price))
     .sort((a, b) => a.t - b.t)
   if (out.length < 2) throw new Error('no OI history')
   return out

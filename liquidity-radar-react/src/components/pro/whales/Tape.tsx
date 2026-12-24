@@ -182,13 +182,13 @@ export function Tape({ known, nameOf, onPick }: Props) {
           <table className="pro-table">
             <thead>
               <tr>
-                <th>Time</th>
-                <th>Coin</th>
-                <th>Taker</th>
-                <th>Size</th>
-                <th>Price</th>
-                <th>Notional</th>
-                <th>Known whale</th>
+                <th scope="col">Time</th>
+                <th scope="col">Coin</th>
+                <th scope="col">Taker</th>
+                <th scope="col">Size</th>
+                <th scope="col">Price</th>
+                <th scope="col">Notional</th>
+                <th scope="col">Known whale</th>
               </tr>
             </thead>
             <tbody>

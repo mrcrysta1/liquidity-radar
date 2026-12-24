@@ -54,7 +54,8 @@ async function loadOi(coin: string): Promise<OiInfo> {
   const h = await fetchOiHist(coin)
   // 48 hourly points come back; the last 25 span 24 hours.
   const day = h.slice(-25)
-  const pct24h = pctChange(day.map((p) => p.oiUsd))
+  // Contracts, not USD: USD OI rises with price even when nobody opens.
+  const pct24h = pctChange(day.map((p) => p.coins))
   const pricePct24h = pctChange(day.map((p) => p.price))
   if (pct24h == null || pricePct24h == null) throw new Error('short OI history')
   return { pct24h, pricePct24h, oiUsd: h[h.length - 1].oiUsd, regime: oiRegime(pricePct24h, pct24h) }

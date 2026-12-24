@@ -312,7 +312,7 @@ function Grid({
   }, [rows, results, sort])
 
   const head = (col: SortCol, label: string) => (
-    <th key={col} aria-sort={sort.col === col ? (sort.dir === 1 ? 'ascending' : 'descending') : 'none'}>
+    <th scope="col" key={col} aria-sort={sort.col === col ? (sort.dir === 1 ? 'ascending' : 'descending') : 'none'}>
       <button
         type="button"
         className="hm-sort"
@@ -332,7 +332,7 @@ function Grid({
             {head('coin', 'Coin')}
             {head('chg', '24h %')}
             {TFS.map((tf) => head(tf, tf))}
-            <th title="Divergences found on the closed bars, all timeframes">Div</th>
+            <th scope="col" title="Divergences found on the closed bars, all timeframes">Div</th>
           </tr>
         </thead>
         <tbody>
@@ -404,13 +404,13 @@ function Divergences({ rows, results, showHidden }: { rows: TickerRow[]; results
           <table className="pro-table">
             <thead>
               <tr>
-                <th>Coin</th>
-                <th>TF</th>
-                <th>Type</th>
-                <th title="Bars since the confirming pivot (closed bars)">Bars ago</th>
-                <th title="RSI points from the earlier pivot to the later one">ΔRSI</th>
-                <th title="Price move between the two pivots (lows for bullish, highs for bearish)">ΔPrice</th>
-                <th>Strength</th>
+                <th scope="col">Coin</th>
+                <th scope="col">TF</th>
+                <th scope="col">Type</th>
+                <th scope="col" title="Bars since the confirming pivot (closed bars)">Bars ago</th>
+                <th scope="col" title="RSI points from the earlier pivot to the later one">ΔRSI</th>
+                <th scope="col" title="Price move between the two pivots (lows for bullish, highs for bearish)">ΔPrice</th>
+                <th scope="col">Strength</th>
               </tr>
             </thead>
             <tbody>

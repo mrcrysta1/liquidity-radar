@@ -117,7 +117,7 @@ function Leaderboard({ res, onPick, selected }: { res: Res<LeaderRow[]>; onPick:
     return b.pnl[sort] - a.pnl[sort]
   })
   const th = (k: SortKey, children: ReactNode) => (
-    <th key={k}>
+    <th scope="col" key={k}>
       <button type="button" className={'wh-sort' + (sort === k ? ' on' : '')} onClick={() => setSort(k)} aria-pressed={sort === k}>
         {children}
       </button>
@@ -144,7 +144,7 @@ function Leaderboard({ res, onPick, selected }: { res: Res<LeaderRow[]>; onPick:
           <table className="pro-table">
             <thead>
               <tr>
-                <th>#&nbsp;Wallet</th>
+                <th scope="col">#&nbsp;Wallet</th>
                 {th('accountValue', 'Account')}
                 {WINDOWS.map((w) => th(w.id, 'PnL ' + w.label))}
                 {th('roi', 'ROI ' + (WINDOWS.find((w) => w.id === roiWin)?.label ?? ''))}
@@ -231,17 +231,17 @@ function WalletView({ address, watched, onToggleWatch, onClose }: { address: str
               <table className="pro-table">
                 <thead>
                   <tr>
-                    <th>Coin</th>
-                    <th>Side</th>
-                    <th>Size</th>
-                    <th>Notional</th>
-                    <th>Entry</th>
-                    <th>Mark</th>
-                    <th>Liq. price</th>
-                    <th>To liq.</th>
-                    <th>Lev.</th>
-                    <th>uPnL</th>
-                    <th>Margin</th>
+                    <th scope="col">Coin</th>
+                    <th scope="col">Side</th>
+                    <th scope="col">Size</th>
+                    <th scope="col">Notional</th>
+                    <th scope="col">Entry</th>
+                    <th scope="col">Mark</th>
+                    <th scope="col">Liq. price</th>
+                    <th scope="col">To liq.</th>
+                    <th scope="col">Lev.</th>
+                    <th scope="col">uPnL</th>
+                    <th scope="col">Margin</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -281,14 +281,14 @@ function WalletView({ address, watched, onToggleWatch, onClose }: { address: str
             <table className="pro-table">
               <thead>
                 <tr>
-                  <th>Time</th>
-                  <th>Coin</th>
-                  <th>Action</th>
-                  <th>Price</th>
-                  <th>Size</th>
-                  <th>Value</th>
-                  <th>Closed PnL</th>
-                  <th>Fee</th>
+                  <th scope="col">Time</th>
+                  <th scope="col">Coin</th>
+                  <th scope="col">Action</th>
+                  <th scope="col">Price</th>
+                  <th scope="col">Size</th>
+                  <th scope="col">Value</th>
+                  <th scope="col">Closed PnL</th>
+                  <th scope="col">Fee</th>
                 </tr>
               </thead>
               <tbody>
@@ -360,12 +360,12 @@ function SweepView({ res, progress, onPick }: { res: Res<Sweep>; progress: [numb
                 <table className="pro-table">
                   <thead>
                     <tr>
-                      <th>Coin</th>
-                      <th>Long</th>
-                      <th>Short</th>
-                      <th>Net</th>
-                      <th>Bias</th>
-                      <th>Whales</th>
+                      <th scope="col">Coin</th>
+                      <th scope="col">Long</th>
+                      <th scope="col">Short</th>
+                      <th scope="col">Net</th>
+                      <th scope="col">Bias</th>
+                      <th scope="col">Whales</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -407,13 +407,13 @@ function SweepView({ res, progress, onPick }: { res: Res<Sweep>; progress: [numb
             <table className="pro-table">
               <thead>
                 <tr>
-                  <th>Wallet</th>
-                  <th>Coin</th>
-                  <th>Side</th>
-                  <th>Notional</th>
-                  <th>Mark</th>
-                  <th>Liq.</th>
-                  <th>To liq.</th>
+                  <th scope="col">Wallet</th>
+                  <th scope="col">Coin</th>
+                  <th scope="col">Side</th>
+                  <th scope="col">Notional</th>
+                  <th scope="col">Mark</th>
+                  <th scope="col">Liq.</th>
+                  <th scope="col">To liq.</th>
                 </tr>
               </thead>
               <tbody>

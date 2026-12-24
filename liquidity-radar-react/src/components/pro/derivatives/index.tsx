@@ -1,9 +1,9 @@
 // Pro Desk section: Derivatives. A CoinGlass-style board for one coin:
 // cross-exchange funding (with arb spread), open interest by venue,
-// long/short and taker ratios, basis, and OI vs price with a regime line.
+// long/short and taker ratios, basis, OI vs price with a regime line, and
+// the history cards (funding heatmap, OI by exchange, long/short) in history.tsx.
 // Every number comes from a free public API and is labelled with its source.
 import { useMemo, useState } from 'react'
-import type { ReactNode } from 'react'
 import {
   fetchBasis,
   fetchFundings,
@@ -26,8 +26,11 @@ import {
 } from '../../../features/pro/derivatives/derivMath'
 import type { FundingRow } from '../../../features/pro/derivatives/derivMath'
 import { contractNote, fmtPrice, normalizeCoin, venueSymbols } from '../../../features/pro/derivatives/symbols'
+import { useRouteCoin } from '../../../features/pro/shared/proRoute'
 import { usePoll } from '../../../features/pro/derivatives/usePoll'
-import type { PollState } from '../../../features/pro/derivatives/usePoll'
+import { Card, Status } from './bits'
+import { signCls } from './fmt'
+import { FundingHeatmap, LsHistoryCard, OiHistoryCard } from './history'
 import './derivatives.css'
 
 const PRESETS = ['BTC', 'ETH', 'SOL', 'XRP', 'DOGE', 'BNB']
@@ -44,27 +47,6 @@ const TOP = [
 const FAST_MS = 60_000
 const SLOW_MS = 300_000
 
-const hhmm = (t: number) => new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-
-function Status<T>({ st, what }: { st: PollState<T>; what: string }) {
-  if (st.loading) return <div className="deriv-status">Loading {what}…</div>
-  if (st.error && st.data == null) return <div className="deriv-status deriv-err">Couldn't load {what} — retrying</div>
-  if (st.error) return <div className="deriv-status deriv-stale">Stale — last update failed, showing {hhmm(st.at)} data</div>
-  return <div className="deriv-status">Updated {hhmm(st.at)}</div>
-}
-
-function Card({ title, src, children }: { title: string; src: string; children: ReactNode }) {
-  return (
-    <section className="card deriv-card">
-      <header className="deriv-head">
-        <h3>{title}</h3>
-        <span className="deriv-src">{src}</span>
-      </header>
-      {children}
-    </section>
-  )
-}
-
 function Spark({ pts, w = 120, h = 28, cls = 'deriv-line' }: { pts: number[]; w?: number; h?: number; cls?: string }) {
   const d = sparkPath(pts, w, h)
   if (!d) return <span className="deriv-dim">—</span>
@@ -75,7 +57,6 @@ function Spark({ pts, w = 120, h = 28, cls = 'deriv-line' }: { pts: number[]; w?
   )
 }
 
-const signCls = (v: number) => (v > 0 ? 'pro-up' : v < 0 ? 'pro-down' : '')
 
 // ---------------------------------------------------------------------------
 
@@ -107,9 +88,9 @@ function FundingTable({ coin, onPick }: { coin: string; onPick: (c: string) => v
           <table className="pro-table deriv-fund">
             <thead>
               <tr>
-                <th>Coin</th>
-                {VENUES.map((v) => <th key={v}>{VENUE_LABEL[v]}</th>)}
-                <th>Arb spread (APR)</th>
+                <th scope="col">Coin</th>
+                {VENUES.map((v) => <th scope="col" key={v}>{VENUE_LABEL[v]}</th>)}
+                <th scope="col">Arb spread (APR)</th>
               </tr>
             </thead>
             <tbody>
@@ -213,7 +194,7 @@ function SentimentCards({ coin }: { coin: string }) {
           <div className="table-scroll">
             <table className="pro-table">
               <thead>
-                <tr><th>Ratio (longs ÷ shorts)</th><th>Latest</th><th>48h</th></tr>
+                <tr><th scope="col">Ratio (longs ÷ shorts)</th><th scope="col">Latest</th><th scope="col">48h</th></tr>
               </thead>
               <tbody>
                 <RatioRow label="Binance all accounts" pts={s.global} />
@@ -253,7 +234,7 @@ function BasisCard({ coin }: { coin: string }) {
         <div className="table-scroll">
           <table className="pro-table">
             <thead>
-              <tr><th>Contract</th><th>Basis</th><th>Annualised</th><th>Futures / index</th></tr>
+              <tr><th scope="col">Contract</th><th scope="col">Basis</th><th scope="col">Annualised</th><th scope="col">Futures / index</th></tr>
             </thead>
             <tbody>
               {(
@@ -292,7 +273,8 @@ function OiVsPrice({ coin }: { coin: string }) {
   const st = usePoll(() => fetchOiHist(coin), SLOW_MS, coin)
   const h = st.data
   const priceChg = h ? pctChange(h.map((p) => p.price)) : null
-  const oiChg = h ? pctChange(h.map((p) => p.oiUsd)) : null
+  // Regime from contracts, not USD: USD OI rises with price on its own.
+  const oiChg = h ? pctChange(h.map((p) => p.coins)) : null
   const reg = oiRegime(priceChg, oiChg)
   return (
     <Card title={`OI vs price · ${coin}`} src="Binance openInterestHist · 1h × 48">
@@ -319,7 +301,8 @@ function OiVsPrice({ coin }: { coin: string }) {
 // ---------------------------------------------------------------------------
 
 export function DerivativesPanel() {
-  const [coin, setCoin] = useState('BTC')
+  // From /pro/derivatives?coin=… when given; picks go back to the address.
+  const [coin, setCoin] = useRouteCoin('BTC')
   const [draft, setDraft] = useState('')
   const submit = () => {
     // Plain tickers only (1000PEPE / kPEPE become PEPE); symbols.ts maps them per venue.
@@ -362,6 +345,11 @@ export function DerivativesPanel() {
         <SentimentCards coin={coin} />
         <BasisCard coin={coin} />
       </div>
+      <div className="pro-grid">
+        <OiHistoryCard coin={coin} />
+        <LsHistoryCard coin={coin} />
+      </div>
+      <FundingHeatmap />
     </div>
   )
 }
