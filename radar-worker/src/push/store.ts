@@ -1,9 +1,11 @@
 // The evaluator's database access: Supabase's REST API (PostgREST) with the
 // service-role key, which reads every user's rows past row-level security.
-// Tables: push_devices, push_alert_state, push_meta (sql/014_push_alerts.sql)
-// and the alerts the account sync already keeps in user_settings (sql/003).
+// Tables: push_devices, push_alert_state, push_meta (sql/014_push_alerts.sql),
+// push_web_subscriptions (sql/016_web_push.sql) and the alerts the account
+// sync already keeps in user_settings (sql/003).
 import type { AlertState } from './engine.ts'
 import type { FetchFn } from './fcm.ts'
+import type { WebSubscription } from './webpush.ts'
 
 export interface SupaCfg {
   url: string
@@ -24,6 +26,27 @@ export function supaFrom(env: Record<string, string | undefined>): SupaCfg | nul
 export interface Device {
   user_id: string
   fcm_token: string
+}
+
+/** A browser's Web Push subscription and its owner (push_web_subscriptions). */
+export interface WebSub extends WebSubscription {
+  user_id: string
+}
+
+/**
+ * Rows of push_web_subscriptions → usable subscriptions: anything without an
+ * https endpoint, the two keys and an owner is left out (never thrown over).
+ */
+export function parseWebSubs(rows: unknown): WebSub[] {
+  if (!Array.isArray(rows)) return []
+  const out: WebSub[] = []
+  for (const r of rows as Array<Record<string, unknown>>) {
+    const s = (k: string) => (typeof r?.[k] === 'string' ? (r[k] as string).trim() : '')
+    const endpoint = s('endpoint')
+    if (!/^https:\/\/\S+$/.test(endpoint) || !s('p256dh') || !s('auth') || !s('user_id')) continue
+    out.push({ user_id: s('user_id'), endpoint, p256dh: s('p256dh'), auth: s('auth') })
+  }
+  return out
 }
 
 export interface UserAlerts {
@@ -77,6 +100,33 @@ export class Store {
     return out
   }
 
+  /**
+   * The synced favourites of users with watchlist rules (features/favorites:
+   * lr-favCoins, lr-pinCoin, lr-watchlists), still as the saved strings. Only
+   * these three keys travel, as with alerts(). PostgREST reads a hyphenated
+   * JSON key as written; the quoted spelling is the fallback should it not.
+   */
+  async prefs(userIds: string[]): Promise<Array<{ user_id: string; favs: string | null; pin: string | null; lists: string | null }>> {
+    type Row = { user_id: string; favs: string | null; pin: string | null; lists: string | null }
+    const out: Row[] = []
+    const q = (quoted: boolean) => {
+      const k = (name: string) => (quoted ? '"' + name + '"' : name)
+      return 'user_settings?select=user_id,favs:data->>' + k('lr-favCoins') + ',pin:data->>' + k('lr-pinCoin') + ',lists:data->>' + k('lr-watchlists')
+    }
+    for (let i = 0; i < userIds.length; i += 100) {
+      const ids = '&user_id=in.(' + userIds.slice(i, i + 100).map(encodeURIComponent).join(',') + ')'
+      let rows: unknown
+      try {
+        rows = await this.req(q(false) + ids)
+      } catch (e) {
+        if (!/HTTP 400/.test(String(e))) throw e
+        rows = await this.req(q(true).replace(/"/g, '%22') + ids)
+      }
+      if (Array.isArray(rows)) out.push(...(rows as Row[]))
+    }
+    return out
+  }
+
   async states(userIds: string[]): Promise<AlertState[]> {
     const out: AlertState[] = []
     for (let i = 0; i < userIds.length; i += 100) {
@@ -87,13 +137,35 @@ export class Store {
     return out
   }
 
+  /** sql/017 not run yet: last_matched is left out of saves (logged once). */
+  private noMatchedColumn = false
+
   async saveStates(rows: AlertState[]): Promise<void> {
     for (let i = 0; i < rows.length; i += 500) {
-      await this.req('push_alert_state?on_conflict=user_id,alert_id', {
-        method: 'POST',
-        prefer: 'resolution=merge-duplicates,return=minimal',
-        body: JSON.stringify(rows.slice(i, i + 500).map((r) => ({ ...r, updated_at: new Date().toISOString() }))),
-      })
+      const chunk = rows.slice(i, i + 500)
+      const body = (strip: boolean) =>
+        JSON.stringify(
+          chunk.map((r) => {
+            const row: Record<string, unknown> = { ...r, updated_at: new Date().toISOString() }
+            // The column exists only after sql/017; rows of other kinds never carry it.
+            if (strip || row.last_matched === undefined) delete row.last_matched
+            return row
+          }),
+        )
+      const post = (strip: boolean) =>
+        this.req('push_alert_state?on_conflict=user_id,alert_id', {
+          method: 'POST',
+          prefer: 'resolution=merge-duplicates,return=minimal',
+          body: body(strip),
+        })
+      try {
+        await post(this.noMatchedColumn)
+      } catch (e) {
+        if (this.noMatchedColumn || !/last_matched/.test(String(e))) throw e
+        this.noMatchedColumn = true
+        console.warn('[push] push_alert_state has no last_matched column: run radar-worker/sql/017_push_judge_all.sql (watchlist rules may re-fire until then)')
+        await post(true)
+      }
     }
   }
 
@@ -109,6 +181,16 @@ export class Store {
 
   async dropDevice(token: string): Promise<void> {
     await this.req('push_devices?fcm_token=eq.' + encodeURIComponent(token), { method: 'DELETE', prefer: 'return=minimal' })
+  }
+
+  /** Every browser subscription that is switched on (sql/016_web_push.sql). */
+  async webSubs(): Promise<WebSub[]> {
+    return parseWebSubs(await this.req('push_web_subscriptions?select=user_id,endpoint,p256dh,auth&enabled=eq.true&limit=10000'))
+  }
+
+  /** The push service said the subscription is gone (404 / 410): forget it. */
+  async dropWebSub(endpoint: string): Promise<void> {
+    await this.req('push_web_subscriptions?endpoint=eq.' + encodeURIComponent(endpoint), { method: 'DELETE', prefer: 'return=minimal' })
   }
 
   async meta(key: string): Promise<{ value: unknown; updated_at: string } | null> {

@@ -3,8 +3,10 @@
 // SHIB is SHIB1000USDT on Bybit. Asking for PEPEUSDT just fails, so the
 // section maps the coin first and restates prices per single coin. USD
 // notionals and ratios (funding, long/short, basis %) need no scaling.
-// Pure helpers only, unit-tested.
-import { FUTURES_1000X, futuresSymbolOf } from '../../../services/symbolScope'
+// Pure helpers only, unit-tested. The import carries its extension so Node's
+// type stripping can load this file too (the push evaluator maps venue
+// symbols with it: radar-worker/src/push/deriv.ts).
+import { FUTURES_1000X, futuresSymbolOf } from '../../../services/symbolScope.ts'
 
 export type Contract = { sym: string; mult: number }
 
