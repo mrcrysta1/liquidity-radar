@@ -23,6 +23,7 @@ import type { Series } from '../indicators/math'
 import { runPine } from './runtime.ts'
 import type { InputValue, PineInput, PineResult, PineShape, StrategyReport } from './runtime.ts'
 import { onSecurityData, requestSecurity, securityData } from './securityFeed.ts'
+import { clearPineLogs, pushPineLogs } from './logs.ts'
 import { isLibraryLoading, librariesFor, loadLibraries, onLibrariesLoaded } from './libraries.ts'
 
 export const PINE_TYPE = 'pine'
@@ -54,6 +55,9 @@ export interface PineStatus {
   alertconditions?: PineResult['alertconditions']
   /** Time of the last full run, ms. */
   ms?: number
+  /** indicator(precision= / format=) for the legend's number formatting. */
+  precision?: number
+  format?: string
 }
 
 interface Built {
@@ -167,7 +171,11 @@ function build(inst: PineInstance, r: PineResult, candles: CandleFlat[], ms?: nu
   const series: Record<string, Series> = {}
   // fill(): a cloud between the two plots (or two hlines, as flat series).
   // First, so the lines draw over the shading.
+  // display=none keeps an output out of the pane (its series stays, so a
+  // fill() between hidden plots still shades).
+  const hidden = (d?: string) => d === 'none'
   r.fills?.forEach((f, i) => {
+    if (hidden(f.display)) return
     const side = (ref: string, tag: string) => {
       if (!ref.startsWith('hline:')) return plotKey(ref)
       const h = r.hlines[Number(ref.slice(6))]
@@ -186,8 +194,18 @@ function build(inst: PineInstance, r: PineResult, candles: CandleFlat[], ms?: nu
       colors: f.colors,
     })
   })
+  // trackprice=true: a dotted line across the pane at the plot's last value.
+  const tracked: NonNullable<IndicatorDef['hlines']> = []
   r.plots.forEach((p) => {
     const key = plotKey(p.key)
+    series[key] = p.values
+    // The track line shows even for a display=none plot (TradingView's
+    // "level only" idiom).
+    if (p.trackprice) {
+      const lastV = p.values.findLast((v) => v != null && isFinite(v))
+      if (lastV != null) tracked.push({ price: lastV, color: p.color, title: '', style: 'dotted' })
+    }
+    if (hidden(p.display)) return
     outputs.push({
       key,
       label: cleanTitle(p.title),
@@ -196,7 +214,6 @@ function build(inst: PineInstance, r: PineResult, candles: CandleFlat[], ms?: nu
       width: Math.max(1, Math.min(4, Math.round(p.linewidth))),
       colors: p.colors,
     })
-    series[key] = p.values
   })
   // plotcandle() / plotbar(): the script's own bars, drawn as candles; the
   // close stands in as the output's value (legend, sources).
@@ -224,7 +241,8 @@ function build(inst: PineInstance, r: PineResult, candles: CandleFlat[], ms?: nu
     shapes.forEach((s) => {
       const c = candles[s.bar]
       if (!c) return
-      const v = r.overlay ? (s.position === 'above' ? c.h : c.l) : (first?.[s.bar] ?? guide)
+      // location.absolute carries its own value; else the bar's high/low.
+      const v = s.price ?? (r.overlay ? (s.position === 'above' ? c.h : c.l) : (first?.[s.bar] ?? guide))
       if (v == null || !isFinite(v)) return
       if (vals[s.bar] == null) vals[s.bar] = v
       markers.push({
@@ -265,7 +283,10 @@ function build(inst: PineInstance, r: PineResult, candles: CandleFlat[], ms?: nu
     outputs,
     placement: r.overlay ? 'overlay' : 'pane',
     sourced: false,
-    hlines: r.hlines.map((h) => ({ ...h, title: cleanTitle(h.title || '').slice(0, 24) })),
+    hlines: r.hlines
+      .filter((h) => !hidden(h.display))
+      .map((h) => ({ ...h, title: cleanTitle(h.title || '').slice(0, 24) }))
+      .concat(tracked),
     // Results come from a worker, so the chart may already hold different
     // candles (history paged in, the 5000-bar cap, another coin): line them
     // up by time rather than by index.
@@ -281,6 +302,8 @@ function build(inst: PineInstance, r: PineResult, candles: CandleFlat[], ms?: nu
       strategy: r.strategy,
       alertconditions: r.alertconditions,
       ms,
+      precision: r.precision,
+      format: r.format,
     },
     result: r,
     candles,
@@ -466,6 +489,12 @@ onLibrariesLoaded(() => {
 const secKeys = new Map<string, string[]>()
 function afterRun(uid: string, r: PineResult | undefined, candles: CandleFlat[]): void {
   if (!r) return
+  // alert() / log.* of this run replace the script's earlier entries (a
+  // re-run per tick would otherwise repeat the whole history each time).
+  if (r.logs?.length) {
+    clearPineLogs(r.title)
+    pushPineLogs(r.logs)
+  }
   if (r.securityKeys) secKeys.set(uid, r.securityKeys)
   else secKeys.delete(uid)
   if (r.securityNeeds?.length && candles.length)
