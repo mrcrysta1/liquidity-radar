@@ -44,6 +44,7 @@ import { useFitMenu } from './useFitMenu'
 import { useDismiss } from '../common/useDismiss'
 import { SERVER_BOT } from '../../features/selflearn/serverBot'
 import {
+  getSessionBreaks,
   getShowBotTrades,
   getShowConfluence,
   getShowDelta,
@@ -53,8 +54,8 @@ import {
   getShowRLPolicy,
   getShowVolumeProfile,
   getShowWhaleBubbles,
-  getVolumeProfileSettings,
   onOverlayTogglesChange,
+  setSessionBreaks,
   setShowBotTrades,
   setShowConfluence,
   setShowDelta,
@@ -64,18 +65,14 @@ import {
   setShowRLPolicy,
   setShowVolumeProfile,
   setShowWhaleBubbles,
-  setVolumeProfileSettings,
 } from '../../features/charts/overlayToggles'
-import {
-  VP_ROWS_MAX,
-  VP_ROWS_MIN,
-  VP_VA_MAX,
-  VP_VA_MIN,
-  isVpDisplay,
-  isVpMode,
-} from '../../features/charts/volumeProfile'
 import { DeltaPaneSettings } from './DeltaPaneSettings'
 import { resetPaneLayout } from '../../features/charts/chartRender'
+// The volume profile's and session breaks' settings show only under a row
+// that is on, so they load then (VolumeProfilePanel), not with the first screen.
+const loadVpPanel = () => import('./VolumeProfilePanel')
+const VolumeProfileSettings = lazy(() => loadVpPanel().then((m) => ({ default: m.VolumeProfileSettings })))
+const SessionBreakSettings = lazy(() => loadVpPanel().then((m) => ({ default: m.SessionBreakSettings })))
 
 type Pane = {
   id: string
@@ -137,10 +134,19 @@ const PANES: Pane[] = [
     id: 'vp',
     glyph: 'VP',
     name: 'Volume profile',
-    hint: 'POC / VAH / VAL levels',
+    hint: 'POC / VAH / VAL levels — visible range, session, periodic or auto-anchored',
     group: 'On the chart',
     get: getShowVolumeProfile,
     set: setShowVolumeProfile,
+  },
+  {
+    id: 'sess',
+    glyph: '|',
+    name: 'Session breaks',
+    hint: 'Dashed lines at each UTC day (or week / month); intraday only',
+    group: 'On the chart',
+    get: () => getSessionBreaks().on,
+    set: (on) => setSessionBreaks({ on }),
   },
   {
     id: 'walls',
@@ -220,107 +226,6 @@ const PANES: Pane[] = [
     set: setShowRLPolicy,
   },
 ]
-
-// A number box that lets you type freely (clearing it, typing "1" on the way
-// to "120") and only commits in-range values; leaving it snaps back.
-function NumField(props: {
-  label: string
-  value: number
-  min: number
-  max: number
-  onCommit: (n: number) => void
-}) {
-  const { label, value, min, max, onCommit } = props
-  const [draft, setDraft] = useState<string | null>(null)
-  return (
-    <label>
-      <span>{label}</span>
-      <input
-        type="number"
-        min={min}
-        max={max}
-        step={1}
-        value={draft ?? String(value)}
-        onChange={(e) => {
-          setDraft(e.target.value)
-          const n = Number(e.target.value)
-          if (e.target.value !== '' && n >= min && n <= max) onCommit(n)
-        }}
-        onBlur={() => setDraft(null)}
-      />
-    </label>
-  )
-}
-
-function VolumeProfileSettings() {
-  const s = getVolumeProfileSettings()
-  return (
-    <div className="ind-settings vp-settings">
-      <label>
-        <span>Range</span>
-        <select
-          value={s.mode}
-          onChange={(e) => {
-            if (isVpMode(e.target.value)) setVolumeProfileSettings({ mode: e.target.value })
-          }}
-        >
-          <option value="visible">Visible range</option>
-          <option value="session">Session (UTC day)</option>
-          <option value="fixed">Last 24 h</option>
-          <option value="all">All loaded</option>
-        </select>
-      </label>
-      <NumField
-        label="Rows"
-        value={s.rows}
-        min={VP_ROWS_MIN}
-        max={VP_ROWS_MAX}
-        onCommit={(rows) => setVolumeProfileSettings({ rows })}
-      />
-      <NumField
-        label="Value area %"
-        value={s.valueArea}
-        min={VP_VA_MIN}
-        max={VP_VA_MAX}
-        onCommit={(valueArea) => setVolumeProfileSettings({ valueArea })}
-      />
-      <label>
-        <span>Colour</span>
-        <select
-          value={s.display}
-          onChange={(e) => {
-            if (isVpDisplay(e.target.value)) setVolumeProfileSettings({ display: e.target.value })
-          }}
-        >
-          <option value="va">Value area</option>
-          <option value="updown">Taker buy / sell</option>
-          <option value="delta">Delta per row</option>
-        </select>
-      </label>
-      <label>
-        <span>Naked POCs</span>
-        <input
-          type="checkbox"
-          checked={s.naked}
-          onChange={(e) => setVolumeProfileSettings({ naked: e.target.checked })}
-        />
-      </label>
-      <label>
-        <span>Developing POC</span>
-        <input
-          type="checkbox"
-          checked={s.dpoc}
-          onChange={(e) => setVolumeProfileSettings({ dpoc: e.target.checked })}
-        />
-      </label>
-      <small className="vp-note">
-        Each bar&apos;s volume is spread evenly over its high–low (klines carry no per-price volume), so rows
-        are an approximation. Buy / sell is Binance taker-buy volume. Naked POCs: earlier UTC days&apos; POCs
-        not traded through since.
-      </small>
-    </div>
-  )
-}
 
 function PanesIcon() {
   return (
@@ -404,7 +309,8 @@ export function OverlayTogglePicker() {
                         <i />
                       </span>
                     </button>
-                    {p.id === 'vp' && on && <VolumeProfileSettings />}
+                    {p.id === 'vp' && on && <Suspense fallback={null}><VolumeProfileSettings /></Suspense>}
+                    {p.id === 'sess' && on && <Suspense fallback={null}><SessionBreakSettings /></Suspense>}
                     {p.id === 'walls' && on && <WallsPanel />}
                     {p.id === 'liqs' && on && <LiqPanel />}
                     {p.id === 'liqlv' && on && <Suspense fallback={null}><LiqLevelsPanel /></Suspense>}

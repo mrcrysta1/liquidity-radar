@@ -4,7 +4,7 @@
 // labels and handles — which the renderer paints and the eraser hit-tests. One
 // description, so what you can click is always what you can see.
 import { FIB_EXT_LEVELS, FIB_LEVELS, drawToolDef } from './catalog'
-import { buildVolumeProfile } from '../volumeProfile'
+import { buildVolumeProfile, normalizeVpDrawing, type VolumeProfile, type VpDrawingSettings } from '../volumeProfile'
 import type { CandleFlat } from '../../../services/market'
 import { anchoredVwap, positionStats } from './ops'
 import { extraShape } from './shapesExtra'
@@ -34,6 +34,8 @@ export interface Drawing {
   /** Text drawings: box fill and border colours ('none' for no border). */
   bg?: string
   border?: string
+  /** Fixed-range / anchored volume profile: rows, value area, levels, split, width, side. */
+  vp?: Partial<VpDrawingSettings>
 }
 
 export interface Seg {
@@ -647,42 +649,27 @@ export function shape(d: Drawing, c: MapCtx): Shape | null {
       break
     }
     case 'fixedvp': {
-      // Volume by price over exactly the bars between the two anchors, drawn
-      // as rows growing from the left edge (same binning as the side profile).
+      // Volume by price over exactly the bars between the two anchors.
       const lx = Math.min(A.x, B.x)
       const rx = Math.max(A.x, B.x)
       const bars = c.candles ? c.candles(d.points[0].time, d.points[1].time) : []
-      const vp = buildVolumeProfile(bars, 24)
       s.segs.push({ x1: lx, y1: 0, x2: lx, y2: c.ch, dash: [3, 3], soft: true })
       s.segs.push({ x1: rx, y1: 0, x2: rx, y2: c.ch, dash: [3, 3], soft: true })
-      if (!vp || !vp.maxVol) {
-        s.segs.push({ x1: lx, y1: A.y, x2: rx, y2: A.y })
-        break
-      }
-      const span = Math.max(20, (rx - lx) * 0.7)
-      vp.buckets.forEach((v, i) => {
-        const yLo = c.y(vp.lo + i * vp.binSize)
-        const yHi = c.y(vp.lo + (i + 1) * vp.binSize)
-        if (yLo == null || yHi == null || v <= 0) return
-        const w = (v / vp.maxVol) * span
-        const inVa = i >= vp.valIdx && i <= vp.vahIdx
-        const top = Math.min(yLo, yHi) + 0.5
-        const bot = Math.max(yLo, yHi) - 0.5
-        s.fills.push({
-          pts: [lx, top, lx + w, top, lx + w, bot, lx, bot],
-          color: rgba(col, inVa ? 0.38 : 0.16),
-        })
-      })
-      const poc = vp.lo + (vp.pocIdx + 0.5) * vp.binSize
-      const pocY = c.y(poc)
-      if (pocY != null) {
-        s.segs.push({ x1: lx, y1: pocY, x2: rx, y2: pocY, color: '#FF5252' })
-        s.labels.push({ x: rx + 4, y: pocY + 4, text: 'POC ' + c.fmt(poc) })
-      }
-      const vah = c.y(vp.lo + (vp.vahIdx + 1) * vp.binSize)
-      const val = c.y(vp.lo + vp.valIdx * vp.binSize)
-      if (vah != null) s.segs.push({ x1: lx, y1: vah, x2: rx, y2: vah, dash: [4, 3], soft: true })
-      if (val != null) s.segs.push({ x1: lx, y1: val, x2: rx, y2: val, dash: [4, 3], soft: true })
+      volumeProfileRows(d, bars, lx, rx, A.y, c, s)
+      break
+    }
+    case 'anchoredvp': {
+      // From the anchor bar to the newest bar; grows as bars arrive. The right
+      // edge is the last bar's x (or the plot edge when it is off screen).
+      const bars = c.candles ? c.candles(d.points[0].time, Number.MAX_SAFE_INTEGER / 1000) : []
+      const lastX = bars.length ? c.x(Math.floor(bars[bars.length - 1].t / 1000)) : null
+      const lx = A.x
+      const rx = Math.max(lx + 8, Math.min(c.cw, lastX ?? c.cw))
+      s.segs.push({ x1: lx, y1: 0, x2: lx, y2: c.ch, dash: [3, 3], soft: true })
+      volumeProfileRows(d, bars, lx, rx, A.y, c, s)
+      // The anchor: a small cross, as the anchored VWAP marks its bar.
+      s.segs.push({ x1: lx - 6, y1: A.y, x2: lx + 6, y2: A.y, soft: true })
+      s.segs.push({ x1: lx, y1: A.y - 6, x2: lx, y2: A.y + 6, soft: true })
       break
     }
     case 'pricerange': {
@@ -771,6 +758,93 @@ export function shape(d: Drawing, c: MapCtx): Shape | null {
         s.segs.push({ x1: P[i].x, y1: P[i].y, x2: P[i + 1].x, y2: P[i + 1].y })
   }
   return s
+}
+
+/**
+ * The rows and levels of a fixed-range / anchored volume profile between
+ * `lx` and `rx`, following the drawing's own settings (d.vp): row count,
+ * value area, up / down split or total, width, and which edge the rows grow
+ * from. Same binning as the chart's profile overlay (../volumeProfile).
+ */
+// A drawing's profile, kept between redraws: shape() runs on every pan, and an
+// anchored profile can span thousands of bars. Keyed by the bars it covers
+// (first / last / count and the forming bar's values) and the settings; a
+// handful of entries covers every VP drawing on a chart.
+const vpMemo = new Map<string, VolumeProfile | null>()
+function memoProfile(bars: CandleFlat[], rows: number, va: number): VolumeProfile | null {
+  if (!bars.length) return null
+  const last = bars[bars.length - 1]
+  const key = [bars[0].t, last.t, bars.length, last.h, last.l, last.v, rows, va].join('|')
+  let vp = vpMemo.get(key)
+  if (vp === undefined) {
+    vp = buildVolumeProfile(bars, rows, va)
+    if (vpMemo.size >= 32) {
+      const first = vpMemo.keys().next().value
+      if (first !== undefined) vpMemo.delete(first)
+    }
+    vpMemo.set(key, vp)
+  }
+  return vp
+}
+
+function volumeProfileRows(d: Drawing, bars: CandleFlat[], lx: number, rx: number, yA: number, c: MapCtx, s: Shape): void {
+  const o = normalizeVpDrawing(d.vp)
+  const vp = memoProfile(bars, o.rows, o.va / 100)
+  if (!vp || !vp.maxVol) {
+    s.segs.push({ x1: lx, y1: yA, x2: rx, y2: yA })
+    return
+  }
+  const col = d.color
+  const span = Math.max(20, (rx - lx) * (o.width / 100))
+  const fromRight = o.side === 'right'
+  // A row from x0 to x1 (x1 may be left of x0 when rows grow leftwards).
+  const rowFill = (x0: number, x1: number, top: number, bot: number, color: string) => {
+    s.fills.push({ pts: [x0, top, x1, top, x1, bot, x0, bot], color })
+  }
+  vp.buckets.forEach((v, i) => {
+    const yLo = c.y(vp.lo + i * vp.binSize)
+    const yHi = c.y(vp.lo + (i + 1) * vp.binSize)
+    if (yLo == null || yHi == null || v <= 0) return
+    const w = (v / vp.maxVol) * span
+    const inVa = i >= vp.valIdx && i <= vp.vahIdx
+    const top = Math.min(yLo, yHi) + 0.5
+    const bot = Math.max(yLo, yHi) - 0.5
+    const x0 = fromRight ? rx : lx
+    const dir = fromRight ? -1 : 1
+    if (o.split) {
+      // Buy volume first (from the base edge), sell volume beyond it.
+      const a = inVa ? 0.42 : 0.18
+      const wb = w * (vp.buy[i] / v)
+      rowFill(x0, x0 + dir * wb, top, bot, 'rgba(34,224,138,' + a + ')')
+      rowFill(x0 + dir * wb, x0 + dir * w, top, bot, 'rgba(255,77,94,' + a + ')')
+      return
+    }
+    rowFill(x0, x0 + dir * w, top, bot, rgba(col, inVa ? 0.38 : 0.16))
+  })
+  if (!o.levels) return
+  // Labels sit past the right edge; an anchored profile ends at the newest
+  // bar, under the price axis, so there they move inside the right edge.
+  const inside = rx + 90 > c.cw
+  const label = (y: number, text: string) =>
+    s.labels.push(inside ? { x: rx - 4, y: y - 4, text, align: 'right' } : { x: rx + 4, y: y + 4, text })
+  const poc = vp.lo + (vp.pocIdx + 0.5) * vp.binSize
+  const pocY = c.y(poc)
+  if (pocY != null) {
+    s.segs.push({ x1: lx, y1: pocY, x2: rx, y2: pocY, color: '#FF5252' })
+    label(pocY, 'POC ' + c.fmt(poc))
+  }
+  const vahP = vp.lo + (vp.vahIdx + 1) * vp.binSize
+  const valP = vp.lo + vp.valIdx * vp.binSize
+  const vah = c.y(vahP)
+  const val = c.y(valP)
+  if (vah != null) {
+    s.segs.push({ x1: lx, y1: vah, x2: rx, y2: vah, dash: [4, 3], soft: true })
+    label(vah, 'VAH ' + c.fmt(vahP))
+  }
+  if (val != null) {
+    s.segs.push({ x1: lx, y1: val, x2: rx, y2: val, dash: [4, 3], soft: true })
+    label(val, 'VAL ' + c.fmt(valP))
+  }
 }
 
 /** Where the lines through p1-p2 and p3-p4 cross, or null when parallel. */

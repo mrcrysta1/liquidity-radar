@@ -9,6 +9,7 @@
 // series' own priceToCoordinate() on every redraw.
 import type { CandleFlat } from '../../services/market'
 import {
+  autoAnchorIndex,
   buildVolumeProfile,
   bucketPriceRange,
   developingPoc,
@@ -19,10 +20,11 @@ import {
   sessionPocs,
   type SessionPoc,
   type VolumeProfile,
+  type VpAnchorBy,
   type VpMode,
 } from './volumeProfile'
 import { fmtChartDate } from './timezone'
-import { getShowVolumeProfile, getVolumeProfileSettings } from './overlayToggles'
+import { getSessionBreaks, getShowVolumeProfile, getVolumeProfileSettings } from './overlayToggles'
 import { mainPaneHeight } from './chartPalette'
 import { wrapSize } from './wrapSize'
 import { fitCanvas } from './canvasDpr'
@@ -34,6 +36,31 @@ let candleSeries: Any = null
 let canvas: HTMLCanvasElement | null = null
 let lastCandles: CandleFlat[] = []
 let sizedChart: Any = null
+
+// The periodic profile and session breaks live in ./volumeProfileExtras,
+// fetched the first time either is switched on; the frame that finds it
+// missing paints without it and the load repaints.
+type Extras = typeof import('./volumeProfileExtras')
+let extras: Extras | null = null
+let extrasLoading = false
+function loadExtras(): void {
+  if (extras || extrasLoading) return
+  extrasLoading = true
+  import('./volumeProfileExtras')
+    .then((m) => {
+      extras = m
+      renderVolumeProfile(lastCandles)
+    })
+    .catch(() => {
+      extrasLoading = false
+    })
+}
+
+/** Whether the layer must follow every scroll: its content depends on the view. */
+function followsView(): boolean {
+  const mode = getVolumeProfileSettings().mode
+  return mode === 'visible' || mode === 'auto' || mode === 'periodic' || getSessionBreaks().on
+}
 
 export function attachVolumeProfile(c: Any, series: Any, wrap: HTMLElement): void {
   chart = c
@@ -49,7 +76,7 @@ export function attachVolumeProfile(c: Any, series: Any, wrap: HTMLElement): voi
       // A visible-range profile is of the bars on screen: every scroll and
       // zoom changes which ones. (Coalesced to a frame by renderVolumeProfile.)
       c.timeScale().subscribeVisibleLogicalRangeChange(() => {
-        if (getVolumeProfileSettings().mode === 'visible') renderVolumeProfile(lastCandles)
+        if (followsView()) renderVolumeProfile(lastCandles)
       })
     } catch (e) {
       /* older chart API: the wrap's resize redraw still applies */
@@ -132,17 +159,19 @@ function profileFor(
   rows: number,
   valueArea: number,
   mode: VpMode,
+  anchorBy: VpAnchorBy,
 ): VolumeProfile | null {
   const n = candles.length
   const first = candles[0]
   const last = candles[n - 1]
-  const span = mode === 'visible' ? visibleSpan() : null
+  const span = mode === 'visible' || mode === 'auto' ? visibleSpan() : null
   const key = n
-    ? [n, first.t, last.t, last.o, last.h, last.l, last.c, last.v, rows, valueArea, mode, span?.from, span?.to].join('|')
+    ? [n, first.t, last.t, last.o, last.h, last.l, last.c, last.v, rows, valueArea, mode, anchorBy, span?.from, span?.to].join('|')
     : ''
   if (key !== memoKey) {
     memoKey = key
-    const w = n ? profileCandles(mode, candles, span) : []
+    // Auto-anchored: from the visible range's extreme bar to the newest one.
+    const w = !n ? [] : mode === 'auto' ? candles.slice(autoAnchorIndex(candles, span, anchorBy)) : profileCandles(mode, candles, span)
     memoVp = w.length ? buildVolumeProfile(w, rows, valueArea / 100) : null
     memoW = w
     memoDev = null
@@ -171,40 +200,82 @@ export function renderVolumeProfile(candles: CandleFlat[]): void {
 
 function paint(candles: CandleFlat[]): void {
   if (!canvas || !chart || !candleSeries) return
+  const t0 = performance.now()
   const dpr = resizeCanvas()
   const ctx = canvas.getContext('2d')
   if (!ctx) return
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
   const { w: cvW, h: cvH } = wrapSize()
   ctx.clearRect(0, 0, cvW, cvH)
-  if (!getShowVolumeProfile()) return
   if (!cvW || !cvH) return
+  // Everything below is laid out against the plot area, not the canvas: `cw`
+  // is where the price axis starts, and nothing is painted past it.
+  const cw = plotRight(cvW)
+  const ch = mainPaneHeight(chart, cvH)
+  if (cw < 1) return
+  const settings = getVolumeProfileSettings()
+  const showVp = getShowVolumeProfile()
+  const sessions = getSessionBreaks()
+  const needExtras = sessions.on || (showVp && settings.mode === 'periodic')
+  if (needExtras && !extras) loadExtras()
+  ctx.save()
+  ctx.beginPath()
+  ctx.rect(0, 0, cw, ch)
+  ctx.clip()
+  const light = document.documentElement.getAttribute('data-theme') === 'light'
+  const env = { ctx, chart, series: candleSeries, candles, cw, ch, light }
+  if (sessions.on && extras) canvas.dataset.breaks = String(extras.paintSessionBreaks(env, sessions))
+  else delete canvas.dataset.breaks
+  if (showVp && settings.mode === 'periodic') {
+    if (extras) {
+      const lv = extras.paintPeriodic(env, settings)
+      canvas.dataset.levels = lv ? lv.map((x) => +x.toPrecision(10)).join(',') : ''
+      // Naked POCs are per UTC day whatever the period, as in the other modes.
+      if (settings.naked) paintNaked(ctx, candles, settings.rows, cw, ch)
+    }
+    finish(ctx, t0, candles.length)
+    return
+  }
+  if (!showVp) {
+    finish(ctx, t0, candles.length)
+    return
+  }
+  paintProfile(ctx, candles, settings, cw, ch)
+  finish(ctx, t0, candles.length)
+}
 
-  const { rows, valueArea, display, mode, naked, dpoc } = getVolumeProfileSettings()
-  const vp = profileFor(candles, rows, valueArea, mode)
+/** Closes the clip and records how long the frame took and over how many bars (canvas data-ms / data-n, for checks). */
+function finish(ctx: CanvasRenderingContext2D, t0: number, n: number): void {
+  ctx.restore()
+  if (!canvas) return
+  canvas.dataset.ms = (performance.now() - t0).toFixed(2)
+  canvas.dataset.n = String(n)
+}
+
+/** The single profile hugging the price axis: visible / session / 24 h / all / auto. */
+function paintProfile(
+  ctx: CanvasRenderingContext2D,
+  candles: CandleFlat[],
+  settings: ReturnType<typeof getVolumeProfileSettings>,
+  cw: number,
+  ch: number,
+): void {
+  const { rows, valueArea, display, mode, naked, dpoc, anchorBy } = settings
+  const vp = profileFor(candles, rows, valueArea, mode, anchorBy)
   if (!vp) return
   // The levels, readable from the page (tests and checks compare them with
   // a profile rebuilt from the exchange's own klines).
   const lv = [vp.lo + (vp.pocIdx + 0.5) * vp.binSize, vp.lo + (vp.vahIdx + 1) * vp.binSize, vp.lo + vp.valIdx * vp.binSize]
-  canvas.dataset.levels = lv.map((x) => +x.toPrecision(10)).join(',')
+  canvas!.dataset.levels = lv.map((x) => +x.toPrecision(10)).join(',')
   const split = display === 'updown'
   // Net delta per row: bar length is |buy − sell| against the largest such
   // row, coloured by which side won.
   let maxDelta = 0
   if (display === 'delta')
     for (let i = 0; i < vp.buckets.length; i++) maxDelta = Math.max(maxDelta, Math.abs(vp.buy[i] - vp.sell[i]))
-  // Everything below is laid out against the plot area, not the canvas: `cw`
-  // is where the price axis starts, and nothing is painted past it.
-  const cw = plotRight(cvW)
-  const ch = mainPaneHeight(chart, cvH)
-  if (cw < 1) return
   // A phone plot (~290px) gave the longest bar 46px, a sixth of the candles'
   // room; there it stays a thinner strip.
   const maxBarPx = cw < 480 ? Math.max(28, cw * 0.11) : Math.max(40, cw * 0.16)
-  ctx.save()
-  ctx.beginPath()
-  ctx.rect(0, 0, cw, ch)
-  ctx.clip()
 
   vp.buckets.forEach((vol, i) => {
     const [p0, p1] = bucketPriceRange(vp, i)
@@ -295,8 +366,38 @@ function paint(candles: CandleFlat[]): void {
   })
   if (naked) paintNaked(ctx, candles, rows, lineEnd, ch)
   if (dpoc) paintDevelopingPoc(ctx, vp, lineEnd, ch)
-  else delete canvas.dataset.dpoc
-  ctx.restore()
+  else delete canvas!.dataset.dpoc
+  if (mode === 'auto') paintAnchor(ctx, anchorBy, ch)
+  else delete canvas!.dataset.anchor
+}
+
+/**
+ * Auto-anchored: a dashed vertical at the anchor bar with what it is (HH /
+ * LL / VOL), so the profile's start is never a mystery as the view moves.
+ */
+function paintAnchor(ctx: CanvasRenderingContext2D, by: VpAnchorBy, ch: number): void {
+  if (!memoW.length) return
+  const x = chart.timeScale().timeToCoordinate(Math.floor(memoW[0].t / 1000))
+  canvas!.dataset.anchor = String(memoW[0].t)
+  if (x == null) return
+  const color = 'rgba(255,193,7,.75)'
+  ctx.strokeStyle = color
+  ctx.setLineDash([3, 3])
+  ctx.lineWidth = 1
+  ctx.beginPath()
+  ctx.moveTo(Math.round(x) + 0.5, 0)
+  ctx.lineTo(Math.round(x) + 0.5, ch)
+  ctx.stroke()
+  ctx.setLineDash([])
+  const label = by === 'high' ? '⚓ HH' : by === 'low' ? '⚓ LL' : '⚓ VOL'
+  ctx.font = '10px "JetBrains Mono", monospace'
+  ctx.textBaseline = 'top'
+  ctx.textAlign = 'left'
+  const tw = ctx.measureText(label).width
+  ctx.fillStyle = 'rgba(10,14,22,.62)'
+  ctx.fillRect(x + 3, 24, tw + 6, 13)
+  ctx.fillStyle = color
+  ctx.fillText(label, x + 6, 25)
 }
 
 const DPOC_COLOR = 'rgba(255,82,130,.9)'
