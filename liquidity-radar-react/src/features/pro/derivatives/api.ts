@@ -91,7 +91,8 @@ export type Sentiment = {
 
 const LIMIT = 48
 
-function binanceSeries(raw: unknown, field: string): Point[] {
+/** A Binance futures/data answer ([{timestamp, <field>}]) as points, oldest first. */
+export function binanceSeries(raw: unknown, field: string): Point[] {
   if (!Array.isArray(raw)) return []
   return raw
     .map((r: Record<string, unknown>) => ({ t: num(r.timestamp), v: num(r[field]) }))
@@ -168,13 +169,14 @@ export async function fetchBasis(coin: string): Promise<Basis> {
 export type OiHist = { t: number; oiUsd: number; price: number }[]
 
 /**
- * 1h open interest history. The price is implied as OI value ÷ OI contracts
- * (Binance's mark at each snapshot), which saves a separate klines call.
- * For a 1000-unit contract that is the per-contract mark, restated per coin.
+ * Open interest history (1h × 48 by default; the history card asks for 1h or
+ * 4h × 200). The price is implied as OI value ÷ OI contracts (Binance's mark
+ * at each snapshot), which saves a separate klines call. For a 1000-unit
+ * contract that is the per-contract mark, restated per coin.
  */
-export async function fetchOiHist(coin: string): Promise<OiHist> {
+export async function fetchOiHist(coin: string, period: '1h' | '4h' = '1h', limit = LIMIT): Promise<OiHist> {
   const { sym, mult } = binanceContract(coin)
-  const raw = await jget(`${FAPI}/futures/data/openInterestHist?symbol=${sym}&period=1h&limit=${LIMIT}`)
+  const raw = await jget(`${FAPI}/futures/data/openInterestHist?symbol=${sym}&period=${period}&limit=${limit}`)
   if (!Array.isArray(raw)) throw new Error('bad openInterestHist')
   const out = raw
     .map((r: Record<string, unknown>) => {

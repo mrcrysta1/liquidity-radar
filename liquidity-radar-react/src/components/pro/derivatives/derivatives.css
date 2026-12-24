@@ -37,7 +37,31 @@
 .deriv-key{display:inline-block;width:12px;height:2px;background:var(--cyan);vertical-align:middle}
 .deriv-key2{background:var(--amber)}
 .deriv-regime{margin:0;font-size:var(--text-xs);color:var(--txt)}
+/* History cards (history.tsx). */
+.deriv-hist{width:100%;height:150px;display:block;touch-action:pan-y;cursor:crosshair}
+.deriv-ls{height:110px}
+.deriv-price{fill:none;stroke:var(--muted);stroke-width:1.5;vector-effect:non-scaling-stroke}
+.deriv-sep{stroke:var(--hair-1);stroke-width:1;vector-effect:non-scaling-stroke}
+.deriv-area{stroke:none}
+.deriv-area-bin{fill:var(--cyan);opacity:.55}
+.deriv-area-by{fill:var(--amber);opacity:.55}
+.deriv-total-line{fill:none;stroke:var(--txt);stroke-width:1;opacity:.6;vector-effect:non-scaling-stroke}
+.deriv-one{stroke:var(--dim);stroke-width:1;stroke-dasharray:4 3;vector-effect:non-scaling-stroke}
+.deriv-cross line{stroke:var(--txt);stroke-width:1;opacity:.5;vector-effect:non-scaling-stroke}
+.deriv-cross circle{fill:var(--txt);stroke:var(--card);stroke-width:1.5;vector-effect:non-scaling-stroke}
+.deriv-key-bin{background:var(--cyan)}
+.deriv-key-pos{background:color-mix(in srgb,var(--green) 60%,transparent);width:12px;height:10px;border-radius:2px;margin-left:6px}
+.deriv-key-neg{background:color-mix(in srgb,var(--red) 60%,transparent);width:12px;height:10px;border-radius:2px}
+.deriv-heat th,.deriv-heat td{padding:3px 6px}
+.deriv-heat-axis{text-align:center!important;font-weight:500}
+.deriv-heat{width:auto}
+.deriv-heat-cell{width:20px;min-width:14px;height:20px;padding:0!important;border-left:1px solid var(--card);cursor:pointer;background:color-mix(in srgb,var(--muted) 10%,transparent)}
+.deriv-heat-cell.on{outline:2px solid var(--txt);outline-offset:-2px}
+.deriv-heat-none{background:repeating-linear-gradient(45deg,transparent 0 3px,var(--hair-1) 3px 4px);cursor:default}
+.deriv-heat-detail{min-height:20px;justify-content:space-between}
 @media (max-width:480px){
+  .deriv-heat-cell{width:12px;min-width:10px;height:16px}
+
   .deriv-bars li{grid-template-columns:70px 1fr auto}
   .deriv-spark-cell{width:84px}
   .deriv-spark-cell svg{width:80px}
