@@ -665,11 +665,14 @@ export function shape(d: Drawing, c: MapCtx): Shape | null {
       const lastX = bars.length ? c.x(Math.floor(bars[bars.length - 1].t / 1000)) : null
       const lx = A.x
       const rx = Math.max(lx + 8, Math.min(c.cw, lastX ?? c.cw))
-      s.segs.push({ x1: lx, y1: 0, x2: lx, y2: c.ch, dash: [3, 3], soft: true })
+      // The anchor line is the grab handle (not soft: hitShape skips soft
+      // segments, and with the rows off screen there would be nothing to
+      // click to select or drag the profile by).
+      s.segs.push({ x1: lx, y1: 0, x2: lx, y2: c.ch, dash: [3, 3] })
       volumeProfileRows(d, bars, lx, rx, A.y, c, s)
       // The anchor: a small cross, as the anchored VWAP marks its bar.
-      s.segs.push({ x1: lx - 6, y1: A.y, x2: lx + 6, y2: A.y, soft: true })
-      s.segs.push({ x1: lx, y1: A.y - 6, x2: lx, y2: A.y + 6, soft: true })
+      s.segs.push({ x1: lx - 6, y1: A.y, x2: lx + 6, y2: A.y })
+      s.segs.push({ x1: lx, y1: A.y - 6, x2: lx, y2: A.y + 6 })
       break
     }
     case 'pricerange': {

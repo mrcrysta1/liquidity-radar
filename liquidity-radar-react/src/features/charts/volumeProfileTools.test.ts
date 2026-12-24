@@ -15,6 +15,7 @@ import {
 } from './volumeProfile'
 import { normalizeSessionBreaks, normalizeVPSettings } from './overlayToggles'
 import { shape, type MapCtx } from './drawings/geometry'
+import { hitShape } from './drawings/edit'
 import { drawToolDef } from './drawings/catalog'
 import type { CandleFlat } from '../../services/market'
 
@@ -202,6 +203,11 @@ describe('anchored volume profile drawing', () => {
     // Bar 7 (price ~107) carries the volume: the POC sits on it.
     expect(Number(s.labels.find((l) => l.text.startsWith('POC'))!.text.slice(4))).toBeGreaterThanOrEqual(106)
     expect(Number(s.labels.find((l) => l.text.startsWith('POC'))!.text.slice(4))).toBeLessThanOrEqual(109)
+    // The anchor line and cross are the grab handle: a click on them (even
+    // far from the rows) selects the drawing, so it can be dragged.
+    expect(hitShape(s, 50, 20)).toBe(true)
+    expect(hitShape(s, 55, 195)).toBe(true)
+    expect(hitShape(s, 30, 20)).toBe(false)
   })
   it('honours its settings: no levels, rows growing from the right, split colours', () => {
     const d = {

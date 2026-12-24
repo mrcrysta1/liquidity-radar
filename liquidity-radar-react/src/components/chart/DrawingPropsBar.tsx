@@ -156,8 +156,8 @@ function VpSettings({ sel }: { sel: SelectedInfo }) {
       <label>
         <span>Grow from</span>
         <select value={v.side} onChange={(e) => set({ side: e.target.value === 'right' ? 'right' : 'left' })}>
-          <option value="left">Left edge</option>
-          <option value="right">Right edge</option>
+          <option value="left">Left</option>
+          <option value="right">Right</option>
         </select>
       </label>
       <label className="r4dr-check">
