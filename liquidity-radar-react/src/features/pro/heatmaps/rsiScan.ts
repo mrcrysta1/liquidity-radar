@@ -23,6 +23,8 @@ export const DIV_LOOKBACK = 60
 export type TfResult = {
   /** Wilder RSI(14) including the still-forming bar, as a chart's RSI pane shows it. */
   rsi: number
+  /** RSI one bar earlier (NaN when the series is too short): Setups reads "rising/falling" from it. */
+  rsiPrev: number
   /** Regular and hidden divergences on closed bars; the panel filters hidden ones. */
   divs: Divergence[]
   /** When these klines were fetched (ms). */
@@ -106,7 +108,8 @@ export async function loadTf(sym: string, tf: Tf, isStale?: () => boolean): Prom
     lookback: DIV_LOOKBACK,
     hidden: true,
   })
-  const value: TfResult = { rsi: last, divs, at: Date.now() }
+  const prev = rsi[rsi.length - 2]
+  const value: TfResult = { rsi: last, rsiPrev: prev == null ? Number.NaN : prev, divs, at: Date.now() }
   tfCache.set(key, { at: value.at, value })
   return value
 }
