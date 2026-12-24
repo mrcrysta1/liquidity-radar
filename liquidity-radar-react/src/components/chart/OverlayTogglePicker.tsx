@@ -24,6 +24,20 @@ const bootProLevels = (): void => {
 }
 bootProLevels()
 onProLevelsSettingsChange(bootProLevels)
+import {
+  getShowJournalTrades,
+  onJournalTradesSettingsChange,
+  setShowJournalTrades,
+} from '../../features/charts/journalTrades/journalTradesSettings'
+// Same deal for the journal layer: the drawing code and the journal module
+// load only once "My journal trades" is on.
+const loadJournalTrades = () => import('./JournalTradesPanel')
+const JournalTradesPanel = lazy(() => loadJournalTrades().then((m) => ({ default: m.JournalTradesPanel })))
+const bootJournalTrades = (): void => {
+  if (getShowJournalTrades()) void loadJournalTrades().catch(() => {})
+}
+bootJournalTrades()
+onJournalTradesSettingsChange(bootJournalTrades)
 import { getShowLiquidations, onLiqSettingsChange, setShowLiquidations } from '../../features/liquidations/liqSettings'
 import { getShowWalls, onWallSettingsChange, setShowWalls } from '../../features/orderbook/wallSettings'
 import { useFitMenu } from './useFitMenu'
@@ -145,6 +159,15 @@ const PANES: Pane[] = [
     group: 'On the chart',
     get: getShowDepthHeatmap,
     set: setShowDepthHeatmap,
+  },
+  {
+    id: 'journal',
+    glyph: 'J',
+    name: 'My journal trades',
+    hint: 'Entries / exits from your Trader Tools journal on this market (local only)',
+    group: 'On the chart',
+    get: getShowJournalTrades,
+    set: setShowJournalTrades,
   },
   // Only where the server bot's database is configured (serverBot.ts).
   ...(SERVER_BOT
@@ -328,6 +351,7 @@ export function OverlayTogglePicker() {
   useEffect(() => onWallSettingsChange(() => force((n) => n + 1)), [])
   useEffect(() => onLiqSettingsChange(() => force((n) => n + 1)), [])
   useEffect(() => onProLevelsSettingsChange(() => force((n) => n + 1)), [])
+  useEffect(() => onJournalTradesSettingsChange(() => force((n) => n + 1)), [])
 
   useDismiss(open, () => setOpen(false), { inside: [wrapRef] })
 
@@ -385,6 +409,7 @@ export function OverlayTogglePicker() {
                     {p.id === 'liqs' && on && <LiqPanel />}
                     {p.id === 'liqlv' && on && <Suspense fallback={null}><LiqLevelsPanel /></Suspense>}
                     {p.id === 'optlv' && on && <Suspense fallback={null}><OptLevelsPanel /></Suspense>}
+                    {p.id === 'journal' && on && <Suspense fallback={null}><JournalTradesPanel /></Suspense>}
                     {p.id === 'delta' && on && <DeltaPaneSettings />}
                   </Fragment>
                 )

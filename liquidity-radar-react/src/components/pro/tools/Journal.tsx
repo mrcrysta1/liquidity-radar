@@ -1,6 +1,7 @@
 // Manual trade journal: add / edit / delete trades, kept in this browser's
-// storage, with JSON backup and CSV export and the stats a trader reviews.
-// Everything here is the user's own typed data — nothing is fetched.
+// storage, with JSON backup, CSV export, exchange CSV import (JournalImport)
+// and the stats a trader reviews. Everything here is the user's own data —
+// nothing is fetched or sent.
 import { useMemo, useRef, useState } from 'react'
 import type { ChangeEvent, FormEvent } from 'react'
 import type { Side } from '../../../features/pro/tools/calc'
@@ -9,6 +10,7 @@ import {
   EMOTIONS,
   exportCsv,
   exportJson,
+  holdMs,
   journalStats,
   loadTrades,
   mergeTrades,
@@ -20,10 +22,31 @@ import {
   tradePnl,
   tradeR,
 } from '../../../features/pro/tools/journal'
-import type { GroupStats, Trade } from '../../../features/pro/tools/journal'
+import type { GroupStats, RBucket, Trade } from '../../../features/pro/tools/journal'
 import { fmt, pfmt } from '../../../utils/format'
+import { parseTradeExport, previewImport } from '../../../features/pro/tools/journalImport'
+import { ImportPreview } from './JournalImport'
+import type { Preview } from './JournalImport'
 
-type Draft = { date: string; symbol: string; side: Side; entry: string; exit: string; size: string; stop: string; fees: string; setup: string; notes: string; emotion: string }
+type Draft = { date: string; symbol: string; side: Side; entry: string; exit: string; exitDate: string; size: string; stop: string; fees: string; setup: string; notes: string; emotion: string }
+
+/** The chosen file as text (FileReader: works in every browser the app supports, jsdom included). */
+const readText = (f: File) =>
+  new Promise<string>((resolve, reject) => {
+    const r = new FileReader()
+    r.onload = () => resolve(String(r.result ?? ''))
+    r.onerror = () => reject(r.error)
+    r.readAsText(f)
+  })
+
+/** Parse a picked CSV against the current journal; throws a readable message. */
+async function previewFile(e: ChangeEvent<HTMLInputElement>, trades: Trade[]): Promise<Preview | null> {
+  const f = e.target.files?.[0]
+  e.target.value = ''
+  if (!f) return null
+  const parsed = parseTradeExport(await readText(f))
+  return { fileName: f.name, parsed, rows: previewImport(parsed, trades, parsed.source) }
+}
 
 /** Now, in the local "YYYY-MM-DDTHH:mm" shape a datetime-local input takes. */
 function nowLocal(): string {
@@ -34,7 +57,7 @@ function nowLocal(): string {
 
 function blankDraft(): Draft {
   const lp = livePrice()
-  return { date: nowLocal(), symbol: lp?.symbol ?? '', side: 'long', entry: lp ? priceStr(lp.price) : '', exit: '', size: '', stop: '', fees: '', setup: '', notes: '', emotion: '' }
+  return { date: nowLocal(), symbol: lp?.symbol ?? '', side: 'long', entry: lp ? priceStr(lp.price) : '', exit: '', exitDate: '', size: '', stop: '', fees: '', setup: '', notes: '', emotion: '' }
 }
 
 const toDraft = (t: Trade): Draft => ({
@@ -43,6 +66,7 @@ const toDraft = (t: Trade): Draft => ({
   side: t.side,
   entry: String(t.entry),
   exit: t.exit == null ? '' : String(t.exit),
+  exitDate: t.exitDate ?? '',
   size: String(t.size),
   stop: t.stop == null ? '' : String(t.stop),
   fees: t.fees ? String(t.fees) : '',
@@ -54,6 +78,25 @@ const toDraft = (t: Trade): Draft => ({
 const usd = (n: number) => (n < 0 ? '-$' : '$') + fmt(Math.abs(n), 2)
 const tone = (n: number | null) => (n == null ? '' : n > 0 ? 'pro-up' : n < 0 ? 'pro-down' : '')
 const rFmt = (r: number | null) => (r == null ? '—' : (r > 0 ? '+' : '') + fmt(r, 2) + 'R')
+/** A duration for the stats: "45m", "3.2h", "2.5d". */
+const durFmt = (ms: number) => (ms < 3_600_000 ? Math.round(ms / 60_000) + 'm' : ms < 48 * 3_600_000 ? fmt(ms / 3_600_000, 1) + 'h' : fmt(ms / 86_400_000, 1) + 'd')
+
+/** R-multiple distribution as bars, losses red and wins green. */
+function RHistogram({ buckets }: { buckets: RBucket[] }) {
+  const max = Math.max(...buckets.map((b) => b.count))
+  if (!max) return <p className="pro-note">The R histogram needs closed trades with a stop.</p>
+  return (
+    <div className="tl-hist" role="img" aria-label={'R distribution: ' + buckets.map((b) => b.label + ' ' + b.count).join(', ')}>
+      {buckets.map((b) => (
+        <div key={b.label} className="tl-hcol" title={b.label + ': ' + b.count}>
+          <span className="tl-hcount">{b.count || ''}</span>
+          <div className={'tl-hbar ' + (b.to <= 0 ? 'down' : 'up')} style={{ height: Math.max(b.count ? 3 : 0, (b.count / max) * 80) + 'px' }} />
+          <span className="tl-hlbl">{b.label.replace(' to ', '…').replace('R', '')}</span>
+        </div>
+      ))}
+    </div>
+  )
+}
 
 /** Cumulative net PnL as an inline SVG line with a zero baseline. */
 function EquityCurve({ points }: { points: { date: string; value: number }[] }) {
@@ -115,7 +158,9 @@ export function Journal() {
   const [draft, setDraft] = useState<Draft>(blankDraft)
   const [editing, setEditing] = useState<string | null>(null)
   const [msg, setMsg] = useState<{ text: string; bad?: boolean } | null>(null)
+  const [preview, setPreview] = useState<Preview | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
+  const csvRef = useRef<HTMLInputElement>(null)
   const stats = useMemo(() => journalStats(trades), [trades])
 
   const commit = (next: Trade[]) => {
@@ -132,6 +177,7 @@ export function Journal() {
       id: editing ?? newId(),
       entry: num(draft.entry),
       exit: draft.exit.trim() ? num(draft.exit) : null,
+      exitDate: draft.exitDate.trim() || null,
       size: num(draft.size),
       stop: draft.stop.trim() ? num(draft.stop) : null,
       fees: draft.fees.trim() ? num(draft.fees) : 0,
@@ -178,8 +224,26 @@ export function Journal() {
     }
   }
 
+  const onImportCsv = async (e: ChangeEvent<HTMLInputElement>) => {
+    try {
+      const p = await previewFile(e, trades)
+      if (p) {
+        setPreview(p)
+        setMsg(null)
+      }
+    } catch (err) {
+      setMsg({ text: "Couldn't import: " + (err instanceof Error ? err.message : String(err)), bad: true })
+    }
+  }
+  const confirmImport = (incoming: Trade[]) => {
+    commit([...trades, ...incoming])
+    setPreview(null)
+    setMsg({ text: 'Imported ' + incoming.length + ' trade' + (incoming.length === 1 ? '' : 's') + ' from ' + (preview?.parsed.source ?? 'CSV') + '.' })
+  }
+
   const pf = stats.profitFactor
   const newest = [...trades].reverse()
+  const st = stats.streaks
 
   return (
     <div className="card tl-card tl-journal">
@@ -196,6 +260,10 @@ export function Journal() {
             Import JSON
           </button>
           <input ref={fileRef} type="file" accept="application/json,.json" hidden onChange={onImport} />
+          <button type="button" className="tl-btn" onClick={() => csvRef.current?.click()} title="Binance USDⓈ-M Trade History or Bybit Closed P&L export">
+            Import exchange CSV
+          </button>
+          <input ref={csvRef} type="file" accept="text/csv,.csv,text/plain,.txt" hidden onChange={onImportCsv} data-testid="journal-csv" />
         </div>
       </div>
 
@@ -222,6 +290,10 @@ export function Journal() {
         <label className="tl-field">
           <span className="tl-lbl">Exit (blank = open)</span>
           <input className="tl-in" type="text" inputMode="decimal" value={draft.exit} onChange={set('exit')} />
+        </label>
+        <label className="tl-field">
+          <span className="tl-lbl">Exit date / time (for hold)</span>
+          <input className="tl-in" type="datetime-local" value={draft.exitDate} onChange={set('exitDate')} min={draft.date || undefined} />
         </label>
         <label className="tl-field">
           <span className="tl-lbl">Size (coin)</span>
@@ -280,6 +352,7 @@ export function Journal() {
         </div>
       </form>
       {msg ? <p className={msg.bad ? 'tl-err' : 'tl-ok'}>{msg.text}</p> : null}
+      {preview ? <ImportPreview preview={preview} onConfirm={confirmImport} onCancel={() => setPreview(null)} /> : null}
 
       {trades.length === 0 ? (
         <p className="pro-empty">No trades yet. Add your first one above — they stay in this browser only.</p>
@@ -322,12 +395,33 @@ export function Journal() {
                 {stats.avgWin == null ? '—' : usd(stats.avgWin)} / {stats.avgLoss == null ? '—' : usd(stats.avgLoss)}
               </span>
             </div>
+            <div className="tl-stat">
+              <span className="tl-lbl">Longest win / loss streak</span>
+              <span className="tl-val">
+                <span className={st.longestWin ? 'pro-up' : ''}>{st.longestWin}</span> / <span className={st.longestLoss ? 'pro-down' : ''}>{st.longestLoss}</span>
+                {st.current ? (
+                  <small className="tl-dim">
+                    {' '}
+                    · now {Math.abs(st.current)} {st.current > 0 ? 'win' : 'loss'}
+                    {Math.abs(st.current) === 1 ? '' : 'es'}
+                  </small>
+                ) : null}
+              </span>
+            </div>
+            <div className="tl-stat">
+              <span className="tl-lbl">Avg hold ({stats.holdCount} with exit time)</span>
+              <span className="tl-val">{stats.avgHoldMs == null ? '—' : durFmt(stats.avgHoldMs)}</span>
+            </div>
           </div>
 
           <h4 className="tl-h4">Equity curve (cumulative net PnL, USDT)</h4>
           <EquityCurve points={stats.equity} />
 
+          <h4 className="tl-h4">R-multiple distribution ({stats.rCount} closed trades with a stop)</h4>
+          <RHistogram buckets={stats.rHistogram} />
+
           <div className="tl-groups">
+            <GroupTable title="By symbol" rows={stats.bySymbol} />
             <GroupTable title="By setup" rows={stats.bySetup} />
             <GroupTable title="By weekday" rows={stats.byWeekday} />
             <GroupTable title="By hour" rows={stats.byHour} />
@@ -346,6 +440,7 @@ export function Journal() {
                   <th>Size</th>
                   <th>PnL (USDT)</th>
                   <th>R</th>
+                  <th>Hold</th>
                   <th>Setup</th>
                   <th>Emotion</th>
                   <th />
@@ -364,6 +459,7 @@ export function Journal() {
                       <td>{fmt(t.size, t.size >= 100 ? 2 : 4)}</td>
                       <td className={tone(p)}>{p == null ? '—' : usd(p)}</td>
                       <td className={tone(tradeR(t))}>{rFmt(tradeR(t))}</td>
+                      <td>{holdMs(t) == null ? '—' : durFmt(holdMs(t)!)}</td>
                       <td>{t.setup || '—'}</td>
                       <td>{t.emotion || '—'}</td>
                       <td className="tl-rowbtns">
@@ -383,7 +479,7 @@ export function Journal() {
         </>
       )}
       <p className="pro-note">
-        PnL = (exit − entry) × size (reversed for shorts) − fees. R = PnL ÷ (|entry − stop| × size). Win rate counts break-evens as non-wins; drawdown is measured from the curve's peak, starting at $0. Weekday / hour use the trade's local date-time. Stored only in this browser — export JSON to back up or move it.
+        PnL = (exit − entry) × size (reversed for shorts) − fees. R = PnL ÷ (|entry − stop| × size). Win rate counts break-evens as non-wins; drawdown is measured from the curve's peak, starting at $0. Streaks count closed trades in date order (a break-even ends both). Hold = exit time − entry time where an exit time is set. Weekday / hour use the trade's local date-time. Stored only in this browser — export JSON to back up or move it; "Import exchange CSV" reads a Binance futures Trade History or Bybit Closed P&L export locally. Trades on the charted symbol can be shown on the chart via Panes &amp; overlays → My journal trades.
       </p>
     </div>
   )
