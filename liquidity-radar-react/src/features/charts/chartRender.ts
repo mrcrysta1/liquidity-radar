@@ -3170,6 +3170,7 @@ function publishSelection(): void {
           hideOn: Array.isArray(d.hideOn) ? d.hideOn.slice() : [],
           bg: typeof d.bg === 'string' ? d.bg : null,
           border: typeof d.border === 'string' ? d.border : null,
+          vp: d.vp && typeof d.vp === 'object' ? d.vp : null,
         }
       : null,
   )

@@ -29,6 +29,7 @@ const DrawingTemplatesMenu = lazy(() =>
 )
 import { ICON_DEFAULT, ICON_SET } from '../../features/charts/drawings/shapesExtra'
 import { ALERTABLE_DRAWINGS, openAlertForSelectedDrawing } from '../../features/alerts/drawingAlert'
+import { VP_ROWS_MAX, VP_ROWS_MIN, VP_VA_MAX, VP_VA_MIN, normalizeVpDrawing } from '../../features/charts/volumeProfile'
 
 const COLORS = [
   '#2962FF',
@@ -67,6 +68,7 @@ const G = {
   bell: 'M6 16v-5a6 6 0 0 1 12 0v5l1.5 2h-15ZM10 20.5a2 2 0 0 0 4 0',
   box: 'M3.5 6h17v12h-17ZM7.5 10h9M7.5 14h5',
   vis: 'M3 5h18M3 12h18M3 19h18M8 3v4M16 10v4M11 17v4',
+  rows: 'M4 3v18M4 7h7M4 11h13M4 15h9M4 19h5',
 }
 
 /**
@@ -171,6 +173,50 @@ function TextBoxSettings({ sel }: { sel: SelectedInfo }) {
   )
 }
 
+/** Rows, value area, levels, split, width and side of a volume profile drawing. */
+function VpSettings({ sel }: { sel: SelectedInfo }) {
+  const v = normalizeVpDrawing(sel.vp)
+  const set = (patch: Partial<typeof v>) => editSelectedDrawing({ vp: normalizeVpDrawing({ ...v, ...patch }) })
+  const num = (label: string, key: 'rows' | 'va' | 'width', min: number, max: number) => (
+    <label>
+      <span>{label}</span>
+      <input
+        type="number"
+        inputMode="numeric"
+        min={min}
+        max={max}
+        defaultValue={v[key]}
+        onBlur={(e) => {
+          const n = Number(e.target.value)
+          if (Number.isFinite(n) && e.target.value !== '') set({ [key]: Math.max(min, Math.min(max, n)) })
+        }}
+      />
+    </label>
+  )
+  return (
+    <div className="dp-pop r4dr-pop" role="group" aria-label="Volume profile settings">
+      {num('Rows', 'rows', VP_ROWS_MIN, VP_ROWS_MAX)}
+      {num('Value area %', 'va', VP_VA_MIN, VP_VA_MAX)}
+      {num('Width %', 'width', 10, 100)}
+      <label>
+        <span>Grow from</span>
+        <select value={v.side} onChange={(e) => set({ side: e.target.value === 'right' ? 'right' : 'left' })}>
+          <option value="left">Left</option>
+          <option value="right">Right</option>
+        </select>
+      </label>
+      <label className="r4dr-check">
+        <input type="checkbox" checked={v.levels} onChange={(e) => set({ levels: e.target.checked })} />
+        <span>POC / VAH / VAL lines</span>
+      </label>
+      <label className="r4dr-check">
+        <input type="checkbox" checked={v.split} onChange={(e) => set({ split: e.target.checked })} />
+        <span>Up / down volume split</span>
+      </label>
+    </div>
+  )
+}
+
 function Glyph({ d, fill }: { d: string; fill?: boolean }) {
   return (
     <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true">
@@ -238,7 +284,8 @@ function PositionSettings({ sel, onClose }: { sel: SelectedInfo; onClose: () => 
 
 export function DrawingPropsBar() {
   const [, force] = useState(0)
-  const [pop, setPop] = useState<null | 'position' | 'vis' | 'box' | 'tpl'>(null)
+  type Pop = 'position' | 'vis' | 'box' | 'tpl' | 'vp'
+  const [pop, setPop] = useState<null | Pop>(null)
   const rootRef = useRef<HTMLDivElement>(null)
   useEffect(() => subscribeDrawTools(() => force((n) => n + 1)), [])
   const sel = selectedDrawing()
@@ -248,9 +295,9 @@ export function DrawingPropsBar() {
   const isText = !!def?.text
   const isPosition = sel.type === 'long' || sel.type === 'short'
   const isIcon = sel.type === 'icon'
+  const isVp = sel.type === 'fixedvp' || sel.type === 'anchoredvp'
   const canAlert = ALERTABLE_DRAWINGS.includes(sel.type)
-  const togglePop = (p: 'position' | 'vis' | 'box' | 'tpl') =>
-    setPop((cur) => (cur === p ? null : p))
+  const togglePop = (p: Pop) => setPop((cur) => (cur === p ? null : p))
   const template = toolTemplate(sel.type)
   return (
     <div className="dp-wrap" ref={rootRef}>
@@ -406,6 +453,21 @@ export function DrawingPropsBar() {
             </button>
           </>
         )}
+        {isVp && (
+          <>
+            <span className="dp-sep" aria-hidden="true" />
+            <button
+              type="button"
+              className={'dp-btn' + (pop === 'vp' ? ' on' : '')}
+              aria-label="Volume profile settings"
+              aria-expanded={pop === 'vp'}
+              title="Rows, value area, levels, split, width"
+              onClick={() => togglePop('vp')}
+            >
+              <Glyph d={G.rows} />
+            </button>
+          </>
+        )}
         <span className="dp-sep" aria-hidden="true" />
         <button
           type="button"
@@ -497,6 +559,7 @@ export function DrawingPropsBar() {
           <DrawingTemplatesMenu sel={sel} withFont={isText || isIcon} />
         </Suspense>
       )}
+      {pop === 'vp' && isVp && <VpSettings sel={sel} />}
     </div>
   )
 }

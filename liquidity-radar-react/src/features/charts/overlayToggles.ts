@@ -6,14 +6,24 @@
 import { storageGet, storageSet } from '../../services/storage'
 import {
   VP_MODE_DEFAULT,
+  VP_PERIOD_BARS_DEFAULT,
   VP_ROWS_DEFAULT,
   VP_VA_DEFAULT,
+  clampPeriodBars,
   clampRows,
   clampValueArea,
+  isSessionBreakKind,
+  isSessionBreakZone,
+  isVpAnchorBy,
   isVpDisplay,
   isVpMode,
+  isVpPeriod,
+  type SessionBreakKind,
+  type SessionBreakZone,
+  type VpAnchorBy,
   type VpDisplay,
   type VpMode,
+  type VpPeriod,
 } from './volumeProfile'
 
 const DELTA_KEY = 'lr-showDelta'
@@ -43,6 +53,13 @@ export interface VolumeProfileSettings {
   mode: VpMode
   /** Developing POC: the POC bar by bar through the profiled bars. */
   dpoc: boolean
+  /** Periodic mode: the period, and the bar count for 'bars'. */
+  period: VpPeriod
+  periodBars: number
+  /** Periodic mode: developing POC / VAH / VAL lines through each period. */
+  devLevels: boolean
+  /** Auto-anchored mode: the bar the profile anchors to. */
+  anchorBy: VpAnchorBy
 }
 type StoredVP = Partial<VolumeProfileSettings> & { split?: boolean; v?: number }
 /**
@@ -63,7 +80,42 @@ export function normalizeVPSettings(stored: StoredVP | null | undefined): Volume
     naked: raw.naked !== false,
     mode: isVpMode(raw.mode) && !legacyAll ? raw.mode : VP_MODE_DEFAULT,
     dpoc: raw.dpoc === true,
+    period: isVpPeriod(raw.period) ? raw.period : 'day',
+    periodBars: clampPeriodBars(Number(raw.periodBars ?? VP_PERIOD_BARS_DEFAULT)),
+    devLevels: raw.devLevels === true,
+    anchorBy: isVpAnchorBy(raw.anchorBy) ? raw.anchorBy : 'high',
   }
+}
+
+/**
+ * Session breaks: dashed verticals where a new UTC day (the crypto session),
+ * week or month starts, on the exchange clock, the browser's or the chart's
+ * timezone. Off by default; never drawn from 1d up (volumeProfileOverlay).
+ */
+export interface SessionBreakSettings {
+  on: boolean
+  kind: SessionBreakKind
+  zone: SessionBreakZone
+}
+const SESSION_KEY = 'lr-sessionBreaks'
+export function normalizeSessionBreaks(raw: Partial<SessionBreakSettings> | null | undefined): SessionBreakSettings {
+  const r = raw || {}
+  return {
+    on: r.on === true,
+    kind: isSessionBreakKind(r.kind) ? r.kind : 'day',
+    zone: isSessionBreakZone(r.zone) ? r.zone : 'utc',
+  }
+}
+let sessionBreaks = normalizeSessionBreaks(storageGet<Partial<SessionBreakSettings> | null>(SESSION_KEY, null))
+export function getSessionBreaks(): SessionBreakSettings {
+  return sessionBreaks
+}
+export function setSessionBreaks(patch: Partial<SessionBreakSettings>): void {
+  const next = normalizeSessionBreaks({ ...sessionBreaks, ...patch })
+  if (next.on === sessionBreaks.on && next.kind === sessionBreaks.kind && next.zone === sessionBreaks.zone) return
+  sessionBreaks = next
+  storageSet(SESSION_KEY, next)
+  emit()
 }
 function readVPSettings(): VolumeProfileSettings {
   return normalizeVPSettings(storageGet<StoredVP | null>(VP_SETTINGS_KEY, null))
@@ -118,23 +170,9 @@ export function getVolumeProfileSettings(): VolumeProfileSettings {
   return vpSettings
 }
 export function setVolumeProfileSettings(patch: Partial<VolumeProfileSettings>): void {
-  const next: VolumeProfileSettings = {
-    rows: clampRows(patch.rows ?? vpSettings.rows),
-    valueArea: clampValueArea(patch.valueArea ?? vpSettings.valueArea),
-    display: isVpDisplay(patch.display) ? patch.display : vpSettings.display,
-    naked: patch.naked ?? vpSettings.naked,
-    mode: isVpMode(patch.mode) ? patch.mode : vpSettings.mode,
-    dpoc: patch.dpoc ?? vpSettings.dpoc,
-  }
-  if (
-    next.rows === vpSettings.rows &&
-    next.valueArea === vpSettings.valueArea &&
-    next.display === vpSettings.display &&
-    next.naked === vpSettings.naked &&
-    next.mode === vpSettings.mode &&
-    next.dpoc === vpSettings.dpoc
-  )
-    return
+  // Normalising the merge validates every field the same way a saved value is.
+  const next = normalizeVPSettings({ ...vpSettings, ...patch, v: 2 })
+  if ((Object.keys(next) as Array<keyof VolumeProfileSettings>).every((k) => next[k] === vpSettings[k])) return
   vpSettings = next
   storageSet(VP_SETTINGS_KEY, { ...next, v: 2 })
   emit()

@@ -8057,6 +8057,83 @@ plot(request.security("ETHUSDT", "60", ta.sma(close, 2)), "eth")`
   L.clearPineLogs()
 }
 
+// ---- volume profile tools: periodic split, auto anchor, session breaks, drawing settings ----
+{
+  const VP = await import(src('features/charts/volumeProfile.ts'))
+  const M = 60_000
+  const H = 60 * M
+  const DAY = 24 * H
+  const flat = (t0, n, step = 15 * M) =>
+    Array.from({ length: n }, (_, i) => ({ t: t0 + i * step, o: 100, h: 101, l: 99, c: 100, v: 1 }))
+  const d0 = Date.UTC(2026, 11, 22) // Tuesday
+  // 20:00 .. 04:00 on 15m: the UTC day rolls over at the 16th bar.
+  eq('vpt: splitPeriods cuts at UTC midnight', VP.splitPeriods(flat(d0 + 20 * H, 32), 'day'), [
+    { a: 0, b: 16 },
+    { a: 16, b: 32 },
+  ])
+  eq('vpt: splitPeriods honours a wall-clock offset (UTC+2)', VP.splitPeriods(flat(d0 + 20 * H, 32), 'day', 50, 120)[0], { a: 0, b: 8 })
+  const days = Array.from({ length: 14 }, (_, i) => ({ t: d0 + i * DAY, o: 1, h: 2, l: 0, c: 1, v: 1 }))
+  eq('vpt: weeks start on Monday', VP.splitPeriods(days, 'week').map((p) => p.a), [0, 6, 13])
+  eq('vpt: months start on the 1st', VP.splitPeriods(days, 'month').map((p) => p.a), [0, 10])
+  const grid = VP.splitPeriods(flat(d0 + 7 * 15 * M, 40), 'bars', 10)
+  const gridMore = VP.splitPeriods(flat(d0 + 7 * 15 * M, 45), 'bars', 10)
+  eq('vpt: every-N-bars grid is absolute — new bars never move earlier cuts', gridMore.slice(0, grid.length - 1), grid.slice(0, -1))
+  eq('vpt: full N-bar slots hold exactly N bars', [grid[1].b - grid[1].a, grid[2].b - grid[2].a], [10, 10])
+  eq('vpt: splitPeriods of nothing / one bar', [VP.splitPeriods([], 'day'), VP.splitPeriods(flat(d0, 1), 'day')], [[], [{ a: 0, b: 1 }]])
+  eq('vpt: barMsOf is the smallest gap near the end', [VP.barMsOf(flat(d0, 3)), VP.barMsOf(flat(d0, 1))], [15 * M, 0])
+  eq('vpt: clampPeriodBars', [VP.clampPeriodBars(1), VP.clampPeriodBars(1e9), VP.clampPeriodBars(NaN)], [2, 2000, 50])
+
+  // Period profiles: one per span, complete periods served from the cache.
+  const cs = [...flat(d0, 96), ...flat(d0 + DAY, 10)]
+  const cache = new Map()
+  const p1 = VP.periodProfiles(cs, VP.splitPeriods(cs, 'day'), 24, 0.7, cache)
+  eq('vpt: periodProfiles totals per day', p1.map((p) => Math.round(p.totalVol)), [96, 10])
+  const cs2 = [...cs, { t: d0 + DAY + 10 * 15 * M, o: 100, h: 101, l: 99, c: 100, v: 1 }]
+  const p2 = VP.periodProfiles(cs2, VP.splitPeriods(cs2, 'day'), 24, 0.7, cache)
+  ok('vpt: a new live bar reuses the finished day and rebuilds only the live one', p2[0] === p1[0] && p2[1] !== p1[1])
+  eq('vpt: cache holds the three distinct keys', cache.size, 3)
+
+  // Developing levels end on the profile's own levels and keep VAL <= POC <= VAH.
+  const w = [
+    { t: 0, o: 100, h: 110, l: 100, c: 105, v: 10 },
+    { t: 1, o: 105, h: 106, l: 104, c: 105, v: 50 },
+    { t: 2, o: 105, h: 120, l: 105, c: 118, v: 5 },
+    { t: 3, o: 118, h: 119, l: 117, c: 118, v: 30 },
+  ]
+  const vpw = VP.buildVolumeProfile(w, 20, 0.7)
+  const dev = VP.developingLevels(w, vpw, 0.7)
+  eq('vpt: developing levels end on the final profile', [dev.poc[3], dev.vah[3], dev.val[3]], [vpw.pocIdx, vpw.vahIdx, vpw.valIdx])
+  ok('vpt: developing VAL <= POC <= VAH on every bar', dev.poc.every((p, i) => dev.val[i] <= p && p <= dev.vah[i]))
+
+  // Auto anchor: extreme bar inside the visible range, ties to the earliest.
+  const ac = [
+    { t: 0, o: 1, h: 5, l: 1, c: 2, v: 10 },
+    { t: 1, o: 2, h: 9, l: 2, c: 3, v: 70 },
+    { t: 2, o: 3, h: 4, l: 0.5, c: 1, v: 20 },
+    { t: 3, o: 1, h: 3, l: 1, c: 2, v: 5 },
+  ]
+  eq('vpt: autoAnchorIndex high / low / volume', ['high', 'low', 'volume'].map((by) => VP.autoAnchorIndex(ac, null, by)), [1, 2, 1])
+  eq('vpt: autoAnchorIndex respects the visible range', VP.autoAnchorIndex(ac, { from: 2, to: 3 }, 'high'), 2)
+  eq('vpt: autoAnchorIndex falls back to every bar off-screen; -1 without bars', [VP.autoAnchorIndex(ac, { from: 50, to: 60 }, 'low'), VP.autoAnchorIndex([], null, 'high')], [2, -1])
+
+  // Session breaks: UTC midnights, shifted by the clock offset; never from 1d up.
+  const times = flat(d0 + 22 * H, 16).map((c) => c.t)
+  eq('vpt: session break at UTC midnight', VP.sessionBreakIndices(times, 'day', () => 0), [8])
+  eq('vpt: session break on local midnight (UTC+1 / UTC-5)', [VP.sessionBreakIndices(times, 'day', () => 60), VP.sessionBreakIndices(times, 'day', () => -300)], [[4], []])
+  eq('vpt: session breaks apply only intraday', [15 * M, 4 * H, DAY, 0].map(VP.sessionBreaksApply), [true, true, false, false])
+
+  // Drawing settings: defaults and clamping.
+  eq('vpt: normalizeVpDrawing defaults', VP.normalizeVpDrawing(undefined), { rows: 24, va: 70, levels: true, split: false, width: 70, side: 'left' })
+  eq('vpt: normalizeVpDrawing clamps junk', VP.normalizeVpDrawing({ rows: 999, va: 5, width: 1, side: 'up', levels: false, split: true }), {
+    rows: 200,
+    va: 10,
+    levels: false,
+    split: true,
+    width: 10,
+    side: 'left',
+  })
+}
+
 console.log('\n' + pass + ' passed, ' + fails.length + ' failed')
 if (fails.length) {
   fails.forEach((f) => console.log('  FAIL  ' + f))

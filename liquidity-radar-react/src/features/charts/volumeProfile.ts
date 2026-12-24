@@ -3,6 +3,8 @@
 // it. Pure math — no DOM — so both the existing side-panel list and the new
 // chart overlay can share one source of truth instead of computing it twice.
 import type { CandleFlat } from '../../services/market'
+// Extension kept: scripts/test-engines.mjs runs this file in Node as is.
+import { periodBreaks, type PeriodKind } from './chartProMath.ts'
 
 export interface VolumeProfile {
   lo: number
@@ -59,13 +61,17 @@ export function profileWindow(candles: CandleFlat[], windowMs = 24 * 60 * 60 * 1
  *  - 'visible': the bars on screen — Visible Range VP, follows scroll and zoom;
  *  - 'session': the current UTC day — Session VP;
  *  - 'fixed': a fixed lookback, the last 24 h (profileWindow);
- *  - 'all': every loaded bar.
+ *  - 'all': every loaded bar;
+ *  - 'periodic': one profile per day / week / month / N bars, each drawn in
+ *    its own slot (splitPeriods);
+ *  - 'auto': anchored at the visible range's highest high, lowest low or
+ *    biggest-volume bar, profiling from there to the newest bar (autoAnchorIndex).
  * Visible range is the default: it is the only range whose POC and value area
  * are always about the prices on screen. On 1m a 24 h or all-loaded profile
  * put the POC hundreds of dollars away from the 2 h of candles in view.
  */
-export type VpMode = 'visible' | 'session' | 'fixed' | 'all'
-export const VP_MODES: readonly VpMode[] = ['visible', 'session', 'fixed', 'all']
+export type VpMode = 'visible' | 'session' | 'fixed' | 'all' | 'periodic' | 'auto'
+export const VP_MODES: readonly VpMode[] = ['visible', 'session', 'fixed', 'all', 'periodic', 'auto']
 export const VP_MODE_DEFAULT: VpMode = 'visible'
 export function isVpMode(x: unknown): x is VpMode {
   return typeof x === 'string' && (VP_MODES as readonly string[]).includes(x)
@@ -306,4 +312,269 @@ export function plotRightEdge(chartLeft: number, leftScaleW: number, plotW: numb
   if (!(plotW > 0) || !(canvasW > 0)) return 0
   const x = (chartLeft > 0 ? chartLeft : 0) + (leftScaleW > 0 ? leftScaleW : 0) + plotW
   return Math.max(0, Math.min(canvasW, x))
+}
+
+// ------------------------------------------------------ periodic profiles
+
+/** Period of a periodic volume profile: a calendar period, or every N bars. */
+export type VpPeriod = 'day' | 'week' | 'month' | 'bars'
+export const VP_PERIODS: readonly VpPeriod[] = ['day', 'week', 'month', 'bars']
+export function isVpPeriod(x: unknown): x is VpPeriod {
+  return typeof x === 'string' && (VP_PERIODS as readonly string[]).includes(x)
+}
+export const VP_PERIOD_BARS_MIN = 2
+export const VP_PERIOD_BARS_MAX = 2000
+export const VP_PERIOD_BARS_DEFAULT = 50
+export function clampPeriodBars(n: number): number {
+  if (!Number.isFinite(n)) return VP_PERIOD_BARS_DEFAULT
+  return Math.max(VP_PERIOD_BARS_MIN, Math.min(VP_PERIOD_BARS_MAX, Math.round(n)))
+}
+
+/** A period's bars: [a, b) indices into the candle array. */
+export type PeriodSpan = { a: number; b: number }
+
+/**
+ * The bar interval in ms: the smallest gap between consecutive bars near the
+ * end of the array (a missing bar makes a gap bigger, never smaller). 0 when
+ * there is no second bar.
+ */
+export function barMsOf(candles: CandleFlat[]): number {
+  let best = Infinity
+  for (let i = Math.max(1, candles.length - 60); i < candles.length; i++) {
+    const d = candles[i].t - candles[i - 1].t
+    if (d > 0 && d < best) best = d
+  }
+  return Number.isFinite(best) ? best : 0
+}
+
+/**
+ * Cuts the bars into periods, oldest first. Calendar periods roll over on the
+ * wall clock `offsetMin` ahead of UTC (0 = the crypto session, UTC 00:00);
+ * 'bars' cuts every `nBars` bars on an absolute grid (bar time / (n × interval)),
+ * so a new bar, or an old one dropping off the front, never shifts the
+ * earlier cuts — and their cached profiles stay valid.
+ */
+export function splitPeriods(
+  candles: CandleFlat[],
+  period: VpPeriod,
+  nBars = VP_PERIOD_BARS_DEFAULT,
+  offsetMin = 0,
+): PeriodSpan[] {
+  const n = candles.length
+  if (!n) return []
+  const times = candles.map((c) => c.t)
+  let breaks: number[]
+  if (period === 'bars') {
+    const step = clampPeriodBars(nBars) * (barMsOf(candles) || 1)
+    breaks = []
+    let prev = Math.floor(times[0] / step)
+    for (let i = 1; i < n; i++) {
+      const k = Math.floor(times[i] / step)
+      if (k !== prev) breaks.push(i)
+      prev = k
+    }
+  } else {
+    breaks = periodBreaks(times, period as PeriodKind, () => offsetMin)
+  }
+  const out: PeriodSpan[] = []
+  let a = 0
+  for (const b of breaks) {
+    out.push({ a, b })
+    a = b
+  }
+  out.push({ a, b: n })
+  return out
+}
+
+/**
+ * One profile per period, from the loaded bars only (no fetch). `cache` is
+ * keyed by the period's bars and the forming bar's values, so a complete
+ * period is built once for the life of the chart and only the current one
+ * is rebuilt as it trades. Bounded: the oldest key goes once it holds 512.
+ */
+export function periodProfiles(
+  candles: CandleFlat[],
+  spans: PeriodSpan[],
+  rows: number,
+  valueArea: number,
+  cache: Map<string, VolumeProfile | null>,
+): Array<VolumeProfile | null> {
+  const out = new Array<VolumeProfile | null>(spans.length)
+  for (let k = 0; k < spans.length; k++) {
+    const { a, b } = spans[k]
+    if (b <= a) {
+      out[k] = null
+      continue
+    }
+    const last = candles[b - 1]
+    const key = [candles[a].t, last.t, b - a, last.h, last.l, last.v, rows, valueArea].join('|')
+    let vp = cache.get(key)
+    if (vp === undefined) {
+      vp = buildVolumeProfile(candles.slice(a, b), rows, valueArea)
+      if (cache.size >= 512) {
+        const first = cache.keys().next().value
+        if (first !== undefined) cache.delete(first)
+      }
+      cache.set(key, vp)
+    }
+    out[k] = vp
+  }
+  return out
+}
+
+export interface DevelopingLevels {
+  /** Row index after each bar. */
+  poc: number[]
+  vah: number[]
+  val: number[]
+}
+
+/**
+ * Developing POC / VAH / VAL: the three levels after each bar of `w`, on the
+ * final profile's rows — developingPoc plus the value area recomputed per bar
+ * (rows × bars: fine for a period's few hundred bars). The last values are
+ * the profile's own.
+ */
+export function developingLevels(w: CandleFlat[], vp: VolumeProfile, valueArea = VP_VA_DEFAULT / 100): DevelopingLevels {
+  const rows = vp.buckets.length
+  const acc = new Array(rows).fill(0) as number[]
+  const poc = new Array<number>(w.length)
+  const vah = new Array<number>(w.length)
+  const val = new Array<number>(w.length)
+  const row = (p: number) => Math.max(0, Math.min(rows - 1, Math.floor((p - vp.lo) / vp.binSize)))
+  let p = 0
+  let total = 0
+  for (let k = 0; k < w.length; k++) {
+    const c = w[k]
+    const vol = Number(c.v) || 0
+    if (vol > 0) {
+      const a = row(c.l)
+      const b = row(c.h)
+      const share = vol / (b - a + 1)
+      for (let i = a; i <= b; i++) acc[i] += share
+      for (let i = a; i <= b; i++) if (acc[i] > acc[p] || (acc[i] === acc[p] && i < p)) p = i
+      total += vol
+    }
+    // Value area from the running rows, the same rule as buildVolumeProfile.
+    let lo = p
+    let hi = p
+    let covered = acc[p]
+    const target = total * valueArea
+    while (covered < target && (lo > 0 || hi < rows - 1)) {
+      const below = lo > 0 ? acc[lo - 1] : -1
+      const above = hi < rows - 1 ? acc[hi + 1] : -1
+      if (above >= below) covered += acc[++hi]
+      else covered += acc[--lo]
+    }
+    poc[k] = p
+    vah[k] = hi
+    val[k] = lo
+  }
+  return { poc, vah, val }
+}
+
+// ---------------------------------------------------------- auto anchor
+
+/** What an auto-anchored profile anchors to, within the visible range. */
+export type VpAnchorBy = 'high' | 'low' | 'volume'
+export function isVpAnchorBy(x: unknown): x is VpAnchorBy {
+  return x === 'high' || x === 'low' || x === 'volume'
+}
+
+/**
+ * Index of the bar an auto-anchored profile starts at: the highest high,
+ * lowest low or largest-volume bar among the bars in `range` (ms; the whole
+ * array without one). Ties take the earliest bar. -1 with no bars.
+ */
+export function autoAnchorIndex(
+  candles: CandleFlat[],
+  range: { from: number; to: number } | null | undefined,
+  by: VpAnchorBy,
+): number {
+  const n = candles.length
+  if (!n) return -1
+  let a = 0
+  let b = n - 1
+  if (range && range.to >= range.from) {
+    while (a < n && candles[a].t < range.from) a++
+    while (b > a && candles[b].t > range.to) b--
+    // Nothing on screen (scrolled past the data): fall back to the whole array.
+    if (a > b) {
+      a = 0
+      b = n - 1
+    }
+  }
+  let best = a
+  for (let i = a + 1; i <= b; i++) {
+    const c = candles[i]
+    const k = candles[best]
+    if (by === 'high' ? c.h > k.h : by === 'low' ? c.l < k.l : (Number(c.v) || 0) > (Number(k.v) || 0)) best = i
+  }
+  return best
+}
+
+// ------------------------------------------------------- session breaks
+
+/** Where a session break goes: 'day' = UTC 00:00 on the exchange clock (the crypto session). */
+export type SessionBreakKind = 'day' | 'week' | 'month'
+export function isSessionBreakKind(x: unknown): x is SessionBreakKind {
+  return x === 'day' || x === 'week' || x === 'month'
+}
+/** Which clock the breaks fall on: the exchange's (UTC), the browser's, or the chart's timezone. */
+export type SessionBreakZone = 'utc' | 'local' | 'chart'
+export function isSessionBreakZone(x: unknown): x is SessionBreakZone {
+  return x === 'utc' || x === 'local' || x === 'chart'
+}
+
+/** Session breaks only make sense inside a day: hidden from 1d up. */
+export function sessionBreaksApply(barMs: number): boolean {
+  return barMs > 0 && barMs < DAY_MS
+}
+
+/** Indices of the first bar of each new session (chartProMath.periodBreaks). */
+export function sessionBreakIndices(
+  times: number[],
+  kind: SessionBreakKind,
+  offsetOf: (ms: number) => number,
+): number[] {
+  return periodBreaks(times, kind, offsetOf)
+}
+
+// ------------------------------------------- anchored / fixed-range drawing
+
+/** Settings of a fixed-range or anchored volume profile drawing. */
+export interface VpDrawingSettings {
+  rows: number
+  /** Value area, percent. */
+  va: number
+  /** POC / VAH / VAL lines and labels. */
+  levels: boolean
+  /** Up / down volume split per row, else total. */
+  split: boolean
+  /** Longest row as a share of the drawing's span, percent. */
+  width: number
+  /** Rows grow from the left edge rightwards, or from the right edge leftwards. */
+  side: 'left' | 'right'
+}
+export const VP_DRAWING_DEFAULTS: VpDrawingSettings = {
+  rows: 24,
+  va: VP_VA_DEFAULT,
+  levels: true,
+  split: false,
+  width: 70,
+  side: 'left',
+}
+/** Saved drawing settings → valid ones; anything missing takes its default. */
+export function normalizeVpDrawing(raw: Partial<VpDrawingSettings> | null | undefined): VpDrawingSettings {
+  const r = raw || {}
+  const D = VP_DRAWING_DEFAULTS
+  const width = Number(r.width)
+  return {
+    rows: clampRows(Number(r.rows ?? D.rows)),
+    va: clampValueArea(Number(r.va ?? D.va)),
+    levels: r.levels !== false,
+    split: r.split === true,
+    width: Number.isFinite(width) && r.width != null ? Math.max(10, Math.min(100, Math.round(width))) : D.width,
+    side: r.side === 'right' ? 'right' : 'left',
+  }
 }

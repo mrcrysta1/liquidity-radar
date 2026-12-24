@@ -417,6 +417,20 @@ function ToolIcon({ id, size = 17 }: { id: string; size?: number }) {
           />
         </svg>
       )
+    case 'anchoredvp':
+      return (
+        <svg {...p}>
+          <path d="M5 3v18" stroke={c} strokeWidth="1.2" strokeDasharray="2 2" fill="none" />
+          <path
+            d="M5 7h7M5 11h14M5 15h10M5 19h6"
+            stroke={c}
+            strokeWidth="2.2"
+            strokeLinecap="round"
+            fill="none"
+          />
+          {dot(5, 11)}
+        </svg>
+      )
     case 'note':
       return (
         <svg {...p}>

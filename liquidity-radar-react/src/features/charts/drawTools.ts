@@ -16,6 +16,7 @@ import {
   templatesOf,
 } from './drawings/templates'
 import type { DrawStyle, NamedTemplate, TemplateStore } from './drawings/templates'
+import type { VpDrawingSettings } from './volumeProfile'
 
 export { DRAW_GROUPS, DRAW_TOOLS, drawToolDef }
 export type { DrawGroup, DrawToolDef }
@@ -223,6 +224,8 @@ export interface DrawingPatch extends Partial<SelectedDrawing> {
   border?: string
   /** Caption, or the icon tool's emoji. */
   text?: string
+  /** Fixed-range / anchored volume profile settings (drawings/geometry). */
+  vp?: Partial<VpDrawingSettings>
 }
 /** What the toolbar knows about the selection beyond its line style. */
 export interface SelectedInfo extends SelectedDrawing {
@@ -236,6 +239,7 @@ export interface SelectedInfo extends SelectedDrawing {
   hideOn: string[]
   bg: string | null
   border: string | null
+  vp: Partial<VpDrawingSettings> | null
 }
 /** The drawing selected with the cursor tool, or null. */
 let selected: SelectedInfo | null = null

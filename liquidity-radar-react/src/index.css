@@ -5561,11 +5561,11 @@ dialog.cset-dialog[open],dialog.kbd-dialog[open]{position:fixed;inset:0;margin:a
   max-width:calc(100% - 92px);
 }
 #radarChartCard .dp-pop label{display:grid;grid-template-columns:1fr 96px;align-items:center;gap:8px}
-#radarChartCard .dp-pop input{
+#radarChartCard .dp-pop input,#radarChartCard .dp-pop select{
   min-width:0;height:26px;padding:0 7px;border:1px solid var(--tv-line);border-radius:4px;
   background:var(--bg);color:var(--tv-txt);font-family:var(--mono);font-size:12px;
 }
-#radarChartCard .dp-pop input:focus{outline:none;border-color:var(--tv-blue)}
+#radarChartCard .dp-pop input:focus,#radarChartCard .dp-pop select:focus{outline:none;border-color:var(--tv-blue)}
 #radarChartCard .dp-pop-note{margin:0;font-size:11px;color:var(--dim);line-height:1.4}
 #radarChartCard .dp-pop-actions{display:flex;justify-content:flex-end;gap:6px}
 #radarChartCard .dp-pop-actions button{
