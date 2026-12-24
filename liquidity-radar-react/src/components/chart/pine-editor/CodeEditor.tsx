@@ -116,6 +116,12 @@ export function CodeEditor({ value, onChange, problems, onRun, ref }: Props) {
     // React sets .value on render; the selection has to wait for it.
     requestAnimationFrame(() => {
       ta.setSelectionRange(e.start, e.end)
+      // A textarea keeps its horizontal scroll when the caret lands at the
+      // start of a new line (1px in is "visible"): bring the caret's column
+      // back into view, as every code editor does.
+      const col = e.start - lineStart(e.value, e.start)
+      const x = col * ((measureRef.current?.getBoundingClientRect().width || 72) / 10)
+      if (x < ta.scrollLeft + 8) ta.scrollLeft = Math.max(0, x - 8)
       sync()
     })
   }
@@ -267,6 +273,20 @@ export function CodeEditor({ value, onChange, problems, onRun, ref }: Props) {
     if (/^[\w.]$/.test(data) || popup) showCompletions(ta)
   }
 
+  // The textarea covers the colour layer, so hovering a marked line shows its
+  // message through the textarea's own tooltip (set for the line under the mouse).
+  const onHover = (e: React.MouseEvent<HTMLTextAreaElement>) => {
+    const ta = e.currentTarget
+    if (!byLine.size) {
+      if (ta.title) ta.title = ''
+      return
+    }
+    const y = e.clientY - ta.getBoundingClientRect().top + ta.scrollTop - 6
+    const p = byLine.get(Math.floor(y / LH) + 1)
+    const next = p ? (p.level === 'error' ? 'Error: ' : 'Warning: ') + p.msg : ''
+    if (ta.title !== next) ta.title = next
+  }
+
   const total = lines.length
   const from = Math.min(win.from, Math.max(0, total - 1))
   const to = Math.min(win.to, total)
@@ -366,6 +386,7 @@ export function CodeEditor({ value, onChange, problems, onRun, ref }: Props) {
             onChange={onInput}
             onKeyDown={onKeyDown}
             onScroll={sync}
+            onMouseMove={onHover}
             onBlur={() => setTimeout(closePopup, 150)}
             onClick={closePopup}
           />
