@@ -1,7 +1,8 @@
-// The Pine tab of the indicator menu: a small code editor (textarea with line
-// numbers and tab indentation), Compile / Add to chart / Save, the built-in
-// examples and "My scripts". Adapted from the Pro terminal's IndicatorMenu
-// editor tab.
+// The Pine tab of the indicator menu: the code editor (pine-editor/CodeEditor:
+// syntax colours, autocomplete, find, error markers), Compile / Add to chart /
+// Save, the built-in examples, "My scripts", and beside the editor the Pine
+// Logs and the saved script's version history. Adapted from the Pro
+// terminal's IndicatorMenu editor tab.
 import { useEffect, useRef, useState } from 'react'
 import { PINE_EXAMPLES, PINE_TEMPLATE } from '../../features/charts/pine/examples'
 import type { PineExample } from '../../features/charts/pine/examples'
@@ -11,6 +12,7 @@ import {
   scriptTitle,
   subscribePine,
 } from '../../features/charts/pine/indicator'
+import { parse } from '../../features/charts/pine/parser'
 import {
   deleteScript,
   saveScript,
@@ -18,13 +20,18 @@ import {
   savedScriptsFull,
   subscribeSavedScripts,
 } from '../../features/charts/pine/scripts'
+import { deleteVersions, pushVersion } from '../../features/charts/pine/editor/versions'
+import { exportPine, importPine, openInNewChart, shareText } from '../../features/charts/pine/editor/files'
+import { getPineLogs, onPineLog } from '../../features/charts/pine/logs'
 import { mainIndicatorStore } from '../../features/charts/indicators/store'
 import type { IndicatorStore } from '../../features/charts/indicators/store'
 import { getDraft, setDraft } from '../../features/charts/pine/draft'
 import { revealLegend } from '../../features/charts/legendState'
 import { openStrategyTester } from './mountStrategyTester'
-
-const IND = '    '
+import { CodeEditor } from './pine-editor/CodeEditor'
+import type { CodeEditorHandle, Problem } from './pine-editor/CodeEditor'
+import { PineLogs } from './pine-editor/PineLogs'
+import { VersionHistory } from './pine-editor/VersionHistory'
 
 interface Msg {
   kind: 'ok' | 'err'
@@ -32,7 +39,8 @@ interface Msg {
   line?: number
 }
 
-/** `store` is the chart the scripts go onto (the main chart by default). */
+type Tab = 'editor' | 'logs' | 'history'
+
 /** The example list in sections: built-ins first, then each TradingView group in order of appearance. */
 function groupExamples(list: PineExample[]): Array<[string, PineExample[]]> {
   const out = new Map<string, PineExample[]>()
@@ -45,6 +53,52 @@ function groupExamples(list: PineExample[]): Array<[string, PineExample[]]> {
   return [...out.entries()]
 }
 
+/** "Line 12, col 4: msg" → a problem on that line. */
+function errorProblem(text: string): Problem {
+  const m = /^Line (\d+)(?:, col (\d+))?: ?/.exec(text)
+  return {
+    level: 'error',
+    msg: m ? text.slice(m[0].length) : text,
+    line: m ? Number(m[1]) : undefined,
+    col: m && m[2] ? Number(m[2]) : undefined,
+  }
+}
+
+/** The runtime's "accepted but ignored" names, placed on their first use. */
+function warningProblems(code: string, warnings: string[]): Problem[] {
+  return warnings.map((w) => {
+    const name = w.replace(/\(.*$/, '')
+    const re = new RegExp('(^|[^\\w.])' + name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![\\w])')
+    const lines = code.split('\n')
+    const i = lines.findIndex((l) => re.test(l.replace(/\/\/.*$/, '')))
+    const ranOn = /^Ran on/.test(w)
+    return {
+      level: 'warn',
+      msg: ranOn ? w : w + ' is accepted but has no effect here',
+      line: i === -1 ? undefined : i + 1,
+    }
+  })
+}
+
+/** Full probe-compile below 40 KB; syntax only above it, where a run would stall typing. */
+const LIVE_CHECK_MAX = 40_000
+function liveCheck(code: string): Problem[] {
+  if (!code.trim()) return []
+  try {
+    if (code.length > LIVE_CHECK_MAX) {
+      parse(code)
+      return []
+    }
+    const r = checkScript(code)
+    if (r.loading) return [] // libraries downloading: Compile reports the outcome
+    if (r.error) return [errorProblem(r.error)]
+    return warningProblems(code, r.result!.warnings)
+  } catch (e) {
+    return [errorProblem(e instanceof Error ? e.message : String(e))]
+  }
+}
+
+/** `store` is the chart the scripts go onto (the main chart by default). */
 export function PinePanel({ store = mainIndicatorStore }: { store?: IndicatorStore } = {}) {
   const { addPineIndicator, getIndicators, indicatorCount, maxIndicators, updatePineScript } = store
   const [code, setCodeState] = useState(() => getDraft().code)
@@ -52,6 +106,8 @@ export function PinePanel({ store = mainIndicatorStore }: { store?: IndicatorSto
   const [savedId, setSavedId] = useState(() => getDraft().savedId)
   const [uid, setUid] = useState(() => getDraft().uid)
   const [msg, setMsg] = useState<Msg | null>(null)
+  const [tab, setTab] = useState<Tab>('editor')
+  const [problems, setProblems] = useState<Problem[]>([])
   // The bundled examples, plus the owner's TradingView ports once their
   // (large, on-demand) module has loaded. Shown in sections (see groupExamples).
   const [examples, setExamples] = useState<PineExample[]>(PINE_EXAMPLES)
@@ -69,11 +125,18 @@ export function PinePanel({ store = mainIndicatorStore }: { store?: IndicatorSto
     }
   }, [])
   const [, force] = useState(0)
-  const taRef = useRef<HTMLTextAreaElement>(null)
-  const gutterRef = useRef<HTMLDivElement>(null)
+  const editor = useRef<CodeEditorHandle>(null)
+  const fileRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => subscribeSavedScripts(() => force((n) => n + 1)), [])
   useEffect(() => subscribePine(() => force((n) => n + 1)), [])
+  useEffect(() => onPineLog(() => force((n) => n + 1)), [])
+
+  // Problems follow the text: a syntax / runtime check half a second after the last keystroke.
+  useEffect(() => {
+    const id = setTimeout(() => setProblems(liveCheck(code)), 500)
+    return () => clearTimeout(id)
+  }, [code])
 
   const setName = (v: string) => {
     setDraft({ name: v })
@@ -100,6 +163,7 @@ export function PinePanel({ store = mainIndicatorStore }: { store?: IndicatorSto
     setSavedId(target.savedId)
     setUid(target.uid)
     setMsg(null)
+    setTab('editor')
   }
 
   // The instance being edited may have been removed from the chart meanwhile.
@@ -117,8 +181,9 @@ export function PinePanel({ store = mainIndicatorStore }: { store?: IndicatorSto
       return false
     }
     if (r.error) {
-      const m = /^Line (\d+)/.exec(r.error)
-      setMsg({ kind: 'err', text: r.error, line: m ? Number(m[1]) : undefined })
+      const p = errorProblem(r.error)
+      setProblems([p])
+      setMsg({ kind: 'err', text: r.error, line: p.line })
       return false
     }
     const res = r.result!
@@ -133,6 +198,7 @@ export function PinePanel({ store = mainIndicatorStore }: { store?: IndicatorSto
         : '',
     ].filter(Boolean)
     isStrategy.current = !!res.strategy
+    setProblems(warningProblems(code, res.warnings))
     const ignored = res.warnings.length ? ' · ignored: ' + res.warnings.join(', ') : ''
     setMsg({ kind: 'ok', text: 'Compiled — ' + parts.join(' · ') + ignored })
     return true
@@ -165,69 +231,50 @@ export function PinePanel({ store = mainIndicatorStore }: { store?: IndicatorSto
       setMsg({ kind: 'err', text: 'My scripts is full — delete one first.' })
       return
     }
+    // Every save is a version (identical text is not repeated).
+    pushVersion(it.id, it.script)
     setTarget({ savedId: it.id })
     setMsg({ kind: 'ok', text: 'Saved "' + it.name + '" to My scripts.' })
   }
+  const run = () => (inst ? update() : add())
 
-  // ---- editor keys: Tab / Shift+Tab indent, Enter keeps (and opens) indentation
-  const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    const el = e.currentTarget
-    const { selectionStart: a, selectionEnd: b, value } = el
-    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
-      e.preventDefault()
-      if (inst) update()
-      else add()
-      return
-    }
-    if (e.key === 'Tab') {
-      e.preventDefault()
-      const ls = value.lastIndexOf('\n', a - 1) + 1
-      if (a === b && !e.shiftKey) {
-        el.setRangeText(IND, a, b, 'end')
-      } else {
-        // Indent / dedent every line the selection touches.
-        const le = value.indexOf('\n', b - (b > a && value[b - 1] === '\n' ? 1 : 0))
-        const end = le === -1 ? value.length : le
-        const block = value.slice(ls, end)
-        const next = block
-          .split('\n')
-          .map((l) => (e.shiftKey ? l.replace(/^( {1,4}|\t)/, '') : IND + l))
-          .join('\n')
-        el.setRangeText(next, ls, end, 'select')
-      }
-      setCode(el.value)
-      return
-    }
-    if (e.key === 'Enter' && !e.shiftKey && a === b) {
-      e.preventDefault()
-      const ls = value.lastIndexOf('\n', a - 1) + 1
-      const line = value.slice(ls, a)
-      let lead = /^\s*/.exec(line)![0]
-      const t = line.trim()
-      if (/=>\s*$/.test(t) || /^(if|else|for|while)\b/.test(t)) lead += IND
-      el.setRangeText('\n' + lead, a, b, 'end')
-      setCode(el.value)
-    }
-  }
-  const syncGutter = () => {
-    if (gutterRef.current && taRef.current) gutterRef.current.scrollTop = taRef.current.scrollTop
-  }
   const jumpTo = (line: number) => {
-    const el = taRef.current
-    if (!el) return
-    const lines = el.value.split('\n')
-    let pos = 0
-    for (let i = 0; i < line - 1 && i < lines.length; i++) pos += lines[i].length + 1
-    el.focus()
-    el.setSelectionRange(pos, pos + (lines[line - 1]?.length ?? 0))
-    const lh = parseFloat(getComputedStyle(el).lineHeight) || 16
-    el.scrollTop = Math.max(0, (line - 3) * lh)
-    syncGutter()
+    setTab('editor')
+    requestAnimationFrame(() => editor.current?.jumpTo(line))
+  }
+  const copyShare = async () => {
+    try {
+      await navigator.clipboard.writeText(shareText(title(), code))
+      setMsg({ kind: 'ok', text: 'Copied the script with its title — paste it anywhere.' })
+    } catch {
+      setMsg({ kind: 'err', text: 'Could not copy — select the code and copy it by hand.' })
+    }
+  }
+  const newChart = async () => {
+    if (!compile()) return
+    const ok = await openInNewChart(code, title())
+    setMsg(
+      ok
+        ? { kind: 'ok', text: 'Opened "' + title() + '" on a new chart in the Charts grid.' }
+        : { kind: 'err', text: 'The Charts grid is full — remove a chart first.' },
+    )
+  }
+  const onImport = async (file: File | undefined) => {
+    if (!file) return
+    try {
+      const { script, name: n } = await importPine(file)
+      load(script, n, {})
+      setMsg({ kind: 'ok', text: 'Imported ' + file.name + '.' })
+    } catch {
+      setMsg({ kind: 'err', text: 'Could not read ' + file.name + '.' })
+    }
+    if (fileRef.current) fileRef.current.value = ''
   }
 
-  const lineCount = code.split('\n').length
   const saved = savedScripts()
-  const errLine = msg ? (msg.kind === 'err' ? msg.line : undefined) : live?.errorLine
+  const logCount = getPineLogs().length
+  const errors = problems.filter((p) => p.level === 'error').length
+  const warns = problems.length - errors
 
   return (
     <div className="pine-panel">
@@ -269,28 +316,74 @@ export function PinePanel({ store = mainIndicatorStore }: { store?: IndicatorSto
         </button>
       </div>
 
-      <div className="pine-editor">
-        <div className="pine-gutter" ref={gutterRef} aria-hidden="true">
-          {Array.from({ length: lineCount }, (_, i) => (
-            <div key={i} className={errLine === i + 1 ? 'err' : undefined}>
-              {i + 1}
-            </div>
-          ))}
-        </div>
-        <textarea
-          ref={taRef}
-          className="pine-code"
-          value={code}
-          spellCheck={false}
-          autoCapitalize="off"
-          autoCorrect="off"
-          wrap="off"
-          aria-label="Pine Script source"
-          onChange={(e) => setCode(e.target.value)}
-          onKeyDown={onKeyDown}
-          onScroll={syncGutter}
-        />
+      <div className="pine-tabs" role="tablist" aria-label="Pine editor views">
+        {(
+          [
+            ['editor', 'Editor', problems.length ? (errors ? errors + ' ✕' : warns + ' !') : ''],
+            ['logs', 'Pine Logs', logCount ? String(logCount) : ''],
+            ['history', 'History', ''],
+          ] as Array<[Tab, string, string]>
+        ).map(([k, label, badge]) => (
+          <button
+            key={k}
+            type="button"
+            role="tab"
+            aria-selected={tab === k}
+            className={tab === k ? 'on' : ''}
+            onClick={() => setTab(k)}
+          >
+            {label}
+            {badge ? <span className={'pine-tab-n' + (k === 'editor' && errors ? ' err' : '')}>{badge}</span> : null}
+          </button>
+        ))}
+        <span className="pine-tabs-spacer" />
+        <button
+          type="button"
+          className="pine-btn sm"
+          title="Find (Ctrl+F)"
+          onClick={() => {
+            setTab('editor')
+            requestAnimationFrame(() => editor.current?.openFind())
+          }}
+        >
+          Find
+        </button>
       </div>
+
+      {tab === 'editor' ? (
+        <>
+          <CodeEditor ref={editor} value={code} onChange={setCode} problems={problems} onRun={run} />
+          {problems.length ? (
+            <div className="pine-problems" role="list">
+              {problems.slice(0, 6).map((p, i) => (
+                <button
+                  key={i}
+                  type="button"
+                  role="listitem"
+                  className={'pine-problem ' + p.level}
+                  onClick={() => (p.line ? jumpTo(p.line) : undefined)}
+                  title={p.line ? 'Go to line ' + p.line : undefined}
+                >
+                  <span className="pine-problem-ln">{p.line ? 'L' + p.line : '—'}</span>
+                  {p.msg}
+                </button>
+              ))}
+              {problems.length > 6 ? <div className="pine-problem">+{problems.length - 6} more</div> : null}
+            </div>
+          ) : null}
+        </>
+      ) : tab === 'logs' ? (
+        <PineLogs script={title()} />
+      ) : (
+        <VersionHistory
+          savedId={savedId && saved.some((s) => s.id === savedId) ? savedId : undefined}
+          current={code}
+          onRestore={(script) => {
+            load(script, name, { savedId, uid })
+            setMsg({ kind: 'ok', text: 'Restored the version into the editor — Save keeps it.' })
+          }}
+        />
+      )}
 
       <div className="pine-actions">
         <button type="button" className="pine-btn" onClick={() => compile()}>
@@ -325,6 +418,28 @@ export function PinePanel({ store = mainIndicatorStore }: { store?: IndicatorSto
           </button>
         ) : null}
       </div>
+      <div className="pine-tools">
+        <button type="button" className="pine-btn sm" onClick={() => exportPine(title(), code)}>
+          Export .pine
+        </button>
+        <button type="button" className="pine-btn sm" onClick={() => fileRef.current?.click()}>
+          Import…
+        </button>
+        <input
+          ref={fileRef}
+          type="file"
+          accept=".pine,.txt,text/plain"
+          hidden
+          aria-label="Import a .pine file"
+          onChange={(e) => void onImport(e.target.files?.[0])}
+        />
+        <button type="button" className="pine-btn sm" onClick={() => void copyShare()}>
+          Copy share text
+        </button>
+        <button type="button" className="pine-btn sm" onClick={() => void newChart()}>
+          Open in new chart
+        </button>
+      </div>
 
       {msg ? (
         <div className={'pine-msg ' + msg.kind} role={msg.kind === 'err' ? 'alert' : 'status'}>
@@ -350,7 +465,8 @@ export function PinePanel({ store = mainIndicatorStore }: { store?: IndicatorSto
           plot, hline, fill (per-bar colours), bgcolor, barcolor, plotshape/plotchar, alertcondition,
           label/line/box/table, request.security (other intervals and Binance symbols, no lookahead),
           var, :=, x[n], if/switch (also as expressions), for/for…in/while, break/continue, functions,
-          type + .new, methods, tuples, array.*, ta.*, math.*, color.*, str.*.
+          type + .new, methods, tuples, array.*, ta.*, math.*, color.*, str.*. Editor: Ctrl+Space
+          completes, Ctrl+/ comments, Ctrl+F finds, Ctrl+Enter adds / updates.
         </div>
       )}
 
@@ -396,6 +512,7 @@ export function PinePanel({ store = mainIndicatorStore }: { store?: IndicatorSto
                 onClick={() => {
                   if (!window.confirm('Delete "' + s.name + '" from My scripts?')) return
                   deleteScript(s.id)
+                  deleteVersions(s.id)
                   if (s.id === savedId) setTarget({ savedId: undefined })
                 }}
               >

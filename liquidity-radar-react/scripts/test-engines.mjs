@@ -7352,6 +7352,67 @@ plot(request.security("ETHUSDT", "60", ta.sma(close, 2)), "eth")`
   ok('dpoc: each step equals the busiest row of the bars so far', prefixMatch)
 }
 
+// ---------------------------------------------------------------- pine editor (tokens, completion, keys, logs)
+{
+  const { tokenizeLine, lineHtml } = await import(src('features/charts/pine/editor/tokenize.ts'))
+  const { complete, completionContext, userNames } = await import(src('features/charts/pine/editor/complete.ts'))
+  const { indent, toggleComment, newline, findNext } = await import(src('features/charts/pine/editor/editorMath.ts'))
+  const { BUILTIN_DOCS, PINE_BUILTINS } = await import(src('features/charts/pine/builtinsList.ts'))
+  const L = await import(src('features/charts/pine/logs.ts'))
+  const { PINE_EXAMPLES } = await import(src('features/charts/pine/examples.ts'))
+  const { TV_EXAMPLES } = await import(src('features/charts/pine/tvExamples.ts'))
+
+  const kinds = (l) => tokenizeLine(l).filter((t) => t.k !== 'ws').map((t) => t.k + ':' + t.s)
+  eq('pine editor: dotted builtin splits into namespace + member', kinds('ta.sma(close, 14)'), [
+    'ns:ta', 'punc:.', 'fn:sma', 'punc:(', 'var:close', 'punc:,', 'num:14', 'punc:)',
+  ])
+  eq('pine editor: keyword / type / comment', kinds('var float v = na // c'), ['kw:var', 'type:float', 'id:v', 'op:=', 'kw:na', 'cmt:// c'])
+  // Every bundled script round-trips through the tokenizer (the overlay must keep each character).
+  let roundTrip = true
+  let t0 = performance.now()
+  for (const ex of [...PINE_EXAMPLES, ...TV_EXAMPLES])
+    for (const line of ex.script.split('\n')) if (tokenizeLine(line).map((t) => t.s).join('') !== line) roundTrip = false
+  const tokMs = performance.now() - t0
+  ok('pine editor: tokenizer keeps every character of all ' + (PINE_EXAMPLES.length + TV_EXAMPLES.length) + ' bundled scripts', roundTrip)
+  ok('pine editor: tokenizing every bundled script takes < 1.5 s (' + tokMs.toFixed(0) + ' ms)', tokMs < 1500)
+  ok('pine editor: HTML is escaped', lineHtml('s = "<b>"').includes('&lt;b&gt;') && !lineHtml('s = "<b>"').includes('<b>'))
+
+  eq('pine editor: completion opens after a namespace dot', completionContext('x = ta.', 7), { from: 4, word: 'ta.' })
+  eq('pine editor: no completion inside a string', completionContext('s = "ta.', 8), null)
+  ok('pine editor: "ta.s" lists only ta.s* members, shortest first', (() => {
+    const n = complete('ta.s').map((i) => i.name)
+    return n.length > 0 && n.every((x) => x.startsWith('ta.s')) && n.indexOf('ta.sma') < n.indexOf('ta.stoch')
+  })())
+  ok('pine editor: a bare "rsi" finds ta.rsi', complete('rsi').some((i) => i.name === 'ta.rsi'))
+  eq('pine editor: script names come first', complete('my', ['myLen'])[0], { name: 'myLen', user: true })
+  ok('pine editor: user names from assignments and functions', (() => {
+    const n = userNames('len = input.int(14)\nf(a) =>\n    a\nvar float acc = na')
+    return n.includes('len') && n.includes('f') && n.includes('acc')
+  })())
+  ok('pine editor: at least 150 builtins documented', Object.keys(BUILTIN_DOCS).length >= 150)
+  ok('pine editor: builtins list has no duplicates', new Set(PINE_BUILTINS).size === PINE_BUILTINS.length)
+
+  eq('pine editor: Tab indents a selection', indent('a\nb', 0, 3, false).value, '    a\n    b')
+  eq('pine editor: Shift+Tab outdents', indent('    a\n\tb', 0, 7, true).value, 'a\nb')
+  eq('pine editor: Ctrl+/ comments then uncomments', toggleComment(toggleComment('x = 1', 0, 5).value, 0, 8).value, 'x = 1')
+  eq('pine editor: Enter deepens after =>', newline('f(x) =>', 7).value, 'f(x) =>\n    ')
+  eq('pine editor: find wraps', findNext('a\nxa', 'a', 4), 0)
+
+  L.clearPineLogs()
+  for (let i = 0; i < 520; i++) L.pushPineLog({ t: i, bar: i, level: 'info', msg: 'm' + i, script: i % 2 ? 'A' : 'B' })
+  eq('pine logs: ring buffer keeps the last 500', L.getPineLogs().length, 500)
+  eq('pine logs: the oldest were dropped', L.getPineLogs()[0].bar, 20)
+  L.clearPineLogs('A')
+  ok('pine logs: clear by script leaves the others', L.getPineLogs().length === 250 && L.getPineLogs().every((l) => l.script === 'B'))
+  let fired = 0
+  const off = L.onPineLog(() => fired++)
+  L.pushPineLog({ t: 0, bar: 0, level: 'alert', msg: 'x', script: 'B' })
+  off()
+  L.pushPineLog({ t: 0, bar: 0, level: 'alert', msg: 'x', script: 'B' })
+  eq('pine logs: subscribe / unsubscribe', fired, 1)
+  L.clearPineLogs()
+}
+
 console.log('\n' + pass + ' passed, ' + fails.length + ' failed')
 if (fails.length) {
   fails.forEach((f) => console.log('  FAIL  ' + f))
