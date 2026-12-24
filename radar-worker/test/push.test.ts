@@ -287,7 +287,7 @@ test('pass: a crossing sends exactly one push to each of the owner\'s devices; a
 
 test('pass: nobody with a device = nothing fetched', async () => {
   const f = fakeDeps({ price: () => { throw new Error('should not fetch') }, devices: [] })
-  assert.deepEqual(await runPass(f.deps, newMemory()), { users: 0, rules: 0, fired: 0, sent: 0, dropped: 0, errors: 0 })
+  assert.deepEqual(await runPass(f.deps, newMemory()), { users: 0, rules: 0, fired: 0, sent: 0, dropped: 0, webSent: 0, webDropped: 0, errors: 0 })
 })
 
 // ---------------------------------------------------------------- SQL

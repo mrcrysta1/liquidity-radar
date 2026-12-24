@@ -325,6 +325,12 @@ Dead tokens (FCM `UNREGISTERED`) are deleted; a rule fires once per crossing
 or edge and honours its cooldown, and "once" rules are not fired again until
 the app has caught up.
 
+Browsers (the website, desktop, installed PWA) get the same alerts over Web
+Push: run `sql/016_web_push.sql`, set `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`
+and `VAPID_SUBJECT` (`npx web-push generate-vapid-keys`), and `npm ci --omit=dev`
+once for the `web-push` package. Either channel works alone. Full setup and
+limits: `docs/PUSH-ALERTS.md`.
+
 ## Development
 
 ```bash

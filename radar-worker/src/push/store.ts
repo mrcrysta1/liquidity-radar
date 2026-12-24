@@ -1,9 +1,11 @@
 // The evaluator's database access: Supabase's REST API (PostgREST) with the
 // service-role key, which reads every user's rows past row-level security.
-// Tables: push_devices, push_alert_state, push_meta (sql/014_push_alerts.sql)
-// and the alerts the account sync already keeps in user_settings (sql/003).
+// Tables: push_devices, push_alert_state, push_meta (sql/014_push_alerts.sql),
+// push_web_subscriptions (sql/016_web_push.sql) and the alerts the account
+// sync already keeps in user_settings (sql/003).
 import type { AlertState } from './engine.ts'
 import type { FetchFn } from './fcm.ts'
+import type { WebSubscription } from './webpush.ts'
 
 export interface SupaCfg {
   url: string
@@ -24,6 +26,27 @@ export function supaFrom(env: Record<string, string | undefined>): SupaCfg | nul
 export interface Device {
   user_id: string
   fcm_token: string
+}
+
+/** A browser's Web Push subscription and its owner (push_web_subscriptions). */
+export interface WebSub extends WebSubscription {
+  user_id: string
+}
+
+/**
+ * Rows of push_web_subscriptions → usable subscriptions: anything without an
+ * https endpoint, the two keys and an owner is left out (never thrown over).
+ */
+export function parseWebSubs(rows: unknown): WebSub[] {
+  if (!Array.isArray(rows)) return []
+  const out: WebSub[] = []
+  for (const r of rows as Array<Record<string, unknown>>) {
+    const s = (k: string) => (typeof r?.[k] === 'string' ? (r[k] as string).trim() : '')
+    const endpoint = s('endpoint')
+    if (!/^https:\/\/\S+$/.test(endpoint) || !s('p256dh') || !s('auth') || !s('user_id')) continue
+    out.push({ user_id: s('user_id'), endpoint, p256dh: s('p256dh'), auth: s('auth') })
+  }
+  return out
 }
 
 export interface UserAlerts {
@@ -109,6 +132,16 @@ export class Store {
 
   async dropDevice(token: string): Promise<void> {
     await this.req('push_devices?fcm_token=eq.' + encodeURIComponent(token), { method: 'DELETE', prefer: 'return=minimal' })
+  }
+
+  /** Every browser subscription that is switched on (sql/016_web_push.sql). */
+  async webSubs(): Promise<WebSub[]> {
+    return parseWebSubs(await this.req('push_web_subscriptions?select=user_id,endpoint,p256dh,auth&enabled=eq.true&limit=10000'))
+  }
+
+  /** The push service said the subscription is gone (404 / 410): forget it. */
+  async dropWebSub(endpoint: string): Promise<void> {
+    await this.req('push_web_subscriptions?endpoint=eq.' + encodeURIComponent(endpoint), { method: 'DELETE', prefer: 'return=minimal' })
   }
 
   async meta(key: string): Promise<{ value: unknown; updated_at: string } | null> {

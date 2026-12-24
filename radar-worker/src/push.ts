@@ -1,5 +1,6 @@
 // Background push alerts: the alerts users set in the app reach their phone
-// as a push notification while the app is closed (src/push/*).
+// (Firebase, the Android app) or browser (Web Push, the website) as a push
+// notification while the app is closed (src/push/*).
 //
 //   npm run push        always on: a pass every PUSH_INTERVAL_MS (10 s), so a
 //                       push lands seconds after the price crosses
@@ -7,13 +8,16 @@
 //                       every ~5-15 min); skipped while the always-on worker's
 //                       heartbeat is fresh, so the two never double up
 //
-// Env: SUPABASE_URL (or VITE_WHALE_DB_URL), SUPABASE_SERVICE_ROLE_KEY,
-// FCM_SERVICE_ACCOUNT_JSON or FCM_SERVICE_ACCOUNT_B64. Without them it logs
-// "push disabled" and exits 0: nothing else in the worker depends on it.
+// Env: SUPABASE_URL (or VITE_WHALE_DB_URL), SUPABASE_SERVICE_ROLE_KEY, and at
+// least one channel: FCM_SERVICE_ACCOUNT_JSON or FCM_SERVICE_ACCOUNT_B64
+// (phones), VAPID_PUBLIC_KEY + VAPID_PRIVATE_KEY + VAPID_SUBJECT (browsers).
+// Without them it logs "push disabled" and exits 0: nothing else in the
+// worker depends on it.
 import { Fcm, serviceAccountFrom } from './push/fcm.ts'
 import { MarketData } from './push/market.ts'
 import { newMemory, runPass } from './push/run.ts'
 import { Store, supaFrom } from './push/store.ts'
+import { WebPush, vapidFrom } from './push/webpush.ts'
 import { existsSync } from 'node:fs'
 
 if (existsSync('.env')) process.loadEnvFile('.env')
@@ -33,15 +37,30 @@ async function main(): Promise<void> {
     console.error('[push] push disabled:', e instanceof Error ? e.message : e)
     return
   }
+  // A broken VAPID key is loud but does not take the phones down with it.
+  let vapid = null
+  try {
+    vapid = vapidFrom(process.env)
+  } catch (e) {
+    console.error('[push] web push disabled:', e instanceof Error ? e.message : e)
+  }
   const supa = supaFrom(process.env)
-  if (!sa || !supa) {
+  if (!supa || (!sa && !vapid)) {
     console.log(
       '[push] push disabled: missing ' +
-        [!supa && 'SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY', !sa && 'FCM_SERVICE_ACCOUNT_JSON / _B64'].filter(Boolean).join(' and '),
+        [!supa && 'SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY', !sa && !vapid && 'FCM_SERVICE_ACCOUNT_JSON / _B64 or VAPID_PUBLIC_KEY + VAPID_PRIVATE_KEY + VAPID_SUBJECT']
+          .filter(Boolean)
+          .join(' and '),
     )
     return
   }
-  const deps = { store: new Store(supa), market: new MarketData(fetch, { spot: hostsFrom(process.env.PUSH_SPOT_REST), perp: hostsFrom(process.env.PUSH_PERP_REST) }), fcm: new Fcm(sa, fetch, Date.now, process.env.FCM_API_BASE || undefined) }
+  const deps = {
+    store: new Store(supa),
+    market: new MarketData(fetch, { spot: hostsFrom(process.env.PUSH_SPOT_REST), perp: hostsFrom(process.env.PUSH_PERP_REST) }),
+    fcm: sa ? new Fcm(sa, fetch, Date.now, process.env.FCM_API_BASE || undefined) : null,
+    web: vapid ? new WebPush(vapid) : null,
+  }
+  const channels = [sa && 'fcm (project ' + sa.project_id + ')', vapid && 'web push (' + vapid.subject + ')'].filter(Boolean).join(', ')
   const mem = newMemory()
 
   if (once) {
@@ -53,12 +72,13 @@ async function main(): Promise<void> {
         return
       }
     }
+    console.log('[push] one pass · channels: ' + channels)
     const r = await runPass(deps, mem)
     console.log('[push] pass:', JSON.stringify(r))
     return
   }
 
-  console.log(`[push] always on: a pass every ${interval / 1000}s (project ${sa.project_id})`)
+  console.log(`[push] always on: a pass every ${interval / 1000}s · channels: ${channels}`)
   let stop = false
   for (const sig of ['SIGINT', 'SIGTERM'] as const) process.on(sig, () => (stop = true))
   let lastBeat = 0
@@ -68,7 +88,12 @@ async function main(): Promise<void> {
       const r = await runPass(deps, mem, { flushMs: 60_000 })
       if (r.fired || r.errors) console.log('[push] pass:', JSON.stringify(r))
       if (t0 - lastBeat > 60_000) {
-        await deps.store.setMeta('heartbeat', { at: new Date().toISOString(), users: r.users, rules: r.rules })
+        await deps.store.setMeta('heartbeat', {
+          at: new Date().toISOString(),
+          users: r.users,
+          rules: r.rules,
+          channels: [sa && 'fcm', vapid && 'web'].filter(Boolean),
+        })
         lastBeat = t0
       }
     } catch (e) {
