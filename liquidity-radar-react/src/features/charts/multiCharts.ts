@@ -582,6 +582,8 @@ function mcInitChart(p: McPanel): void {
     bars: () => p.candles,
     sym: () => p.sym,
     tf: () => p.interval,
+    scope: 'mc',
+    key: () => keyOf(p),
   })
   mcBindIndicators(p)
   // A chart rebuilt for an existing panel (its body remounted) keeps the

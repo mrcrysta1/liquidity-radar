@@ -36,6 +36,7 @@ import {
 } from './indicators/render'
 import {
   moveIndicator,
+  onIndicatorNotice,
   onIndicatorsChange,
   removeIndicator,
   setIndicatorPlacement,
@@ -121,6 +122,7 @@ import { visibleOnTf } from './drawings/visibility'
 import type { Drawing, MapCtx, Shape } from './drawings/geometry'
 import { handleAt, hitShape, shiftPoints } from './drawings/edit'
 import { logicalToTime, timeToLogical } from './drawings/timeMap'
+import { logicalToX } from './drawings/sync'
 import { cloneDrawing, constrainAngle, fixPositionSides, reorder } from './drawings/ops'
 import { fetchOlderKlines, historyExhausted } from '../../services/marketData'
 import { chartRoute } from '../../services/priceSource'
@@ -712,6 +714,9 @@ export function initChart(): void {
   // Adding, editing or replaying an indicator redraws through the same path as
   // a fresh data load, so there is one place where series are built.
   onIndicatorsChange(() => updateChartData(false))
+  // A source falling back to close (its indicator was removed), a refused
+  // source (it would loop): said once, as a toast.
+  onIndicatorNotice(showToast)
   onReplayChange((modeChanged: boolean) => updateChartData(modeChanged))
   // A new coin empties state.candles before its bars load; clear the chart with it.
   subscribeSymbol(() => updateChartData(true))
@@ -801,6 +806,25 @@ function followPriceScale(el: HTMLElement): void {
 }
 /** Bar time (seconds) under the crosshair, or null when the cursor is off the chart. */
 let hoverTime: number | null = null
+/** Told when the hovered bar changes (index, or null back on the live bar). */
+const hoverListeners: Array<(i: number | null) => void> = []
+export function subscribeChartHover(fn: (i: number | null) => void): () => void {
+  hoverListeners.push(fn)
+  return () => {
+    const i = hoverListeners.indexOf(fn)
+    if (i !== -1) hoverListeners.splice(i, 1)
+  }
+}
+const hoverChanged = () => hoverListeners.slice().forEach((fn) => fn(hoverIndex))
+/**
+ * What a read-out of "the bar in question" needs: the bars as the legend
+ * reads them (Heikin Ashi when drawn), the candles the indicators computed
+ * on, and the hovered index (null = the live bar). For the Data Window.
+ */
+export function chartHoverState(): { bars: CandleFlat[]; candles: CandleFlat[]; index: number | null } {
+  const candles = displayCandles()
+  return { bars: legendCandles(getChartStyle(), candles), candles, index: hoverIndex }
+}
 /** The legend for the bar at `time` (seconds), or the live bar when null / no bar there. */
 function hoverLegend(time: Any): void {
   // Heikin Ashi: the legend reads the HA bars, as drawn.
@@ -813,6 +837,7 @@ function hoverLegend(time: Any): void {
       hoverIndex = null
       refreshIndicatorLegend()
       renderLiveLegend()
+      hoverChanged()
     }
     return
   }
@@ -822,6 +847,7 @@ function hoverLegend(time: Any): void {
   if (hoverIndex !== i) {
     hoverIndex = i
     refreshIndicatorLegend()
+    hoverChanged()
   }
   renderLegend(cp.o, cp.h, cp.l, cp.c, cp.v, true, shown[i - 1]?.c)
 }
@@ -1118,6 +1144,10 @@ function legendRowsHtml(rows: ReturnType<typeof indicatorLegend>, host?: PaneHos
         '<div class="leg-ind' +
         (r.hidden ? ' off' : '') +
         (host && r.uid === host.uid ? ' leg-host' : '') +
+        // The instance's own status-line switches (index.css hides by class).
+        (r.status.title ? '' : ' leg-not') +
+        (r.status.args ? '' : ' leg-noa') +
+        (r.status.values ? '' : ' leg-nov') +
         '" data-uid="' +
         r.uid +
         '">' +
@@ -1130,8 +1160,12 @@ function legendRowsHtml(rows: ReturnType<typeof indicatorLegend>, host?: PaneHos
           : '') +
         '<i' +
         (host && r.uid === host.uid ? ' title="Double-click to maximize the pane"' : '') +
-        '>' +
-        r.label +
+        // TradingView's "RSI (14, close)": the title and the arguments are
+        // separate spans so the status-line switches can hide either.
+        '><span class="leg-t">' +
+        r.name +
+        '</span>' +
+        (r.args ? '<span class="leg-a"> (' + r.args + ')</span>' : '') +
         '</i>' +
         r.parts
           .map(
@@ -1147,6 +1181,7 @@ function legendRowsHtml(rows: ReturnType<typeof indicatorLegend>, host?: PaneHos
                 : p.big
                   ? nfmt(p.value)
                   : chartPrice(p.value)) +
+              (p.format === 'percent' ? '%' : '') +
               '</b>',
           )
           .join('') +
@@ -2038,7 +2073,8 @@ function writeDrawings(): void {
   const keys = Object.keys(all)
   keys.slice(0, Math.max(0, keys.length - DRAWINGS_MAX_COINS)).forEach((k) => delete all[k])
   storageSet(DRAWINGS_KEY, all)
-  storedDrawingsChanged()
+  // Only the cells on this coin need to repaint (drawings/sync origin flag).
+  storedDrawingsChanged(drawingsSym)
 }
 
 function publishDrawingCount(): void {
@@ -2757,7 +2793,7 @@ function mapCtx(cw: number, ch: number): MapCtx {
     // loaded bars had no x and the whole drawing vanished.
     x: (t: number) => {
       const logical = timeToLogical(shownBarTimes(), snapChartTime(t))
-      return logical == null ? null : ts.logicalToCoordinate(logical as Any)
+      return logical == null ? null : logicalToX(logical, (i) => ts.logicalToCoordinate(i as Any))
     },
     y: (pr: number) => (candleSeries ? candleSeries.priceToCoordinate(pr) : null),
     cw: cw,
@@ -3134,6 +3170,7 @@ function publishSelection(): void {
           hideOn: Array.isArray(d.hideOn) ? d.hideOn.slice() : [],
           bg: typeof d.bg === 'string' ? d.bg : null,
           border: typeof d.border === 'string' ? d.border : null,
+          vp: d.vp && typeof d.vp === 'object' ? d.vp : null,
         }
       : null,
   )

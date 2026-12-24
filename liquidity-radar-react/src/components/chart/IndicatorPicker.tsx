@@ -23,7 +23,7 @@ import {
 } from '../../features/charts/indicators/registry'
 import { MTF_OPTIONS } from '../../features/charts/indicators/mtf'
 import type { IndicatorDef } from '../../features/charts/indicators/registry'
-import { TF_GROUPS, instanceDef, mainIndicatorStore } from '../../features/charts/indicators/store'
+import { STATUS_PARTS, TF_GROUPS, instanceDef, mainIndicatorStore } from '../../features/charts/indicators/store'
 import type {
   IndicatorInstance,
   IndicatorStore,
@@ -101,6 +101,28 @@ function NumberField({
   )
 }
 
+/**
+ * A source dropdown's options: the price fields, then every output of the
+ * other indicators and scripts on the chart (indicator-on-indicator), as
+ * the store offers them (options that would loop back are already left out).
+ */
+function SourceOptions({ options }: { options: Array<{ key: string; label: string }> }) {
+  const isPrice = (k: string) => SOURCES.some((s) => s.key === k)
+  const price = options.filter((o) => isPrice(o.key))
+  const inds = options.filter((o) => !isPrice(o.key))
+  const opt = (o: { key: string; label: string }) => (
+    <option key={o.key} value={o.key}>
+      {o.label}
+    </option>
+  )
+  return (
+    <>
+      <optgroup label="Price">{price.map(opt)}</optgroup>
+      {inds.length > 0 && <optgroup label="Indicators">{inds.map(opt)}</optgroup>}
+    </>
+  )
+}
+
 /** One Pine input, in the same settings grid as a built-in's params. */
 function PineInputField({
   store,
@@ -119,11 +141,7 @@ function PineInputField({
   else if (input.type === 'source')
     field = (
       <select value={String(cur)} onChange={(e) => set(e.target.value)}>
-        {SOURCES.map((s) => (
-          <option key={s.key} value={s.key}>
-            {s.label}
-          </option>
-        ))}
+        <SourceOptions options={store.sourceOptions(inst.uid)} />
       </select>
     )
   else if (input.options)
@@ -362,7 +380,8 @@ function StyleSettings({
   )
 }
 
-/** The Visibility tab: which interval groups the indicator shows on. */
+/** The Visibility tab: which interval groups the indicator shows on, and
+ *  which parts of its legend row (TradingView's status line) are shown. */
 function VisibilitySettings({ store, inst }: { store: IndicatorStore; inst: IndicatorInstance }) {
   return (
     <div className="ind-vis pine-span">
@@ -374,6 +393,17 @@ function VisibilitySettings({ store, inst }: { store: IndicatorStore; inst: Indi
             onChange={(e) => store.setTfVisible(inst.uid, g.key, e.target.checked)}
           />
           <span>{g.label}</span>
+        </label>
+      ))}
+      <div className="ind-vis-sec">Status line</div>
+      {STATUS_PARTS.map((part) => (
+        <label key={part.key} className="pine-check">
+          <input
+            type="checkbox"
+            checked={inst.status?.[part.key] !== false}
+            onChange={(e) => store.setStatusLine(inst.uid, part.key, e.target.checked)}
+          />
+          <span>{part.label}</span>
         </label>
       ))}
     </div>
@@ -843,14 +873,7 @@ export function IndicatorPicker({
                             value={inst.source}
                             onChange={(e) => setSource(inst.uid, e.target.value)}
                           >
-                            {/* Price fields, then other indicators' outputs
-                                  (indicator-on-indicator); options that would
-                                  loop back to this one are left out. */}
-                            {sourceOptions(inst.uid).map((s, i) => (
-                              <option key={s.key} value={s.key}>
-                                {i >= SOURCES.length ? '↳ ' + s.label : s.label}
-                              </option>
-                            ))}
+                            <SourceOptions options={sourceOptions(inst.uid)} />
                           </select>
                         </label>
                       )}

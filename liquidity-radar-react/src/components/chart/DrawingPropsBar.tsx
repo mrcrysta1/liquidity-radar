@@ -1,28 +1,46 @@
 // The floating toolbar over a selected drawing, as on TradingView: colour,
 // line width, line style, text size, lock / hide / clone / stacking order,
-// "save as default" for its tool, the position calculator settings and
-// delete. Drawings had a fixed colour per tool and nothing could be changed
-// after placing them.
-import { useEffect, useRef, useState } from 'react'
+// named style templates for its tool (DrawingTemplatesMenu, loaded on
+// first open), the position calculator settings and delete. Drawings had a
+// fixed colour per tool and nothing could be changed after placing them.
+import { Suspense, lazy, useEffect, useRef, useState } from 'react'
 import { useDismiss } from '../common/useDismiss'
 import {
   deleteSelectedDrawing,
   drawToolDef,
   drawingCommand,
   editSelectedDrawing,
-  resetToolTemplate,
-  saveToolTemplate,
   selectedDrawing,
   subscribeDrawTools,
   toolTemplate,
 } from '../../features/charts/drawTools'
 import type { DrawDash, SelectedInfo } from '../../features/charts/drawTools'
 import { POS_ACCOUNT_DEFAULT, POS_RISK_DEFAULT } from '../../features/charts/drawings/ops'
-import { TF_GROUPS, toggleHidden } from '../../features/charts/drawings/visibility'
+import {
+  TF_GROUPS,
+  onlyGroup,
+  tfGroup,
+  toggleHidden,
+} from '../../features/charts/drawings/visibility'
+import { getTimeframe } from '../../features/charts/timeframes'
+
+const DrawingTemplatesMenu = lazy(() =>
+  import('./DrawingTemplatesMenu').then((m) => ({ default: m.DrawingTemplatesMenu })),
+)
 import { ICON_DEFAULT, ICON_SET } from '../../features/charts/drawings/shapesExtra'
 import { ALERTABLE_DRAWINGS, openAlertForSelectedDrawing } from '../../features/alerts/drawingAlert'
+import { VP_ROWS_MAX, VP_ROWS_MIN, VP_VA_MAX, VP_VA_MIN, normalizeVpDrawing } from '../../features/charts/volumeProfile'
 
-const COLORS = ['#2962FF', '#4FC3F7', '#00E676', '#FFD54F', '#FF9800', '#FF1744', '#E040FB', '#B2B5BE']
+const COLORS = [
+  '#2962FF',
+  '#4FC3F7',
+  '#00E676',
+  '#FFD54F',
+  '#FF9800',
+  '#FF1744',
+  '#E040FB',
+  '#B2B5BE',
+]
 const WIDTHS = [1, 2, 3, 4]
 const FONT_SIZES = [10, 12, 14, 18, 24]
 const DASHES: Array<{ id: DrawDash; label: string; d: string }> = [
@@ -38,7 +56,8 @@ const G = {
   lock: 'M7 11V8a5 5 0 0 1 10 0v3M5.5 11h13v9h-13Z',
   unlock: 'M7 11V8a5 5 0 0 1 9.6-2M5.5 11h13v9h-13Z',
   eye: 'M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12ZM12 9.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5Z',
-  eyeOff: 'M4 4l16 16M9.9 5.8A9 9 0 0 1 12 5.5c6 0 9.5 6.5 9.5 6.5a17 17 0 0 1-2.6 3.3M6.4 7.6A16 16 0 0 0 2.5 12S6 18.5 12 18.5a9 9 0 0 0 4-.9',
+  eyeOff:
+    'M4 4l16 16M9.9 5.8A9 9 0 0 1 12 5.5c6 0 9.5 6.5 9.5 6.5a17 17 0 0 1-2.6 3.3M6.4 7.6A16 16 0 0 0 2.5 12S6 18.5 12 18.5a9 9 0 0 0 4-.9',
   clone: 'M8.5 8.5h11v11h-11ZM15.5 8.5v-4h-11v11h4',
   front: 'M12 19V7M7 12l5-5 5 5M5 4h14',
   back: 'M12 5v12M7 12l5 5 5-5M5 20h14',
@@ -49,13 +68,41 @@ const G = {
   bell: 'M6 16v-5a6 6 0 0 1 12 0v5l1.5 2h-15ZM10 20.5a2 2 0 0 0 4 0',
   box: 'M3.5 6h17v12h-17ZM7.5 10h9M7.5 14h5',
   vis: 'M3 5h18M3 12h18M3 19h18M8 3v4M16 10v4M11 17v4',
+  rows: 'M4 3v18M4 7h7M4 11h13M4 15h9M4 19h5',
 }
 
-/** "Visible on intervals": hide the drawing on whole groups of timeframes. */
+/**
+ * "Visible on intervals": hide the drawing on whole groups of timeframes,
+ * with the two TradingView shortcuts — on every interval, or only on the
+ * group the chart is on now.
+ */
 function VisibilitySettings({ sel }: { sel: SelectedInfo }) {
+  const tf = getTimeframe()
+  const here = TF_GROUPS.find((g) => g.id === tfGroup(tf))
+  const only = onlyGroup(tf)
+  const onlyHere = only.every((g) => sel.hideOn.includes(g)) && !sel.hideOn.includes(tfGroup(tf))
   return (
     <div className="dp-pop r4dr-pop" role="group" aria-label="Visible on intervals">
       <p className="dp-pop-note">Visible on intervals</p>
+      <div className="dp-pop-actions dp-vis-quick">
+        <button
+          type="button"
+          className={!sel.hideOn.length ? 'primary' : ''}
+          aria-pressed={!sel.hideOn.length}
+          onClick={() => editSelectedDrawing({ hideOn: undefined })}
+        >
+          All intervals
+        </button>
+        <button
+          type="button"
+          className={onlyHere ? 'primary' : ''}
+          aria-pressed={onlyHere}
+          title={'Only ' + (here?.label || 'this interval').toLowerCase()}
+          onClick={() => editSelectedDrawing({ hideOn: only })}
+        >
+          Only {tf}
+        </button>
+      </div>
       {TF_GROUPS.map((g) => (
         <label key={g.id} className="r4dr-check">
           <input
@@ -126,6 +173,50 @@ function TextBoxSettings({ sel }: { sel: SelectedInfo }) {
   )
 }
 
+/** Rows, value area, levels, split, width and side of a volume profile drawing. */
+function VpSettings({ sel }: { sel: SelectedInfo }) {
+  const v = normalizeVpDrawing(sel.vp)
+  const set = (patch: Partial<typeof v>) => editSelectedDrawing({ vp: normalizeVpDrawing({ ...v, ...patch }) })
+  const num = (label: string, key: 'rows' | 'va' | 'width', min: number, max: number) => (
+    <label>
+      <span>{label}</span>
+      <input
+        type="number"
+        inputMode="numeric"
+        min={min}
+        max={max}
+        defaultValue={v[key]}
+        onBlur={(e) => {
+          const n = Number(e.target.value)
+          if (Number.isFinite(n) && e.target.value !== '') set({ [key]: Math.max(min, Math.min(max, n)) })
+        }}
+      />
+    </label>
+  )
+  return (
+    <div className="dp-pop r4dr-pop" role="group" aria-label="Volume profile settings">
+      {num('Rows', 'rows', VP_ROWS_MIN, VP_ROWS_MAX)}
+      {num('Value area %', 'va', VP_VA_MIN, VP_VA_MAX)}
+      {num('Width %', 'width', 10, 100)}
+      <label>
+        <span>Grow from</span>
+        <select value={v.side} onChange={(e) => set({ side: e.target.value === 'right' ? 'right' : 'left' })}>
+          <option value="left">Left</option>
+          <option value="right">Right</option>
+        </select>
+      </label>
+      <label className="r4dr-check">
+        <input type="checkbox" checked={v.levels} onChange={(e) => set({ levels: e.target.checked })} />
+        <span>POC / VAH / VAL lines</span>
+      </label>
+      <label className="r4dr-check">
+        <input type="checkbox" checked={v.split} onChange={(e) => set({ split: e.target.checked })} />
+        <span>Up / down volume split</span>
+      </label>
+    </div>
+  )
+}
+
 function Glyph({ d, fill }: { d: string; fill?: boolean }) {
   return (
     <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true">
@@ -165,13 +256,20 @@ function PositionSettings({ sel, onClose }: { sel: SelectedInfo; onClose: () => 
     >
       <label>
         <span>Account size</span>
-        <input inputMode="decimal" value={account} onChange={(e) => setAccount(e.target.value)} autoFocus />
+        <input
+          inputMode="decimal"
+          value={account}
+          onChange={(e) => setAccount(e.target.value)}
+          autoFocus
+        />
       </label>
       <label>
         <span>Risk %</span>
         <input inputMode="decimal" value={risk} onChange={(e) => setRisk(e.target.value)} />
       </label>
-      <p className="dp-pop-note">Quantity is sized so the stop loses exactly this share of the account.</p>
+      <p className="dp-pop-note">
+        Quantity is sized so the stop loses exactly this share of the account.
+      </p>
       <div className="dp-pop-actions">
         <button type="button" onClick={onClose}>
           Cancel
@@ -186,7 +284,8 @@ function PositionSettings({ sel, onClose }: { sel: SelectedInfo; onClose: () => 
 
 export function DrawingPropsBar() {
   const [, force] = useState(0)
-  const [pop, setPop] = useState<null | 'position' | 'vis' | 'box'>(null)
+  type Pop = 'position' | 'vis' | 'box' | 'tpl' | 'vp'
+  const [pop, setPop] = useState<null | Pop>(null)
   const rootRef = useRef<HTMLDivElement>(null)
   useEffect(() => subscribeDrawTools(() => force((n) => n + 1)), [])
   const sel = selectedDrawing()
@@ -196,8 +295,9 @@ export function DrawingPropsBar() {
   const isText = !!def?.text
   const isPosition = sel.type === 'long' || sel.type === 'short'
   const isIcon = sel.type === 'icon'
+  const isVp = sel.type === 'fixedvp' || sel.type === 'anchoredvp'
   const canAlert = ALERTABLE_DRAWINGS.includes(sel.type)
-  const togglePop = (p: 'position' | 'vis' | 'box') => setPop((cur) => (cur === p ? null : p))
+  const togglePop = (p: Pop) => setPop((cur) => (cur === p ? null : p))
   const template = toolTemplate(sel.type)
   return (
     <div className="dp-wrap" ref={rootRef}>
@@ -353,6 +453,21 @@ export function DrawingPropsBar() {
             </button>
           </>
         )}
+        {isVp && (
+          <>
+            <span className="dp-sep" aria-hidden="true" />
+            <button
+              type="button"
+              className={'dp-btn' + (pop === 'vp' ? ' on' : '')}
+              aria-label="Volume profile settings"
+              aria-expanded={pop === 'vp'}
+              title="Rows, value area, levels, split, width"
+              onClick={() => togglePop('vp')}
+            >
+              <Glyph d={G.rows} />
+            </button>
+          </>
+        )}
         <span className="dp-sep" aria-hidden="true" />
         <button
           type="button"
@@ -412,35 +527,39 @@ export function DrawingPropsBar() {
         </button>
         <button
           type="button"
-          className={'dp-btn' + (template ? ' on' : '')}
-          aria-pressed={!!template}
-          aria-label={template ? 'Reset default style for this tool' : 'Save style as default for this tool'}
+          className={'dp-btn' + (pop === 'tpl' || template ? ' on' : '')}
+          aria-label="Drawing templates"
+          aria-expanded={pop === 'tpl'}
           title={
             template
-              ? 'New ' + (def?.name || 'drawings') + ' use this style — click to reset'
-              : 'Save as default for ' + (def?.name || 'this tool')
+              ? 'Templates — new ' + (def?.name || 'drawings') + ' use a saved style'
+              : 'Templates for ' + (def?.name || 'this tool')
           }
-          onClick={() => {
-            if (template) resetToolTemplate(sel.type)
-            else
-              saveToolTemplate(sel.type, {
-                color: sel.color,
-                width: sel.width,
-                dash: sel.dash,
-                fontSize: isText ? sel.fontSize : undefined,
-              })
-          }}
+          onClick={() => togglePop('tpl')}
         >
           <Glyph d={G.star} fill={!!template} />
         </button>
         <span className="dp-sep" aria-hidden="true" />
-        <button type="button" className="dp-btn dp-del" aria-label="Delete drawing" onClick={deleteSelectedDrawing}>
+        <button
+          type="button"
+          className="dp-btn dp-del"
+          aria-label="Delete drawing"
+          onClick={deleteSelectedDrawing}
+        >
           <Glyph d={G.del} />
         </button>
       </div>
-      {pop === 'position' && isPosition && <PositionSettings sel={sel} onClose={() => setPop(null)} />}
+      {pop === 'position' && isPosition && (
+        <PositionSettings sel={sel} onClose={() => setPop(null)} />
+      )}
       {pop === 'vis' && <VisibilitySettings sel={sel} />}
       {pop === 'box' && isText && <TextBoxSettings sel={sel} />}
+      {pop === 'tpl' && (
+        <Suspense fallback={null}>
+          <DrawingTemplatesMenu sel={sel} withFont={isText || isIcon} />
+        </Suspense>
+      )}
+      {pop === 'vp' && isVp && <VpSettings sel={sel} />}
     </div>
   )
 }

@@ -26,6 +26,52 @@ Entry format:
 
 ---
 
+## 2026-12-24/25 — TradingView-Premium parity round 1 (chart + Pine)
+- Asked: "same to same TradingView Premium features in our price-action
+  chart … all type of Pine Script code should work … I don't need to use
+  other platform"; then "merge it to production when done".
+- Done (7 Fable agents, paused mid-build at the owner's request, resumed
+  from saved WIP; branch feature/tv-parity-2):
+  - Pine language: timestamp() overloads, timenow/last_bar_*, dayofweek
+    constants, session.*/syminfo.* (crypto values), input.price/time/
+    text_area + inline/tooltip/confirm/display accepted, indicator(format/
+    precision/scale/timeframe/max_bars_back…), library() top level,
+    plot display=/trackprice=/show_last=/histbase=, full plotshape/plotchar
+    shape set with text, gradient fill(), matrix.* and the array gaps,
+    alert()/log.* -> Pine Logs, runtime.error, varip intrabar map.
+  - Strategy engine: partial exits qty/qty_percent, multiple exits, OCA
+    cancel/reduce/none, stop-limit orders, FIFO/ANY, slippage, commission
+    types, default_qty_type, margin (whole-position liquidation), risk.*,
+    closedtrades.*/opentrades.*, max_runup/max_contracts_held*, avg_*.
+    Strategy Tester: Performance summary All/Long/Short (Sharpe, Sortino,
+    PF, DD, run-up, buy&hold…), List of trades + CSV, Properties tab;
+    tester now sits above the indicator menu (it opened behind it).
+  - Pine editor: syntax highlighting overlay, autocomplete with 265
+    documented builtins, inline error markers + problems strip, Pine Logs
+    panel, version history (20) with diff, .pine export/import, share text,
+    Tab/Shift+Tab/Ctrl+//Ctrl+Enter/Ctrl+F.
+  - Data Window panel (Alt+D, side-panel tab), indicator-on-indicator
+    sources (topological order, cycle rejection, removal fallback), Pine
+    input.source on indicator outputs, legend title/args/value toggles,
+    per-indicator precision/format.
+  - Volume profile: anchored VP drawing tool (settings popover, draggable
+    anchor), periodic VP (day/week/month/N bars, developing levels, naked
+    POC), auto-anchored VP (HH/LL/volume in view), session breaks (UTC/
+    local, hidden >= 1d). 1000 bars: <= 4 ms per frame.
+  - Drawings: "Sync drawings" link-group option (same symbol across layout
+    cells, origin flag, time mapping), named drawing templates per tool
+    (20, v1 default migrated), per-drawing interval visibility shortcuts.
+  - Pine Screener: run a saved/bundled Pine indicator or strategy over a
+    watchlist / top-N perps on any TF, match alertcondition or plot
+    conditions, sortable results, CSV, re-run timer, saved configs.
+- Checks: lint, tsc, engines 2794, vitest 902, build, bundle (index 80/80
+  KB gz; store 66, render 20 budgets raised with notes), smoke 14/14,
+  headless sweep 1366/360 (home, chart, Pro Desk, screener).
+- Open: request.security_lower_tf + non-Binance symbols; calc_on_every_tick
+  is still bar-based; margin is whole-position; periodic VP boundaries are
+  UTC only; economic events on chart; autocomplete ignores imported
+  library members.
+
 ## 2026-12-24 — Push alerts: every scheduled run was crashing (fix)
 - Asked: "continue" after the pause; first item was to confirm the
   background-alert runs work after the YAML fix (#300).

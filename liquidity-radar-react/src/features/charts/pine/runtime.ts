@@ -17,12 +17,13 @@
 import { parse, PineError } from './parser.ts'
 import { linkProgram } from './link.ts'
 import type { Expr, FnParam, Stmt } from './parser.ts'
-import { createBroker, DEFAULT_STRATEGY, STRATEGY_VARS } from './strategy.ts'
-import type { Broker, StrategyConfig, StrategyReport } from './strategy.ts'
+import { createBroker, DEFAULT_STRATEGY, STRATEGY_VARS, TRADE_FIELDS } from './strategy.ts'
+import type { Broker, StrategyConfig, StrategyReport, TradeField } from './strategy.ts'
 import { createDrawings, DrawRef, NOT_DRAWING } from './drawings.ts'
 import type { DrawKind, PineDrawingsOut } from './drawings.ts'
 import { alignSecurity, normSymbol, normTf, securityKey, tfMs } from './security.ts'
 import { withAlpha as withAlphaCss } from '../../../utils/colorAlpha.ts'
+import type { PineLog } from './logs.ts'
 
 /** One bar — the same shape as the app's CandleFlat (time in ms). */
 export interface PineBar {
@@ -34,6 +35,8 @@ export interface PineBar {
   v: number
 }
 export type PlotStyle = 'line' | 'histogram' | 'columns' | 'area' | 'circles' | 'stepline' | 'cross'
+/** Pine's display.* : where an output shows ('none' = not drawn on the pane). */
+export type PlotDisplay = 'all' | 'none' | 'pane' | 'data_window' | 'status_line' | 'price_scale'
 export interface PinePlot {
   key: string
   title: string
@@ -43,6 +46,13 @@ export interface PinePlot {
   colors?: Array<string | undefined>
   linewidth: number
   values: Array<number | null>
+  display: PlotDisplay
+  /** trackprice=true: a dotted horizontal line at the last value. */
+  trackprice?: boolean
+  /** histogram / columns / area base level (histbase=). */
+  histbase?: number
+  /** show_last=: only this many newest bars have values. */
+  showLast?: number
 }
 /** plotcandle() / plotbar(): the script's own bars, one per chart bar. */
 export interface PineCandlePlot {
@@ -57,19 +67,46 @@ export interface PineHLine {
   price: number
   color: string
   style: 'solid' | 'dashed' | 'dotted'
+  linewidth?: number
+  display?: PlotDisplay
 }
+/** The marker kinds the chart draws (lightweight-charts' own set). */
 export type ShapeKind = 'arrowUp' | 'arrowDown' | 'circle' | 'square'
+/** Pine's shape.* names, as written in the script. */
+export type PineShapeName =
+  | 'xcross'
+  | 'cross'
+  | 'triangleup'
+  | 'triangledown'
+  | 'flag'
+  | 'circle'
+  | 'arrowup'
+  | 'arrowdown'
+  | 'labelup'
+  | 'labeldown'
+  | 'square'
+  | 'diamond'
+export type ShapeSize = 'auto' | 'tiny' | 'small' | 'normal' | 'large' | 'huge'
 export interface PineShape {
   bar: number
   text?: string
   color: string
   position: 'above' | 'below'
   shape: ShapeKind
+  /** The Pine shape the marker stands in for (renderers with more kinds can use it). */
+  pineShape?: PineShapeName
+  /** plotchar(): the character to show. */
+  char?: string
+  /** location.absolute: the value to draw the shape at. */
+  price?: number
+  size?: ShapeSize
+  textColor?: string
 }
 export type InputValue = number | boolean | string
 export interface PineInput {
   key: string
   title: string
+  /** input.time is an 'int' (ms), input.price a 'float', input.text_area a 'string'. */
   type: 'int' | 'float' | 'bool' | 'string' | 'source' | 'color'
   def: InputValue
   min?: number
@@ -107,6 +144,16 @@ export interface PineResult {
   securityNeeds?: Array<{ key: string; symbol: string; tf: string }>
   /** Every request.security() key the script asked for. */
   securityKeys?: string[]
+  /** indicator(precision=): decimals for the legend / price scale. */
+  precision?: number
+  /** indicator(format=): 'price' | 'volume' | 'percent' | 'inherit'. */
+  format?: string
+  /** A library() script: declarations only, nothing to draw on its own. */
+  library?: boolean
+  /** The indicator(timeframe=) the run was computed on, when it is not the chart's. */
+  timeframe?: string
+  /** alert() / log.* / runtime.error entries of this run (see ./logs). */
+  logs?: PineLog[]
 }
 export interface PineFill {
   plot1: string
@@ -115,6 +162,7 @@ export interface PineFill {
   /** Per-bar colour where it differs from `color` (a transparent one where na). */
   colors?: Array<string | undefined>
   title: string
+  display?: PlotDisplay
 }
 export type {
   PineDrawingsOut,
@@ -142,6 +190,16 @@ export interface RunOptions {
   securityCtx?: { key: string; captures: Map<string, unknown[]> }
   /** Sources of the TradingView libraries the script imports, by path ("Author/Library/7"). */
   libraries?: Record<string, string>
+  /** The chart's visible range (bar times, ms) for chart.left/right_visible_bar_time. */
+  visible?: { left: number; right: number }
+  /** Internal: this run is the indicator(timeframe=) run over that timeframe's bars. */
+  tfRun?: boolean
+  /**
+   * Series an input.source may name besides the OHLC fields: another
+   * indicator's output on the chart, keyed as the input value spells it
+   * (`uid.outputKey`), one value per candle (../indicators/graph).
+   */
+  sources?: Record<string, ArrayLike<number | null | undefined>>
 }
 
 type Val =
@@ -152,6 +210,7 @@ type Val =
   | FnRef
   | PineArray
   | PineMap
+  | PineMatrix
   | PineObj
   | DrawRef
   | null
@@ -200,6 +259,30 @@ class PineArray {
 /** A Pine map — a reference type, like arrays (`map.new<string, float>()`). */
 class PineMap {
   m = new Map<string | number | boolean, Val>()
+}
+/** A Pine matrix — rows of values, a reference type (`matrix.new<float>(r, c, 0)`). */
+class PineMatrix {
+  rows: Val[][]
+  elem?: string
+  constructor(rows: Val[][], elem?: string) {
+    this.rows = rows
+    this.elem = elem
+  }
+  get cols(): number {
+    return this.rows[0]?.length ?? 0
+  }
+}
+/**
+ * varip: values that survive the re-run a new tick of the same bar causes.
+ * The engine recomputes the whole history on every update, so a plain `var`
+ * on the last bar always restarts from the previous bar's committed value;
+ * varip globals instead resume from where the previous run of the same
+ * script left them, as long as the last bar is still the same bar.
+ */
+const varipStore = new Map<string, { t: number; vals: Map<string, Val> }>()
+/** Forget every varip value (tests, or when a script is removed). */
+export function resetVarip(): void {
+  varipStore.clear()
 }
 /** Ids plot()/hline() return, so fill() can name what it shades between. */
 const PLOT_REF = '\u0001plot:'
@@ -327,21 +410,45 @@ const CONSTS: Record<string, Val> = {
   'plot.style_stepline_diamond': 'stepline',
   'location.abovebar': 'above',
   'location.belowbar': 'below',
-  'location.top': 'above',
-  'location.bottom': 'below',
-  'location.absolute': 'above',
-  'shape.triangleup': 'arrowUp',
-  'shape.triangledown': 'arrowDown',
-  'shape.arrowup': 'arrowUp',
-  'shape.arrowdown': 'arrowDown',
-  'shape.labelup': 'arrowUp',
-  'shape.labeldown': 'arrowDown',
+  'location.top': 'top',
+  'location.bottom': 'bottom',
+  'location.absolute': 'absolute',
+  'shape.triangleup': 'triangleup',
+  'shape.triangledown': 'triangledown',
+  'shape.arrowup': 'arrowup',
+  'shape.arrowdown': 'arrowdown',
+  'shape.labelup': 'labelup',
+  'shape.labeldown': 'labeldown',
   'shape.circle': 'circle',
   'shape.square': 'square',
-  'shape.flag': 'square',
-  'shape.cross': 'circle',
-  'shape.xcross': 'circle',
-  'shape.diamond': 'circle',
+  'shape.flag': 'flag',
+  'shape.cross': 'cross',
+  'shape.xcross': 'xcross',
+  'shape.diamond': 'diamond',
+  'dayofweek.sunday': 1,
+  'dayofweek.monday': 2,
+  'dayofweek.tuesday': 3,
+  'dayofweek.wednesday': 4,
+  'dayofweek.thursday': 5,
+  'dayofweek.friday': 6,
+  'dayofweek.saturday': 7,
+  'session.regular': 'regular',
+  'session.extended': 'extended',
+  'alert.freq_once_per_bar': 'once_per_bar',
+  'alert.freq_once_per_bar_close': 'once_per_bar_close',
+  'alert.freq_all': 'all',
+  'scale.right': 'right',
+  'scale.left': 'left',
+  'scale.none': 'none',
+  'adjustment.none': 'none',
+  'adjustment.splits': 'splits',
+  'adjustment.dividends': 'dividends',
+  'order.ascending': 'ascending',
+  'order.descending': 'descending',
+  // chart.*: the chart's own colours are the dark theme's; the visible range
+  // comes from the run options (na without it).
+  'chart.left_visible_bar_time': NaN,
+  'chart.right_visible_bar_time': NaN,
   'size.tiny': 'tiny',
   'size.small': 'small',
   'size.normal': 'normal',
@@ -447,14 +554,98 @@ const CONSTS: Record<string, Val> = {
   ...COLORS,
 }
 /** Accepted and ignored — the script still runs, the user is told. */
-const IGNORED = new Set([
-  'alert',
-  'max_bars_back',
-  'runtime.error',
-  'log.info',
-  'log.warning',
-  'log.error',
-])
+const IGNORED = new Set(['max_bars_back'])
+/** Pine shape → the marker the chart can draw (plus a glyph where the kind is lost). */
+const SHAPE_MAP: Record<PineShapeName, { kind: ShapeKind; glyph?: string }> = {
+  triangleup: { kind: 'arrowUp' },
+  arrowup: { kind: 'arrowUp' },
+  labelup: { kind: 'arrowUp' },
+  triangledown: { kind: 'arrowDown' },
+  arrowdown: { kind: 'arrowDown' },
+  labeldown: { kind: 'arrowDown' },
+  circle: { kind: 'circle' },
+  square: { kind: 'square' },
+  flag: { kind: 'square', glyph: '⚑' },
+  diamond: { kind: 'square', glyph: '◆' },
+  cross: { kind: 'circle', glyph: '+' },
+  xcross: { kind: 'circle', glyph: '×' },
+}
+const SIZES: ShapeSize[] = ['auto', 'tiny', 'small', 'normal', 'large', 'huge']
+/** Quote currencies a crypto ticker can end in (longest first), for syminfo.*currency. */
+const QUOTES = ['USDT', 'USDC', 'FDUSD', 'BUSD', 'TUSD', 'USDE', 'USD', 'EUR', 'GBP', 'TRY', 'BRL', 'JPY', 'DAI', 'BTC', 'ETH', 'BNB']
+/** "BINANCE:BTCUSDT.P" → { base: 'BTC', quote: 'USDT' }. */
+export function splitSymbol(ticker: string): { base: string; quote: string } {
+  const s = normSymbol(ticker).replace(/\.P$|PERP$/i, '').toUpperCase()
+  const q = QUOTES.find((x) => s.endsWith(x) && s.length > x.length)
+  return q ? { base: s.slice(0, -q.length), quote: q } : { base: s, quote: '' }
+}
+/** ISO-8601 week number of a UTC time. */
+function weekOfYear(t: number): number {
+  const d = new Date(t)
+  const day = (d.getUTCDay() + 6) % 7 // Monday = 0
+  const thu = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() - day + 3)
+  const jan1 = Date.UTC(new Date(thu).getUTCFullYear(), 0, 1)
+  return 1 + Math.floor((thu - jan1) / 604800000)
+}
+/**
+ * Offset (ms) of a Pine timezone at UTC time `t`: "UTC", "GMT+5",
+ * "UTC-3:30", or an IANA name ("America/New_York") through Intl.
+ */
+const tzCache = new Map<string, Intl.DateTimeFormat | null>()
+export function tzOffsetMs(tz: string, t: number): number {
+  const z = tz.trim()
+  if (!z || /^(UTC|GMT|Etc\/UTC|Etc\/GMT)$/i.test(z)) return 0
+  const m = /^(?:UTC|GMT)([+-])(\d{1,2})(?::?(\d{2}))?$/i.exec(z)
+  if (m) return (m[1] === '-' ? -1 : 1) * (Number(m[2]) * 60 + Number(m[3] || 0)) * 60000
+  let f = tzCache.get(z)
+  if (f === undefined) {
+    try {
+      f = new Intl.DateTimeFormat('en-US', {
+        timeZone: z,
+        hourCycle: 'h23',
+        year: 'numeric',
+        month: 'numeric',
+        day: 'numeric',
+        hour: 'numeric',
+        minute: 'numeric',
+        second: 'numeric',
+      })
+    } catch {
+      f = null
+    }
+    tzCache.set(z, f)
+  }
+  if (!f) return 0
+  const p: Record<string, number> = {}
+  for (const part of f.formatToParts(new Date(t))) if (part.type !== 'literal') p[part.type] = Number(part.value)
+  const local = Date.UTC(p.year, p.month - 1, p.day, p.hour % 24, p.minute, p.second)
+  return local - Math.floor(t / 1000) * 1000
+}
+/** Wall-clock fields in `tz` → UTC ms (two passes settle the offset across a DST edge). */
+function fromZoned(tz: string | undefined, y: number, mo: number, d: number, h = 0, mi = 0, s = 0): number {
+  const naive = Date.UTC(y, mo - 1, d, h, mi, s)
+  if (!tz) return naive
+  let t = naive - tzOffsetMs(tz, naive)
+  t = naive - tzOffsetMs(tz, t)
+  return t
+}
+/** timestamp("2024-01-15T09:30:00+0000") and the looser forms Pine accepts. */
+function parseStamp(s: string): number {
+  const txt = s.trim()
+  let m = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2}))?)?\s*(Z|[+-]\d{2}:?\d{2}|UTC[+-]\d+|GMT[+-]\d+)?$/i.exec(txt)
+  if (m) {
+    const t = Date.UTC(+m[1], +m[2] - 1, +m[3], +(m[4] || 0), +(m[5] || 0), +(m[6] || 0))
+    const z = m[7]
+    if (!z || /^Z$/i.test(z)) return t
+    const o = /^([+-])(\d{2}):?(\d{2})$/.exec(z)
+    return o ? t - (o[1] === '-' ? -1 : 1) * (+o[2] * 60 + +o[3]) * 60000 : t - tzOffsetMs(z, t)
+  }
+  // "15 Jan 2024 09:30 UTC" / "Jan 15 2024" — whatever Date can read, as UTC.
+  m = /^(.*?)(?:\s+(UTC|GMT)([+-]\d+)?)?$/i.exec(txt)
+  const base = Date.parse((m?.[1] ?? txt) + ' UTC')
+  if (Number.isNaN(base)) return NaN
+  return m?.[3] ? base - Number(m[3]) * 3600000 : base
+}
 /** Built-in ta.* series usable without parentheses (`ta.tr`, `ta.obv`, …). */
 const TA_VARS = [
   'ta.tr',
@@ -468,7 +659,6 @@ const TA_VARS = [
   'ta.wad',
   'ta.wvad',
 ]
-const SHAPES: ShapeKind[] = ['arrowUp', 'arrowDown', 'circle', 'square']
 
 /** Per call-site state: the argument history plus whatever the function keeps. */
 class CS {
@@ -541,7 +731,30 @@ const SERIES_NAMES = [
   'dayofweek',
   'hour',
   'minute',
+  'second',
+  'weekofyear',
+  'time_tradingday',
+  'last_bar_time',
+  'timenow',
+  'session.ismarket',
+  'session.ispremarket',
+  'session.ispostmarket',
+  'session.isfirstbar',
+  'session.islastbar',
+  'session.isfirstbar_regular',
+  'session.islastbar_regular',
 ]
+/** year(time) / month(time) / … : the calendar field of a time, in an optional timezone. */
+const TIME_FNS: Record<string, (d: Date) => number> = {
+  year: (d) => d.getUTCFullYear(),
+  month: (d) => d.getUTCMonth() + 1,
+  dayofmonth: (d) => d.getUTCDate(),
+  dayofweek: (d) => d.getUTCDay() + 1,
+  hour: (d) => d.getUTCHours(),
+  minute: (d) => d.getUTCMinutes(),
+  second: (d) => d.getUTCSeconds(),
+  weekofyear: (d) => weekOfYear(d.getTime()),
+}
 /** Functions handled outside the ta./math. tables (for "did you mean"). */
 const OTHER_FNS = [
   'indicator',
@@ -564,6 +777,28 @@ const OTHER_FNS = [
   'input.source',
   'input.color',
   'input.timeframe',
+  'input.price',
+  'input.time',
+  'input.text_area',
+  'input.session',
+  'input.symbol',
+  'library',
+  'timestamp',
+  'alert',
+  'log.info',
+  'log.warning',
+  'log.error',
+  'runtime.error',
+  'year',
+  'month',
+  'dayofmonth',
+  'dayofweek',
+  'hour',
+  'minute',
+  'second',
+  'weekofyear',
+  'plotcandle',
+  'plotbar',
   'na',
   'nz',
   'fixnan',
@@ -587,6 +822,20 @@ const OTHER_FNS = [
   'strategy.close_all',
   'strategy.cancel',
   'strategy.cancel_all',
+  'strategy.convert_to_account',
+  'strategy.convert_to_symbol',
+  'strategy.default_entry_qty',
+  'strategy.risk.allow_entry_in',
+  'strategy.risk.max_drawdown',
+  'strategy.risk.max_intraday_loss',
+  'strategy.risk.max_position_size',
+  'strategy.risk.max_cons_loss_days',
+  'strategy.risk.max_intraday_filled_orders',
+  'strategy.closedtrades.entry_price',
+  'strategy.closedtrades.exit_price',
+  'strategy.closedtrades.profit',
+  'strategy.opentrades.entry_price',
+  'strategy.opentrades.size',
   'request.security',
   'label.new',
   'line.new',
@@ -631,7 +880,59 @@ const ARRAY_FNS = [
   'join',
   'stdev',
   'median',
+  'mode',
+  'variance',
+  'covariance',
+  'standardize',
+  'abs',
+  'range',
+  'every',
+  'some',
+  'sort_indices',
+  'binary_search',
+  'binary_search_leftmost',
+  'binary_search_rightmost',
+  'percentrank',
+  'percentile_nearest_rank',
+  'percentile_linear_interpolation',
 ].map((f) => 'array.' + f)
+const MATRIX_FNS = [
+  'new<float>',
+  'get',
+  'set',
+  'rows',
+  'columns',
+  'row',
+  'col',
+  'add_row',
+  'add_col',
+  'remove_row',
+  'remove_col',
+  'fill',
+  'copy',
+  'sum',
+  'avg',
+  'min',
+  'max',
+  'transpose',
+  'det',
+  'elements_count',
+  'reshape',
+  'concat',
+  'sort',
+  'reverse',
+  'is_square',
+  'is_zero',
+  'is_identity',
+  'is_symmetric',
+  'swap_rows',
+  'swap_columns',
+  'submatrix',
+  'mult',
+  'trace',
+  'median',
+  'mode',
+].map((f) => 'matrix.' + f)
 
 /** Edit distance with adjacent swaps counted as one edit ("clsoe" → "close"). */
 /** Edit distance with adjacent swaps counted as one edit ("clsoe" -> "close"). */
@@ -719,6 +1020,15 @@ export function runPine(
   const varInit = new Set<string>()
   /** Global `var` names (the ones carry() moves to the next bar). */
   const varGlobals = new Set<string>()
+  /** Global `varip` names: on the last bar they resume from the previous run (see varipStore). */
+  const varipGlobals = new Set<string>()
+  // One store slot per script + chart; the source is hashed, not kept.
+  const varipKey = (() => {
+    let h = 0
+    const s = source + '|' + (opts.ticker ?? '') + '|' + (opts.period ?? '')
+    for (let i = 0; i < s.length; i++) h = (Math.imul(h, 31) + s.charCodeAt(i)) | 0
+    return String(h)
+  })()
   const nodeBuf = new Map<string, Val[]>()
   const calls = new Map<string, CS>()
   /** Function scopes by caller scope, then loop iteration + call node (see callUser). */
@@ -748,7 +1058,48 @@ export function runPine(
     'syminfo.ticker': opts.ticker ?? '',
     'syminfo.tickerid': opts.ticker ?? '',
     'syminfo.mintick': mintick,
+    // A crypto chart: Binance-style spot/perp tickers, UTC, 24x7.
+    'syminfo.type': 'crypto',
+    'syminfo.currency': splitSymbol(opts.ticker ?? '').quote,
+    'syminfo.basecurrency': splitSymbol(opts.ticker ?? '').base,
+    'syminfo.prefix': /^([A-Z]+):/i.exec(opts.ticker ?? '')?.[1].toUpperCase() ?? 'BINANCE',
+    'syminfo.description': (() => {
+      const { base, quote } = splitSymbol(opts.ticker ?? '')
+      return quote ? `${base} / ${quote}` : base
+    })(),
+    'syminfo.volumetype': 'base',
+    'syminfo.pointvalue': 1,
+    'syminfo.timezone': 'UTC',
+    'syminfo.root': normSymbol(opts.ticker ?? ''),
+    'syminfo.session': '24x7',
+    'syminfo.minmove': Math.max(1, Math.round(mintick * 10 ** Math.max(0, -Math.floor(Math.log10(mintick))))),
+    'syminfo.pricescale': 10 ** Math.max(0, -Math.floor(Math.log10(mintick))),
+    'chart.left_visible_bar_time': opts.visible?.left ?? NA,
+    'chart.right_visible_bar_time': opts.visible?.right ?? NA,
+    'chart.is_standard': true,
+    'chart.is_heikinashi': false,
+    'chart.is_renko': false,
+    'chart.is_kagi': false,
+    'chart.is_linebreak': false,
+    'chart.is_pnf': false,
+    'chart.is_range': false,
   }
+  // Bar-level facts that do not vary per bar: read at run start (TradingView
+  // moves timenow per tick; here a tick is a re-run anyway).
+  const runNow = Date.now()
+  const lastBarTime = n ? candles[n - 1].t : NA
+  const periodMs = tfMs(periodTf) || (n > 1 ? candles[1].t - candles[0].t : 60000)
+  const dayOf = (t: number) => Math.floor(t / 86400000)
+  /** alert() / log.* entries of this run: the newest 500, none in security sub-runs. */
+  const logs: PineLog[] = []
+  const logAt = (level: PineLog['level'], msg: string) => {
+    if (opts.securityCtx) return
+    logs.push({ t: candles[bar]?.t ?? runNow, bar, level, msg, script: res.title })
+    if (logs.length > 500) logs.shift()
+  }
+  /** indicator(timeframe=) that differs from the chart: set on bar 0, acted on after it. */
+  // (the cast keeps TS from narrowing it to null: it is set inside callBuiltin)
+  let pendingTf = null as { tf: string; gaps: boolean } | null
   let ops = 0
   const tick = () => {
     if ((++ops & 1023) === 0 && Date.now() > deadline)
@@ -794,6 +1145,80 @@ export function runPine(
     }
     return String(Math.round(v * 1e4) / 1e4)
   }
+  /** str.format_time patterns: yyyy MM dd HH mm ss, MMM/MMMM/EEE month and day names, a, 'quoted'. */
+  const fmtTime = (ms: number, fmt: string, tz?: string): string => {
+    const d = new Date(ms + (tz ? tzOffsetMs(tz, ms) : 0))
+    const p2 = (x: number) => String(x).padStart(2, '0')
+    const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+    const MONTH = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
+    const DAY = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+    const h = d.getUTCHours()
+    return fmt.replace(/'([^']*)'|yyyy|yy|MMMM|MMM|MM|M|dd|d|HH|H|hh|h|mm|ss|SSS|EEEE|EEE|a|Z/g, (m, q) => {
+      if (q !== undefined) return q || "'"
+      switch (m) {
+        case 'yyyy':
+          return String(d.getUTCFullYear())
+        case 'yy':
+          return String(d.getUTCFullYear()).slice(2)
+        case 'MMMM':
+          return MONTH[d.getUTCMonth()]
+        case 'MMM':
+          return MON[d.getUTCMonth()]
+        case 'MM':
+          return p2(d.getUTCMonth() + 1)
+        case 'M':
+          return String(d.getUTCMonth() + 1)
+        case 'dd':
+          return p2(d.getUTCDate())
+        case 'd':
+          return String(d.getUTCDate())
+        case 'HH':
+          return p2(h)
+        case 'H':
+          return String(h)
+        case 'hh':
+          return p2(h % 12 || 12)
+        case 'h':
+          return String(h % 12 || 12)
+        case 'mm':
+          return p2(d.getUTCMinutes())
+        case 'ss':
+          return p2(d.getUTCSeconds())
+        case 'SSS':
+          return String(d.getUTCMilliseconds()).padStart(3, '0')
+        case 'EEEE':
+          return ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][d.getUTCDay()]
+        case 'EEE':
+          return DAY[d.getUTCDay()]
+        case 'a':
+          return h < 12 ? 'AM' : 'PM'
+        default:
+          return '+0000'
+      }
+    })
+  }
+  /**
+   * str.format: Java MessageFormat's {n}, {n,number}, {n,number,#.##},
+   * {n,number,percent|integer|currency}, {n,date}, {n,date,pattern},
+   * {n,time}; '…' quotes literal text ('' is one quote).
+   */
+  const strFormat = (fmt: string, vals: Val[]): string =>
+    fmt.replace(/'((?:[^']|'')*)'|\{(\d+)(?:\s*,\s*(number|date|time)\s*(?:,\s*([^}]*))?)?\}/g, (_m, q, k, kind, sub) => {
+      if (q !== undefined) return q === '' ? "'" : q.replace(/''/g, "'")
+      const v = vals[Number(k)]
+      const s = sub ? String(sub).trim() : ''
+      if (kind === 'date' || kind === 'time') {
+        const t = num(v)
+        if (Number.isNaN(t)) return 'NaN'
+        return fmtTime(t, s || (kind === 'date' ? 'yyyy-MM-dd' : 'HH:mm:ss'))
+      }
+      if (typeof v !== 'number') return v instanceof PineEnum ? v.title : String(v ?? '')
+      if (kind !== 'number' && !s) return fmtNum(v)
+      if (s === 'integer') return String(Math.round(v))
+      if (s === 'percent') return fmtNum(v, '#%')
+      if (s === 'currency') return v.toFixed(2)
+      return fmtNum(v, s || undefined)
+    })
 
   const O = candles.map((c) => c.o)
   const Hh = candles.map((c) => c.h)
@@ -852,8 +1277,36 @@ export function runPine(
         return new Date(candles[i].t).getUTCHours()
       case 'minute':
         return new Date(candles[i].t).getUTCMinutes()
-      default:
-        return undefined
+      case 'second':
+        return new Date(candles[i].t).getUTCSeconds()
+      case 'weekofyear':
+        return weekOfYear(candles[i].t)
+      case 'time_tradingday':
+        return dayOf(candles[i].t) * 86400000
+      case 'last_bar_time':
+        return lastBarTime
+      case 'timenow':
+        return runNow
+      // Crypto trades around the clock: every bar is a market-session bar,
+      // and a "session" is the UTC day.
+      case 'session.ismarket':
+        return 1
+      case 'session.ispremarket':
+      case 'session.ispostmarket':
+        return 0
+      case 'session.isfirstbar':
+      case 'session.isfirstbar_regular':
+        return i === 0 || dayOf(candles[i].t) !== dayOf(candles[i - 1].t) ? 1 : 0
+      case 'session.islastbar':
+      case 'session.islastbar_regular':
+        return dayOf(candles[i].t + periodMs) !== dayOf(candles[i].t) ? 1 : 0
+      default: {
+        // An indicator's output bound to input.source (RunOptions.sources).
+        const ext = opts.sources?.[name]
+        if (!ext) return undefined
+        const v = ext[i]
+        return v == null || !isFinite(v) ? NA : v
+      }
     }
   }
   const cs = (id: number | string, extra = '') => {
@@ -1773,8 +2226,349 @@ export function runPine(
         if (!m) return NA
         return m % 2 ? v[(m - 1) / 2] : (v[m / 2 - 1] + v[m / 2]) / 2
       }
+      case 'mode': {
+        const v = nums()
+        if (!v.length) return NA
+        const cnt = new Map<number, number>()
+        let best = v[0]
+        let bestN = 0
+        for (const x of v) {
+          const k = (cnt.get(x) ?? 0) + 1
+          cnt.set(x, k)
+          if (k > bestN || (k === bestN && x < best)) {
+            best = x
+            bestN = k
+          }
+        }
+        return best
+      }
+      case 'variance': {
+        // Pine's array.variance(id, biased = true): population by default.
+        const v = nums()
+        if (!v.length) return NA
+        const m = mean(v)
+        const biased = args[1] === undefined ? true : truthy(args[1])
+        const d = biased ? v.length : v.length - 1
+        return d > 0 ? v.reduce((s, x) => s + (x - m) ** 2, 0) / d : NA
+      }
+      case 'covariance': {
+        const b = args[1]
+        if (!(b instanceof PineArray)) fail('array.covariance expects two arrays')
+        const va = it.map(num)
+        const vb = (b as PineArray).items.map(num)
+        if (va.length !== vb.length || !va.length) return NA
+        const ma = mean(va)
+        const mb = mean(vb)
+        const biased = args[2] === undefined ? true : truthy(args[2])
+        const d = biased ? va.length : va.length - 1
+        let s = 0
+        for (let k = 0; k < va.length; k++) s += (va[k] - ma) * (vb[k] - mb)
+        return d > 0 ? s / d : NA
+      }
+      case 'standardize': {
+        const v = it.map(num)
+        const ok = v.filter((x) => !Number.isNaN(x))
+        if (!ok.length) return new PineArray([], (arr as PineArray).elem)
+        const m = mean(ok)
+        const sd = Math.sqrt(ok.reduce((s, x) => s + (x - m) ** 2, 0) / ok.length)
+        return new PineArray(
+          v.map((x) => (sd ? (x - m) / sd : 0)),
+          (arr as PineArray).elem,
+        )
+      }
+      case 'abs':
+        return new PineArray(
+          it.map((x) => (typeof x === 'number' ? Math.abs(x) : x)),
+          (arr as PineArray).elem,
+        )
+      case 'range': {
+        const v = nums()
+        return v.length ? Math.max(...v) - Math.min(...v) : NA
+      }
+      case 'every':
+        return it.every(truthy)
+      case 'some':
+        return it.some(truthy)
+      case 'sort_indices': {
+        const desc = String(args[1] ?? named.order ?? '') === 'descending'
+        const ix = it.map((_, k) => k)
+        ix.sort((x, y) => (desc ? num(it[y]) - num(it[x]) : num(it[x]) - num(it[y])))
+        return new PineArray(ix, 'int')
+      }
+      case 'binary_search':
+      case 'binary_search_leftmost':
+      case 'binary_search_rightmost': {
+        // The array is assumed sorted ascending, as Pine requires.
+        const x = num(args[1] ?? named.val)
+        let lo = 0
+        let hi = it.length
+        while (lo < hi) {
+          const mid = (lo + hi) >> 1
+          if (num(it[mid]) < x || (fn === 'binary_search_rightmost' && num(it[mid]) === x)) lo = mid + 1
+          else hi = mid
+        }
+        if (fn === 'binary_search') return lo < it.length && num(it[lo]) === x ? lo : -1
+        // Absent value: Pine answers the index of the next smaller element
+        // (-1 before the first); rightmost also picks the last duplicate.
+        if (fn === 'binary_search_rightmost') return lo - 1
+        return lo < it.length && num(it[lo]) === x ? lo : lo - 1
+      }
+      case 'percentrank': {
+        const i = idx(args[1] ?? named.index)
+        const x = num(it[i])
+        const v = nums()
+        return v.length ? (v.filter((y) => y <= x).length / v.length) * 100 : NA
+      }
+      case 'percentile_nearest_rank': {
+        const v = nums().sort((x, y) => x - y)
+        if (!v.length) return NA
+        const pct = num(args[1] ?? named.percentage)
+        return v[Math.max(0, Math.min(v.length - 1, Math.ceil((pct / 100) * v.length) - 1))]
+      }
+      case 'percentile_linear_interpolation': {
+        const v = nums().sort((x, y) => x - y)
+        if (!v.length) return NA
+        const pos = (num(args[1] ?? named.percentage) / 100) * (v.length - 1)
+        const lo = Math.floor(pos)
+        const hi = Math.min(v.length - 1, lo + 1)
+        return v[lo] + (v[hi] - v[lo]) * (pos - lo)
+      }
     }
     return fail(`Unsupported function 'array.${fn}'` + hint(didYouMean('array.' + fn, ARRAY_FNS)))
+  }
+
+  // ---------- matrix.* ----------
+  // Pine's matrix API over PineMatrix (rows of values). Row/column indexes
+  // out of range are runtime errors, as in Pine.
+  function matrixCall(node: Extract<Expr, { k: 'call' }>, fn: string, args: Val[], named: Record<string, Val>): Val {
+    const fail = (msg: string): never => {
+      throw new PineError(msg, node.line, node.col)
+    }
+    if (fn.startsWith('new')) {
+      const rows = Math.max(0, Math.floor(num(args[0] ?? named.rows ?? 0)) || 0)
+      const cols = Math.max(0, Math.floor(num(args[1] ?? named.columns ?? 0)) || 0)
+      if (rows * cols > 100000) fail('Matrix size ' + rows * cols + ' is over the 100000 limit')
+      const init = args[2] !== undefined ? args[2] : (named.initial_value ?? NA)
+      return new PineMatrix(
+        Array.from({ length: rows }, () => new Array(cols).fill(init)),
+        /^new<(.+)>$/.exec(fn)?.[1],
+      )
+    }
+    const mx = args[0] ?? named.id
+    if (!(mx instanceof PineMatrix)) {
+      if (isNa(mx)) fail(`matrix.${fn}: the matrix is na (was it created with matrix.new?)`)
+      fail(`matrix.${fn} expects a matrix as its first argument`)
+    }
+    const M = mx as PineMatrix
+    const R = M.rows
+    const nr = () => R.length
+    const nc = () => M.cols
+    const ri = (v: Val, size = nr()) => {
+      const i = Math.trunc(num(v))
+      if (!(i >= 0 && i < size)) fail(`Row index ${num(v)} is out of bounds. Matrix has ${nr()} rows`)
+      return i
+    }
+    const ci = (v: Val, size = nc()) => {
+      const i = Math.trunc(num(v))
+      if (!(i >= 0 && i < size)) fail(`Column index ${num(v)} is out of bounds. Matrix has ${nc()} columns`)
+      return i
+    }
+    const all = () => R.flat().map(num)
+    const nums = () => all().filter((x) => !Number.isNaN(x))
+    const arrOf = (v: Val): Val[] | null => (v instanceof PineArray ? v.items : null)
+    switch (fn) {
+      case 'get':
+        return R[ri(args[1] ?? named.row)][ci(args[2] ?? named.column)]
+      case 'set':
+        R[ri(args[1] ?? named.row)][ci(args[2] ?? named.column)] = args[3] ?? named.value
+        return null
+      case 'rows':
+        return nr()
+      case 'columns':
+        return nc()
+      case 'elements_count':
+        return nr() * nc()
+      case 'row':
+        return new PineArray(R[ri(args[1] ?? named.row)].slice(), M.elem)
+      case 'col': {
+        const c = ci(args[1] ?? named.column)
+        return new PineArray(R.map((r) => r[c]), M.elem)
+      }
+      case 'add_row': {
+        const at = args[1] === undefined && named.row === undefined ? nr() : ri(args[1] ?? named.row, nr() + 1)
+        const src = arrOf(args[2] ?? named.array_id)
+        const row = src ? src.slice() : new Array(nc()).fill(NA)
+        if (nr() && src && row.length !== nc()) fail('matrix.add_row: the array must have one value per column')
+        R.splice(at, 0, row)
+        return null
+      }
+      case 'add_col': {
+        const at = args[1] === undefined && named.column === undefined ? nc() : ci(args[1] ?? named.column, nc() + 1)
+        const src = arrOf(args[2] ?? named.array_id)
+        if (src && nr() && src.length !== nr()) fail('matrix.add_col: the array must have one value per row')
+        if (!nr() && src) src.forEach(() => R.push([]))
+        R.forEach((r, k) => r.splice(at, 0, src ? src[k] : NA))
+        return null
+      }
+      case 'remove_row': {
+        const at = args[1] === undefined && named.row === undefined ? nr() - 1 : ri(args[1] ?? named.row)
+        return new PineArray(R.splice(at, 1)[0] ?? [], M.elem)
+      }
+      case 'remove_col': {
+        const at = args[1] === undefined && named.column === undefined ? nc() - 1 : ci(args[1] ?? named.column)
+        return new PineArray(R.map((r) => r.splice(at, 1)[0]), M.elem)
+      }
+      case 'swap_rows': {
+        const a = ri(args[1] ?? named.row1)
+        const b = ri(args[2] ?? named.row2)
+        ;[R[a], R[b]] = [R[b], R[a]]
+        return null
+      }
+      case 'swap_columns': {
+        const a = ci(args[1] ?? named.column1)
+        const b = ci(args[2] ?? named.column2)
+        for (const r of R) [r[a], r[b]] = [r[b], r[a]]
+        return null
+      }
+      case 'fill': {
+        const v = args[1] ?? named.value
+        const r0 = args[2] !== undefined ? ri(args[2]) : 0
+        const r1 = args[3] !== undefined ? ri(args[3], nr() + 1) : nr()
+        const c0 = args[4] !== undefined ? ci(args[4]) : 0
+        const c1 = args[5] !== undefined ? ci(args[5], nc() + 1) : nc()
+        for (let r = r0; r < r1; r++) for (let c = c0; c < c1; c++) R[r][c] = v
+        return null
+      }
+      case 'copy':
+        return new PineMatrix(R.map((r) => r.slice()), M.elem)
+      case 'submatrix': {
+        const r0 = args[1] !== undefined ? ri(args[1]) : 0
+        const r1 = args[2] !== undefined ? ri(args[2], nr() + 1) : nr()
+        const c0 = args[3] !== undefined ? ci(args[3]) : 0
+        const c1 = args[4] !== undefined ? ci(args[4], nc() + 1) : nc()
+        return new PineMatrix(R.slice(r0, r1).map((r) => r.slice(c0, c1)), M.elem)
+      }
+      case 'sum':
+        return nums().reduce((s, x) => s + x, 0)
+      case 'avg': {
+        const v = nums()
+        return v.length ? v.reduce((s, x) => s + x, 0) / v.length : NA
+      }
+      case 'min': {
+        const v = nums()
+        return v.length ? Math.min(...v) : NA
+      }
+      case 'max': {
+        const v = nums()
+        return v.length ? Math.max(...v) : NA
+      }
+      case 'median': {
+        const v = nums().sort((x, y) => x - y)
+        const m = v.length
+        return m ? (m % 2 ? v[(m - 1) / 2] : (v[m / 2 - 1] + v[m / 2]) / 2) : NA
+      }
+      case 'mode': {
+        const v = nums()
+        if (!v.length) return NA
+        const cnt = new Map<number, number>()
+        let best = v[0]
+        let bestN = 0
+        for (const x of v) {
+          const k = (cnt.get(x) ?? 0) + 1
+          cnt.set(x, k)
+          if (k > bestN || (k === bestN && x < best)) {
+            best = x
+            bestN = k
+          }
+        }
+        return best
+      }
+      case 'trace': {
+        if (nr() !== nc()) fail('matrix.trace needs a square matrix')
+        let s = 0
+        for (let k = 0; k < nr(); k++) s += num(R[k][k])
+        return s
+      }
+      case 'transpose':
+        return new PineMatrix(
+          Array.from({ length: nc() }, (_, c) => R.map((r) => r[c])),
+          M.elem,
+        )
+      case 'det': {
+        // Gaussian elimination with partial pivoting; small matrices only.
+        if (nr() !== nc()) fail('matrix.det needs a square matrix')
+        const a = R.map((r) => r.map(num))
+        const k = a.length
+        if (k > 64) fail('matrix.det: matrices over 64×64 are not supported')
+        let det = 1
+        for (let c = 0; c < k; c++) {
+          let p = c
+          for (let r = c + 1; r < k; r++) if (Math.abs(a[r][c]) > Math.abs(a[p][c])) p = r
+          if (a[p][c] === 0) return 0
+          if (p !== c) {
+            ;[a[p], a[c]] = [a[c], a[p]]
+            det = -det
+          }
+          det *= a[c][c]
+          for (let r = c + 1; r < k; r++) {
+            const f = a[r][c] / a[c][c]
+            for (let j = c; j < k; j++) a[r][j] -= f * a[c][j]
+          }
+        }
+        return det
+      }
+      case 'reshape': {
+        const rows = Math.floor(num(args[1] ?? named.rows))
+        const cols = Math.floor(num(args[2] ?? named.columns))
+        const flat = R.flat()
+        if (rows * cols !== flat.length) fail('matrix.reshape: the new shape must hold the same number of elements')
+        M.rows = Array.from({ length: rows }, (_, r) => flat.slice(r * cols, (r + 1) * cols))
+        return null
+      }
+      case 'concat': {
+        const b = args[1] ?? named.id2
+        if (!(b instanceof PineMatrix)) fail('matrix.concat expects two matrices')
+        const B = b as PineMatrix
+        if (nr() && B.rows.length && B.cols !== nc()) fail('matrix.concat: the matrices must have the same number of columns')
+        for (const r of B.rows) R.push(r.slice())
+        return M
+      }
+      case 'sort': {
+        const col = args[1] === undefined && named.column === undefined ? 0 : ci(args[1] ?? named.column)
+        const desc = String(args[2] ?? named.order ?? '') === 'descending'
+        R.sort((x, y) => (desc ? num(y[col]) - num(x[col]) : num(x[col]) - num(y[col])))
+        return null
+      }
+      case 'reverse':
+        R.reverse()
+        for (const r of R) r.reverse()
+        return null
+      case 'is_square':
+        return nr() === nc()
+      case 'is_zero':
+        return all().every((x) => x === 0)
+      case 'is_identity':
+        return nr() === nc() && R.every((r, i) => r.every((x, j) => num(x) === (i === j ? 1 : 0)))
+      case 'is_symmetric':
+        return nr() === nc() && R.every((r, i) => r.every((x, j) => num(x) === num(R[j][i])))
+      case 'mult': {
+        const b = args[1] ?? named.id2
+        if (b instanceof PineMatrix) {
+          if (nc() !== b.rows.length) fail('matrix.mult: columns of the first must equal rows of the second')
+          return new PineMatrix(
+            R.map((r) => Array.from({ length: b.cols }, (_, j) => r.reduce((s: number, x, k) => s + num(x) * num(b.rows[k][j]), 0))),
+            M.elem,
+          )
+        }
+        if (b instanceof PineArray) {
+          if (nc() !== b.items.length) fail('matrix.mult: the array needs one value per column')
+          return new PineArray(R.map((r) => r.reduce((s: number, x, k) => s + num(x) * num(b.items[k]), 0)), M.elem)
+        }
+        const s = num(b)
+        return new PineMatrix(R.map((r) => r.map((x) => num(x) * s)), M.elem)
+      }
+    }
+    return fail(`Unsupported function 'matrix.${fn}'` + hint(didYouMean('matrix.' + fn, MATRIX_FNS)))
   }
 
   const UNHANDLED = Symbol('unhandled')
@@ -1795,13 +2589,37 @@ export function runPine(
     const mg = MATH.get(f)
     if (mg) return mg(...args.map(num))
     if (f.startsWith('array.')) return arrayCall(node, f.slice(6), args, named)
+    if (f.startsWith('matrix.')) return matrixCall(node, f.slice(7), args, named)
     if (f === 'na') return isNa(a(0))
     if (f === 'int') return Math.trunc(an(0))
-    if (f === 'indicator' || f === 'study' || f === 'strategy') {
+    if (f === 'indicator' || f === 'study' || f === 'strategy' || f === 'library') {
       if (bar === 0) {
         res.title = String(a(0, 'title', res.title))
+        if (f === 'library') {
+          // A library on its own: declarations only (overlay= is its only other argument).
+          res.library = true
+          res.overlay = truthy(a(1, 'overlay', false))
+          return null
+        }
         res.shortTitle = String(a(1, 'shorttitle', ''))
         res.overlay = truthy(a(2, 'overlay', false))
+        // format= / precision= travel to the legend; scale=, timeframe_gaps=,
+        // explicit_plot_zorder=, calc_bars_count=, max_bars_back= are accepted.
+        const fmt = a(3, 'format')
+        if (typeof fmt === 'string' && fmt && fmt !== 'inherit') res.format = fmt
+        const prec = a(4, 'precision')
+        if (prec !== undefined && !isNa(prec)) res.precision = Math.max(0, Math.min(16, Math.round(num(prec))))
+        // timeframe=: the script runs on that interval's bars (see the main loop).
+        const tfArg = named.timeframe
+        if (typeof tfArg === 'string' && tfArg && !opts.securityCtx && !opts.tfRun) {
+          const tf = normTf(tfArg)
+          if (!tf) res.warnings.push(`timeframe= '${tfArg}' not supported`)
+          else if (tf !== periodTf && periodTf && tfMs(tf) > tfMs(periodTf))
+            pendingTf = { tf, gaps: truthy(named.timeframe_gaps ?? true) }
+          else if (tf !== periodTf && periodTf)
+            res.warnings.push(`timeframe= '${tfArg}' not applied: lower than the chart's`)
+        }
+        if (opts.tfRun && typeof tfArg === 'string') res.timeframe = normTf(tfArg) ?? undefined
         const lim = (k: string) => (named[k] === undefined ? undefined : num(named[k]))
         drawings.setLimits({
           label: lim('max_labels_count'),
@@ -1828,6 +2646,13 @@ export function runPine(
             slippage: numOr(named.slippage, D.slippage),
             mintick,
             processOnClose: truthy(named.process_orders_on_close ?? false),
+            currency: typeof named.currency === 'string' && named.currency ? named.currency : D.currency,
+            marginLong: numOr(named.margin_long, D.marginLong),
+            marginShort: numOr(named.margin_short, D.marginShort),
+            closeEntriesRule: pick(named.close_entries_rule, ['FIFO', 'ANY'], D.closeEntriesRule),
+            calcOnEveryTick: truthy(named.calc_on_every_tick ?? false),
+            calcOnOrderFills: truthy(named.calc_on_order_fills ?? false),
+            riskFreeRate: numOr(named.risk_free_rate, D.riskFreeRate),
           }
           broker = createBroker(cfg, candles)
         }
@@ -1854,20 +2679,26 @@ export function runPine(
       const side = () => (String(a(1, 'direction', 'long')) === 'short' ? -1 : 1)
       switch (f) {
         case 'strategy.entry':
-        case 'strategy.order':
-          broker[f === 'strategy.entry' ? 'entry' : 'order'](
-            String(a(0, 'id', '')),
-            side(),
-            optNum(2, 'qty'),
-            optNum(3, 'limit'),
-            optNum(4, 'stop'),
-            optStr(7, 'comment'),
-          )
+        case 'strategy.order': {
+          const ocaType = optStr(6, 'oca_type')
+          broker[f === 'strategy.entry' ? 'entry' : 'order']({
+            id: String(a(0, 'id', '')),
+            side: side(),
+            qty: optNum(2, 'qty'),
+            limit: optNum(3, 'limit'),
+            stop: optNum(4, 'stop'),
+            oca: optStr(5, 'oca_name'),
+            ocaType: ocaType === 'cancel' || ocaType === 'reduce' ? ocaType : 'none',
+            comment: optStr(7, 'comment'),
+          })
           return null
+        }
         case 'strategy.exit':
           broker.exit({
             id: String(a(0, 'id', '')),
             from: optStr(1, 'from_entry') ?? '',
+            qty: optNum(2, 'qty'),
+            qtyPct: optNum(3, 'qty_percent'),
             profit: optNum(4, 'profit'),
             limit: optNum(5, 'limit'),
             loss: optNum(6, 'loss'),
@@ -1875,8 +2706,40 @@ export function runPine(
             trailPrice: optNum(8, 'trail_price'),
             trailPoints: optNum(9, 'trail_points'),
             trailOffset: optNum(10, 'trail_offset'),
+            oca: optStr(11, 'oca_name'),
             comment: optStr(12, 'comment'),
+            commentProfit: optStr(13, 'comment_profit'),
+            commentLoss: optStr(14, 'comment_loss'),
+            commentTrailing: optStr(15, 'comment_trailing'),
           })
+          return null
+        case 'strategy.convert_to_account':
+        case 'strategy.convert_to_symbol':
+          // One account currency: the conversion is the identity.
+          return a(0, 'value', NA)
+        case 'strategy.default_entry_qty':
+          return broker.defaultQty(an(0, 'fill_price'))
+        case 'strategy.risk.allow_entry_in': {
+          const d = String(a(0, 'value', 'all'))
+          broker.risk({ kind: 'allow_entry_in', dir: d === 'long' || d === 'short' ? d : 'all' })
+          return null
+        }
+        case 'strategy.risk.max_drawdown':
+        case 'strategy.risk.max_intraday_loss':
+          broker.risk({
+            kind: f === 'strategy.risk.max_drawdown' ? 'max_drawdown' : 'max_intraday_loss',
+            value: an(0, 'value'),
+            pct: String(a(1, 'type', 'cash')) === 'percent_of_equity',
+          })
+          return null
+        case 'strategy.risk.max_position_size':
+          broker.risk({ kind: 'max_position_size', qty: an(0, 'contracts') })
+          return null
+        case 'strategy.risk.max_cons_loss_days':
+          broker.risk({ kind: 'max_cons_loss_days', n: an(0, 'count') })
+          return null
+        case 'strategy.risk.max_intraday_filled_orders':
+          broker.risk({ kind: 'max_intraday_filled_orders', n: an(0, 'count') })
           return null
         case 'strategy.close':
           broker.close(
@@ -1897,6 +2760,12 @@ export function runPine(
           broker.cancelAll()
           return null
       }
+      // strategy.closedtrades.entry_price(i), strategy.opentrades.size(i), …
+      const tm = /^strategy\.(closedtrades|opentrades)\.(\w+)$/.exec(f)
+      if (tm && (TRADE_FIELDS as readonly string[]).includes(tm[2])) {
+        const v = broker.trade(tm[1] as 'closedtrades' | 'opentrades', tm[2] as TradeField, Math.trunc(an(0, 'trade_num')))
+        return typeof v === 'number' && Number.isNaN(v) ? NA : v
+      }
       if (!res.warnings.includes(f)) res.warnings.push(f)
       return null
     }
@@ -1909,6 +2778,41 @@ export function runPine(
       const sess = a(1, 'session')
       if (sess !== undefined && !isNa(sess) && !inSession(candles[bar].t, String(sess))) return NA
       return t
+    }
+    if (f === 'timestamp') {
+      // timestamp(dateString) · timestamp(y, m, d[, h, mi, s]) · timestamp(tz, y, m, d[, h, mi, s])
+      const first = a(0, 'dateString')
+      if (typeof first === 'string' && args.length <= 1 && named.year === undefined) return parseStamp(first)
+      const tz = typeof first === 'string' ? first : (named.timezone as string | undefined)
+      const off = typeof first === 'string' ? 1 : 0
+      const g = (i: number, nm: string, def = 0) => an(i + off, nm, def)
+      const y = g(0, 'year')
+      const mo = g(1, 'month')
+      const d = g(2, 'day')
+      if ([y, mo, d].some((v) => Number.isNaN(v))) return NA
+      return fromZoned(tz, y, mo, d, g(3, 'hour'), g(4, 'minute'), g(5, 'second'))
+    }
+    if (Object.hasOwn(TIME_FNS, f) && (args.length || named.time !== undefined)) {
+      // year(time[, timezone]) and friends: the field of that time in that zone.
+      const t = an(0, 'time')
+      if (Number.isNaN(t)) return NA
+      const tz = a(1, 'timezone')
+      return TIME_FNS[f](new Date(t + (typeof tz === 'string' && tz ? tzOffsetMs(tz, t) : 0)))
+    }
+    if (f === 'alert') {
+      // Fires on the live bar only, as on TradingView (history never alerts).
+      if (bar === n - 1) logAt('alert', String(a(0, 'message', '')))
+      return null
+    }
+    if (f === 'log.info' || f === 'log.warning' || f === 'log.error') {
+      const level = f === 'log.info' ? 'info' : f === 'log.warning' ? 'warn' : 'error'
+      logAt(level, args.length > 1 ? strFormat(String(a(0, 'message', '')), args.slice(1)) : String(a(0, 'message', '')))
+      return null
+    }
+    if (f === 'runtime.error') {
+      const msg = String(a(0, 'message', 'runtime.error'))
+      logAt('error', msg)
+      throw new PineError(msg, node.line, node.col)
     }
     if (f === 'timeframe.change') {
       const tf = normTf(String(a(0, 'timeframe', '')))
@@ -1942,10 +2846,30 @@ export function runPine(
         return null
       }
       const key = `${scopePath}/${node.id}`
-      const col = a(2, 'color')
+      // Gradient form: fill(p1, p2, top_value, bottom_value, top_color, bottom_color):
+      // the bar's shade is where the plots' midpoint sits between the two values.
+      const grad = named.top_value !== undefined || named.bottom_value !== undefined || (args.length >= 6 && !isColor(a(2)))
+      let col: Val
+      let title: Val
+      if (grad) {
+        const v1 = plotsByKey.get(r1)?.values[bar]
+        const v2 = plotsByKey.get(r2)?.values[bar]
+        const mid = v1 != null && v2 != null ? (v1 + v2) / 2 : NA
+        const top = an(2, 'top_value')
+        const bottom = an(3, 'bottom_value')
+        const tc = colorArg(4, 'top_color', '#2962ff')
+        const bc = colorArg(5, 'bottom_color', '#f23645')
+        col = Number.isNaN(mid) ? NA : gradientColor(mid, bottom, top, bc, tc)
+        title = a(6, 'title', '')
+      } else {
+        col = a(2, 'color')
+        title = a(3, 'title', '')
+      }
       let fl = fillsByKey.get(key)
       if (!fl) {
-        fl = { plot1: r1, plot2: r2, color: '', title: String(a(3, 'title', '')) }
+        fl = { plot1: r1, plot2: r2, color: '', title: String(title) }
+        const disp = named.display ?? (grad ? args[7] : undefined)
+        if (typeof disp === 'string' && disp !== 'all') fl.display = disp as PlotDisplay
         fillsByKey.set(key, fl)
       }
       // The fill's own colour is the first one the script gives; bars that
@@ -2001,8 +2925,10 @@ export function runPine(
       return (ov != null && choices.find((m) => m.title === String(ov))) || def
     }
     if (f === 'input' || f.startsWith('input.')) {
+      // input.time is a timestamp (ms, an int); input.price a float; input.text_area
+      // a string. inline=, tooltip=, confirm=, display= are accepted on all of them.
       const kind: PineInput['type'] =
-        f === 'input.int'
+        f === 'input.int' || f === 'input.time'
           ? 'int'
           : f === 'input.bool'
             ? 'bool'
@@ -2013,12 +2939,15 @@ export function runPine(
                 : f === 'input.string' ||
                     f === 'input.timeframe' ||
                     f === 'input.session' ||
-                    f === 'input.symbol'
+                    f === 'input.symbol' ||
+                    f === 'input.text_area'
                   ? 'string'
                   : typeof a(0, 'defval') === 'boolean'
                     ? 'bool'
                     : 'float'
-      const def = a(0, 'defval', 0)
+      let def = a(0, 'defval', 0)
+      // input.time's default may be a timestamp() value or a date string.
+      if (f === 'input.time' && typeof def === 'string') def = parseStamp(def)
       const key = inputKey(node, a(1, 'title'))
       const title = inputTitle(a(1, 'title'), key)
       // TradingView's positional forms: input.int(def, title, options[]) or
@@ -2074,7 +3003,10 @@ export function runPine(
       let p = plotsByKey.get(key)
       const col = a(2, 'color')
       if (!p) {
+        // plot(series, title, color, linewidth, style, trackprice, histbase,
+        // offset, join, editable, show_last, display, format, precision, force_overlay)
         const style = String(a(4, 'style', 'line')) as PlotStyle
+        const disp = a(11, 'display', 'all')
         p = {
           key,
           title: String(a(1, 'title', `Plot ${plotsByKey.size + 1}`)),
@@ -2082,8 +3014,14 @@ export function runPine(
           color: isColor(col) ? normColor(col) : '#2962ff',
           linewidth: an(3, 'linewidth', 1) || 1,
           values: [],
-          offset: Math.round(num(named.offset ?? 0)) || 0,
+          offset: Math.round(num(a(7, 'offset', 0))) || 0,
+          display: typeof disp === 'string' && disp ? (disp as PlotDisplay) : 'all',
         }
+        if (truthy(a(5, 'trackprice', false))) p.trackprice = true
+        const hb = a(6, 'histbase')
+        if (hb !== undefined && !isNa(hb)) p.histbase = num(hb)
+        const sl = a(10, 'show_last')
+        if (sl !== undefined && !isNa(sl) && num(sl) > 0) p.showLast = Math.floor(num(sl))
         plotsByKey.set(key, p)
       }
       const v = a(0, 'series')
@@ -2125,52 +3063,74 @@ export function runPine(
       const key = `${scopePath}/${node.id}`
       if (!hlineKeys.has(key)) {
         hlineKeys.set(key, res.hlines.length)
+        // hline(price, title, color, linestyle, linewidth, editable, display)
         const st = String(a(3, 'linestyle', 'dashed'))
-        res.hlines.push({
+        const hl: PineHLine = {
           title: String(a(1, 'title', '')),
           price: an(0, 'price', 0),
           color: colorArg(2, 'color', '#787b86'),
           style: st === 'solid' || st === 'dotted' ? st : 'dashed',
-        })
+        }
+        const lw = a(4, 'linewidth')
+        if (lw !== undefined && !isNa(lw)) hl.linewidth = Math.max(1, Math.min(4, Math.round(num(lw))))
+        const disp = a(6, 'display')
+        if (typeof disp === 'string' && disp !== 'all') hl.display = disp as PlotDisplay
+        res.hlines.push(hl)
       }
       return HLINE_REF + hlineKeys.get(key)
     }
     if (f === 'plotshape' || f === 'plotchar' || f === 'plotarrow') {
       const cond = a(0, 'series')
+      // display=none: nothing drawn (the argument is accepted on all three).
+      if (a(f === 'plotarrow' ? 9 : 11, 'display') === 'none') return null
       if (f === 'plotarrow') {
+        // plotarrow(series, title, colorup, colordown, offset, minheight, maxheight, …)
         const v = num(cond)
-        if (!Number.isNaN(v) && v !== 0)
+        const at = bar + (Math.round(num(a(4, 'offset', 0))) || 0)
+        if (!Number.isNaN(v) && v !== 0 && at >= 0 && at < n)
           res.shapes.push({
-            bar,
+            bar: at,
             color: v > 0 ? colorArg(2, 'colorup', '#089981') : colorArg(3, 'colordown', '#f23645'),
             position: v > 0 ? 'below' : 'above',
             shape: v > 0 ? 'arrowUp' : 'arrowDown',
+            pineShape: v > 0 ? 'arrowup' : 'arrowdown',
           })
         return null
       }
       if (truthy(cond)) {
+        // plotshape(series, title, style, location, color, offset, text, textcolor, editable, size, …)
         const loc = String(a(3, 'location', 'above'))
         const styleArg = String(a(2, f === 'plotchar' ? 'char' : 'style', ''))
-        const shape = (SHAPES as string[]).includes(styleArg)
-          ? (styleArg as ShapeKind)
+        const at = bar + (Math.round(num(a(5, 'offset', 0))) || 0)
+        if (at < 0 || at >= n) return null
+        const mapped = f === 'plotshape' ? SHAPE_MAP[styleArg as PineShapeName] : undefined
+        // A char is a glyph on a plain marker; a shape with no marker of its own too.
+        const shape: ShapeKind = mapped
+          ? mapped.kind
           : f === 'plotchar'
             ? 'circle'
             : loc === 'below'
               ? 'arrowUp'
               : 'arrowDown'
-        const text =
-          named.text != null
-            ? String(named.text)
-            : f === 'plotchar' && styleArg
-              ? styleArg
-              : undefined
-        res.shapes.push({
-          bar,
+        const textArg = a(6, 'text')
+        const glyph = f === 'plotchar' ? styleArg || '●' : mapped?.glyph
+        const text = textArg != null && !isNa(textArg) ? String(textArg) : glyph
+        const sizeArg = a(9, 'size')
+        const tcol = a(7, 'textcolor')
+        const sh: PineShape = {
+          bar: at,
           text,
           color: colorArg(4, 'color', '#2962ff'),
-          position: loc === 'below' ? 'below' : 'above',
+          position: loc === 'below' || loc === 'bottom' ? 'below' : 'above',
           shape,
-        })
+        }
+        if (mapped) sh.pineShape = styleArg as PineShapeName
+        if (f === 'plotchar') sh.char = glyph
+        // location.absolute: the shape sits at the series' value.
+        if (loc === 'absolute' && typeof cond === 'number') sh.price = cond
+        if (typeof sizeArg === 'string' && (SIZES as string[]).includes(sizeArg)) sh.size = sizeArg as ShapeSize
+        if (isColor(tcol)) sh.textColor = normColor(tcol)
+        res.shapes.push(sh)
       }
       return null
     }
@@ -2276,11 +3236,7 @@ export function runPine(
       if (v instanceof PineEnum) return v.title
       return typeof v === 'number' ? fmtNum(v, a(1, 'format') as string | undefined) : String(v)
     }
-    if (f === 'str.format')
-      return String(a(0)).replace(/\{(\d+)(?:,\s*number\s*(?:,\s*([^}]*))?)?\}/g, (_m, k, fm) => {
-        const v = args[Number(k) + 1]
-        return typeof v === 'number' ? fmtNum(v, fm ? String(fm).trim() : undefined) : String(v ?? '')
-      })
+    if (f === 'str.format') return strFormat(String(a(0, 'formatString')), args.slice(1))
     if (f.startsWith('str.')) {
       const sv = String(a(0) ?? '')
       switch (f) {
@@ -2335,18 +3291,12 @@ export function runPine(
           }
         }
         case 'str.format_time': {
-          const d = new Date(an(0, 'time', candles[bar].t))
-          const p2 = (x: number) => String(x).padStart(2, '0')
-          const fmt = String(a(1, 'format', "yyyy-MM-dd'T'HH:mm:ssZ"))
-          return fmt
-            .replace(/yyyy/g, String(d.getUTCFullYear()))
-            .replace(/MM/g, p2(d.getUTCMonth() + 1))
-            .replace(/dd/g, p2(d.getUTCDate()))
-            .replace(/HH/g, p2(d.getUTCHours()))
-            .replace(/mm/g, p2(d.getUTCMinutes()))
-            .replace(/ss/g, p2(d.getUTCSeconds()))
-            .replace(/'T'/g, 'T')
-            .replace(/Z/g, '+0000')
+          const tz = a(2, 'timezone')
+          return fmtTime(
+            an(0, 'time', candles[bar].t),
+            String(a(1, 'format', "yyyy-MM-dd'T'HH:mm:ssZ")),
+            typeof tz === 'string' && tz ? tz : undefined,
+          )
         }
       }
     }
@@ -2722,6 +3672,8 @@ export function runPine(
         ? 'array'
         : rv instanceof PineMap
           ? 'map'
+          : rv instanceof PineMatrix
+            ? 'matrix'
           : rv instanceof DrawRef
             ? rv.kind
             : rt && /^(line|label|box|table|linefill|polyline)$/.test(rt)
@@ -2768,10 +3720,10 @@ export function runPine(
       const s = typeScore(first, want)
       return s < 0 ? -1 : 1 + s
     }
-    if (tc.k === 'map') return v instanceof PineMap ? 1 : -1
+    if (tc.k === 'map') return (t.startsWith('matrix') ? v instanceof PineMatrix : v instanceof PineMap) ? 1 : -1
     if (tc.k === 'draw') return v instanceof DrawRef && v.kind === t ? 2 : -1
     if (tc.k === 'prim') {
-      if (v instanceof PineObj || v instanceof PineArray || v instanceof PineMap || v instanceof DrawRef)
+      if (v instanceof PineObj || v instanceof PineArray || v instanceof PineMap || v instanceof PineMatrix || v instanceof DrawRef)
         return -1
       const ok =
         t === 'bool'
@@ -2864,6 +3816,7 @@ export function runPine(
       const known = [
         ...OTHER_FNS,
         ...ARRAY_FNS,
+        ...MATRIX_FNS,
         ...Object.keys(T).map((k) => 'ta.' + k),
         ...Object.keys(M).map((k) => 'math.' + k),
         ...fns.keys(),
@@ -3023,7 +3976,10 @@ export function runPine(
           const key = `${localScope ? scopePath : ''}:${s.name}`
           if (!varInit.has(key)) {
             varInit.add(key)
-            if (!localScope) varGlobals.add(s.name)
+            if (!localScope) {
+              varGlobals.add(s.name)
+              if (s.mode === 'varip') varipGlobals.add(s.name)
+            }
             store(m, s.name, evalExpr(s.e))
           }
           return NA
@@ -3128,6 +4084,62 @@ export function runPine(
       const arr = globals.get(k)
       if (arr && arr[bar] === undefined && arr[bar - 1] !== undefined) arr[bar] = arr[bar - 1]
     }
+    // The live bar again (another tick of the same bar): varip globals pick up
+    // where the previous run left them instead of the previous bar's value.
+    if (bar === n - 1 && varipGlobals.size && !opts.securityCtx) {
+      const kept = varipStore.get(varipKey)
+      if (kept && kept.t === candles[bar].t)
+        for (const k of varipGlobals) {
+          const arr = globals.get(k)
+          if (arr && kept.vals.has(k)) arr[bar] = kept.vals.get(k)
+        }
+    }
+  }
+  /**
+   * indicator(timeframe=): the whole script runs over that interval's bars
+   * (fetched by the page like a request.security() symbol) and its outputs
+   * line up with the chart's bars by time. Returns null until the bars arrive.
+   */
+  const runOnTimeframe = (tf: string, gaps: boolean): PineResult | null => {
+    const key = securityKey(normSymbol(opts.ticker ?? ''), tf)
+    secKeys.add(key)
+    const bars = opts.security?.[key]
+    if (!bars || !bars.length) {
+      secNeeds.set(key, { key, symbol: normSymbol(opts.ticker ?? ''), tf })
+      return null
+    }
+    const inner = runPine(source, bars, inputOverrides, {
+      ...opts,
+      period: tf,
+      tfRun: true,
+      maxMs: Math.max(200, deadline - Date.now()),
+    })
+    const al = alignSecurity(candles, bars, tfMs(tf), false, gaps)
+    const m = bars.length
+    const pick = <T>(src: ArrayLike<T> | undefined, fill: T): T[] | undefined =>
+      src ? Array.from({ length: n }, (_, i) => (al[i] >= 0 ? (src[al[i]] ?? fill) : fill)) : undefined
+    // A bar of the requested interval maps to the chart bars that close inside
+    // it; markers go on the first of them.
+    const firstChartBar = new Int32Array(m).fill(-1)
+    for (let i = n - 1; i >= 0; i--) if (al[i] >= 0) firstChartBar[al[i]] = i
+    const out: PineResult = {
+      ...inner,
+      timeframe: tf,
+      plots: inner.plots.map((p) => ({ ...p, values: pick(p.values, null)!, colors: pick(p.colors, undefined) })),
+      candles: inner.candles?.map((p) => ({ ...p, values: pick(p.values, null)!, colors: pick(p.colors, undefined) })),
+      shapes: inner.shapes.filter((s) => firstChartBar[s.bar] >= 0).map((s) => ({ ...s, bar: firstChartBar[s.bar] })),
+      fills: inner.fills?.map((f) => (f.colors ? { ...f, colors: pick(f.colors, undefined) } : f)),
+      bgcolors: pick(inner.bgcolors, undefined),
+      barcolors: pick(inner.barcolors, undefined),
+      alertconditions: inner.alertconditions?.map((al2) => ({ ...al2, values: pick(al2.values, null)! })),
+      securityKeys: [...new Set([...(inner.securityKeys ?? []), ...secKeys])],
+    }
+    // Trades happen on the requested bars; the chart's bar numbering differs.
+    if (inner.strategy) {
+      out.warnings = [...inner.warnings, 'timeframe= not applied to the strategy: trades use the chart interval']
+      delete out.strategy
+    }
+    return out
   }
   for (bar = 0; bar < n; bar++) {
     carry()
@@ -3141,6 +4153,20 @@ export function runPine(
       throw err
     }
     broker?.endBar(bar)
+    if (bar === 0 && pendingTf) {
+      const aligned = runOnTimeframe(pendingTf.tf, pendingTf.gaps)
+      if (aligned) return aligned
+      // No bars yet: carry on at the chart's interval and say so.
+      res.warnings.push(`timeframe= '${pendingTf.tf}': loading its bars, showing the chart interval meanwhile`)
+      pendingTf = null
+    }
+  }
+  if (n && varipGlobals.size && !opts.securityCtx) {
+    const vals = new Map<string, Val>()
+    for (const k of varipGlobals) vals.set(k, globals.get(k)?.[n - 1])
+    varipStore.set(varipKey, { t: candles[n - 1].t, vals })
+    // Keep the store small: scripts come and go.
+    if (varipStore.size > 64) varipStore.delete(varipStore.keys().next().value!)
   }
   if (broker) res.strategy = broker.report()
   if (fillsByKey.size)
@@ -3158,9 +4184,11 @@ export function runPine(
   res.plots = [...plotsByKey.values()].map(({ offset, ...p }) => {
     const values: Array<number | null> = new Array(n).fill(null)
     const colors = p.colors ? new Array<string | undefined>(n).fill(undefined) : undefined
+    // show_last=: only the newest bars keep their values.
+    const from = p.showLast ? Math.max(0, n - p.showLast) : 0
     for (let i = 0; i < n; i++) {
       const j = i + offset
-      if (j < 0 || j >= n) continue
+      if (j < from || j >= n) continue
       const v = p.values[i]
       values[j] = v == null || !Number.isFinite(v) ? null : v
       if (colors) colors[j] = p.colors![i]
@@ -3168,6 +4196,7 @@ export function runPine(
     return { ...p, values, colors }
   })
   res.inputs = [...inputKeys.values()]
+  if (logs.length) res.logs = logs
   return res
 }
 

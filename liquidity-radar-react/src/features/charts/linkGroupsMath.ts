@@ -13,6 +13,11 @@ export interface SyncOptions {
   interval: boolean
   /** The visible time range (scroll and zoom). */
   time: boolean
+  /**
+   * Drawings made on the main chart show on the group's other charts of the
+   * same symbol (drawings/sync). On by default: cells always mirrored them.
+   */
+  drawings: boolean
 }
 
 /** Scopes are separate workspaces: the main-chart layout and the Charts-tab grid. */
@@ -29,14 +34,25 @@ export interface LinkState {
  * leaves the others where they are until the user puts them in a group.
  */
 export const DEFAULT_GROUP: LinkGroup = null
-export const DEFAULT_OPTS: SyncOptions = { symbol: false, interval: false, time: true }
+export const DEFAULT_OPTS: SyncOptions = {
+  symbol: false,
+  interval: false,
+  time: true,
+  drawings: true,
+}
 
 const KEY_RE = /^(c|mc)\d{1,2}$/
 
 function cleanOpts(o: unknown): SyncOptions {
   const src = o && typeof o === 'object' ? (o as Record<string, unknown>) : {}
-  const pick = (k: keyof SyncOptions) => (typeof src[k] === 'boolean' ? (src[k] as boolean) : DEFAULT_OPTS[k])
-  return { symbol: pick('symbol'), interval: pick('interval'), time: pick('time') }
+  const pick = (k: keyof SyncOptions) =>
+    typeof src[k] === 'boolean' ? (src[k] as boolean) : DEFAULT_OPTS[k]
+  return {
+    symbol: pick('symbol'),
+    interval: pick('interval'),
+    time: pick('time'),
+    drawings: pick('drawings'),
+  }
 }
 
 /** Stored state, whatever shape it is in, as a valid LinkState. */
@@ -48,7 +64,8 @@ export function parseLinkState(raw: unknown): LinkState {
     for (const [k, v] of Object.entries(g as Record<string, unknown>)) {
       if (!KEY_RE.test(k)) continue
       if (v === null) groups[k] = null
-      else if (typeof v === 'string' && (LINK_GROUP_IDS as readonly string[]).includes(v)) groups[k] = v as LinkGroupId
+      else if (typeof v === 'string' && (LINK_GROUP_IDS as readonly string[]).includes(v))
+        groups[k] = v as LinkGroupId
     }
   }
   const o = src.opts && typeof src.opts === 'object' ? (src.opts as Record<string, unknown>) : {}

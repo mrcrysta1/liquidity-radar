@@ -2313,6 +2313,32 @@ plot(na(k) and s == "a" ? 1 : 0)`, c)
     // A longer script is cut when it is stored with the chart (and would no longer parse).
     ok('pine example fits the stored-script cap: ' + ex.name, ex.script.length <= P.MAX_SCRIPT, ex.script.length)
   })
+  // Pine Screener: a bundled example through the screener evaluator for three fake symbols.
+  {
+    const S = await import(src('features/screener/pineScreen.ts'))
+    const ma = PINE_EXAMPLES.find((x) => x.id === 'ex_ma_strategy')
+    const cfg = { script: ma.script, inputs: { Fast: 5, Slow: 12 }, condition: { kind: 'strategy', dir: 'any', within: 400 }, columns: [], closedBar: true, maxMs: 4000, tf: '1h' }
+    const fake = { AAAUSDT: mk(300), BBBUSDT: mk(300).map((k) => ({ ...k, o: k.o * 3, h: k.h * 3, l: k.l * 3, c: k.c * 3 })), CCCUSDT: mk(300).slice(0, 2) }
+    const rows = Object.entries(fake).map(([sym, bars]) => S.screenSymbol(runPine, cfg, sym, bars, sym === 'AAAUSDT' ? { symbol: sym, last: 42, pct: 1.5, qvol: 1 } : null))
+    eq('screener: one row per symbol, in order', rows.map((r) => r.symbol), Object.keys(fake))
+    ok('screener: the strategy example signals on the sine fixture', rows[0].match && (rows[0].signal === 'long' || rows[0].signal === 'short'), rows[0])
+    eq('screener: a ticker supplies price and 24h change', [rows[0].price, rows[0].pct], [42, 1.5])
+    near('screener: without a ticker the closed bar close is the price', rows[1].price, fake.BBBUSDT[298].c, 1e-9)
+    near('screener: 24h change from the candles (24 bars back at 1h)', rows[1].pct, ((fake.BBBUSDT[298].c - fake.BBBUSDT[274].c) / fake.BBBUSDT[274].c) * 100, 1e-9)
+    ok('screener: scaled prices give the same signal', rows[1].match === rows[0].match && rows[1].barsSince === rows[0].barsSince, rows[1])
+    ok('screener: a symbol with too few candles is an error row, not a throw', rows[2].error && !rows[2].match, rows[2])
+    const plotCfg = { ...cfg, condition: { kind: 'plot', plot: 'nope', op: 'gt', rhs: { kind: 'value', value: 0 } } }
+    const bad = S.screenSymbol(runPine, { ...plotCfg, script: 'indicator("b")\nplot(nope)' }, 'XUSDT', fake.AAAUSDT, null)
+    ok('screener: a script error is captured per symbol', /Undeclared identifier/.test(bad.error || ''), bad.error)
+    // Plot keys from the run itself feed the plot condition and the columns.
+    const r = runPine(ma.script, fake.AAAUSDT, cfg.inputs, {})
+    const [fast, slow] = r.plots.map((p) => p.key)
+    const cross = S.screenSymbol(runPine, { ...cfg, condition: { kind: 'plot', plot: fast, op: 'gt', rhs: { kind: 'plot', plot: slow } }, columns: [fast, slow] }, 'AAAUSDT', fake.AAAUSDT, null)
+    eq('screener: plot > plot matches the series on the closed bar', cross.match, r.plots[0].values[298] > r.plots[1].values[298])
+    near('screener: plot columns carry the closed-bar values', cross.values[0], r.plots[0].values[298], 1e-9)
+    const alert = S.screenSymbol(runPine, { ...cfg, condition: { kind: 'alert', index: 0 } }, 'AAAUSDT', fake.AAAUSDT, null)
+    ok('screener: alertcondition bars-since is a number on the fixture', typeof alert.barsSince === 'number', alert)
+  }
   // input.*() is evaluated once per call site; input() / input.source() stay per-bar series.
   {
     const memo = runPine('indicator("m")\nn = input.int(5, "N", group = "G1")\ns = input(close, "S")\nk = input.source(open, "K")\nplot(n)\nplot(s)\nplot(k)', long, { N: 7 })
@@ -2448,6 +2474,53 @@ plot(na(k) and s == "a" ? 1 : 0)`, c)
   const sm = res.find((x) => x.inst.uid === 's1')
   near('pine graph: SMA of a Pine plot', last(sm.outputs.v), (rs.at(-1) + rs.at(-2) + rs.at(-3)) / 3, 1e-9)
   eq('pine graph: an overlay on a Pine pane shares it', sm.host, 'g1')
+
+  // A script's input.source may read another indicator's output: indicator.ts
+  // binds the series (RunOptions.sources); a reference nothing resolves falls
+  // back to the source the script declares.
+  const srcScript = 'indicator("S")\nsrc = input.source(close, "Source")\nplot(ta.sma(src, 3), "S3")'
+  const ext = long.map((k) => k.v)
+  const pInst = { uid: 'g2', type: 'pine', params: {}, source: 'close', visible: true, script: srcScript, pineInputs: { Source: 's9.v' } }
+  const bound = P.pineLive(pInst, long, { 's9.v': ext })
+  const bo = bound.compute([], long, {})
+  near('pine sources: input.source reads the bound series', last(bo[bound.outputs[0].key]), (ext.at(-1) + ext.at(-2) + ext.at(-3)) / 3, 1e-9)
+  const unbound = P.pineLive({ ...pInst, uid: 'g3' }, long)
+  near('pine sources: an unbound reference falls back to the script default', last(unbound.compute([], long, {})[unbound.outputs[0].key]), last(M.sma(long.map((k) => k.c), 3)), 1e-9)
+  eq('pine sources: bindInputs drops a dangling reference only', P.bindInputs({ uid: 'x', type: 'pine', pineInputs: { Source: 's9.v', Length: 4 } }), { Length: 4 })
+  eq('pine sources: bindInputs keeps a bound one', P.bindInputs({ uid: 'x', type: 'pine', pineInputs: { Source: 's9.v' } }, { 's9.v': ext }), { Source: 's9.v' })
+  // The probe run (settings UI, legend before the first live result) has no indicator series: a bound input falls back rather than failing.
+  const metaBound = P.pineMeta({ uid: 'g2m', type: 'pine', script: srcScript, pineInputs: { Source: 's9.v' } })
+  eq('pine sources: pineMeta with a bound source keeps the inputs and plots, no error', [metaBound.status.error, metaBound.status.inputs.map((i) => i.key), metaBound.def.outputs.map((o) => o.label)], [undefined, ['Source'], ['S3']])
+  const tick2 = long.slice()
+  tick2[tick2.length - 1] = { ...tick2[tick2.length - 1], c: tick2[tick2.length - 1].c + 1 }
+  eq('pine sources: a tick with unchanged sources is throttled', P.pineLive(pInst, tick2, { 's9.v': ext }) === bound, true)
+  const ext2 = ext.slice()
+  ext2[ext2.length - 2] = ext2[ext2.length - 2] + 1000
+  ok('pine sources: a change in the bound series re-runs the script', P.pineLive(pInst, long, { 's9.v': ext2 }) !== bound)
+  // Through the graph: the SMA is computed first (defOf's dep) and handed to the script.
+  const gItems = [
+    { uid: 'g4', type: 'pine', params: {}, source: 'close', visible: true, script: srcScript, pineInputs: { Source: 's2.v' } },
+    { uid: 's2', type: 'sma', params: {}, source: 'close', visible: true },
+  ]
+  const gRes = computeAll(gItems, long, (i, cc, dep) => {
+    if (i.type !== 'pine') return smaDef
+    const d = dep('s2')
+    return P.pineLive(i, cc, d ? { 's2.v': d.outputs.v } : undefined)
+  }, (k, cc) => cc.map((x) => x.c))
+  const smaV = gRes.find((x) => x.inst.uid === 's2').outputs.v
+  const g4 = gRes.find((x) => x.inst.uid === 'g4')
+  near('pine graph: a script reading an SMA gets its values', last(g4.outputs[g4.def.outputs[0].key]), (smaV.at(-1) + smaV.at(-2) + smaV.at(-3)) / 3, 1e-9)
+  const CMP = await import(src('features/charts/indicators/compute.ts'))
+  eq('pine graph: a script reading an indicator keeps the set on the page', [CMP.readsPine(gItems), CMP.readsPine([gItems[1]])], [true, false])
+  // Plot display and the argument summary (registry).
+  const REG = await import(src('features/charts/indicators/registry.ts'))
+  eq('display: where each plot shows', [REG.showsIn({ display: 'pane' }, 'pane'), REG.showsIn({ display: 'pane' }, 'status_line'), REG.showsIn({ display: 'data_window' }, 'data_window'), REG.showsIn({ display: 'data_window' }, 'pane'), REG.showsIn({}, 'price_scale'), REG.showsIn({ display: 'none' }, 'pane'), REG.showsIn({ display: 'status_line' }, 'status_line'), REG.showsIn({ display: 'status_line' }, 'data_window')], [true, false, true, false, true, false, true, false])
+  eq('display: argument summary names params then the source', REG.instanceArgs(smaDef, { length: 5 }, 'close'), '5, close')
+  // indicator(precision=, format=) reach the def (read off the header; the run's values win when reported).
+  eq('format: precision and format off the header', P.scriptFormat('//@version=5\nindicator("P", overlay=true, precision=1, format=format.volume)\nplot(close)'), { precision: 1, format: 'volume' })
+  eq('format: strategy() header too, none when absent', [P.scriptFormat('strategy("S", precision=3)'), P.scriptFormat('indicator("X")\nx = 1 // precision=9')], [{ precision: 3 }, {}])
+  const fmtDef = P.pineLive({ uid: 'g5', type: 'pine', params: {}, source: 'close', visible: true, script: 'indicator("P", precision=2, format=format.percent)\nplot(close)' }, long)
+  eq('format: the live def carries them', [fmtDef.precision, fmtDef.format], [2, 'percent'])
 
   // Performance: a typical script over 5000 bars.
   const big = mk(5000)
@@ -2772,6 +2845,337 @@ plot(a * 10 + b)`,
     c,
   )
   eq('pine lib: repeated empty input titles stay separate', [lastOf(ri), ri.inputs.length], [12, 2])
+}
+
+// ------------------------------------------------- pine: language parity
+// timestamp()/time series, syminfo.*, session.*, input.price/time/text_area,
+// indicator() arguments (precision, format, timeframe=), plot/plotshape/
+// plotchar/hline/fill arguments, matrix.*, array gaps, alert()/log.*/
+// runtime.error → logs, str.format patterns, varip across re-runs.
+{
+  const { runPine, resetVarip, splitSymbol, tzOffsetMs, PineError } = await import(src('features/charts/pine/runtime.ts'))
+  const P = await import(src('features/charts/pine/indicator.ts'))
+  const T0 = 1_700_000_000_000 // 2023-11-14T22:13:20Z, a Tuesday
+  const c = Array.from({ length: 300 }, (_, i) => {
+    const o = 100 + Math.sin(i / 7) * 10 + i * 0.05
+    const cl = o + Math.cos(i / 3) * 2
+    return { t: T0 + i * 900_000, o, h: Math.max(o, cl) + 1, l: Math.min(o, cl) - 1, c: cl, v: 100 + (i % 9) }
+  })
+  const run = (s, o = {}, inputs = {}) =>
+    runPine('//@version=5\n' + s, c, inputs, { period: '15', ticker: 'BINANCE:BTCUSDT', ...o })
+  const lastOf = (r, i = 0) => r.plots[i].values[r.plots[i].values.length - 1]
+  const throws = (fn) => {
+    try {
+      fn()
+      return null
+    } catch (e) {
+      return e
+    }
+  }
+  const DAY = 86400000
+
+  // ---- a) time ----
+  const rt = run(`indicator("t")
+plot(timestamp(2024, 1, 15))
+plot(timestamp(2024, 1, 15, 9, 30))
+plot(timestamp("UTC-5", 2024, 1, 15, 9, 30))
+plot(timestamp("America/New_York", 2024, 1, 15, 9, 30))
+plot(timestamp("2024-01-15T09:30:00+0000"))
+plot(timestamp("2024-01-15"))
+plot(timestamp(year = 2024, month = 1, day = 15, hour = 1))
+plot(timestamp("2024-07-15T09:30:00-04:00"))`)
+  eq(
+    'pine time: timestamp() overloads',
+    rt.plots.map((p) => p.values[0]),
+    [
+      Date.UTC(2024, 0, 15),
+      Date.UTC(2024, 0, 15, 9, 30),
+      Date.UTC(2024, 0, 15, 14, 30),
+      Date.UTC(2024, 0, 15, 14, 30),
+      Date.UTC(2024, 0, 15, 9, 30),
+      Date.UTC(2024, 0, 15),
+      Date.UTC(2024, 0, 15, 1),
+      Date.UTC(2024, 6, 15, 13, 30),
+    ],
+  )
+  eq('pine time: tzOffsetMs reads UTC±h and IANA zones', [tzOffsetMs('UTC+3', 0), tzOffsetMs('GMT-5:30', 0), tzOffsetMs('Asia/Tokyo', 0), tzOffsetMs('Nope/Zone', 0)], [3 * 3600000, -5.5 * 3600000, 9 * 3600000, 0])
+  const before = Date.now()
+  const rs = run(`indicator("s")
+plot(timenow)
+plot(last_bar_time)
+plot(last_bar_index)
+plot(bar_index)
+plot(time_tradingday)
+plot(second)
+plot(weekofyear)
+plot(dayofweek == dayofweek.tuesday ? 1 : 0)
+plot(session.ismarket ? 1 : 0)
+plot(session.ispremarket or session.ispostmarket ? 1 : 0)
+plot(session.isfirstbar ? 1 : 0)
+plot(session.islastbar ? 1 : 0)
+plot(year(timestamp(2024, 1, 15)) * 100 + month(timestamp(2024, 1, 15)))
+plot(hour(timestamp(2024, 1, 15), "UTC+3"))
+plot(dayofweek(timestamp(2024, 1, 15)))
+plot(na(chart.left_visible_bar_time) ? 1 : 0)`)
+  ok('pine time: timenow is the run time', lastOf(rs) >= before && lastOf(rs) <= Date.now() + 1000, lastOf(rs))
+  eq('pine time: last_bar_time / last_bar_index / bar_index', [lastOf(rs, 1), lastOf(rs, 2), lastOf(rs, 3)], [c[299].t, 299, 299])
+  eq('pine time: time_tradingday is the UTC day start', rs.plots[4].values[0], Math.floor(T0 / DAY) * DAY)
+  eq('pine time: second / weekofyear on bar 0', [rs.plots[5].values[0], rs.plots[6].values[0]], [20, 46])
+  eq('pine time: dayofweek.tuesday on a Tuesday', rs.plots[7].values[0], 1)
+  eq('pine time: crypto session is market, never pre/post', [lastOf(rs, 8), lastOf(rs, 9)], [1, 0])
+  const dayChanges = c.filter((k, i) => i > 0 && Math.floor(k.t / DAY) !== Math.floor(c[i - 1].t / DAY)).length
+  eq('pine time: session.isfirstbar once per UTC day (+ bar 0)', rs.plots[10].values.filter((v) => v === 1).length, dayChanges + 1)
+  eq('pine time: session.islastbar on the bar before each new day', rs.plots[11].values.filter((v) => v === 1).length, c.filter((k) => Math.floor((k.t + 900000) / DAY) !== Math.floor(k.t / DAY)).length)
+  eq('pine time: year()/month()/hour(tz)/dayofweek() function forms', [lastOf(rs, 12), lastOf(rs, 13), lastOf(rs, 14)], [202401, 3, 2])
+  eq('pine time: chart.left_visible_bar_time is na without a range', lastOf(rs, 15), 1)
+  const rv = run('indicator("v")\nplot(chart.left_visible_bar_time)\nplot(chart.right_visible_bar_time)', { visible: { left: 5, right: 9 } })
+  eq('pine time: chart.*_visible_bar_time from the run options', [lastOf(rv), lastOf(rv, 1)], [5, 9])
+  const ry = run(`indicator("y")
+plot(syminfo.type == "crypto" ? 1 : 0)
+plot(syminfo.basecurrency == "BTC" and syminfo.currency == "USDT" ? 1 : 0)
+plot(syminfo.prefix == "BINANCE" and syminfo.description == "BTC / USDT" ? 1 : 0)
+plot(syminfo.timezone == "UTC" and syminfo.session == "24x7" and syminfo.volumetype == "base" ? 1 : 0)
+plot(syminfo.pointvalue)
+plot(str.length(syminfo.root))`)
+  eq('pine time: syminfo.* crypto values', ry.plots.map((p) => lastOf(ry, ry.plots.indexOf(p))), [1, 1, 1, 1, 1, 7])
+  eq('pine time: splitSymbol', [splitSymbol('BINANCE:ETHUSDT.P'), splitSymbol('SOLBTC'), splitSymbol('XYZ')], [{ base: 'ETH', quote: 'USDT' }, { base: 'SOL', quote: 'BTC' }, { base: 'XYZ', quote: '' }])
+
+  // ---- b) inputs ----
+  const ri = run(`indicator("i")
+lvl = input.price(100.5, "Level", inline = "a", tooltip = "tip", confirm = true, display = display.none)
+start = input.time(timestamp("2024-01-01"), "Start", confirm = true, tooltip = "t")
+notes = input.text_area("hello world", "Notes", tooltip = "x", display = display.all)
+len = input.int(5, "Len", minval = 1, maxval = 10, step = 2, inline = "b", tooltip = "t", display = display.none)
+f = input.float(1.5, "F", step = 0.5, minval = 0, maxval = 3)
+plot(lvl + len + f)
+plot(start)
+plot(str.length(notes))`)
+  eq('pine input: input.price / time / text_area kinds', ri.inputs.map((i) => i.type), ['float', 'int', 'string', 'int', 'float'])
+  eq('pine input: defaults', [ri.inputs[0].def, ri.inputs[1].def, ri.inputs[2].def], [100.5, Date.UTC(2024, 0, 1), 'hello world'])
+  eq('pine input: int/float keep minval/maxval/step', [ri.inputs[3].min, ri.inputs[3].max, ri.inputs[3].step, ri.inputs[4].step], [1, 10, 2, 0.5])
+  eq('pine input: values flow with inline/tooltip/confirm/display accepted', [lastOf(ri), lastOf(ri, 1), lastOf(ri, 2), ri.warnings], [107, Date.UTC(2024, 0, 1), 11, []])
+  const ro = run('indicator("o")\nplot(input.price(1, "L") + input.time(0, "T"))', {}, { L: 7, T: 3 })
+  eq('pine input: overrides reach input.price / input.time', lastOf(ro), 10)
+
+  // ---- c) indicator() / library() arguments, timeframe= ----
+  const rc = run(
+    'indicator("c", "C", overlay = false, format = format.volume, precision = 3, scale = scale.right, timeframe = "", timeframe_gaps = true, max_bars_back = 500, explicit_plot_zorder = true, calc_bars_count = 100)\nplot(close)',
+  )
+  eq('pine indicator(): precision/format stored, other arguments accepted', [rc.precision, rc.format, rc.warnings], [3, 'volume', []])
+  const rl = run('library("Lib", overlay = true)\nexport double(float x) => x * 2\nexport type P\n    float v\nplot(double(2))')
+  eq('pine library(): a standalone library compiles', [rl.library, rl.title, rl.overlay, lastOf(rl)], [true, 'Lib', true, 4])
+  const rtfNeed = run('indicator("h", timeframe = "60")\nplot(close)')
+  eq('pine timeframe=: asks for the bars and runs on the chart interval meanwhile', [rtfNeed.securityNeeds?.map((s) => s.key), rtfNeed.warnings.some((w) => /loading its bars/.test(w)), lastOf(rtfNeed)], [['BTCUSDT|60'], true, c[299].c])
+  // Hourly bars aggregated from the 15-minute fixture (4 per hour, aligned to the hour).
+  const hourly = []
+  for (const k of c) {
+    const h = Math.floor(k.t / 3600000) * 3600000
+    const last = hourly[hourly.length - 1]
+    if (!last || last.t !== h) hourly.push({ t: h, o: k.o, h: k.h, l: k.l, c: k.c, v: k.v })
+    else {
+      last.h = Math.max(last.h, k.h)
+      last.l = Math.min(last.l, k.l)
+      last.c = k.c
+      last.v += k.v
+    }
+  }
+  const sec = { 'BTCUSDT|60': hourly }
+  const rtf = run('indicator("h", timeframe = "60")\nplot(ta.sma(close, 2))\nplotshape(bar_index % 2 == 0, style = shape.circle)\nbgcolor(color.red)', { security: sec })
+  const smaH = hourly.map((k, i) => (i ? (k.c + hourly[i - 1].c) / 2 : null))
+  // Chart bar i closes at c[i].t + 15m; the hourly bar whose close is at or before that.
+  const hourIdx = (i) => hourly.findLastIndex((k) => k.t + 3600000 <= c[i].t + 900000)
+  const firstFull = c.findIndex((k, i) => hourIdx(i) === 1)
+  // The last chart bar shows the still-forming hourly bar (as request.security does).
+  eq('pine timeframe=: the run is marked and plots align by time (gaps on by default)', [rtf.timeframe, lastOf(rtf), rtf.plots[0].values[firstFull], rtf.plots[0].values[firstFull + 1]], ['60', smaH[hourly.length - 1], smaH[1], null])
+  ok('pine timeframe=: shapes land on the first chart bar of their hourly bar', rtf.shapes.length > 10 && rtf.shapes.every((s) => rtf.plots[0].values[s.bar] !== null || hourIdx(s.bar) === 0), rtf.shapes.length)
+  ok('pine timeframe=: bgcolor aligned per chart bar', rtf.bgcolors && rtf.bgcolors[firstFull] !== undefined)
+  const rtfNoGaps = run('indicator("h", timeframe = "60", timeframe_gaps = false)\nplot(ta.sma(close, 2))', { security: sec })
+  eq('pine timeframe=: timeframe_gaps=false repeats the value until the next closes', rtfNoGaps.plots[0].values[firstFull + 1], smaH[1])
+  const rtfLow = run('indicator("h", timeframe = "5")\nplot(close)')
+  ok('pine timeframe=: a lower interval is not applied and says so', rtfLow.warnings.some((w) => /not applied/.test(w)))
+
+  // ---- d) plot / plotshape / plotchar / plotarrow / hline / fill arguments ----
+  const rp = run(`indicator("p")
+a = plot(close, "a", display = display.none, trackprice = true, show_last = 10, histbase = 50, join = true, editable = false, force_overlay = false)
+b = plot(open, "b", color.red, 2, plot.style_line, false, 0, 1, true, true, 0, display.all)
+plotshape(close, "abs", shape.xcross, location.absolute, color.red, 0, "hi", color.white, true, size.small)
+plotshape(bar_index == 5, "d", style = shape.diamond, location = location.top)
+plotshape(bar_index == 6, "c", style = shape.cross, location = location.bottom)
+plotshape(bar_index == 7, "f", style = shape.flag)
+plotshape(bar_index == 8, "l", style = shape.labelup, location = location.belowbar, text = "L")
+plotchar(bar_index == 9, "x", "X", location.top, color.blue)
+plotchar(bar_index == 10, "y", char = "▲", text = "T", textcolor = color.red)
+plotarrow(bar_index == 11 ? 1 : bar_index == 12 ? -1 : 0, "ar", offset = 1, minheight = 5, maxheight = 100)
+plotshape(bar_index == 13, "none", display = display.none)
+hline(50, "h", color.gray, hline.style_solid, 3, editable = false)
+hline(60, "hidden", display = display.none)
+fill(a, b, 110, 90, color.green, color.red, "grad", fillgaps = true)
+fill(a, b, color.blue, display = display.none)`)
+  const pa = rp.plots[0]
+  eq('pine plot: display/trackprice/show_last/histbase stored', [pa.display, pa.trackprice, pa.showLast, pa.histbase, rp.plots[1].display], ['none', true, 10, 50, 'all'])
+  eq('pine plot: show_last keeps only the newest bars', pa.values.filter((v) => v !== null).length, 10)
+  eq('pine plot: positional offset (8th argument) shifts the series', rp.plots[1].values[299], c[298].o)
+  const sAbs = rp.shapes.filter((s) => s.pineShape === 'xcross')
+  eq('pine plotshape: location.absolute carries the value, size/text/textcolor kept', [sAbs.length, sAbs[0].price, sAbs[0].size, sAbs[0].text, sAbs[0].textColor, sAbs[0].shape], [300, c[0].c, 'small', 'hi', '#ffffff', 'circle'])
+  const by = (bar) => rp.shapes.find((s) => s.bar === bar && s.pineShape !== 'xcross')
+  eq('pine plotshape: diamond / cross / flag / labelup map to markers with glyphs', [by(5).shape, by(5).text, by(5).position, by(6).shape, by(6).text, by(6).position, by(7).shape, by(7).text, by(8).shape, by(8).text], ['square', '◆', 'above', 'circle', '+', 'below', 'square', '⚑', 'arrowUp', 'L'])
+  eq('pine plotchar: the char shows as the marker text', [by(9).char, by(9).text, by(9).position, by(10).char, by(10).text, by(10).textColor], ['X', 'X', 'above', '▲', 'T', '#f23645'])
+  eq('pine plotarrow: up/down with offset', [by(12)?.shape, by(12)?.pineShape, by(13)?.shape], ['arrowUp', 'arrowup', 'arrowDown'])
+  eq('pine plotshape: display=none draws nothing', rp.shapes.some((s) => s.bar === 13 && s.pineShape !== 'xcross' && s.shape !== 'arrowDown'), false)
+  eq('pine hline: linewidth and display', [rp.hlines[0].linewidth, rp.hlines[0].style, rp.hlines[1].display], [3, 'solid', 'none'])
+  ok('pine fill: gradient form shades per bar between the two colours', rp.fills[0].colors && rp.fills[0].colors.filter(Boolean).length > 250 && /^rgba\(/.test(rp.fills[0].colors.find(Boolean)), rp.fills[0].colors?.[5])
+  eq('pine fill: title and display=none', [rp.fills[0].title, rp.fills[1].display, rp.warnings], ['grad', 'none', []])
+  // The page side: hidden plots/fills/hlines leave the pane; trackprice adds a dotted line.
+  const built = P.pineMeta({ uid: 'u-disp', type: 'pine', script: '//@version=5\n' + `indicator("p")
+a = plot(close, "a", display = display.none, trackprice = true)
+b = plot(open, "b")
+hline(60, "hidden", display = display.none)
+hline(50, "shown")
+fill(a, b, color.blue, display = display.none)` })
+  eq('pine page: display=none hides plot/fill/hline, trackprice draws a dotted guide', [built.def.outputs.map((o) => o.label), built.def.hlines.map((h) => [h.title, h.style])], [['b'], [['shown', 'dashed'], ['', 'dotted']]])
+  const absBuilt = P.pineMeta({ uid: 'u-abs', type: 'pine', script: '//@version=5\nindicator("q", overlay = true)\nplotshape(close * 2, "s", shape.circle, location.absolute)' })
+  const mk = absBuilt.def.outputs.find((o) => o.key === 'shapes')
+  ok('pine page: an absolute shape sits at its value, not the bar high', mk && mk.markers.length > 0 && mk.markers.every((m) => m.i >= 0), mk?.markers.length)
+
+  // ---- e) matrix.* and the array gaps ----
+  const rm = run(`indicator("m")
+var m = matrix.new<float>(2, 3, 0)
+if bar_index == 0
+    matrix.set(m, 0, 0, 1)
+    m.set(0, 1, 2)
+    m.set(0, 2, 3)
+    m.set(1, 0, 4)
+    m.set(1, 1, 5)
+    m.set(1, 2, 6)
+plot(matrix.rows(m) * 10 + matrix.columns(m))
+plot(matrix.get(m, 1, 2) + m.get(0, 0))
+plot(array.sum(matrix.row(m, 1)) * 100 + array.sum(matrix.col(m, 2)))
+plot(matrix.sum(m) * 1000 + matrix.avg(m) * 100 + matrix.min(m) * 10 + matrix.max(m))
+t = matrix.transpose(m)
+plot(matrix.rows(t) * 10 + matrix.columns(t))
+sq = matrix.new<float>(2, 2, 0)
+sq.set(0, 0, 1)
+sq.set(0, 1, 2)
+sq.set(1, 0, 3)
+sq.set(1, 1, 4)
+plot(matrix.det(sq))
+plot(matrix.is_square(sq) and not matrix.is_square(m) ? 1 : 0)
+plot(matrix.elements_count(m))
+cp = matrix.copy(m)
+matrix.add_row(cp, 2, array.from(7, 8, 9))
+matrix.add_col(cp)
+plot(matrix.rows(cp) * 10 + matrix.columns(cp))
+removed = matrix.remove_row(cp, 0)
+plot(array.get(removed, 2) * 10 + matrix.rows(cp))
+rc = matrix.copy(m)
+matrix.reshape(rc, 3, 2)
+plot(matrix.rows(rc) * 10 + matrix.columns(rc) + matrix.get(rc, 2, 1) * 100)
+cc = matrix.copy(m)
+matrix.concat(cc, m)
+plot(matrix.rows(cc))
+so = matrix.copy(m)
+matrix.sort(so, 0, order.descending)
+plot(matrix.get(so, 0, 0))
+rv = matrix.copy(m)
+matrix.reverse(rv)
+plot(matrix.get(rv, 0, 0))
+fl = matrix.new<float>(2, 2, 0)
+matrix.fill(fl, 7)
+plot(matrix.sum(fl))
+mm = matrix.mult(sq, sq)
+plot(matrix.get(mm, 1, 1))
+sw = matrix.copy(sq)
+matrix.swap_rows(sw, 0, 1)
+plot(matrix.get(sw, 0, 0) + matrix.trace(sq))`)
+  eq(
+    'pine matrix: new/get/set/rows/columns/row/col/sum/avg/min/max/transpose/det/is_square/elements_count',
+    rm.plots.slice(0, 8).map((p) => lastOf(rm, rm.plots.indexOf(p))),
+    [23, 7, 1500 + 9, 21000 + 350 + 10 + 6, 32, -2, 1, 6],
+  )
+  eq(
+    'pine matrix: add_row/add_col/remove_row/reshape/concat/sort/reverse/fill/mult/swap_rows/trace',
+    rm.plots.slice(8).map((p) => lastOf(rm, rm.plots.indexOf(p))),
+    [34, 32, 32 + 600, 4, 4, 6, 28, 22, 3 + 5],
+  )
+  const bad = throws(() => run('indicator("m")\nm = matrix.new<float>(2, 2, 0)\nplot(matrix.get(m, 2, 0))'))
+  ok('pine matrix: out-of-range row is a Pine error', bad instanceof PineError && /Row index 2/.test(bad.message), bad?.message)
+  const ra = run(`indicator("a")
+s = array.from(1, 3, 5, 7)
+plot(array.binary_search(s, 5) * 100 + (array.binary_search(s, 4) + 1) * 10 + array.binary_search_leftmost(s, 4))
+plot(array.binary_search_rightmost(s, 8) * 10 + array.binary_search_rightmost(array.from(1, 3, 3, 5), 3))
+plot(array.variance(array.from(1, 2, 3, 4)))
+plot(array.mode(array.from(1, 2, 2, 3)))
+plot(array.covariance(array.from(1, 2, 3), array.from(2, 4, 6)))
+plot(array.percentile_nearest_rank(array.from(1, 2, 3, 4, 5, 6, 7, 8, 9, 10), 50) * 10 + array.percentile_linear_interpolation(array.from(1, 2, 3, 4), 50))
+plot(array.sum(array.abs(array.from(-1, -2, 3))))
+plot((array.every(array.from(true, true)) ? 1 : 0) + (array.some(array.from(false, true)) ? 10 : 0))
+plot(array.range(array.from(1, 9, 4)))
+plot(array.get(array.sort_indices(array.from(3, 1, 2)), 0) * 100 + array.get(array.sort_indices(array.from(3, 1, 2)), 1) * 10 + array.get(array.sort_indices(array.from(3, 1, 2)), 2))
+plot(array.percentrank(array.from(1, 2, 3, 4), 1))
+z = array.standardize(array.from(1, 2, 3))
+plot(array.get(z, 0) * 100 + array.get(z, 1) * 10 + array.get(z, 2))`)
+  eq(
+    'pine array: binary_search*/variance/mode/covariance/percentile*/abs/every/some/range/sort_indices/percentrank/standardize',
+    ra.plots.map((p) => Math.round(lastOf(ra, ra.plots.indexOf(p)) * 1000) / 1000),
+    [201, 32, 1.25, 2, 1.333, 52.5, 6, 11, 8, 120, 50, -121.25],
+  )
+
+  // ---- f) alert() / log.* → logs, runtime.error, str.format ----
+  const rg = run(`indicator("logs")
+alert("price " + str.tostring(close, "#.##"), alert.freq_once_per_bar)
+log.info("bar {0} close {1,number,#.#}", bar_index, close)
+if bar_index == 3
+    log.warning("w")
+if bar_index == 4
+    log.error("e")
+plot(close)`)
+  const alerts = rg.logs.filter((l) => l.level === 'alert')
+  eq('pine logs: alert() fires once, on the last bar, with the script title', [alerts.length, alerts[0].bar, alerts[0].t, alerts[0].script, alerts[0].msg.startsWith('price ')], [1, 299, c[299].t, 'logs', true])
+  // "#.#": one decimal, dropped when it is 0.
+  const f1 = (v) => v.toFixed(1).replace(/\.0$/, '')
+  eq('pine logs: log.info on every bar, formatted', [rg.logs.length, rg.logs.filter((l) => l.level === 'info').length, rg.logs.find((l) => l.bar === 7 && l.level === 'info').msg], [303, 300, 'bar 7 close ' + f1(c[7].c)])
+  eq('pine logs: warning / error levels', [rg.logs.find((l) => l.level === 'warn')?.bar, rg.logs.find((l) => l.level === 'error')?.bar], [3, 4])
+  eq('pine logs: no ignored-function warnings for alert/log', rg.warnings, [])
+  const big = run('indicator("big")\nlog.info("x")\nlog.info("y")\nplot(close)')
+  eq('pine logs: ring buffer of 500 per run keeps the newest', [big.logs.length, big.logs[499].bar, big.logs[0].bar], [500, 299, 50])
+  const re = throws(() => run('indicator("re")\nif bar_index == 10\n    runtime.error("boom at " + str.tostring(bar_index))\nplot(close)'))
+  eq('pine logs: runtime.error is a Pine error at its line', [re instanceof PineError, /boom at 10$/.test(re?.message), re?.line], [true, true, 4])
+  const rf = run(`indicator("fmt")
+t = timestamp(2024, 3, 5, 14, 7, 9)
+plot(str.length(str.format("{0,number,#.##}|{1,date}|{1,date,dd MMM yyyy}|{1,time}|{2,number,percent}|{3,number,integer}|'{'x'}'|it''s|{4}", 3.14159, t, 0.256, 2.7, "s")))
+s = str.format("{0,number,#.##}|{1,date}|{1,date,dd MMM yyyy}|{1,time}|{2,number,percent}|{3,number,integer}|'{'x'}'|it''s|{4}", 3.14159, t, 0.256, 2.7, "s")
+plot(s == "3.14|2024-03-05|05 Mar 2024|14:07:09|26%|3|{x}|it's|s" ? 1 : 0)
+plot(str.format_time(t, "yyyy-MM-dd HH:mm", "UTC+2") == "2024-03-05 16:07" ? 1 : 0)
+plot(str.format_time(t, "EEE d MMMM h:mm a") == "Tue 5 March 2:07 PM" ? 1 : 0)`)
+  eq('pine str.format: number/date/time patterns and quoting', [lastOf(rf, 1), lastOf(rf, 2), lastOf(rf, 3)], [1, 1, 1])
+  // The page pushes a run's logs into the shared buffer, replacing the script's older ones.
+  const L = await import(src('features/charts/pine/logs.ts'))
+  L.clearPineLogs()
+  let seen = 0
+  const off = L.onPineLog(() => seen++)
+  L.pushPineLog({ t: 1, bar: 0, level: 'info', msg: 'a', script: 'S' })
+  L.pushPineLogs([{ t: 2, bar: 1, level: 'warn', msg: 'b', script: 'S' }, { t: 3, bar: 1, level: 'error', msg: 'c', script: 'Other' }])
+  L.clearPineLogs('S')
+  eq('pine logs: buffer push / clear by script / listeners', [L.getPineLogs().map((l) => l.msg), seen], [['c'], 3])
+  for (let i = 0; i < 600; i++) L.pushPineLog({ t: i, bar: i, level: 'info', msg: String(i), script: 'R' })
+  eq('pine logs: the shared buffer holds the newest 500', [L.getPineLogs().length, L.getPineLogs()[499].msg], [500, '599'])
+  off()
+  L.clearPineLogs()
+
+  // ---- g) varip: persists across re-runs of the same last bar ----
+  resetVarip()
+  const vs = 'indicator("vp")\nvarip int ticks = 0\nvar int bars = 0\nticks += 1\nbars += 1\nplot(ticks)\nplot(bars)'
+  const v1 = run(vs)
+  const v2 = run(vs)
+  const v3 = run(vs)
+  eq('pine varip: history behaves like var; the live bar resumes from the previous run', [lastOf(v1), lastOf(v2), lastOf(v3), lastOf(v3, 1)], [300, 301, 302, 300])
+  const c2 = c.concat([{ ...c[299], t: c[299].t + 900000 }])
+  const v4 = runPine('//@version=5\n' + vs, c2, {}, { period: '15', ticker: 'BINANCE:BTCUSDT' })
+  eq('pine varip: a new bar starts from the committed value again', lastOf(v4), 301)
+  const v5 = run(vs, { ticker: 'ETHUSDT' })
+  eq('pine varip: another chart has its own store', lastOf(v5), 300)
+  resetVarip()
+  eq('pine varip: resetVarip forgets', lastOf(run(vs)), 300)
 }
 
 // ------------------------------------------------- per-panel indicator stores
@@ -5378,15 +5782,15 @@ plot(a * 10 + b)`,
   const L = await import(src('features/charts/linkGroupsMath.ts'))
   // Stored state: junk falls back to defaults; bad keys and groups are dropped.
   const d = L.parseLinkState(null)
-  eq('link: default opts', d.opts.layout, { symbol: false, interval: false, time: true })
+  eq('link: default opts', d.opts.layout, { symbol: false, interval: false, time: true, drawings: true })
   eq('link: default groups empty', d.groups, {})
   const p = L.parseLinkState({
     groups: { c1: 'B', mc0: null, mc2: 'Z', foo: 'A', c99x: 'A' },
     opts: { layout: { symbol: true, time: 'yes' }, mc: 7 },
   })
   eq('link: parsed groups', p.groups, { c1: 'B', mc0: null })
-  eq('link: parsed opts keep good bools', p.opts.layout, { symbol: true, interval: false, time: true })
-  eq('link: junk scope opts default', p.opts.mc, { symbol: false, interval: false, time: true })
+  eq('link: parsed opts keep good bools', p.opts.layout, { symbol: true, interval: false, time: true, drawings: true })
+  eq('link: junk scope opts default', p.opts.mc, { symbol: false, interval: false, time: true, drawings: true })
   eq('link: unset key starts unlinked', L.groupOf(p.groups, 'c3'), null)
   eq('link: explicit none stays none', L.groupOf(p.groups, 'mc0'), null)
   // Removing grid panel 1 of 4: panels 2 and 3 move up with their groups.
@@ -5844,7 +6248,7 @@ plot(a * 10 + b)`,
   }
   const bracket = (b, i) => {
     if (i === 0) {
-      b.entry('L', 1)
+      b.entry({ id: 'L', side: 1 })
       b.exit({ id: 'X', from: 'L', profit: 3, loss: 4 })
     }
   }
@@ -5856,12 +6260,12 @@ plot(a * 10 + b)`,
   eq('broker: summary counts the loss', [dn.summary.totalTrades, dn.summary.losses, dn.summary.winRate, dn.summary.netProfit], [1, 1, 0, -4])
   const lim = runBroker(
     [bar(0, 100, 101, 99, 100), bar(1, 100, 101, 99, 100), bar(2, 97, 99, 90, 92)],
-    (b, i) => i === 0 && b.entry('B', 1, 1, 98),
+    (b, i) => i === 0 && b.entry({ id: 'B', side: 1, qty: 1, limit: 98 }),
   )
   eq('broker: buy limit gapped through fills at the open', [lim.trades[0].entryBar, lim.trades[0].entryPrice], [2, 97])
   const stp = runBroker(
     [bar(0, 100, 101, 99, 100), bar(1, 100, 106, 99, 105)],
-    (b, i) => i === 0 && b.entry('B', 1, 2, undefined, 103),
+    (b, i) => i === 0 && b.entry({ id: 'B', side: 1, qty: 2, stop: 103 }),
     { slippage: 1 },
   )
   eq('broker: buy stop fills at the level plus slippage', [stp.trades[0].entryPrice, stp.trades[0].qty], [104, 2])
@@ -5869,7 +6273,7 @@ plot(a * 10 + b)`,
     [bar(0, 100, 100, 100, 100), bar(1, 100, 110, 100, 110), bar(2, 110, 111, 104, 105)],
     (b, i) => {
       if (i === 0) {
-        b.entry('L', 1)
+        b.entry({ id: 'L', side: 1 })
         b.exit({ id: 'T', from: 'L', trailPoints: 5, trailOffset: 3 })
       }
     },
@@ -5911,6 +6315,246 @@ plot(close)`, k).strategy
   eq('strategy: process_orders_on_close fills at the signal bar close', [poc.trades[0].entryBar, poc.trades[0].entryPrice], [0, 10])
   const ind = runPine('indicator("i")\nstrategy.entry("L", strategy.long)\nplot(close)', k)
   eq('strategy: orders in an indicator are a warning', [ind.warnings, ind.strategy], [['strategy.entry'], undefined])
+
+  // strategy-parity: partial exits, stop-limit, OCA, FIFO/ANY, risk rules,
+  // margin, commission types, trade-list functions. Flat bars (o=h=l=c)
+  // unless a range matters.
+  const flat = (i, p, t = i * 60000) => ({ t, o: p, h: p, l: p, c: p, v: 1 })
+  const strat = (body, bars, head = '', opts = {}) =>
+    runPine(`strategy("t", initial_capital=1000${head})\n${body}\nplot(close)`, bars, {}, opts).strategy
+  const tr = (s) => s.trades.map((t) => [t.entryId, t.exitId ?? null, t.qty, t.entryPrice, t.exitPrice ?? null, t.profit, !!t.open])
+
+  // Partial exits: qty_percent closes half, qty closes one more, the rest stays open.
+  const px = strat(`if bar_index == 0
+    strategy.entry("L", strategy.long, qty=4)
+    strategy.exit("TP1", "L", qty_percent=50, limit=12)
+    strategy.exit("TP2", "L", qty=1, limit=14)`, [flat(0, 10), bar(1, 10, 12, 10, 11), bar(2, 11, 15, 11, 14), flat(3, 14)])
+  eq('strategy: exit qty_percent then qty, remainder open', tr(px), [['L', 'TP1', 2, 10, 12, 4, false], ['L', 'TP2', 1, 10, 14, 4, false], ['L', null, 1, 10, null, 4, true]])
+  const pxPos = runPine(`strategy("t")
+if bar_index == 0
+    strategy.entry("L", strategy.long, qty=4)
+    strategy.exit("TP1", "L", qty_percent=50, limit=12)
+plot(strategy.position_size)`, [flat(0, 10), bar(1, 10, 12, 10, 11), flat(2, 11)])
+  eq('strategy: position_size after a partial exit', pxPos.plots[0].values, [0, 2, 2])
+
+  // Stop-limit entries: the stop arms the limit; it fills where the path then reaches the limit.
+  const sl1 = strat(`if bar_index == 0
+    strategy.entry("B", strategy.long, stop=103, limit=104)`, [bar(0, 100, 101, 99, 100), bar(1, 100, 106, 99, 105)])
+  eq('strategy: stop-limit fills at the stop when it is already inside the limit', [sl1.trades[0].entryBar, sl1.trades[0].entryPrice], [1, 103])
+  const sl2 = strat(`if bar_index == 0
+    strategy.entry("B", strategy.long, stop=103, limit=102)`, [bar(0, 100, 101, 99, 100), bar(1, 100, 106, 99, 105), bar(2, 105, 105, 101, 102)])
+  eq('strategy: stop-limit waits for the limit after the stop', [sl2.trades.length, sl2.trades[0].entryBar, sl2.trades[0].entryPrice], [1, 2, 102])
+  const slo = strat(`if bar_index == 0
+    strategy.order("S", strategy.short, stop=97, limit=96)`, [bar(0, 100, 101, 99, 100), bar(1, 100, 101, 94, 95)])
+  eq('strategy: strategy.order sell stop-limit fills at the stop', [slo.trades[0].dir, slo.trades[0].entryPrice], ['short', 97])
+
+  // Entry fill rules: a limit the open gaps through fills at the open; a stop gapped fills at the open.
+  const gapStop = strat(`if bar_index == 0
+    strategy.entry("B", strategy.long, stop=103)`, [flat(0, 100), bar(1, 105, 106, 104, 105)])
+  eq('strategy: buy stop gapped through fills at the open', gapStop.trades[0].entryPrice, 105)
+  const limT = strat(`if bar_index == 0
+    strategy.entry("B", strategy.long, limit=98)`, [flat(0, 100), bar(1, 100, 101, 97, 100)])
+  eq('strategy: buy limit fills at the limit when the range touches it', limT.trades[0].entryPrice, 98)
+
+  // OCA groups.
+  const ocaBars = [bar(0, 100, 101, 99, 100), bar(1, 100, 106, 99, 105), bar(2, 97, 99, 90, 92)]
+  const ocaC = strat(`if bar_index == 0
+    strategy.entry("A", strategy.long, limit=98, oca_name="G", oca_type=strategy.oca.cancel)
+    strategy.entry("B", strategy.long, stop=103, oca_name="G", oca_type=strategy.oca.cancel)`, ocaBars, ', pyramiding=2')
+  eq('strategy: oca cancel drops the other order when one fills', tr(ocaC).map((t) => t[0]), ['B'])
+  const ocaN = strat(`if bar_index == 0
+    strategy.entry("A", strategy.long, limit=98, oca_name="G", oca_type=strategy.oca.none)
+    strategy.entry("B", strategy.long, stop=103, oca_name="G", oca_type=strategy.oca.none)`, ocaBars, ', pyramiding=2')
+  eq('strategy: oca none leaves both', tr(ocaN).map((t) => [t[0], t[3]]), [['B', 103], ['A', 97]])
+  const ocaR = strat(`if bar_index == 0
+    strategy.entry("A", strategy.long, qty=1, limit=99, oca_name="G", oca_type=strategy.oca.reduce)
+    strategy.entry("B", strategy.long, qty=3, stop=103, oca_name="G", oca_type=strategy.oca.reduce)`, ocaBars, ', pyramiding=2')
+  eq('strategy: oca reduce shrinks the other order by the filled contracts', tr(ocaR).map((t) => [t[0], t[2], t[3]]), [['A', 1, 99], ['B', 2, 103]])
+
+  // close_entries_rule: FIFO closes the oldest trade whatever the exit names; ANY closes the named one.
+  const fifoSrc = `if bar_index == 0
+    strategy.entry("L1", strategy.long)
+if bar_index == 1
+    strategy.entry("L2", strategy.long)
+if bar_index == 2
+    strategy.close("L2")`
+  const steps = [flat(0, 10), flat(1, 11), flat(2, 12), flat(3, 13)]
+  eq('strategy: FIFO closes the oldest entry', tr(strat(fifoSrc, steps, ', pyramiding=2'))[0], ['L1', 'L2', 1, 11, 13, 2, false])
+  eq('strategy: ANY closes the named entry', tr(strat(fifoSrc, steps, ', pyramiding=2, close_entries_rule="ANY"'))[0], ['L2', 'L2', 1, 12, 13, 1, false])
+
+  // strategy.close qty / qty_percent / comment, close_all(immediately), cancel.
+  const cq = strat(`if bar_index == 0
+    strategy.entry("L", strategy.long, qty=3)
+if bar_index == 1
+    strategy.close("L", qty=1, comment="part")`, steps)
+  eq('strategy: close qty closes part with its comment', [tr(cq)[0], cq.trades[0].exitComment, tr(cq)[1][2]], [['L', 'L', 1, 11, 12, 1, false], 'part', 2])
+  const cp = strat(`if bar_index == 0
+    strategy.entry("L", strategy.long, qty=4)
+if bar_index == 1
+    strategy.close("L", qty_percent=25)`, steps)
+  eq('strategy: close qty_percent', [cp.trades[0].qty, cp.trades[1].qty], [1, 3])
+  const ca = strat(`if bar_index == 0
+    strategy.entry("L", strategy.long)
+if bar_index == 2
+    strategy.close_all(comment="bye", immediately=true)`, steps)
+  eq('strategy: close_all(immediately) fills at that bar close', [ca.trades[0].exitBar, ca.trades[0].exitPrice, ca.trades[0].exitId, ca.trades[0].exitComment], [2, 12, 'Close all', 'bye'])
+  const cn = strat(`if bar_index == 0
+    strategy.entry("B", strategy.long, limit=98)
+if bar_index == 1
+    strategy.cancel("B")`, [flat(0, 100), flat(1, 100), flat(2, 97)])
+  eq('strategy: cancel by id removes the working order', cn.trades.length, 0)
+
+  // Sizing: fixed / cash / percent_of_equity; slippage in ticks; the three commission types.
+  const cash = strat(`if bar_index == 0
+    strategy.entry("L", strategy.long)`, steps, ', default_qty_type=strategy.cash, default_qty_value=500')
+  eq('strategy: cash sizing = cash / close at placement', cash.trades[0].qty, 50)
+  const fixed = strat(`if bar_index == 0
+    strategy.entry("L", strategy.long)`, steps, ', default_qty_type=strategy.fixed, default_qty_value=7')
+  eq('strategy: fixed sizing', fixed.trades[0].qty, 7)
+  // 10 % of 1000 equity at close 10 = 10 contracts; the second entry sizes off
+  // the equity after the first trade's gain (1000 + 10 × 1 = 1010 → 10.1 at close 10? no:
+  // placed on bar 2 at close 12: 1010 × 10 % / 12).
+  const poe = strat(`if bar_index == 0 or bar_index == 2
+    strategy.entry("L", strategy.long)
+if bar_index == 1
+    strategy.close("L")`, steps, ', default_qty_type=strategy.percent_of_equity, default_qty_value=10')
+  near('strategy: percent_of_equity sizing follows the equity', poe.trades[0].qty, 10)
+  near('strategy: percent_of_equity resizes after a gain', poe.trades[1].qty, (1010 * 0.1) / 12)
+  const slp = strat(`if bar_index == 0
+    strategy.entry("L", strategy.long)
+if bar_index == 1
+    strategy.close("L")`, steps, ', slippage=2', { mintick: 0.5 })
+  eq('strategy: slippage in ticks on both market fills', [slp.trades[0].entryPrice, slp.trades[0].exitPrice], [12, 11])
+  const cPct = strat(`if bar_index == 0
+    strategy.entry("L", strategy.long)
+if bar_index == 1
+    strategy.close("L")`, steps, ', commission_type=strategy.commission.percent, commission_value=1')
+  near('strategy: percent commission on entry and exit', cPct.trades[0].profit, 1 - 0.11 - 0.12)
+  near('strategy: commission paid total', cPct.summary.commission, 0.23)
+  const cCon = strat(`if bar_index == 0
+    strategy.entry("L", strategy.long, qty=2)
+if bar_index == 1
+    strategy.close("L")`, steps, ', commission_type=strategy.commission.cash_per_contract, commission_value=0.5')
+  eq('strategy: cash per contract commission', [cCon.trades[0].profit, cCon.trades[0].commission], [0, 2])
+  const cOrd = strat(`if bar_index == 0
+    strategy.entry("L", strategy.long, qty=5)
+if bar_index == 1
+    strategy.close("L")`, steps, ', commission_type=strategy.commission.cash_per_order, commission_value=0.75')
+  eq('strategy: cash per order commission is flat whatever the size', [cOrd.trades[0].profit, cOrd.trades[0].commission], [5 - 1.5, 1.5])
+
+  // Trade-list functions and the new strategy.* variables.
+  const tl = runPine(`strategy("t", initial_capital=1000, currency=currency.USDT)
+if bar_index == 0
+    strategy.entry("L", strategy.long, comment="in")
+if bar_index == 1
+    strategy.close("L", comment="out")
+if bar_index == 2
+    strategy.entry("S", strategy.short, qty=2)
+plot(strategy.closedtrades.entry_price(0), "ep")
+plot(strategy.closedtrades.exit_price(0), "xp")
+plot(strategy.closedtrades.size(0), "sz")
+plot(strategy.closedtrades.profit(0), "pf")
+plot(strategy.closedtrades.max_runup(0), "ru")
+plot(strategy.closedtrades.max_drawdown(0), "dd")
+plot(strategy.closedtrades.entry_bar_index(0), "eb")
+plot(strategy.closedtrades.exit_bar_index(0), "xb")
+plot(strategy.opentrades.size(0), "os")
+plot(strategy.opentrades.entry_price(0), "oe")
+plot(strategy.max_contracts_held_all, "mh")
+plot(strategy.max_contracts_held_short, "ms")
+plot(strategy.avg_winning_trade, "aw")
+plot(strategy.grossprofit_percent, "gp")
+plot(strategy.netprofit_percent, "np")
+plot(strategy.max_runup, "mr")
+plot(strategy.opentrades.profit(0), "op")
+plot(strategy.convert_to_account(5), "cv")
+plot(strategy.default_entry_qty(20), "dq")
+plot(strategy.closedtrades.entry_time(0), "et")
+plot(strategy.closedtrades.exit_time(0), "xt")
+plot(strategy.closedtrades.commission(0), "cm")
+plot(strategy.closedtrades.profit_percent(0), "pp")`, [flat(0, 10), bar(1, 10, 13, 9, 12), flat(2, 12), flat(3, 15), flat(4, 18)])
+  const last = (name) => lastOf(tl.plots.find((p) => p.title === name).values)
+  eq('strategy: closedtrades entry/exit price, size, profit', ['ep', 'xp', 'sz', 'pf'].map(last), [10, 12, 1, 2])
+  eq('strategy: closedtrades run-up / drawdown from bar extremes', ['ru', 'dd'].map(last), [3, 1])
+  eq('strategy: closedtrades bar indexes and times', ['eb', 'xb', 'et', 'xt'].map(last), [1, 2, 60000, 120000])
+  eq('strategy: closedtrades commission and profit percent', ['cm', 'pp'].map(last), [0, 20])
+  eq('strategy: opentrades size is signed, entry price, marked profit', ['os', 'oe', 'op'].map(last), [-2, 15, -6])
+  eq('strategy: max contracts held, all and short', ['mh', 'ms'].map(last), [2, 2])
+  eq('strategy: avg winning trade, gross/net profit percent, max run-up', ['aw', 'gp', 'np', 'mr'].map(last), [2, 0.2, 0.2, 2])
+  eq('strategy: convert_to_account is identity; default_entry_qty for fixed sizing', ['cv', 'dq'].map(last), [5, 1])
+  eq('strategy: closedtrades functions are na before any trade', tl.plots.find((p) => p.title === 'ep').values[0], null)
+  const ids = runPine(`strategy("t")
+if bar_index == 0
+    strategy.entry("L", strategy.long, comment="in")
+if bar_index == 1
+    strategy.close("L", comment="out")
+plot(strategy.closedtrades.entry_id(0) == "L" and strategy.closedtrades.exit_id(0) == "L" and strategy.closedtrades.entry_comment(0) == "in" and strategy.closedtrades.exit_comment(0) == "out" ? 1 : 0)
+plot(strategy.account_currency == "USD" ? 1 : 0)`, steps)
+  eq('strategy: closedtrades ids and comments; account currency', [lastOf(ids.plots[0].values), lastOf(ids.plots[1].values)], [1, 1])
+  const cur = runPine(`strategy("t", currency=currency.USDT, calc_on_every_tick=true, calc_on_order_fills=true, margin_long=100, margin_short=100)
+plot(strategy.account_currency == "USDT" ? 1 : 0)`, steps)
+  eq('strategy: currency / calc_on_* / margin params are accepted without warnings', [lastOf(cur.plots[0].values), cur.warnings], [1, []])
+  eq('strategy: properties travel with the report', [cur.strategy.cfg.currency, cur.strategy.cfg.marginLong, cur.strategy.cfg.calcOnEveryTick, cur.strategy.barMs, cur.strategy.range], ['USDT', 100, true, 60000, [0, 180000]])
+
+  // Exit comments by leg.
+  const xc = strat(`if bar_index == 0
+    strategy.entry("L", strategy.long)
+    strategy.exit("X", "L", profit=2, loss=2, comment_profit="tp", comment_loss="sl")`, [flat(0, 10), bar(1, 10, 11, 10, 10), bar(2, 10, 13, 10, 12)], '', { mintick: 1 })
+  eq('strategy: comment_profit on the take-profit leg', [xc.trades[0].exitPrice, xc.trades[0].exitComment], [12, 'tp'])
+
+  // Risk rules.
+  const ra = strat(`strategy.risk.allow_entry_in(strategy.direction.long)
+if bar_index == 0
+    strategy.entry("L", strategy.long)
+if bar_index == 1
+    strategy.entry("S", strategy.short)`, steps)
+  eq('strategy: allow_entry_in(long): a short entry only closes the long', tr(ra), [['L', 'S', 1, 11, 12, 1, false]])
+  const rs = strat(`strategy.risk.allow_entry_in(strategy.direction.long)
+if bar_index == 0
+    strategy.entry("S", strategy.short)`, steps)
+  eq('strategy: allow_entry_in(long): a short entry when flat does nothing', rs.trades.length, 0)
+  const rp = strat(`strategy.risk.max_position_size(3)
+if bar_index == 0
+    strategy.entry("L", strategy.long, qty=5)`, steps)
+  eq('strategy: max_position_size caps the entry', rp.trades[0].qty, 3)
+  const rd = strat(`strategy.risk.max_drawdown(5, strategy.cash)
+if bar_index == 0
+    strategy.entry("L", strategy.long)
+if bar_index == 3
+    strategy.entry("L2", strategy.long)`, [flat(0, 10), flat(1, 10), flat(2, 4), flat(3, 5), flat(4, 6)])
+  eq('strategy: max_drawdown closes at that bar close and halts entries', tr(rd), [['L', 'Max drawdown', 1, 10, 4, -6, false]])
+  const rdp = strat(`strategy.risk.max_drawdown(50, strategy.percent_of_equity)
+if bar_index == 0
+    strategy.entry("L", strategy.long, qty=100)`, [flat(0, 10), flat(1, 10), flat(2, 6), flat(3, 4)])
+  eq('strategy: max_drawdown in percent of equity', [rdp.trades[0].exitBar, rdp.trades[0].exitPrice], [3, 4])
+  const dayBars = [flat(0, 10, 0), flat(1, 10, 1 * 60000), flat(2, 7, 2 * 60000), flat(3, 7, 86400000), flat(4, 7, 86400000 + 60000)]
+  const ri = strat(`strategy.risk.max_intraday_loss(2, strategy.cash)
+if bar_index == 0 or bar_index == 2 or bar_index == 3
+    strategy.entry("L", strategy.long)`, dayBars)
+  eq('strategy: max_intraday_loss closes, blocks the day, allows the next day', tr(ri), [['L', 'Max intraday loss', 1, 10, 7, -3, false], ['L', null, 1, 7, null, 0, true]])
+  const rf = strat(`strategy.risk.max_intraday_filled_orders(2)
+if bar_index == 0 or bar_index == 1 or bar_index == 2
+    strategy.entry("L", strategy.long)`, [flat(0, 10), flat(1, 11), flat(2, 12), flat(3, 13), flat(4, 14)], ', pyramiding=5')
+  eq('strategy: max_intraday_filled_orders liquidates after N fills that day', tr(rf).map((t) => [t[0], t[1], t[4]]), [['L', 'Max filled orders', 12], ['L', 'Max filled orders', 12]])
+  const days = [flat(0, 10, 0), flat(1, 10, 86400000), flat(2, 9, 2 * 86400000), flat(3, 8, 3 * 86400000), flat(4, 7, 4 * 86400000), flat(5, 6, 5 * 86400000)]
+  const rc = strat(`strategy.risk.max_cons_loss_days(2)
+if bar_index == 0
+    strategy.entry("L", strategy.long)`, days)
+  eq('strategy: max_cons_loss_days liquidates after two losing days', tr(rc), [['L', 'Max loss days', 1, 10, 8, -2, false]])
+
+  // Margin call: equity cannot cover margin_long % of the position value.
+  const mg = strat(`if bar_index == 0
+    strategy.entry("L", strategy.long, qty=10)`, [flat(0, 10), flat(1, 10), flat(2, 8), flat(3, 9)], ', margin_long=50', {})
+  const mgR = runPine(`strategy("m", initial_capital=50, margin_long=50)
+if bar_index == 0
+    strategy.entry("L", strategy.long, qty=10)
+plot(close)`, [flat(0, 10), flat(1, 10), flat(2, 8), flat(3, 9)]).strategy
+  eq('strategy: no margin call while equity covers the margin', mg.summary.marginCalls, 0)
+  eq('strategy: margin call closes the position at the bar close', [tr(mgR), mgR.summary.marginCalls], [[['L', 'Margin call', 10, 10, 8, -20, false]], 1])
+
+  // Summary extras and the trade list rows.
+  eq('strategy: summary max run-up and contracts held', [px.summary.maxRunup, px.summary.maxContractsHeld], [12, 4])
+  eq('strategy: trade rows carry run-up / drawdown', [px.trades[0].runup, px.trades[0].drawdown], [4, 0])
 
   // Arrays.
   const ar = runPine(`indicator("arr")
@@ -6199,7 +6843,7 @@ alertcondition(close > 12, "Up", "close above 12")`, k)
   eq('r4ux settings: hollow keeps per-bar bodies', CS.settingsSeriesOptions(custom, 'hollow'), { priceLineVisible: true, lastValueVisible: false, wickDownColor: '#aa0000' })
   eq('r4ux settings: line styles take no candle colours', CS.settingsSeriesOptions(custom, 'line'), { priceLineVisible: true, lastValueVisible: false })
   eq('r4ux settings: a border colour turns borders on', CS.settingsSeriesOptions({ ...CS.DEFAULT_SETTINGS, borderUp: '#123456' }, 'candle').borderVisible, true)
-  eq('r4ux settings: legend classes', CS.legendHideClasses({ ...CS.DEFAULT_SETTINGS, legendVolume: false }), { 'cs-hide-ohlc': false, 'cs-hide-chg': false, 'cs-hide-vol': true, 'cs-hide-indv': false, 'cs-hide-mx': false })
+  eq('r4ux settings: legend classes', CS.legendHideClasses({ ...CS.DEFAULT_SETTINGS, legendVolume: false }), { 'cs-hide-ohlc': false, 'cs-hide-chg': false, 'cs-hide-vol': true, 'cs-hide-indv': false, 'cs-hide-indt': false, 'cs-hide-inda': false, 'cs-hide-mx': false })
 
   const WM = await import(src('features/whales/whaleMath.ts'))
   const now = 1_800_000_000_000
@@ -7350,6 +7994,144 @@ plot(request.security("ETHUSDT", "60", ta.sma(close, 2)), "eth")`
   }
   ok('dpoc: last value equals the POC over 25 random walks', allMatch)
   ok('dpoc: each step equals the busiest row of the bars so far', prefixMatch)
+}
+
+// ---------------------------------------------------------------- pine editor (tokens, completion, keys, logs)
+{
+  const { tokenizeLine, lineHtml } = await import(src('features/charts/pine/editor/tokenize.ts'))
+  const { complete, completionContext, userNames } = await import(src('features/charts/pine/editor/complete.ts'))
+  const { indent, toggleComment, newline, findNext } = await import(src('features/charts/pine/editor/editorMath.ts'))
+  const { BUILTIN_DOCS, PINE_BUILTINS } = await import(src('features/charts/pine/builtinsList.ts'))
+  const L = await import(src('features/charts/pine/logs.ts'))
+  const { PINE_EXAMPLES } = await import(src('features/charts/pine/examples.ts'))
+  const { TV_EXAMPLES } = await import(src('features/charts/pine/tvExamples.ts'))
+
+  const kinds = (l) => tokenizeLine(l).filter((t) => t.k !== 'ws').map((t) => t.k + ':' + t.s)
+  eq('pine editor: dotted builtin splits into namespace + member', kinds('ta.sma(close, 14)'), [
+    'ns:ta', 'punc:.', 'fn:sma', 'punc:(', 'var:close', 'punc:,', 'num:14', 'punc:)',
+  ])
+  eq('pine editor: keyword / type / comment', kinds('var float v = na // c'), ['kw:var', 'type:float', 'id:v', 'op:=', 'kw:na', 'cmt:// c'])
+  // Every bundled script round-trips through the tokenizer (the overlay must keep each character).
+  let roundTrip = true
+  let t0 = performance.now()
+  for (const ex of [...PINE_EXAMPLES, ...TV_EXAMPLES])
+    for (const line of ex.script.split('\n')) if (tokenizeLine(line).map((t) => t.s).join('') !== line) roundTrip = false
+  const tokMs = performance.now() - t0
+  ok('pine editor: tokenizer keeps every character of all ' + (PINE_EXAMPLES.length + TV_EXAMPLES.length) + ' bundled scripts', roundTrip)
+  ok('pine editor: tokenizing every bundled script takes < 1.5 s (' + tokMs.toFixed(0) + ' ms)', tokMs < 1500)
+  ok('pine editor: HTML is escaped', lineHtml('s = "<b>"').includes('&lt;b&gt;') && !lineHtml('s = "<b>"').includes('<b>'))
+
+  eq('pine editor: completion opens after a namespace dot', completionContext('x = ta.', 7), { from: 4, word: 'ta.' })
+  eq('pine editor: no completion inside a string', completionContext('s = "ta.', 8), null)
+  ok('pine editor: "ta.s" lists only ta.s* members, shortest first', (() => {
+    const n = complete('ta.s').map((i) => i.name)
+    return n.length > 0 && n.every((x) => x.startsWith('ta.s')) && n.indexOf('ta.sma') < n.indexOf('ta.stoch')
+  })())
+  ok('pine editor: a bare "rsi" finds ta.rsi', complete('rsi').some((i) => i.name === 'ta.rsi'))
+  eq('pine editor: script names come first', complete('my', ['myLen'])[0], { name: 'myLen', user: true })
+  ok('pine editor: user names from assignments and functions', (() => {
+    const n = userNames('len = input.int(14)\nf(a) =>\n    a\nvar float acc = na')
+    return n.includes('len') && n.includes('f') && n.includes('acc')
+  })())
+  ok('pine editor: at least 150 builtins documented', Object.keys(BUILTIN_DOCS).length >= 150)
+  ok('pine editor: builtins list has no duplicates', new Set(PINE_BUILTINS).size === PINE_BUILTINS.length)
+
+  eq('pine editor: Tab indents a selection', indent('a\nb', 0, 3, false).value, '    a\n    b')
+  eq('pine editor: Shift+Tab outdents', indent('    a\n\tb', 0, 7, true).value, 'a\nb')
+  eq('pine editor: Ctrl+/ comments then uncomments', toggleComment(toggleComment('x = 1', 0, 5).value, 0, 8).value, 'x = 1')
+  eq('pine editor: Enter deepens after =>', newline('f(x) =>', 7).value, 'f(x) =>\n    ')
+  eq('pine editor: find wraps', findNext('a\nxa', 'a', 4), 0)
+
+  L.clearPineLogs()
+  for (let i = 0; i < 520; i++) L.pushPineLog({ t: i, bar: i, level: 'info', msg: 'm' + i, script: i % 2 ? 'A' : 'B' })
+  eq('pine logs: ring buffer keeps the last 500', L.getPineLogs().length, 500)
+  eq('pine logs: the oldest were dropped', L.getPineLogs()[0].bar, 20)
+  L.clearPineLogs('A')
+  ok('pine logs: clear by script leaves the others', L.getPineLogs().length === 250 && L.getPineLogs().every((l) => l.script === 'B'))
+  let fired = 0
+  const off = L.onPineLog(() => fired++)
+  L.pushPineLog({ t: 0, bar: 0, level: 'alert', msg: 'x', script: 'B' })
+  off()
+  L.pushPineLog({ t: 0, bar: 0, level: 'alert', msg: 'x', script: 'B' })
+  eq('pine logs: subscribe / unsubscribe', fired, 1)
+  L.clearPineLogs()
+}
+
+// ---- volume profile tools: periodic split, auto anchor, session breaks, drawing settings ----
+{
+  const VP = await import(src('features/charts/volumeProfile.ts'))
+  const M = 60_000
+  const H = 60 * M
+  const DAY = 24 * H
+  const flat = (t0, n, step = 15 * M) =>
+    Array.from({ length: n }, (_, i) => ({ t: t0 + i * step, o: 100, h: 101, l: 99, c: 100, v: 1 }))
+  const d0 = Date.UTC(2026, 11, 22) // Tuesday
+  // 20:00 .. 04:00 on 15m: the UTC day rolls over at the 16th bar.
+  eq('vpt: splitPeriods cuts at UTC midnight', VP.splitPeriods(flat(d0 + 20 * H, 32), 'day'), [
+    { a: 0, b: 16 },
+    { a: 16, b: 32 },
+  ])
+  eq('vpt: splitPeriods honours a wall-clock offset (UTC+2)', VP.splitPeriods(flat(d0 + 20 * H, 32), 'day', 50, 120)[0], { a: 0, b: 8 })
+  const days = Array.from({ length: 14 }, (_, i) => ({ t: d0 + i * DAY, o: 1, h: 2, l: 0, c: 1, v: 1 }))
+  eq('vpt: weeks start on Monday', VP.splitPeriods(days, 'week').map((p) => p.a), [0, 6, 13])
+  eq('vpt: months start on the 1st', VP.splitPeriods(days, 'month').map((p) => p.a), [0, 10])
+  const grid = VP.splitPeriods(flat(d0 + 7 * 15 * M, 40), 'bars', 10)
+  const gridMore = VP.splitPeriods(flat(d0 + 7 * 15 * M, 45), 'bars', 10)
+  eq('vpt: every-N-bars grid is absolute — new bars never move earlier cuts', gridMore.slice(0, grid.length - 1), grid.slice(0, -1))
+  eq('vpt: full N-bar slots hold exactly N bars', [grid[1].b - grid[1].a, grid[2].b - grid[2].a], [10, 10])
+  eq('vpt: splitPeriods of nothing / one bar', [VP.splitPeriods([], 'day'), VP.splitPeriods(flat(d0, 1), 'day')], [[], [{ a: 0, b: 1 }]])
+  eq('vpt: barMsOf is the smallest gap near the end', [VP.barMsOf(flat(d0, 3)), VP.barMsOf(flat(d0, 1))], [15 * M, 0])
+  eq('vpt: clampPeriodBars', [VP.clampPeriodBars(1), VP.clampPeriodBars(1e9), VP.clampPeriodBars(NaN)], [2, 2000, 50])
+
+  // Period profiles: one per span, complete periods served from the cache.
+  const cs = [...flat(d0, 96), ...flat(d0 + DAY, 10)]
+  const cache = new Map()
+  const p1 = VP.periodProfiles(cs, VP.splitPeriods(cs, 'day'), 24, 0.7, cache)
+  eq('vpt: periodProfiles totals per day', p1.map((p) => Math.round(p.totalVol)), [96, 10])
+  const cs2 = [...cs, { t: d0 + DAY + 10 * 15 * M, o: 100, h: 101, l: 99, c: 100, v: 1 }]
+  const p2 = VP.periodProfiles(cs2, VP.splitPeriods(cs2, 'day'), 24, 0.7, cache)
+  ok('vpt: a new live bar reuses the finished day and rebuilds only the live one', p2[0] === p1[0] && p2[1] !== p1[1])
+  eq('vpt: cache holds the three distinct keys', cache.size, 3)
+
+  // Developing levels end on the profile's own levels and keep VAL <= POC <= VAH.
+  const w = [
+    { t: 0, o: 100, h: 110, l: 100, c: 105, v: 10 },
+    { t: 1, o: 105, h: 106, l: 104, c: 105, v: 50 },
+    { t: 2, o: 105, h: 120, l: 105, c: 118, v: 5 },
+    { t: 3, o: 118, h: 119, l: 117, c: 118, v: 30 },
+  ]
+  const vpw = VP.buildVolumeProfile(w, 20, 0.7)
+  const dev = VP.developingLevels(w, vpw, 0.7)
+  eq('vpt: developing levels end on the final profile', [dev.poc[3], dev.vah[3], dev.val[3]], [vpw.pocIdx, vpw.vahIdx, vpw.valIdx])
+  ok('vpt: developing VAL <= POC <= VAH on every bar', dev.poc.every((p, i) => dev.val[i] <= p && p <= dev.vah[i]))
+
+  // Auto anchor: extreme bar inside the visible range, ties to the earliest.
+  const ac = [
+    { t: 0, o: 1, h: 5, l: 1, c: 2, v: 10 },
+    { t: 1, o: 2, h: 9, l: 2, c: 3, v: 70 },
+    { t: 2, o: 3, h: 4, l: 0.5, c: 1, v: 20 },
+    { t: 3, o: 1, h: 3, l: 1, c: 2, v: 5 },
+  ]
+  eq('vpt: autoAnchorIndex high / low / volume', ['high', 'low', 'volume'].map((by) => VP.autoAnchorIndex(ac, null, by)), [1, 2, 1])
+  eq('vpt: autoAnchorIndex respects the visible range', VP.autoAnchorIndex(ac, { from: 2, to: 3 }, 'high'), 2)
+  eq('vpt: autoAnchorIndex falls back to every bar off-screen; -1 without bars', [VP.autoAnchorIndex(ac, { from: 50, to: 60 }, 'low'), VP.autoAnchorIndex([], null, 'high')], [2, -1])
+
+  // Session breaks: UTC midnights, shifted by the clock offset; never from 1d up.
+  const times = flat(d0 + 22 * H, 16).map((c) => c.t)
+  eq('vpt: session break at UTC midnight', VP.sessionBreakIndices(times, 'day', () => 0), [8])
+  eq('vpt: session break on local midnight (UTC+1 / UTC-5)', [VP.sessionBreakIndices(times, 'day', () => 60), VP.sessionBreakIndices(times, 'day', () => -300)], [[4], []])
+  eq('vpt: session breaks apply only intraday', [15 * M, 4 * H, DAY, 0].map(VP.sessionBreaksApply), [true, true, false, false])
+
+  // Drawing settings: defaults and clamping.
+  eq('vpt: normalizeVpDrawing defaults', VP.normalizeVpDrawing(undefined), { rows: 24, va: 70, levels: true, split: false, width: 70, side: 'left' })
+  eq('vpt: normalizeVpDrawing clamps junk', VP.normalizeVpDrawing({ rows: 999, va: 5, width: 1, side: 'up', levels: false, split: true }), {
+    rows: 200,
+    va: 10,
+    levels: false,
+    split: true,
+    width: 10,
+    side: 'left',
+  })
 }
 
 console.log('\n' + pass + ' passed, ' + fails.length + ' failed')

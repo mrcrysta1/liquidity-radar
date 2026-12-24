@@ -10,6 +10,9 @@ import { paintDrawingShape } from './paint'
 import { timeToLogical } from './timeMap'
 import { visibleOnTf } from './visibility'
 import { drawingsForSymbol, subscribeSharedDrawings } from './shared'
+import { logicalToX, mirrorsDrawings } from './sync'
+import { getLinkGroup, getSyncOptions, mainLinkKey, subscribeLinks } from '../linkGroups'
+import type { LinkScope } from '../linkGroupsMath.ts'
 import { mainPaneHeight } from '../chartPalette'
 import { fitCanvas } from '../canvasDpr'
 import { pfmt } from '../../../utils/format'
@@ -27,6 +30,12 @@ export interface DrawingOverlayOpts {
   bars: () => CandleFlat[]
   sym: () => string
   tf: () => string
+  /**
+   * The workspace and link key of the chart ('c<pos>' / 'mc<index>'), for
+   * the "Sync drawings" option (./sync): without them the cell always mirrors.
+   */
+  scope?: LinkScope
+  key?: () => string
 }
 
 export interface DrawingOverlay {
@@ -80,7 +89,7 @@ export function createDrawingOverlay(o: DrawingOverlayOpts): DrawingOverlay {
     return {
       x: (t: number) => {
         const l = timeToLogical(barTimes(), t)
-        return l == null ? null : ts.logicalToCoordinate(l as Any)
+        return l == null ? null : logicalToX(l, (i) => ts.logicalToCoordinate(i as Any))
       },
       y: (p: number) => (s ? s.priceToCoordinate(p) : null),
       cw,
@@ -122,6 +131,16 @@ export function createDrawingOverlay(o: DrawingOverlayOpts): DrawingOverlay {
     const dpr = fitCanvas(cv, w, h)
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
     ctx.clearRect(0, 0, w, h)
+    if (
+      o.scope &&
+      !mirrorsDrawings({
+        on: getSyncOptions(o.scope).drawings,
+        scope: o.scope,
+        cellGroup: o.key ? getLinkGroup(o.key()) : null,
+        mainGroup: getLinkGroup(mainLinkKey()),
+      })
+    )
+      return
     const list = drawingsForSymbol(o.sym())
     if (!list.length || !o.series() || !o.bars().length) return
     const tf = o.tf()
@@ -165,7 +184,9 @@ export function createDrawingOverlay(o: DrawingOverlayOpts): DrawingOverlay {
 
   const ts = o.chart.timeScale()
   ts.subscribeVisibleLogicalRangeChange(redraw)
-  const off = subscribeSharedDrawings(redraw)
+  const off = subscribeSharedDrawings(redraw, o.key ? o.key() : '', o.sym)
+  // "Sync drawings" or a group changed: show or clear.
+  const offLinks = subscribeLinks(redraw)
   const ro = new ResizeObserver(redraw)
   ro.observe(o.host)
   // Dragging the price axis or wheel-zooming moves prices without a time-range event.
@@ -188,6 +209,7 @@ export function createDrawingOverlay(o: DrawingOverlayOpts): DrawingOverlay {
         /* chart already removed */
       }
       off()
+      offLinks()
       ro.disconnect()
       o.host.removeEventListener('pointermove', onMove)
       o.host.removeEventListener('wheel', redraw)

@@ -296,6 +296,27 @@ export function scrollChart(bars: number): void {
 export function scrollToRealTime(): void {
   deps?.chart.timeScale().scrollToRealTime()
 }
+/**
+ * Centre the view on the bar at `t` (UTC seconds or ms), keeping the zoom —
+ * the Pine Logs panel's "go to bar". False when the chart has no such bar.
+ */
+export function scrollToTime(t: number): boolean {
+  if (!deps) return false
+  try {
+    const sec = t > 1e11 ? Math.floor(t / 1000) : t
+    const data: Array<{ time: number }> = deps.getSeries()?.data() || []
+    const i = data.findIndex((b) => Number(b.time) >= sec)
+    if (i === -1) return false
+    const ts = deps.chart.timeScale()
+    const r = ts.getVisibleLogicalRange()
+    const half = r ? (r.to - r.from) / 2 : 60
+    clearRange()
+    ts.setVisibleLogicalRange({ from: i - half, to: i + half })
+    return true
+  } catch {
+    return false
+  }
+}
 /** Double-click on the time scale: default bar spacing, latest bar in view. */
 export function resetTimeScale(): void {
   if (!deps) return

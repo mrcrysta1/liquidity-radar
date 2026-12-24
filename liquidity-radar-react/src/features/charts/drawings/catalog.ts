@@ -405,6 +405,14 @@ export const DRAW_TOOLS: DrawToolDef[] = [
     color: CYAN,
   },
   {
+    id: 'anchoredvp',
+    name: 'Anchored volume profile',
+    group: 'Projection',
+    hint: 'Click the anchor bar — runs to the newest bar',
+    points: 1,
+    color: CYAN,
+  },
+  {
     id: 'forecast',
     name: 'Forecast',
     group: 'Projection',

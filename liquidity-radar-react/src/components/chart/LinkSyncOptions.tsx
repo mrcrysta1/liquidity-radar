@@ -6,13 +6,29 @@ import { getSyncOptions, setSyncOption, subscribeLinks } from '../../features/ch
 import type { LinkScope, SyncOptions } from '../../features/charts/linkGroups'
 
 const ITEMS: Array<{ k: keyof SyncOptions; label: string; short: string; tip: string }> = [
-  { k: 'symbol', label: 'Sync symbol', short: 'Symbol', tip: 'Charts in the same link group show the same symbol' },
-  { k: 'interval', label: 'Sync interval', short: 'Interval', tip: 'Charts in the same link group share the interval' },
+  {
+    k: 'symbol',
+    label: 'Sync symbol',
+    short: 'Symbol',
+    tip: 'Charts in the same link group show the same symbol',
+  },
+  {
+    k: 'interval',
+    label: 'Sync interval',
+    short: 'Interval',
+    tip: 'Charts in the same link group share the interval',
+  },
   {
     k: 'time',
     label: 'Sync date range',
     short: 'Time',
     tip: 'Scrolling or zooming one chart moves the others in its link group',
+  },
+  {
+    k: 'drawings',
+    label: 'Sync drawings',
+    short: 'Drawings',
+    tip: 'Drawings made on the main chart show on the other charts of its link group with the same symbol',
   },
 ]
 

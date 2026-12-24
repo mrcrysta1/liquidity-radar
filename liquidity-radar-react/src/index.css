@@ -4922,6 +4922,83 @@ html[data-palette="glass"] .acct-card{background:linear-gradient(145deg,rgba(255
 }
 .ind-settings .pine-msg{font-size:var(--text-xs)}
 [data-theme="light"] .pine-editor,[data-theme="light"] .pine-examples{background:var(--card);border-color:var(--border)}
+/* ---- Pine editor (components/chart/pine-editor): colour layer under a transparent textarea ---- */
+:root{--tk-kw:var(--purple);--tk-ns:var(--cyan);--tk-fn:var(--primary);--tk-var:var(--amber);--tk-num:var(--amber);--tk-str:var(--green);--tk-cmt:var(--dim);--tk-op:var(--muted)}
+.pe{display:flex;flex-direction:column;gap:4px}
+.pe-box{position:relative}
+.pe-gutter .pe-gutter-in{height:auto}
+.pe-gutter div.warn{color:var(--amber);font-weight:700;background:rgb(var(--aRGB)/.16);border-radius:3px}
+.pe-body{position:relative;flex:1;min-width:0;overflow:hidden}
+.pe-hl{position:absolute;inset:0;margin:0;padding:6px 8px;overflow:hidden;font:inherit;line-height:inherit;tab-size:4;white-space:pre;color:var(--txt);pointer-events:none}
+.pe-hl-in{will-change:transform}
+.pe-line{height:18px;white-space:pre}
+.pe-line.pe-err{background:rgb(var(--rRGB)/.12);text-decoration:underline wavy var(--red);text-underline-offset:3px}
+.pe-line.pe-warn{text-decoration:underline dotted var(--amber);text-underline-offset:3px}
+.pe-measure{position:absolute;top:0;left:0;visibility:hidden;white-space:pre}
+.pe-ta{position:absolute;inset:0;width:100%;height:100%;color:transparent;-webkit-text-fill-color:transparent;caret-color:var(--txt)}
+.pe-ta::selection{background:rgb(var(--pRGB)/.3)}
+.tk-kw{color:var(--tk-kw)}.tk-ns,.tk-type{color:var(--tk-ns)}.tk-fn{color:var(--tk-fn)}.tk-var{color:var(--tk-var)}
+.tk-num{color:var(--tk-num)}.tk-str{color:var(--tk-str)}.tk-cmt,.tk-ann{color:var(--tk-cmt)}.tk-op{color:var(--tk-op)}.tk-id{color:var(--txt)}
+.tk-color{color:var(--tk-num);border-bottom:3px solid var(--sw)}
+.pe-popup{
+  position:absolute;z-index:6;min-width:200px;max-width:min(360px,calc(100% - 8px));background:var(--card);
+  border:1px solid var(--border2);border-radius:8px;box-shadow:var(--shade-2);padding:3px;font-family:var(--mono);font-size:11px;line-height:1.3;
+}
+.pe-opt{display:flex;flex-direction:column;gap:1px;padding:4px 7px;border-radius:5px;cursor:pointer}
+.pe-opt.on{background:rgb(var(--pRGB)/.16)}
+.pe-opt-name{color:var(--txt)}.pe-opt-name.user{color:var(--tk-ns)}
+.pe-opt-doc{color:var(--dim);white-space:normal;overflow-wrap:anywhere}
+.pe-find{display:flex;gap:4px;align-items:center}
+.pe-find .ind-search{flex:1;margin:0;min-width:0}
+.pe-find-n{font-size:var(--text-xs);color:var(--dim);white-space:nowrap}
+.pine-tabs{display:flex;gap:2px;align-items:center;border-bottom:1px solid var(--border)}
+.pine-tabs button[role="tab"]{
+  background:none;border:0;border-bottom:2px solid transparent;color:var(--dim);padding:4px 8px;margin-bottom:-1px;
+  font-size:11px;font-weight:600;cursor:pointer;
+}
+.pine-tabs button[role="tab"].on{color:var(--txt);border-bottom-color:var(--primary)}
+.pine-tab-n{margin-left:5px;font-size:var(--text-2xs);color:var(--amber)}
+.pine-tab-n.err{color:var(--red)}
+.pine-tabs-spacer{flex:1}
+.pine-problems{display:flex;flex-direction:column;gap:2px;max-height:72px;overflow-y:auto}
+.pine-problem{
+  display:flex;gap:6px;align-items:baseline;background:none;border:0;padding:1px 2px;text-align:left;
+  font-family:var(--mono);font-size:11px;color:var(--txt);cursor:pointer;border-radius:4px;
+}
+.pine-problem:hover{background:rgb(var(--pRGB)/.08)}
+.pine-problem.error{color:var(--red)}.pine-problem.warn{color:var(--amber)}
+.pine-problem-ln{flex-shrink:0;min-width:34px;color:var(--dim)}
+.pine-tools{display:flex;gap:6px;flex-wrap:wrap}
+.pine-logs,.pine-hist{
+  display:flex;flex-direction:column;gap:6px;height:260px;border:1px solid var(--border2);border-radius:8px;
+  padding:6px;background:var(--bg);overflow:hidden;
+}
+[data-theme="light"] .pine-logs,[data-theme="light"] .pine-hist{background:var(--card);border-color:var(--border)}
+.pine-logs-bar{display:flex;gap:6px;align-items:center}
+.pine-logs-mine{display:flex;gap:4px;align-items:center;font-size:var(--text-xs);color:var(--dim)}
+.pine-logs-n{margin-left:auto;font-size:var(--text-xs);color:var(--dim)}
+.pine-logs-list{flex:1;overflow:auto;font-family:var(--mono);font-size:11px;line-height:1.4}
+.pine-log{display:flex;gap:8px;padding:2px 4px;border-radius:4px;align-items:baseline}
+.pine-log:nth-child(even){background:rgb(var(--pRGB)/.04)}
+.pine-log-t{color:var(--dim);flex-shrink:0}
+.pine-log-bar{background:none;border:0;padding:0;color:var(--primary);font:inherit;cursor:pointer;text-decoration:underline;flex-shrink:0}
+.pine-log-lvl{flex-shrink:0;text-transform:uppercase;font-size:var(--text-2xs);letter-spacing:.06em;min-width:38px;color:var(--dim)}
+.pine-log.warn .pine-log-lvl{color:var(--amber)}.pine-log.error .pine-log-lvl{color:var(--red)}.pine-log.alert .pine-log-lvl{color:var(--green)}
+.pine-log-msg{min-width:0;overflow-wrap:anywhere}
+.pine-hist-list{overflow-y:auto;max-height:50%;display:flex;flex-direction:column;gap:3px;flex-shrink:0}
+.pine-ver{display:flex;gap:6px;align-items:center;padding:2px 4px;border-radius:5px;font-size:11px;flex-wrap:wrap}
+.pine-ver.on{background:rgb(var(--pRGB)/.1)}
+.pine-ver-t{color:var(--dim);flex-shrink:0;font-family:var(--mono)}
+.pine-ver-note{flex:1;min-width:60px;margin:0;padding:2px 6px;font-size:11px}
+.pine-ver-n{color:var(--dim);font-size:var(--text-2xs);flex-shrink:0}
+.pine-diff{flex:1;min-height:0;display:flex;flex-direction:column;gap:4px}
+.pine-diff-head{font-size:var(--text-xs);color:var(--dim)}
+.pine-diff-body{flex:1;margin:0;overflow:auto;font-family:var(--mono);font-size:11px;line-height:16px;white-space:pre}
+.pine-diff-ln{display:inline-block;width:30px;text-align:right;color:var(--dim);margin-right:4px;user-select:none}
+.pine-diff-sign{display:inline-block;width:12px;user-select:none}
+.pine-diff-add{background:rgb(var(--gRGB)/.14);color:var(--green)}
+.pine-diff-del{background:rgb(var(--rRGB)/.14);color:var(--red)}
+@media (max-width:640px){.pine-logs,.pine-hist{height:200px}.pine-problems{max-height:54px}}
 
 /* ---- Per-panel indicators: the button in each multi-chart panel header and
    its menu, which floats over the page because panel cells clip. */
@@ -5030,6 +5107,7 @@ html[data-palette="glass"] .acct-card{background:linear-gradient(145deg,rgba(255
 .scr-card{padding:14px}
 .sc-toolbar{display:flex;flex-direction:column;gap:10px;margin-bottom:10px}
 .sc-presets{display:flex;flex-wrap:wrap;gap:6px}
+.sc-views{display:flex;gap:6px;margin-bottom:10px}
 .sc-chip{font:inherit;font-size:var(--text-sm);font-weight:600;padding:5px 11px;border-radius:999px;border:1px solid var(--border);background:var(--sunk-1);color:var(--muted);cursor:pointer;transition:color .15s,background-color .15s,border-color .15s}
 .sc-chip:hover{border-color:var(--border2);color:var(--txt)}
 .sc-chip.on{background:rgb(var(--pRGB)/.14);border-color:rgb(var(--pRGB)/.5);color:var(--primary)}
@@ -5479,13 +5557,15 @@ dialog.cset-dialog[open],dialog.kbd-dialog[open]{position:fixed;inset:0;margin:a
   position:absolute;top:96px;right:76px;z-index:9;width:220px;display:grid;gap:8px;padding:10px;
   background:var(--card);border:1px solid var(--tv-line);border-radius:6px;box-shadow:var(--tv-menu-shadow);
   font-size:12px;color:var(--tv-txt);
+  /* Same cap as .dp-bar: in a narrow layout cell the popover ran off the left edge. */
+  max-width:calc(100% - 92px);
 }
 #radarChartCard .dp-pop label{display:grid;grid-template-columns:1fr 96px;align-items:center;gap:8px}
-#radarChartCard .dp-pop input{
+#radarChartCard .dp-pop input,#radarChartCard .dp-pop select{
   min-width:0;height:26px;padding:0 7px;border:1px solid var(--tv-line);border-radius:4px;
   background:var(--bg);color:var(--tv-txt);font-family:var(--mono);font-size:12px;
 }
-#radarChartCard .dp-pop input:focus{outline:none;border-color:var(--tv-blue)}
+#radarChartCard .dp-pop input:focus,#radarChartCard .dp-pop select:focus{outline:none;border-color:var(--tv-blue)}
 #radarChartCard .dp-pop-note{margin:0;font-size:11px;color:var(--dim);line-height:1.4}
 #radarChartCard .dp-pop-actions{display:flex;justify-content:flex-end;gap:6px}
 #radarChartCard .dp-pop-actions button{
@@ -5493,6 +5573,29 @@ dialog.cset-dialog[open],dialog.kbd-dialog[open]{position:fixed;inset:0;margin:a
   color:var(--tv-txt);cursor:pointer;font-size:12px;
 }
 #radarChartCard .dp-pop-actions button.primary{background:var(--tv-blue);border-color:var(--tv-blue);color:#fff}
+#radarChartCard .dp-pop-actions button:disabled{opacity:.45;cursor:default}
+#radarChartCard .dp-vis-quick{justify-content:stretch}
+#radarChartCard .dp-vis-quick button{flex:1;padding:0 6px;white-space:nowrap}
+#radarChartCard .dp-tpl{width:250px}
+#radarChartCard .dp-tpl-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:1px;max-height:190px;overflow:auto}
+#radarChartCard .dp-tpl-row{display:flex;align-items:center;gap:1px;border-radius:4px}
+#radarChartCard .dp-tpl-row:hover{background:var(--tv-hover)}
+#radarChartCard .dp-tpl-row .dp-btn{width:24px;height:24px}
+#radarChartCard .dp-tpl-row input{flex:1;height:24px}
+#radarChartCard .dp-tpl-name{
+  flex:1;min-width:0;display:flex;align-items:center;gap:6px;height:26px;padding:0 6px;border:0;border-radius:4px;
+  background:transparent;color:var(--tv-txt);font-size:12px;text-align:left;cursor:pointer;
+}
+#radarChartCard .dp-tpl-name:hover{color:var(--tv-blue)}
+#radarChartCard .dp-tpl-row.def .dp-tpl-name{font-weight:600}
+#radarChartCard .dp-tpl-dot{width:10px;height:10px;border-radius:50%;flex-shrink:0;box-shadow:inset 0 0 0 1px rgb(0 0 0/.25)}
+#radarChartCard .dp-tpl-add{display:flex;gap:6px}
+#radarChartCard .dp-tpl-add input{flex:1;font-family:inherit}
+#radarChartCard .dp-tpl-add button{
+  height:26px;padding:0 10px;border:1px solid var(--tv-blue);border-radius:4px;background:var(--tv-blue);color:#fff;
+  cursor:pointer;font-size:12px;
+}
+#radarChartCard .dp-tpl-add button:disabled{opacity:.45;cursor:default}
 .obj-tree{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:1px}
 .obj-row{display:flex;align-items:center;gap:2px;border-radius:5px}
 .obj-row:hover{background:var(--hair-1)}
@@ -5632,17 +5735,20 @@ dialog.cset-dialog[open],dialog.kbd-dialog[open]{position:fixed;inset:0;margin:a
 
 /* r3-strategy: Strategy Tester (components/chart/StrategyTester.tsx) — a panel
    docked to the bottom of the window, above the chart, below modal menus. */
+/* Above the chart's menus (the indicator menu that opened it: 1200 on phones,
+   a 120 stacking context on desktop) and the full-screen chart (1000), under
+   toasts and context menus. A press on the tester dismisses that menu. */
 .st-panel{
-  position:fixed;left:max(12px,calc(var(--nav-w, 0px) + 12px));right:12px;bottom:12px;z-index:90;
+  position:fixed;left:max(12px,calc(var(--nav-w, 0px) + 12px));right:12px;bottom:12px;z-index:1210;
   max-height:min(46vh,420px);display:flex;flex-direction:column;
   background:var(--card);border:1px solid var(--border2);border-radius:12px;box-shadow:var(--shade-3);
   font-size:12px;
 }
 .st-head{display:flex;align-items:center;gap:10px;padding:8px 10px 8px 14px;border-bottom:1px solid var(--border);flex-wrap:wrap}
-.st-head>b{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+.st-head>b{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);white-space:nowrap}
 .st-title{color:var(--dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:30ch}
-.st-tabs{display:flex;gap:4px;margin-left:auto}
-.st-tabs button{background:transparent;border:1px solid transparent;color:var(--dim);border-radius:6px;padding:3px 10px;font-size:var(--text-xs);cursor:pointer}
+.st-tabs{display:flex;gap:4px;margin-left:auto;min-width:0;overflow-x:auto;scrollbar-width:none}
+.st-tabs button{background:transparent;border:1px solid transparent;color:var(--dim);border-radius:6px;padding:3px 10px;font-size:var(--text-xs);cursor:pointer;white-space:nowrap}
 .st-tabs button.on{border-color:var(--primary);color:var(--primary)}
 .st-close{background:transparent;border:0;color:var(--dim);cursor:pointer;padding:4px;border-radius:6px;display:flex}
 .st-close:hover{color:var(--red)}
@@ -5659,12 +5765,24 @@ dialog.cset-dialog[open],dialog.kbd-dialog[open]{position:fixed;inset:0;margin:a
 .st-empty.err{color:var(--red);font-family:var(--mono)}
 .st-trades{overflow:auto;max-height:100%}
 .st-trades table{width:100%;border-collapse:collapse;font-family:var(--mono);font-size:var(--text-xs)}
-.st-trades th{position:sticky;top:0;background:var(--card);text-align:left;color:var(--dim);font-weight:600;padding:4px 6px;border-bottom:1px solid var(--border)}
+.st-trades th{position:sticky;top:0;background:var(--card);text-align:left;color:var(--dim);font-weight:600;padding:4px 6px;border-bottom:1px solid var(--border);white-space:nowrap}
+/* Timestamps and prices stay on one line; the region scrolls sideways on a phone. */
+.st-trades td{white-space:nowrap}
 .st-trades td{padding:4px 6px;border-bottom:1px solid var(--border);vertical-align:top}
 .st-trades .num{text-align:right}
 .st-trades em{font-style:normal;color:var(--dim)}
+.st-trades td small{display:block;font-size:10px;color:var(--dim);line-height:1.2}
+.st-trades td.up small,.st-trades td.down small{color:inherit;opacity:.75}
+.st-perf td:first-child{color:var(--txt);white-space:nowrap}
+.st-perf td.num{white-space:nowrap}
+.st-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.st-btn{background:transparent;border:1px solid var(--border2);color:var(--txt);border-radius:6px;padding:3px 10px;font-size:var(--text-xs);cursor:pointer}
+.st-btn:hover{border-color:var(--primary);color:var(--primary)}
 .st-id{color:var(--primary)}
 @media (max-width:900px){.st-panel{left:8px;right:8px;bottom:8px;max-height:60vh}
+  .st-head{flex-wrap:nowrap}
+  /* Properties values ("100.00% of equity", the date range) wrap on a phone; plain numbers have no break point and stay whole. */
+  .st-perf td.num{white-space:normal}
   html.radar-fs.fs-idle #radarChartCard>.sec-head,
   html.radar-fs.fs-idle #radarChartCard .chart-side,
   html.radar-fs.fs-idle #radarChartCard .tv-drawbar,
@@ -6454,3 +6572,28 @@ html.native-app :is(input,textarea,select,[contenteditable="true"]){-webkit-user
 .liq-tiers{display:flex;flex-wrap:wrap;gap:4px}
 .liq-tier{padding:2px 8px;border-radius:999px;border:1px solid var(--border);background:transparent;color:var(--dim);font:600 var(--text-2xs)/1.6 var(--mono);cursor:pointer}
 .liq-tier.on{border-color:var(--primary);color:var(--txt)}
+
+/* ---- Status line switches (chart settings > Status line, and per indicator on its Visibility tab).
+   The legend row is "<i><span.leg-t>RSI</span><span.leg-a> (14, close)</span></i><b>value</b>"; the
+   chart-wide switches hide by a class on <html>, the per-instance ones by a class on the row. */
+.legend .leg-ind .leg-a,#chartWrap .pane-legend .leg-ind .leg-a{color:var(--dim)}
+html.cs-hide-indt .legend .leg-t,html.cs-hide-indt #chartWrap .pane-legend .leg-t,
+html.cs-hide-inda .legend .leg-a,html.cs-hide-inda #chartWrap .pane-legend .leg-a,
+.leg-ind.leg-not .leg-t,.leg-ind.leg-noa .leg-a,.leg-ind.leg-nov b{display:none}
+/* A row with only its name hidden keeps the row's height and gap sane. */
+.leg-ind.leg-not .leg-a{margin-left:-4px}
+.ind-settings .ind-vis-sec{margin-top:6px;font-size:var(--text-2xs);font-weight:700;letter-spacing:.09em;text-transform:uppercase;color:var(--dim)}
+
+/* ---- Data window (components/chart/DataWindowPanel) */
+.dw{display:flex;flex-direction:column;font-family:var(--mono);font-size:var(--text-xs)}
+.dw-time{display:flex;justify-content:space-between;align-items:baseline;gap:8px;padding:0 0 6px;color:var(--txt);font-weight:700}
+.dw-time small{font-family:'Inter',sans-serif;font-weight:600;font-size:var(--text-2xs);letter-spacing:.08em;text-transform:uppercase;color:var(--green)}
+.dw-row{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:2.5px 0;border-bottom:1px solid var(--hair-1)}
+.dw-k{display:flex;align-items:center;gap:6px;min-width:0;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dw-k i{flex:none;width:8px;height:8px;border-radius:2px}
+.dw-v{flex:none;color:var(--txt);font-variant-numeric:tabular-nums;white-space:nowrap}
+.dw-na{color:var(--dim)}
+.dw-grp{margin-top:9px}
+.dw-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:5px;padding:0 0 2px;font-family:'Inter',sans-serif;font-size:11px;font-weight:700;color:var(--txt)}
+.dw-head small{font-weight:400;color:var(--dim)}
+.dw-grp.off .dw-head{color:var(--dim);text-decoration:line-through}

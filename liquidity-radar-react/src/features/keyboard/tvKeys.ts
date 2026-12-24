@@ -8,6 +8,8 @@
 export const CHART_SYMBOL_SEARCH_EVENT = 'lr:chart-symbol-search'
 /** Opens the main chart's indicator picker. */
 export const CHART_INDICATORS_EVENT = 'lr:chart-indicators'
+/** Opens (or closes) the Data Window side panel of the main chart. */
+export const CHART_DATA_WINDOW_EVENT = 'lr:chart-data-window'
 
 /** The parts of a KeyboardEvent the rules read. */
 export interface KeyLike {
@@ -49,6 +51,7 @@ export type ChartAction =
   | { kind: 'redo' }
   | { kind: 'save' }
   | { kind: 'symbolSearch' }
+  | { kind: 'dataWindow' }
 
 /** Alt+letter (no Shift) actions other than the drawing tools. */
 const ALT_ACTIONS: Record<string, ChartAction> = {
@@ -59,6 +62,7 @@ const ALT_ACTIONS: Record<string, ChartAction> = {
   KeyA: { kind: 'alert' },
   KeyW: { kind: 'watchlist' },
   KeyS: { kind: 'snapshot' },
+  KeyD: { kind: 'dataWindow' },
 }
 
 /**
