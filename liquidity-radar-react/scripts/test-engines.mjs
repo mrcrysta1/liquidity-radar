@@ -5782,15 +5782,15 @@ plot(str.format_time(t, "EEE d MMMM h:mm a") == "Tue 5 March 2:07 PM" ? 1 : 0)`)
   const L = await import(src('features/charts/linkGroupsMath.ts'))
   // Stored state: junk falls back to defaults; bad keys and groups are dropped.
   const d = L.parseLinkState(null)
-  eq('link: default opts', d.opts.layout, { symbol: false, interval: false, time: true })
+  eq('link: default opts', d.opts.layout, { symbol: false, interval: false, time: true, drawings: true })
   eq('link: default groups empty', d.groups, {})
   const p = L.parseLinkState({
     groups: { c1: 'B', mc0: null, mc2: 'Z', foo: 'A', c99x: 'A' },
     opts: { layout: { symbol: true, time: 'yes' }, mc: 7 },
   })
   eq('link: parsed groups', p.groups, { c1: 'B', mc0: null })
-  eq('link: parsed opts keep good bools', p.opts.layout, { symbol: true, interval: false, time: true })
-  eq('link: junk scope opts default', p.opts.mc, { symbol: false, interval: false, time: true })
+  eq('link: parsed opts keep good bools', p.opts.layout, { symbol: true, interval: false, time: true, drawings: true })
+  eq('link: junk scope opts default', p.opts.mc, { symbol: false, interval: false, time: true, drawings: true })
   eq('link: unset key starts unlinked', L.groupOf(p.groups, 'c3'), null)
   eq('link: explicit none stays none', L.groupOf(p.groups, 'mc0'), null)
   // Removing grid panel 1 of 4: panels 2 and 3 move up with their groups.

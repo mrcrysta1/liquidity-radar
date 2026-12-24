@@ -122,6 +122,7 @@ import { visibleOnTf } from './drawings/visibility'
 import type { Drawing, MapCtx, Shape } from './drawings/geometry'
 import { handleAt, hitShape, shiftPoints } from './drawings/edit'
 import { logicalToTime, timeToLogical } from './drawings/timeMap'
+import { logicalToX } from './drawings/sync'
 import { cloneDrawing, constrainAngle, fixPositionSides, reorder } from './drawings/ops'
 import { fetchOlderKlines, historyExhausted } from '../../services/marketData'
 import { chartRoute } from '../../services/priceSource'
@@ -2072,7 +2073,8 @@ function writeDrawings(): void {
   const keys = Object.keys(all)
   keys.slice(0, Math.max(0, keys.length - DRAWINGS_MAX_COINS)).forEach((k) => delete all[k])
   storageSet(DRAWINGS_KEY, all)
-  storedDrawingsChanged()
+  // Only the cells on this coin need to repaint (drawings/sync origin flag).
+  storedDrawingsChanged(drawingsSym)
 }
 
 function publishDrawingCount(): void {
@@ -2791,7 +2793,7 @@ function mapCtx(cw: number, ch: number): MapCtx {
     // loaded bars had no x and the whole drawing vanished.
     x: (t: number) => {
       const logical = timeToLogical(shownBarTimes(), snapChartTime(t))
-      return logical == null ? null : ts.logicalToCoordinate(logical as Any)
+      return logical == null ? null : logicalToX(logical, (i) => ts.logicalToCoordinate(i as Any))
     },
     y: (pr: number) => (candleSeries ? candleSeries.priceToCoordinate(pr) : null),
     cw: cw,

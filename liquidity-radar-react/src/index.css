@@ -5557,6 +5557,8 @@ dialog.cset-dialog[open],dialog.kbd-dialog[open]{position:fixed;inset:0;margin:a
   position:absolute;top:96px;right:76px;z-index:9;width:220px;display:grid;gap:8px;padding:10px;
   background:var(--card);border:1px solid var(--tv-line);border-radius:6px;box-shadow:var(--tv-menu-shadow);
   font-size:12px;color:var(--tv-txt);
+  /* Same cap as .dp-bar: in a narrow layout cell the popover ran off the left edge. */
+  max-width:calc(100% - 92px);
 }
 #radarChartCard .dp-pop label{display:grid;grid-template-columns:1fr 96px;align-items:center;gap:8px}
 #radarChartCard .dp-pop input{
@@ -5571,6 +5573,29 @@ dialog.cset-dialog[open],dialog.kbd-dialog[open]{position:fixed;inset:0;margin:a
   color:var(--tv-txt);cursor:pointer;font-size:12px;
 }
 #radarChartCard .dp-pop-actions button.primary{background:var(--tv-blue);border-color:var(--tv-blue);color:#fff}
+#radarChartCard .dp-pop-actions button:disabled{opacity:.45;cursor:default}
+#radarChartCard .dp-vis-quick{justify-content:stretch}
+#radarChartCard .dp-vis-quick button{flex:1;padding:0 6px;white-space:nowrap}
+#radarChartCard .dp-tpl{width:250px}
+#radarChartCard .dp-tpl-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:1px;max-height:190px;overflow:auto}
+#radarChartCard .dp-tpl-row{display:flex;align-items:center;gap:1px;border-radius:4px}
+#radarChartCard .dp-tpl-row:hover{background:var(--tv-hover)}
+#radarChartCard .dp-tpl-row .dp-btn{width:24px;height:24px}
+#radarChartCard .dp-tpl-row input{flex:1;height:24px}
+#radarChartCard .dp-tpl-name{
+  flex:1;min-width:0;display:flex;align-items:center;gap:6px;height:26px;padding:0 6px;border:0;border-radius:4px;
+  background:transparent;color:var(--tv-txt);font-size:12px;text-align:left;cursor:pointer;
+}
+#radarChartCard .dp-tpl-name:hover{color:var(--tv-blue)}
+#radarChartCard .dp-tpl-row.def .dp-tpl-name{font-weight:600}
+#radarChartCard .dp-tpl-dot{width:10px;height:10px;border-radius:50%;flex-shrink:0;box-shadow:inset 0 0 0 1px rgb(0 0 0/.25)}
+#radarChartCard .dp-tpl-add{display:flex;gap:6px}
+#radarChartCard .dp-tpl-add input{flex:1;font-family:inherit}
+#radarChartCard .dp-tpl-add button{
+  height:26px;padding:0 10px;border:1px solid var(--tv-blue);border-radius:4px;background:var(--tv-blue);color:#fff;
+  cursor:pointer;font-size:12px;
+}
+#radarChartCard .dp-tpl-add button:disabled{opacity:.45;cursor:default}
 .obj-tree{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:1px}
 .obj-row{display:flex;align-items:center;gap:2px;border-radius:5px}
 .obj-row:hover{background:var(--hair-1)}

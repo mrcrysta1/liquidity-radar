@@ -821,6 +821,8 @@ function initChart(p: Panel): void {
     bars: () => p.shown,
     sym: () => p.sym,
     tf: () => p.tf,
+    scope: 'layout',
+    key: () => p.slot,
   })
   chart.subscribeCrosshairMove((param: Any) =>
     hoverLegend(p, param.time && param.point ? param.time : null),
