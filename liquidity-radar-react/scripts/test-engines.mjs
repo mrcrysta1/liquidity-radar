@@ -2488,6 +2488,9 @@ plot(na(k) and s == "a" ? 1 : 0)`, c)
   near('pine sources: an unbound reference falls back to the script default', last(unbound.compute([], long, {})[unbound.outputs[0].key]), last(M.sma(long.map((k) => k.c), 3)), 1e-9)
   eq('pine sources: bindInputs drops a dangling reference only', P.bindInputs({ uid: 'x', type: 'pine', pineInputs: { Source: 's9.v', Length: 4 } }), { Length: 4 })
   eq('pine sources: bindInputs keeps a bound one', P.bindInputs({ uid: 'x', type: 'pine', pineInputs: { Source: 's9.v' } }, { 's9.v': ext }), { Source: 's9.v' })
+  // The probe run (settings UI, legend before the first live result) has no indicator series: a bound input falls back rather than failing.
+  const metaBound = P.pineMeta({ uid: 'g2m', type: 'pine', script: srcScript, pineInputs: { Source: 's9.v' } })
+  eq('pine sources: pineMeta with a bound source keeps the inputs and plots, no error', [metaBound.status.error, metaBound.status.inputs.map((i) => i.key), metaBound.def.outputs.map((o) => o.label)], [undefined, ['Source'], ['S3']])
   const tick2 = long.slice()
   tick2[tick2.length - 1] = { ...tick2[tick2.length - 1], c: tick2[tick2.length - 1].c + 1 }
   eq('pine sources: a tick with unchanged sources is throttled', P.pineLive(pInst, tick2, { 's9.v': ext }) === bound, true)

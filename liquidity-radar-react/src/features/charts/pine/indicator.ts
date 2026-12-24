@@ -442,9 +442,12 @@ export function pineMeta(inst: PineInstance): Built {
   // enough to learn their inputs and outputs, and it runs on the page.
   const probe = hasImports(inst.script || '') ? probeCandles().slice(-40) : probeCandles()
   try {
+    // A source input bound to another indicator has no series here: the
+    // probe runs on the script's own default (bindInputs drops the binding),
+    // so the inputs and plots are still learnt and the legend shows no error.
     b = build(
       inst,
-      runPine(inst.script || '', probe, inst.pineInputs, {
+      runPine(inst.script || '', probe, bindInputs(inst), {
         maxMs: hasImports(inst.script || '') ? 2000 : 600,
         libraries: librariesFor(inst.script || ''),
       }),
