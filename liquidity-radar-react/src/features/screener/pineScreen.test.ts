@@ -89,12 +89,16 @@ describe('evaluateResult', () => {
       {
         strategy: {
           trades: [
-            { entryId: 'L', dir: 'long', qty: 1, entryBar: 1, entryTime: 0, entryPrice: 1, profit: 0, profitPct: 0, commission: 0 },
-            { entryId: 'S', dir: 'short', qty: 1, entryBar: 4, entryTime: 0, entryPrice: 1, profit: 0, profitPct: 0, commission: 0 },
-            { entryId: 'L2', dir: 'long', qty: 1, entryBar: 7, entryTime: 0, entryPrice: 1, profit: 0, profitPct: 0, commission: 0, open: true },
+            { entryId: 'L', dir: 'long', qty: 1, entryBar: 1, entryTime: 0, entryPrice: 1, profit: 0, profitPct: 0, commission: 0, runup: 0, runupPct: 0, drawdown: 0, drawdownPct: 0 },
+            { entryId: 'S', dir: 'short', qty: 1, entryBar: 4, entryTime: 0, entryPrice: 1, profit: 0, profitPct: 0, commission: 0, runup: 0, runupPct: 0, drawdown: 0, drawdownPct: 0 },
+            { entryId: 'L2', dir: 'long', qty: 1, entryBar: 7, entryTime: 0, entryPrice: 1, profit: 0, profitPct: 0, commission: 0, runup: 0, runupPct: 0, drawdown: 0, drawdownPct: 0, open: true },
           ],
           equity: [],
           summary: {} as never,
+          cfg: {} as never,
+          barMs: 60000,
+          range: [0, 0],
+          bars: 8,
         },
       },
     )
