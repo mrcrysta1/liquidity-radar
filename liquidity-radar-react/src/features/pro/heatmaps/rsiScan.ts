@@ -68,6 +68,24 @@ export function parseKlines(raw: unknown): { highs: number[]; lows: number[]; cl
   return { highs, lows, closes }
 }
 
+/**
+ * What the scan already holds, without fetching anything: the universe and
+ * a reader for each coin/timeframe RSI still fresh (within 3 cache periods).
+ * Null until the Heatmaps section has loaded the universe once. The Briefing
+ * uses it to quote market breadth only when the scan has run.
+ */
+export function peekScan(): { rows: TickerRow[]; rsi: (sym: string, tf: Tf) => number | null } | null {
+  const c = tickerCache.entry
+  if (!c) return null
+  return {
+    rows: c.value,
+    rsi: (sym, tf) => {
+      const e = tfCache.get(sym + '|' + tf)
+      return e && Date.now() - e.at < CACHE_MS * 3 ? e.value.rsi : null
+    },
+  }
+}
+
 export async function loadTf(sym: string, tf: Tf, isStale?: () => boolean): Promise<TfResult> {
   const key = sym + '|' + tf
   const c = tfCache.get(key)

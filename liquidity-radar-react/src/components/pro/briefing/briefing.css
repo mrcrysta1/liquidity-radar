@@ -1,0 +1,66 @@
+/* Pro Desk Briefing section. Shared table/grid/tab rules live in pro.css. */
+.brf{display:flex;flex-direction:column;gap:12px;min-width:0}
+.brf-picker{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.brf-form{display:flex;gap:6px;flex:1 1 180px;min-width:0;max-width:260px}
+.brf-form input{flex:1;min-width:0;font:var(--text-xs) var(--mono);color:var(--txt);background:var(--card);border:1px solid var(--border);border-radius:8px;padding:7px 10px}
+.brf-form input:focus{outline:none;border-color:var(--primary)}
+.brf-cur{font:600 var(--text-xs) var(--mono);color:var(--primary)}
+.brf-card{min-width:0;display:flex;flex-direction:column;gap:8px}
+.brf-head{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:4px 10px}
+.brf-head h3{margin:0;font-size:14px;color:var(--txt)}
+.brf-src{font-size:var(--text-2xs);color:var(--dim)}
+.brf-status{font-size:var(--text-xs);color:var(--muted)}
+.brf-err{color:var(--red)}
+.brf-stale{color:var(--amber)}
+.brf-dim{color:var(--dim)}
+.brf-top{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px}
+.brf-price{font:700 var(--text-lg,18px) var(--mono);color:var(--txt)}
+.brf-price small{font:var(--text-xs) var(--mono);color:var(--muted);margin-left:6px}
+.brf-copy{margin-left:auto;font:600 var(--text-xs) var(--mono);color:var(--primary);background:transparent;border:1px solid var(--primary);border-radius:8px;padding:6px 12px;cursor:pointer}
+.brf-copy:hover{background:color-mix(in srgb,var(--primary) 12%,transparent)}
+.brf-copy.done{color:var(--green);border-color:var(--green)}
+.brf-failed{font-size:var(--text-2xs);color:var(--amber)}
+/* Score gauge: −100 (left, squeeze risk) .. +100 (right, flush risk). */
+.brf-score{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px}
+.brf-score-n{font:700 28px var(--mono);color:var(--txt);line-height:1}
+.brf-score-l{font:600 var(--text-xs) var(--mono)}
+.brf-score-l.long{color:var(--red)}
+.brf-score-l.short{color:var(--green)}
+.brf-score-l.flat{color:var(--muted)}
+.brf-gauge{position:relative;height:10px;border-radius:5px;background:linear-gradient(90deg,color-mix(in srgb,var(--green) 55%,transparent),color-mix(in srgb,var(--muted) 25%,transparent) 50%,color-mix(in srgb,var(--red) 55%,transparent));margin:6px 0 2px}
+.brf-gauge i{position:absolute;top:-3px;width:4px;height:16px;margin-left:-2px;border-radius:2px;background:var(--txt);box-shadow:0 0 0 2px var(--card)}
+.brf-gauge-lbl{display:flex;justify-content:space-between;font-size:var(--text-2xs);color:var(--dim)}
+/* Two wide columns: the score table and the inputs need the room (one column under 760px). */
+.brf-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,380px),1fr));gap:12px}
+.brf-comp td:nth-child(2){color:var(--txt)}
+.brf-comp .brf-sub{display:inline-block;min-width:38px;text-align:right}
+.brf-comp td:first-child{white-space:normal;min-width:180px}
+.brf-comp small{display:block;color:var(--dim);font-size:var(--text-2xs);white-space:normal}
+.brf-in td:first-child{white-space:normal;min-width:120px}
+.brf-in td:last-child{white-space:normal}
+/* Momentum chips */
+.brf-mom{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px}
+.brf-mom-l{font:600 var(--text-xs) var(--mono)}
+.brf-chip{font:600 var(--text-xs) var(--mono);padding:4px 8px;border-radius:6px;border:1px solid var(--border);color:var(--txt)}
+.brf-chip.ob{color:var(--red);border-color:color-mix(in srgb,var(--red) 50%,transparent);background:color-mix(in srgb,var(--red) 10%,transparent)}
+.brf-chip.os{color:var(--green);border-color:color-mix(in srgb,var(--green) 50%,transparent);background:color-mix(in srgb,var(--green) 10%,transparent)}
+.brf-text{margin:0;font-size:var(--text-xs);line-height:1.5;color:var(--txt)}
+.brf-para{margin:0;font-size:var(--text-sm,13px);line-height:1.6;color:var(--txt)}
+/* Key levels: a current-price row splits above / below. */
+.brf-lv tr.brf-now td{color:var(--primary);font-weight:700;border-top:1px dashed var(--primary);border-bottom:1px dashed var(--primary)}
+.brf-k{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:6px;vertical-align:middle}
+.brf-k.liq-short{background:var(--green)}
+.brf-k.liq-long{background:var(--red)}
+.brf-k.max-pain{background:var(--amber)}
+.brf-k.strike{background:var(--cyan)}
+.brf-k.swing-high,.brf-k.swing-low{background:var(--muted)}
+.brf-up{color:var(--green)}
+.brf-down{color:var(--red)}
+@media (max-width:480px){
+  .brf-score-n{font-size:24px}
+  /* Phones: drop the weight column (it is in the note) and let names and values wrap instead of scrolling. */
+  .brf-comp th:nth-child(4),.brf-comp td:nth-child(4){display:none}
+  .brf-comp td:first-child{min-width:120px}
+  .brf-comp td:nth-child(2){white-space:normal;max-width:110px}
+  .brf-lv td:first-child{white-space:normal;min-width:120px}
+}
