@@ -3,6 +3,7 @@
 // interest, candles and taker flow), plus live liquidations across Binance,
 // Bybit and OKX.
 import { useMemo, useState } from 'react'
+import { useRouteCoin } from '../../../features/pro/shared/proRoute'
 import { fmtUsd } from '../../../features/pro/derivatives/derivMath'
 import { usePoll } from '../../../features/pro/derivatives/usePoll'
 import { fetchMapData, type Period } from '../../../features/pro/liqmap/api'
@@ -155,7 +156,8 @@ function LiqMapCard({ coin }: { coin: string }) {
 }
 
 export function LiqMapPanel() {
-  const [coin, setCoin] = useState('BTC')
+  // From /pro/liqmap?coin=… when given; picks go back to the address.
+  const [coin, setCoin] = useRouteCoin('BTC')
   const [draft, setDraft] = useState('')
   const submit = () => {
     // Plain tickers only: they are dropped straight into API symbols.

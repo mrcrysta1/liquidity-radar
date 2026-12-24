@@ -14,6 +14,7 @@ import { briefingClipboard, briefingText } from '../../../features/pro/briefing/
 import type { Briefing } from '../../../features/pro/briefing/types'
 import { fmtUsd } from '../../../features/pro/derivatives/derivMath'
 import { contractNote, normalizeCoin, venueSymbols } from '../../../features/pro/derivatives/symbols'
+import { useRouteCoin } from '../../../features/pro/shared/proRoute'
 import { usePoll } from '../../../features/pro/derivatives/usePoll'
 import type { PollState } from '../../../features/pro/derivatives/usePoll'
 import { rsiZone } from '../../../features/pro/heatmaps/rsiMath'
@@ -126,10 +127,10 @@ function ScoreCard({ b }: { b: Briefing }) {
         <table className="pro-table brf-comp">
           <thead>
             <tr>
-              <th>Component</th>
-              <th>Value</th>
-              <th>Sub-score</th>
-              <th>Weight</th>
+              <th scope="col">Component</th>
+              <th scope="col">Value</th>
+              <th scope="col">Sub-score</th>
+              <th scope="col">Weight</th>
             </tr>
           </thead>
           <tbody>
@@ -179,10 +180,10 @@ function MomentumCard({ b }: { b: Briefing }) {
           <table className="pro-table">
             <thead>
               <tr>
-                <th>Breadth</th>
-                <th>Overbought</th>
-                <th>Oversold</th>
-                <th>Coins</th>
+                <th scope="col">Breadth</th>
+                <th scope="col">Overbought</th>
+                <th scope="col">Oversold</th>
+                <th scope="col">Coins</th>
               </tr>
             </thead>
             <tbody>
@@ -227,10 +228,10 @@ function LevelsCard({ b, levels }: { b: Briefing; levels: KeyLevel[] }) {
           <table className="pro-table brf-lv">
             <thead>
               <tr>
-                <th>Level</th>
-                <th>Price</th>
-                <th>Distance</th>
-                <th>Size</th>
+                <th scope="col">Level</th>
+                <th scope="col">Price</th>
+                <th scope="col">Distance</th>
+                <th scope="col">Size</th>
               </tr>
             </thead>
             <tbody>
@@ -417,7 +418,8 @@ function BriefingBody({ coin }: { coin: string }) {
 }
 
 export function BriefingPanel() {
-  const [coin, setCoin] = useState('BTC')
+  // From /pro/briefing?coin=… when given; picks go back to the address.
+  const [coin, setCoin] = useRouteCoin('BTC')
   const [draft, setDraft] = useState('')
   const submit = () => {
     // Plain tickers only (1000PEPE / kPEPE become PEPE); symbols.ts maps them per venue.

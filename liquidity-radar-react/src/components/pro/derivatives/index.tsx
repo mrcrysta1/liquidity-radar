@@ -26,6 +26,7 @@ import {
 } from '../../../features/pro/derivatives/derivMath'
 import type { FundingRow } from '../../../features/pro/derivatives/derivMath'
 import { contractNote, fmtPrice, normalizeCoin, venueSymbols } from '../../../features/pro/derivatives/symbols'
+import { useRouteCoin } from '../../../features/pro/shared/proRoute'
 import { usePoll } from '../../../features/pro/derivatives/usePoll'
 import { Card, Status } from './bits'
 import { signCls } from './fmt'
@@ -87,9 +88,9 @@ function FundingTable({ coin, onPick }: { coin: string; onPick: (c: string) => v
           <table className="pro-table deriv-fund">
             <thead>
               <tr>
-                <th>Coin</th>
-                {VENUES.map((v) => <th key={v}>{VENUE_LABEL[v]}</th>)}
-                <th>Arb spread (APR)</th>
+                <th scope="col">Coin</th>
+                {VENUES.map((v) => <th scope="col" key={v}>{VENUE_LABEL[v]}</th>)}
+                <th scope="col">Arb spread (APR)</th>
               </tr>
             </thead>
             <tbody>
@@ -193,7 +194,7 @@ function SentimentCards({ coin }: { coin: string }) {
           <div className="table-scroll">
             <table className="pro-table">
               <thead>
-                <tr><th>Ratio (longs ÷ shorts)</th><th>Latest</th><th>48h</th></tr>
+                <tr><th scope="col">Ratio (longs ÷ shorts)</th><th scope="col">Latest</th><th scope="col">48h</th></tr>
               </thead>
               <tbody>
                 <RatioRow label="Binance all accounts" pts={s.global} />
@@ -233,7 +234,7 @@ function BasisCard({ coin }: { coin: string }) {
         <div className="table-scroll">
           <table className="pro-table">
             <thead>
-              <tr><th>Contract</th><th>Basis</th><th>Annualised</th><th>Futures / index</th></tr>
+              <tr><th scope="col">Contract</th><th scope="col">Basis</th><th scope="col">Annualised</th><th scope="col">Futures / index</th></tr>
             </thead>
             <tbody>
               {(
@@ -299,7 +300,8 @@ function OiVsPrice({ coin }: { coin: string }) {
 // ---------------------------------------------------------------------------
 
 export function DerivativesPanel() {
-  const [coin, setCoin] = useState('BTC')
+  // From /pro/derivatives?coin=… when given; picks go back to the address.
+  const [coin, setCoin] = useRouteCoin('BTC')
   const [draft, setDraft] = useState('')
   const submit = () => {
     // Plain tickers only (1000PEPE / kPEPE become PEPE); symbols.ts maps them per venue.

@@ -6,7 +6,8 @@
   },
   "rewrites": [
     { "source": "/c/:path*", "destination": "/index.html" },
-    { "source": "/chart/:path*", "destination": "/index.html" }
+    { "source": "/chart/:path*", "destination": "/index.html" },
+    { "source": "/pro/:path*", "destination": "/index.html" }
   ],
   "headers": [
     {

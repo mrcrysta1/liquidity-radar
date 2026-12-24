@@ -289,15 +289,15 @@ export function OptionsPanel() {
           <table className="pro-table">
             <thead>
               <tr>
-                <th>Expiry</th>
-                <th>Days</th>
-                <th>ATM IV</th>
-                <th>25Δ skew ≈</th>
-                <th>P/C OI</th>
-                <th>P/C vol 24h</th>
-                <th>OI ({cur})</th>
-                <th>Max pain</th>
-                <th>vs spot</th>
+                <th scope="col">Expiry</th>
+                <th scope="col">Days</th>
+                <th scope="col">ATM IV</th>
+                <th scope="col">25Δ skew ≈</th>
+                <th scope="col">P/C OI</th>
+                <th scope="col">P/C vol 24h</th>
+                <th scope="col">OI ({cur})</th>
+                <th scope="col">Max pain</th>
+                <th scope="col">vs spot</th>
               </tr>
             </thead>
             <tbody>
