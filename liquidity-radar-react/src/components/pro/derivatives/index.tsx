@@ -25,6 +25,7 @@ import {
   sparkPath,
 } from '../../../features/pro/derivatives/derivMath'
 import type { FundingRow } from '../../../features/pro/derivatives/derivMath'
+import { contractNote, fmtPrice, normalizeCoin, venueSymbols } from '../../../features/pro/derivatives/symbols'
 import { usePoll } from '../../../features/pro/derivatives/usePoll'
 import type { PollState } from '../../../features/pro/derivatives/usePoll'
 import './derivatives.css'
@@ -269,7 +270,7 @@ function BasisCard({ coin }: { coin: string }) {
                       <td className={r.annPct == null ? 'deriv-dim' : signCls(r.annPct)}>
                         {r.annPct == null ? 'n/a' : fmtPct(r.annPct, 2)}
                       </td>
-                      <td>{r.futures.toLocaleString()} / {r.index.toLocaleString(undefined, { maximumFractionDigits: 2 })}</td>
+                      <td>{fmtPrice(r.futures)} / {fmtPrice(r.index)}</td>
                     </>
                   ) : (
                     <td colSpan={3} className="deriv-dim">not listed</td>
@@ -321,11 +322,12 @@ export function DerivativesPanel() {
   const [coin, setCoin] = useState('BTC')
   const [draft, setDraft] = useState('')
   const submit = () => {
-    // Plain tickers only: they are dropped straight into API symbols.
-    const c = draft.trim().toUpperCase().replace(/[^A-Z0-9]/g, '')
+    // Plain tickers only (1000PEPE / kPEPE become PEPE); symbols.ts maps them per venue.
+    const c = normalizeCoin(draft)
     if (c) setCoin(c)
     setDraft('')
   }
+  const note = contractNote(venueSymbols(coin))
   return (
     <div className="deriv">
       <div className="deriv-picker">
@@ -346,12 +348,13 @@ export function DerivativesPanel() {
             onChange={(e) => setDraft(e.target.value)}
             placeholder="Other coin, e.g. LINK"
             aria-label="Coin ticker"
-            maxLength={12}
+            maxLength={16}
           />
           <button type="submit" className="pro-tab">Go</button>
         </form>
         {!PRESETS.includes(coin) && <span className="deriv-cur">Showing {coin}</span>}
       </div>
+      {note && <p className="pro-note">{note}</p>}
       <FundingTable coin={coin} onPick={setCoin} />
       <div className="pro-grid">
         <OiByExchange coin={coin} />
