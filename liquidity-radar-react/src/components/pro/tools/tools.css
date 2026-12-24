@@ -50,6 +50,20 @@
 .tl-group{min-width:0}
 .tl-rowbtns{display:flex;gap:4px;justify-content:flex-end}
 .tl-trades tr.tl-editing td{background:rgb(var(--pRGB)/.08)}
+/* Journal: import preview, R histogram, hold / streak helpers */
+.tl-import{display:flex;flex-direction:column;gap:8px;padding:10px;border:1px solid rgb(var(--pRGB)/.45);border-radius:10px;background:var(--sunk-1)}
+.tl-importscroll{max-height:320px;overflow:auto}
+.tl-trades tr.tl-dup td{opacity:.45;text-decoration:line-through}
+.tl-check{display:inline-flex;align-items:center;gap:6px;color:var(--muted);font-size:var(--text-xs);margin-right:auto}
+.tl-check input{accent-color:var(--primary)}
+.tl-dim{color:var(--dim);font-weight:400}
+.tl-hist{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:4px;padding:8px 8px 4px;border:1px solid var(--hair-2);border-radius:10px;background:var(--sunk-1)}
+.tl-hcol{display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:3px;min-width:0}
+.tl-hcount{font:600 var(--text-2xs,10px) var(--mono);color:var(--muted);min-height:12px}
+.tl-hbar{width:70%;border-radius:3px 3px 0 0}
+.tl-hbar.up{background:rgb(var(--gRGB)/.75)}
+.tl-hbar.down{background:rgb(var(--rRGB)/.75)}
+.tl-hlbl{font:var(--text-2xs,10px) var(--mono);color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
 @media (max-width:640px){
   .tl-form{grid-template-columns:1fr 1fr}
   .tl-groups{grid-template-columns:1fr}

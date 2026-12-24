@@ -12,6 +12,8 @@ export type Trade = {
   entry: number
   /** null while the trade is still open — open trades stay out of the stats. */
   exit: number | null
+  /** Local date-time the trade was closed, same shape as `date`; null when unknown or open. Gives hold time. */
+  exitDate: string | null
   /** Size in coins. */
   size: number
   /** null when no stop was set; such trades have no R multiple. */
@@ -44,6 +46,9 @@ export function sanitizeTrade(raw: unknown): Trade | null {
   const fees = r.fees == null || r.fees === '' ? 0 : num(r.fees)
   const date = str(r.date, 32)
   if (!(entry > 0) || !(size > 0) || !date || Number.isNaN(new Date(date).getTime())) return null
+  // Journals saved before exitDate existed have none: keep them, just without hold time.
+  const exitDate = str(r.exitDate, 32)
+  const exitOk = exitDate && exit !== null && !Number.isNaN(new Date(exitDate).getTime())
   if (exit !== null && !(exit > 0)) return null
   if (stop !== null && !(stop > 0)) return null
   if (!finite(fees) || fees < 0) return null
@@ -54,6 +59,7 @@ export function sanitizeTrade(raw: unknown): Trade | null {
     side: r.side === 'short' ? 'short' : 'long',
     entry,
     exit,
+    exitDate: exitOk ? exitDate : null,
     size,
     stop,
     fees,
@@ -80,13 +86,32 @@ export function loadTrades(): Trade[] {
   }
 }
 
+// Whoever shows the journal elsewhere (the chart's "My journal trades" layer)
+// hears about every save without polling storage.
+const listeners = new Set<() => void>()
+export function onJournalChange(fn: () => void): () => void {
+  listeners.add(fn)
+  return () => {
+    listeners.delete(fn)
+  }
+}
+
 export function saveTrades(trades: Trade[]): boolean {
+  let ok = true
   try {
     localStorage.setItem(JOURNAL_KEY, JSON.stringify(trades))
-    return true
   } catch {
-    return false
+    ok = false
   }
+  listeners.forEach((fn) => fn())
+  return ok
+}
+
+/** Milliseconds from entry to exit, or null without an exit time. */
+export function holdMs(t: Trade): number | null {
+  if (!t.exitDate) return null
+  const d = new Date(t.exitDate).getTime() - new Date(t.date).getTime()
+  return Number.isFinite(d) && d >= 0 ? d : null
 }
 
 /** Imported trades replace stored ones with the same id; new ids are added. */
@@ -100,7 +125,7 @@ export const sortTrades = (ts: Trade[]) => [...ts].sort((a, b) => (a.date < b.da
 
 export const exportJson = (trades: Trade[]) => JSON.stringify({ version: 1, trades }, null, 2)
 
-const CSV_COLS = ['date', 'symbol', 'side', 'entry', 'exit', 'size', 'stop', 'fees', 'pnl', 'r', 'setup', 'emotion', 'notes'] as const
+const CSV_COLS = ['date', 'symbol', 'side', 'entry', 'exit', 'exitDate', 'size', 'stop', 'fees', 'pnl', 'r', 'setup', 'emotion', 'notes'] as const
 
 function csvCell(v: unknown): string {
   const s = v == null ? '' : String(v)
@@ -144,6 +169,18 @@ export function tradeR(t: Trade): number | null {
 
 export type GroupStats = { key: string; count: number; wins: number; winRate: number; net: number; avgR: number | null }
 
+/** One bar of the R-multiple histogram: trades whose R fell in [from, to). */
+export type RBucket = { label: string; from: number; to: number; count: number }
+/** Bucket edges: whole R from −3 to +3, with open-ended tails. */
+export const R_EDGES = [-3, -2, -1, 0, 1, 2, 3]
+
+export type Streaks = {
+  longestWin: number
+  longestLoss: number
+  /** The run the journal ends on: positive = wins in a row, negative = losses, 0 = none or break-even. */
+  current: number
+}
+
 export type JournalStats = {
   closed: number
   open: number
@@ -170,6 +207,13 @@ export type JournalStats = {
   bySetup: GroupStats[]
   byWeekday: GroupStats[]
   byHour: GroupStats[]
+  bySymbol: GroupStats[]
+  /** Closed trades with a stop, bucketed by R (R_EDGES); every bucket is present, maybe empty. */
+  rHistogram: RBucket[]
+  streaks: Streaks
+  /** Mean entry→exit time over closed trades with an exit time; null when none has one. */
+  avgHoldMs: number | null
+  holdCount: number
 }
 
 export const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
@@ -196,6 +240,34 @@ function group(rows: { t: Trade; pnl: number; r: number | null }[], keyOf: (t: T
     net: g.net,
     avgR: g.rN ? g.rSum / g.rN : null,
   }))
+}
+
+/** Every bucket of R_EDGES, with the given R values counted in. */
+export function rHistogram(rs: number[]): RBucket[] {
+  const e = R_EDGES
+  const buckets: RBucket[] = [{ label: `< ${e[0]}R`, from: -Infinity, to: e[0], count: 0 }]
+  for (let i = 0; i + 1 < e.length; i++) buckets.push({ label: `${e[i]} to ${e[i + 1]}R`, from: e[i], to: e[i + 1], count: 0 })
+  buckets.push({ label: `≥ ${e[e.length - 1]}R`, from: e[e.length - 1], to: Infinity, count: 0 })
+  for (const r of rs) {
+    const b = buckets.find((x) => r >= x.from && r < x.to)
+    if (b) b.count++
+  }
+  return buckets
+}
+
+/** Longest winning / losing runs over PnLs in date order; a break-even ends both. */
+export function streaks(pnls: number[]): Streaks {
+  let longestWin = 0
+  let longestLoss = 0
+  let run = 0
+  for (const p of pnls) {
+    if (p > 0) run = run > 0 ? run + 1 : 1
+    else if (p < 0) run = run < 0 ? run - 1 : -1
+    else run = 0
+    longestWin = Math.max(longestWin, run)
+    longestLoss = Math.max(longestLoss, -run)
+  }
+  return { longestWin, longestLoss, current: run }
 }
 
 export function journalStats(trades: Trade[]): JournalStats {
@@ -241,6 +313,8 @@ export function journalStats(trades: Trade[]): JournalStats {
   const byHour = group(rows, (t) => String(dateOf(t).getHours()))
     .sort((a, b) => +a.key - +b.key)
     .map((g) => ({ ...g, key: g.key.padStart(2, '0') + ':00' }))
+  const bySymbol = group(rows, (t) => t.symbol || '(none)').sort((a, b) => b.net - a.net || a.key.localeCompare(b.key))
+  const holds = rows.map(({ t }) => holdMs(t)).filter((h): h is number => h != null)
   return {
     closed,
     open: sorted.length - closed,
@@ -261,5 +335,10 @@ export function journalStats(trades: Trade[]): JournalStats {
     bySetup,
     byWeekday,
     byHour,
+    bySymbol,
+    rHistogram: rHistogram(rows.flatMap(({ r }) => (r == null ? [] : [r]))),
+    streaks: streaks(rows.map(({ pnl }) => pnl)),
+    avgHoldMs: holds.length ? holds.reduce((a, b) => a + b, 0) / holds.length : null,
+    holdCount: holds.length,
   }
 }

@@ -4,12 +4,16 @@ import {
   JOURNAL_KEY,
   exportCsv,
   exportJson,
+  holdMs,
   journalStats,
   loadTrades,
   mergeTrades,
+  onJournalChange,
+  rHistogram,
   sanitizeTrade,
   sanitizeTrades,
   saveTrades,
+  streaks,
   tradePnl,
   tradeR,
 } from './journal'
@@ -23,6 +27,7 @@ const trade = (p: Partial<Trade>): Trade => ({
   side: 'long',
   entry: 100,
   exit: 110,
+  exitDate: null,
   size: 1,
   stop: 95,
   fees: 0,
@@ -95,6 +100,40 @@ describe('journalStats', () => {
     expect(journalStats([trade({}), trade({ exit: 130 })]).profitFactor).toBe(Infinity)
   })
 
+  it('R histogram covers every bucket, open tails included', () => {
+    const h = rHistogram([-3.5, -3, -0.2, 0, 0.99, 1, 2.5, 3, 7])
+    expect(h.map((b) => b.label)).toEqual(['< -3R', '-3 to -2R', '-2 to -1R', '-1 to 0R', '0 to 1R', '1 to 2R', '2 to 3R', '≥ 3R'])
+    expect(h.map((b) => b.count)).toEqual([1, 1, 0, 1, 2, 1, 1, 2])
+    expect(rHistogram([]).reduce((a, b) => a + b.count, 0)).toBe(0)
+  })
+
+  it('streaks: longest runs, break-even resets, current run signed', () => {
+    expect(streaks([5, 5, -1, 5, 5, 5, 0, -2, -2])).toEqual({ longestWin: 3, longestLoss: 2, current: -2 })
+    expect(streaks([])).toEqual({ longestWin: 0, longestLoss: 0, current: 0 })
+    expect(streaks([1, 1])).toEqual({ longestWin: 2, longestLoss: 0, current: 2 })
+  })
+
+  it('hold time and PnL by symbol come from closed trades with an exit time', () => {
+    const ts = [
+      trade({ date: '2026-12-01T10:00', exitDate: '2026-12-01T12:00', symbol: 'BTCUSDT' }), // +10, 2 h
+      trade({ date: '2026-12-02T10:00', exitDate: '2026-12-02T11:00', symbol: 'ETHUSDT', exit: 90 }), // -10, 1 h
+      trade({ date: '2026-12-03T10:00', symbol: 'BTCUSDT', exit: 105 }), // +5, no exit time
+      trade({ date: '2026-12-04T10:00', exitDate: '2026-12-04T12:00', exit: null }), // open: ignored
+    ]
+    expect(holdMs(ts[0])).toBe(2 * 3_600_000)
+    expect(holdMs(ts[2])).toBeNull()
+    expect(holdMs(trade({ date: '2026-12-02T10:00', exitDate: '2026-12-01T10:00' }))).toBeNull()
+    const s = journalStats(ts)
+    expect(s.holdCount).toBe(2)
+    expect(s.avgHoldMs).toBe(1.5 * 3_600_000)
+    expect(s.bySymbol.map((g) => [g.key, g.count, g.net])).toEqual([
+      ['BTCUSDT', 2, 15],
+      ['ETHUSDT', 1, -10],
+    ])
+    expect(s.rHistogram.reduce((a, b) => a + b.count, 0)).toBe(3)
+    expect(s.streaks).toEqual({ longestWin: 1, longestLoss: 1, current: 1 })
+  })
+
   it('break-even trades count as neither win nor loss', () => {
     const s = journalStats([trade({ exit: 100 }), trade({})])
     expect(s.wins).toBe(1)
@@ -107,8 +146,15 @@ describe('journalStats', () => {
 describe('sanitize / import', () => {
   it('accepts numeric strings and blanks for optional fields', () => {
     const t = sanitizeTrade({ date: '2026-12-01T10:00', symbol: 'ethusdt', side: 'short', entry: '3000', exit: '', size: '0.5', stop: '', fees: '' })
-    expect(t).toMatchObject({ symbol: 'ETHUSDT', side: 'short', entry: 3000, exit: null, size: 0.5, stop: null, fees: 0 })
+    expect(t).toMatchObject({ symbol: 'ETHUSDT', side: 'short', entry: 3000, exit: null, exitDate: null, size: 0.5, stop: null, fees: 0 })
     expect(t?.id).toBeTruthy()
+  })
+
+  it('keeps a valid exit date only on a closed trade; old journals without one still load', () => {
+    expect(sanitizeTrade({ date: '2026-12-01T10:00', entry: 1, size: 1, exit: 2, exitDate: '2026-12-01T11:00' })?.exitDate).toBe('2026-12-01T11:00')
+    expect(sanitizeTrade({ date: '2026-12-01T10:00', entry: 1, size: 1, exit: null, exitDate: '2026-12-01T11:00' })?.exitDate).toBeNull()
+    expect(sanitizeTrade({ date: '2026-12-01T10:00', entry: 1, size: 1, exit: 2, exitDate: 'junk' })?.exitDate).toBeNull()
+    expect(sanitizeTrade({ date: '2026-12-01T10:00', entry: 1, size: 1, exit: 2 })?.exitDate).toBeNull()
   })
 
   it('rejects junk', () => {
@@ -140,7 +186,7 @@ describe('exportCsv', () => {
   it('writes a header, PnL/R columns and escapes awkward cells', () => {
     const csv = exportCsv([trade({ notes: 'said "hi", then\nleft', setup: '=SUM(A1)' })])
     const [head, ...rest] = csv.split('\n')
-    expect(head).toBe('date,symbol,side,entry,exit,size,stop,fees,pnl,r,setup,emotion,notes')
+    expect(head).toBe('date,symbol,side,entry,exit,exitDate,size,stop,fees,pnl,r,setup,emotion,notes')
     const row = rest.join('\n')
     expect(row).toContain(',10,2,')
     expect(row).toContain("'=SUM(A1)")
@@ -151,9 +197,13 @@ describe('exportCsv', () => {
 describe('storage', () => {
   afterEach(() => localStorage.removeItem(JOURNAL_KEY))
 
-  it('round-trips through localStorage and survives corrupt data', () => {
+  it('round-trips through localStorage, tells listeners, and survives corrupt data', () => {
     const t = trade({})
+    let calls = 0
+    const off = onJournalChange(() => calls++)
     expect(saveTrades([t])).toBe(true)
+    expect(calls).toBe(1)
+    off()
     expect(loadTrades()).toEqual([t])
     localStorage.setItem(JOURNAL_KEY, '{not json')
     expect(loadTrades()).toEqual([])
