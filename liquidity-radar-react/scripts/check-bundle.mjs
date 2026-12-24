@@ -65,7 +65,10 @@ const BUDGETS = [
   // feature/data-window-sources): Pine input.source bound to indicator
   // outputs (graph refs, source binding, removal fallback + notices), plot
   // display / precision / format, status-line parts, Data Window rows.
-  { match: /^store-/, kb: 64 },
+  // 64 → 66 (2026-12-24, feature/pine-strategy-parity): the strategy broker
+  // learned partial exits, OCA groups, stop-limit, FIFO/ANY, margin and risk
+  // rules, and the closedtrades/opentrades functions (+4 KB gz on its own).
+  { match: /^store-/, kb: 66 },
   { match: /AiAssistant/, kb: 41 },
   { match: /BubblesCanvas/, kb: 33 },
   // The Pine Script worker (its own thread, fetched when a script runs). It sat
@@ -74,7 +77,9 @@ const BUDGETS = [
   // 32 KB gz measured.
   // 34 → 40 (2026-12-24, feature/pine-lang-parity): the same language additions
   // as store- above (matrix.*, timestamp, plot arguments, logs): 38 KB gz measured.
-  { match: /pine\.worker/, kb: 40 },
+  // 40 → 43 (2026-12-24, feature/pine-strategy-parity): the strategy broker
+  // (see store- above), +3 KB gz on its own.
+  { match: /pine\.worker/, kb: 43 },
   // The owner's TradingView ports (twelve Pine sources, ~41 KB gz; the Candle
   // King toolkit alone is ~14 KB since its 2026-12-13 update): fetched only
   // when the Pine panel's example list mounts, never on first load.
@@ -82,8 +87,11 @@ const BUDGETS = [
   // The indicator renderer (features/charts/indicators/render.ts), on every
   // chart. The pro panes (feature/pro-panes: placement overrides, maximize /
   // restore, per-pane scale modes, the 40px minimum) took it just past the
-  // 16 KB default, to 16.4 KB gz (2026-12-13).
-  { match: /^render-/, kb: 18 },
+  // 16 KB default, to 16.4 KB gz (2026-12-13). 18 → 20 (2026-12-24,
+  // feature/data-window-sources + pine-lang): status-line title/args/value
+  // parts, plot display / precision / format, Pine plotchar text and the
+  // full shape set — 18.6 KB gz measured once the branches met.
+  { match: /^render-/, kb: 20 },
   // Everything else (largest: NeuralDashboard 13, engine app 12).
   { match: /.*/, kb: 16 },
 ]

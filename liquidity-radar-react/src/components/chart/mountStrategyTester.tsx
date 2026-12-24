@@ -1,6 +1,8 @@
 // Mount the Strategy Tester on demand, in a React root of its own on the
 // page body: the Pine editor that opens it sits in a menu that unmounts when
-// it closes, and the tester should outlive it. One tester at a time.
+// it closes, and the tester should outlive it. One tester at a time. It ships
+// in the Pine editor's lazy chunk (a dynamic import of its own would split the
+// Pine runtime out of the chart store chunk and cost more than it saves).
 import { createRoot } from 'react-dom/client'
 import type { Root } from 'react-dom/client'
 import { StrategyTester } from './StrategyTester'

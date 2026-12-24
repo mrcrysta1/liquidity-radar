@@ -6248,7 +6248,7 @@ plot(str.format_time(t, "EEE d MMMM h:mm a") == "Tue 5 March 2:07 PM" ? 1 : 0)`)
   }
   const bracket = (b, i) => {
     if (i === 0) {
-      b.entry('L', 1)
+      b.entry({ id: 'L', side: 1 })
       b.exit({ id: 'X', from: 'L', profit: 3, loss: 4 })
     }
   }
@@ -6260,12 +6260,12 @@ plot(str.format_time(t, "EEE d MMMM h:mm a") == "Tue 5 March 2:07 PM" ? 1 : 0)`)
   eq('broker: summary counts the loss', [dn.summary.totalTrades, dn.summary.losses, dn.summary.winRate, dn.summary.netProfit], [1, 1, 0, -4])
   const lim = runBroker(
     [bar(0, 100, 101, 99, 100), bar(1, 100, 101, 99, 100), bar(2, 97, 99, 90, 92)],
-    (b, i) => i === 0 && b.entry('B', 1, 1, 98),
+    (b, i) => i === 0 && b.entry({ id: 'B', side: 1, qty: 1, limit: 98 }),
   )
   eq('broker: buy limit gapped through fills at the open', [lim.trades[0].entryBar, lim.trades[0].entryPrice], [2, 97])
   const stp = runBroker(
     [bar(0, 100, 101, 99, 100), bar(1, 100, 106, 99, 105)],
-    (b, i) => i === 0 && b.entry('B', 1, 2, undefined, 103),
+    (b, i) => i === 0 && b.entry({ id: 'B', side: 1, qty: 2, stop: 103 }),
     { slippage: 1 },
   )
   eq('broker: buy stop fills at the level plus slippage', [stp.trades[0].entryPrice, stp.trades[0].qty], [104, 2])
@@ -6273,7 +6273,7 @@ plot(str.format_time(t, "EEE d MMMM h:mm a") == "Tue 5 March 2:07 PM" ? 1 : 0)`)
     [bar(0, 100, 100, 100, 100), bar(1, 100, 110, 100, 110), bar(2, 110, 111, 104, 105)],
     (b, i) => {
       if (i === 0) {
-        b.entry('L', 1)
+        b.entry({ id: 'L', side: 1 })
         b.exit({ id: 'T', from: 'L', trailPoints: 5, trailOffset: 3 })
       }
     },
@@ -6315,6 +6315,246 @@ plot(close)`, k).strategy
   eq('strategy: process_orders_on_close fills at the signal bar close', [poc.trades[0].entryBar, poc.trades[0].entryPrice], [0, 10])
   const ind = runPine('indicator("i")\nstrategy.entry("L", strategy.long)\nplot(close)', k)
   eq('strategy: orders in an indicator are a warning', [ind.warnings, ind.strategy], [['strategy.entry'], undefined])
+
+  // strategy-parity: partial exits, stop-limit, OCA, FIFO/ANY, risk rules,
+  // margin, commission types, trade-list functions. Flat bars (o=h=l=c)
+  // unless a range matters.
+  const flat = (i, p, t = i * 60000) => ({ t, o: p, h: p, l: p, c: p, v: 1 })
+  const strat = (body, bars, head = '', opts = {}) =>
+    runPine(`strategy("t", initial_capital=1000${head})\n${body}\nplot(close)`, bars, {}, opts).strategy
+  const tr = (s) => s.trades.map((t) => [t.entryId, t.exitId ?? null, t.qty, t.entryPrice, t.exitPrice ?? null, t.profit, !!t.open])
+
+  // Partial exits: qty_percent closes half, qty closes one more, the rest stays open.
+  const px = strat(`if bar_index == 0
+    strategy.entry("L", strategy.long, qty=4)
+    strategy.exit("TP1", "L", qty_percent=50, limit=12)
+    strategy.exit("TP2", "L", qty=1, limit=14)`, [flat(0, 10), bar(1, 10, 12, 10, 11), bar(2, 11, 15, 11, 14), flat(3, 14)])
+  eq('strategy: exit qty_percent then qty, remainder open', tr(px), [['L', 'TP1', 2, 10, 12, 4, false], ['L', 'TP2', 1, 10, 14, 4, false], ['L', null, 1, 10, null, 4, true]])
+  const pxPos = runPine(`strategy("t")
+if bar_index == 0
+    strategy.entry("L", strategy.long, qty=4)
+    strategy.exit("TP1", "L", qty_percent=50, limit=12)
+plot(strategy.position_size)`, [flat(0, 10), bar(1, 10, 12, 10, 11), flat(2, 11)])
+  eq('strategy: position_size after a partial exit', pxPos.plots[0].values, [0, 2, 2])
+
+  // Stop-limit entries: the stop arms the limit; it fills where the path then reaches the limit.
+  const sl1 = strat(`if bar_index == 0
+    strategy.entry("B", strategy.long, stop=103, limit=104)`, [bar(0, 100, 101, 99, 100), bar(1, 100, 106, 99, 105)])
+  eq('strategy: stop-limit fills at the stop when it is already inside the limit', [sl1.trades[0].entryBar, sl1.trades[0].entryPrice], [1, 103])
+  const sl2 = strat(`if bar_index == 0
+    strategy.entry("B", strategy.long, stop=103, limit=102)`, [bar(0, 100, 101, 99, 100), bar(1, 100, 106, 99, 105), bar(2, 105, 105, 101, 102)])
+  eq('strategy: stop-limit waits for the limit after the stop', [sl2.trades.length, sl2.trades[0].entryBar, sl2.trades[0].entryPrice], [1, 2, 102])
+  const slo = strat(`if bar_index == 0
+    strategy.order("S", strategy.short, stop=97, limit=96)`, [bar(0, 100, 101, 99, 100), bar(1, 100, 101, 94, 95)])
+  eq('strategy: strategy.order sell stop-limit fills at the stop', [slo.trades[0].dir, slo.trades[0].entryPrice], ['short', 97])
+
+  // Entry fill rules: a limit the open gaps through fills at the open; a stop gapped fills at the open.
+  const gapStop = strat(`if bar_index == 0
+    strategy.entry("B", strategy.long, stop=103)`, [flat(0, 100), bar(1, 105, 106, 104, 105)])
+  eq('strategy: buy stop gapped through fills at the open', gapStop.trades[0].entryPrice, 105)
+  const limT = strat(`if bar_index == 0
+    strategy.entry("B", strategy.long, limit=98)`, [flat(0, 100), bar(1, 100, 101, 97, 100)])
+  eq('strategy: buy limit fills at the limit when the range touches it', limT.trades[0].entryPrice, 98)
+
+  // OCA groups.
+  const ocaBars = [bar(0, 100, 101, 99, 100), bar(1, 100, 106, 99, 105), bar(2, 97, 99, 90, 92)]
+  const ocaC = strat(`if bar_index == 0
+    strategy.entry("A", strategy.long, limit=98, oca_name="G", oca_type=strategy.oca.cancel)
+    strategy.entry("B", strategy.long, stop=103, oca_name="G", oca_type=strategy.oca.cancel)`, ocaBars, ', pyramiding=2')
+  eq('strategy: oca cancel drops the other order when one fills', tr(ocaC).map((t) => t[0]), ['B'])
+  const ocaN = strat(`if bar_index == 0
+    strategy.entry("A", strategy.long, limit=98, oca_name="G", oca_type=strategy.oca.none)
+    strategy.entry("B", strategy.long, stop=103, oca_name="G", oca_type=strategy.oca.none)`, ocaBars, ', pyramiding=2')
+  eq('strategy: oca none leaves both', tr(ocaN).map((t) => [t[0], t[3]]), [['B', 103], ['A', 97]])
+  const ocaR = strat(`if bar_index == 0
+    strategy.entry("A", strategy.long, qty=1, limit=99, oca_name="G", oca_type=strategy.oca.reduce)
+    strategy.entry("B", strategy.long, qty=3, stop=103, oca_name="G", oca_type=strategy.oca.reduce)`, ocaBars, ', pyramiding=2')
+  eq('strategy: oca reduce shrinks the other order by the filled contracts', tr(ocaR).map((t) => [t[0], t[2], t[3]]), [['A', 1, 99], ['B', 2, 103]])
+
+  // close_entries_rule: FIFO closes the oldest trade whatever the exit names; ANY closes the named one.
+  const fifoSrc = `if bar_index == 0
+    strategy.entry("L1", strategy.long)
+if bar_index == 1
+    strategy.entry("L2", strategy.long)
+if bar_index == 2
+    strategy.close("L2")`
+  const steps = [flat(0, 10), flat(1, 11), flat(2, 12), flat(3, 13)]
+  eq('strategy: FIFO closes the oldest entry', tr(strat(fifoSrc, steps, ', pyramiding=2'))[0], ['L1', 'L2', 1, 11, 13, 2, false])
+  eq('strategy: ANY closes the named entry', tr(strat(fifoSrc, steps, ', pyramiding=2, close_entries_rule="ANY"'))[0], ['L2', 'L2', 1, 12, 13, 1, false])
+
+  // strategy.close qty / qty_percent / comment, close_all(immediately), cancel.
+  const cq = strat(`if bar_index == 0
+    strategy.entry("L", strategy.long, qty=3)
+if bar_index == 1
+    strategy.close("L", qty=1, comment="part")`, steps)
+  eq('strategy: close qty closes part with its comment', [tr(cq)[0], cq.trades[0].exitComment, tr(cq)[1][2]], [['L', 'L', 1, 11, 12, 1, false], 'part', 2])
+  const cp = strat(`if bar_index == 0
+    strategy.entry("L", strategy.long, qty=4)
+if bar_index == 1
+    strategy.close("L", qty_percent=25)`, steps)
+  eq('strategy: close qty_percent', [cp.trades[0].qty, cp.trades[1].qty], [1, 3])
+  const ca = strat(`if bar_index == 0
+    strategy.entry("L", strategy.long)
+if bar_index == 2
+    strategy.close_all(comment="bye", immediately=true)`, steps)
+  eq('strategy: close_all(immediately) fills at that bar close', [ca.trades[0].exitBar, ca.trades[0].exitPrice, ca.trades[0].exitId, ca.trades[0].exitComment], [2, 12, 'Close all', 'bye'])
+  const cn = strat(`if bar_index == 0
+    strategy.entry("B", strategy.long, limit=98)
+if bar_index == 1
+    strategy.cancel("B")`, [flat(0, 100), flat(1, 100), flat(2, 97)])
+  eq('strategy: cancel by id removes the working order', cn.trades.length, 0)
+
+  // Sizing: fixed / cash / percent_of_equity; slippage in ticks; the three commission types.
+  const cash = strat(`if bar_index == 0
+    strategy.entry("L", strategy.long)`, steps, ', default_qty_type=strategy.cash, default_qty_value=500')
+  eq('strategy: cash sizing = cash / close at placement', cash.trades[0].qty, 50)
+  const fixed = strat(`if bar_index == 0
+    strategy.entry("L", strategy.long)`, steps, ', default_qty_type=strategy.fixed, default_qty_value=7')
+  eq('strategy: fixed sizing', fixed.trades[0].qty, 7)
+  // 10 % of 1000 equity at close 10 = 10 contracts; the second entry sizes off
+  // the equity after the first trade's gain (1000 + 10 × 1 = 1010 → 10.1 at close 10? no:
+  // placed on bar 2 at close 12: 1010 × 10 % / 12).
+  const poe = strat(`if bar_index == 0 or bar_index == 2
+    strategy.entry("L", strategy.long)
+if bar_index == 1
+    strategy.close("L")`, steps, ', default_qty_type=strategy.percent_of_equity, default_qty_value=10')
+  near('strategy: percent_of_equity sizing follows the equity', poe.trades[0].qty, 10)
+  near('strategy: percent_of_equity resizes after a gain', poe.trades[1].qty, (1010 * 0.1) / 12)
+  const slp = strat(`if bar_index == 0
+    strategy.entry("L", strategy.long)
+if bar_index == 1
+    strategy.close("L")`, steps, ', slippage=2', { mintick: 0.5 })
+  eq('strategy: slippage in ticks on both market fills', [slp.trades[0].entryPrice, slp.trades[0].exitPrice], [12, 11])
+  const cPct = strat(`if bar_index == 0
+    strategy.entry("L", strategy.long)
+if bar_index == 1
+    strategy.close("L")`, steps, ', commission_type=strategy.commission.percent, commission_value=1')
+  near('strategy: percent commission on entry and exit', cPct.trades[0].profit, 1 - 0.11 - 0.12)
+  near('strategy: commission paid total', cPct.summary.commission, 0.23)
+  const cCon = strat(`if bar_index == 0
+    strategy.entry("L", strategy.long, qty=2)
+if bar_index == 1
+    strategy.close("L")`, steps, ', commission_type=strategy.commission.cash_per_contract, commission_value=0.5')
+  eq('strategy: cash per contract commission', [cCon.trades[0].profit, cCon.trades[0].commission], [0, 2])
+  const cOrd = strat(`if bar_index == 0
+    strategy.entry("L", strategy.long, qty=5)
+if bar_index == 1
+    strategy.close("L")`, steps, ', commission_type=strategy.commission.cash_per_order, commission_value=0.75')
+  eq('strategy: cash per order commission is flat whatever the size', [cOrd.trades[0].profit, cOrd.trades[0].commission], [5 - 1.5, 1.5])
+
+  // Trade-list functions and the new strategy.* variables.
+  const tl = runPine(`strategy("t", initial_capital=1000, currency=currency.USDT)
+if bar_index == 0
+    strategy.entry("L", strategy.long, comment="in")
+if bar_index == 1
+    strategy.close("L", comment="out")
+if bar_index == 2
+    strategy.entry("S", strategy.short, qty=2)
+plot(strategy.closedtrades.entry_price(0), "ep")
+plot(strategy.closedtrades.exit_price(0), "xp")
+plot(strategy.closedtrades.size(0), "sz")
+plot(strategy.closedtrades.profit(0), "pf")
+plot(strategy.closedtrades.max_runup(0), "ru")
+plot(strategy.closedtrades.max_drawdown(0), "dd")
+plot(strategy.closedtrades.entry_bar_index(0), "eb")
+plot(strategy.closedtrades.exit_bar_index(0), "xb")
+plot(strategy.opentrades.size(0), "os")
+plot(strategy.opentrades.entry_price(0), "oe")
+plot(strategy.max_contracts_held_all, "mh")
+plot(strategy.max_contracts_held_short, "ms")
+plot(strategy.avg_winning_trade, "aw")
+plot(strategy.grossprofit_percent, "gp")
+plot(strategy.netprofit_percent, "np")
+plot(strategy.max_runup, "mr")
+plot(strategy.opentrades.profit(0), "op")
+plot(strategy.convert_to_account(5), "cv")
+plot(strategy.default_entry_qty(20), "dq")
+plot(strategy.closedtrades.entry_time(0), "et")
+plot(strategy.closedtrades.exit_time(0), "xt")
+plot(strategy.closedtrades.commission(0), "cm")
+plot(strategy.closedtrades.profit_percent(0), "pp")`, [flat(0, 10), bar(1, 10, 13, 9, 12), flat(2, 12), flat(3, 15), flat(4, 18)])
+  const last = (name) => lastOf(tl.plots.find((p) => p.title === name).values)
+  eq('strategy: closedtrades entry/exit price, size, profit', ['ep', 'xp', 'sz', 'pf'].map(last), [10, 12, 1, 2])
+  eq('strategy: closedtrades run-up / drawdown from bar extremes', ['ru', 'dd'].map(last), [3, 1])
+  eq('strategy: closedtrades bar indexes and times', ['eb', 'xb', 'et', 'xt'].map(last), [1, 2, 60000, 120000])
+  eq('strategy: closedtrades commission and profit percent', ['cm', 'pp'].map(last), [0, 20])
+  eq('strategy: opentrades size is signed, entry price, marked profit', ['os', 'oe', 'op'].map(last), [-2, 15, -6])
+  eq('strategy: max contracts held, all and short', ['mh', 'ms'].map(last), [2, 2])
+  eq('strategy: avg winning trade, gross/net profit percent, max run-up', ['aw', 'gp', 'np', 'mr'].map(last), [2, 0.2, 0.2, 2])
+  eq('strategy: convert_to_account is identity; default_entry_qty for fixed sizing', ['cv', 'dq'].map(last), [5, 1])
+  eq('strategy: closedtrades functions are na before any trade', tl.plots.find((p) => p.title === 'ep').values[0], null)
+  const ids = runPine(`strategy("t")
+if bar_index == 0
+    strategy.entry("L", strategy.long, comment="in")
+if bar_index == 1
+    strategy.close("L", comment="out")
+plot(strategy.closedtrades.entry_id(0) == "L" and strategy.closedtrades.exit_id(0) == "L" and strategy.closedtrades.entry_comment(0) == "in" and strategy.closedtrades.exit_comment(0) == "out" ? 1 : 0)
+plot(strategy.account_currency == "USD" ? 1 : 0)`, steps)
+  eq('strategy: closedtrades ids and comments; account currency', [lastOf(ids.plots[0].values), lastOf(ids.plots[1].values)], [1, 1])
+  const cur = runPine(`strategy("t", currency=currency.USDT, calc_on_every_tick=true, calc_on_order_fills=true, margin_long=100, margin_short=100)
+plot(strategy.account_currency == "USDT" ? 1 : 0)`, steps)
+  eq('strategy: currency / calc_on_* / margin params are accepted without warnings', [lastOf(cur.plots[0].values), cur.warnings], [1, []])
+  eq('strategy: properties travel with the report', [cur.strategy.cfg.currency, cur.strategy.cfg.marginLong, cur.strategy.cfg.calcOnEveryTick, cur.strategy.barMs, cur.strategy.range], ['USDT', 100, true, 60000, [0, 180000]])
+
+  // Exit comments by leg.
+  const xc = strat(`if bar_index == 0
+    strategy.entry("L", strategy.long)
+    strategy.exit("X", "L", profit=2, loss=2, comment_profit="tp", comment_loss="sl")`, [flat(0, 10), bar(1, 10, 11, 10, 10), bar(2, 10, 13, 10, 12)], '', { mintick: 1 })
+  eq('strategy: comment_profit on the take-profit leg', [xc.trades[0].exitPrice, xc.trades[0].exitComment], [12, 'tp'])
+
+  // Risk rules.
+  const ra = strat(`strategy.risk.allow_entry_in(strategy.direction.long)
+if bar_index == 0
+    strategy.entry("L", strategy.long)
+if bar_index == 1
+    strategy.entry("S", strategy.short)`, steps)
+  eq('strategy: allow_entry_in(long): a short entry only closes the long', tr(ra), [['L', 'S', 1, 11, 12, 1, false]])
+  const rs = strat(`strategy.risk.allow_entry_in(strategy.direction.long)
+if bar_index == 0
+    strategy.entry("S", strategy.short)`, steps)
+  eq('strategy: allow_entry_in(long): a short entry when flat does nothing', rs.trades.length, 0)
+  const rp = strat(`strategy.risk.max_position_size(3)
+if bar_index == 0
+    strategy.entry("L", strategy.long, qty=5)`, steps)
+  eq('strategy: max_position_size caps the entry', rp.trades[0].qty, 3)
+  const rd = strat(`strategy.risk.max_drawdown(5, strategy.cash)
+if bar_index == 0
+    strategy.entry("L", strategy.long)
+if bar_index == 3
+    strategy.entry("L2", strategy.long)`, [flat(0, 10), flat(1, 10), flat(2, 4), flat(3, 5), flat(4, 6)])
+  eq('strategy: max_drawdown closes at that bar close and halts entries', tr(rd), [['L', 'Max drawdown', 1, 10, 4, -6, false]])
+  const rdp = strat(`strategy.risk.max_drawdown(50, strategy.percent_of_equity)
+if bar_index == 0
+    strategy.entry("L", strategy.long, qty=100)`, [flat(0, 10), flat(1, 10), flat(2, 6), flat(3, 4)])
+  eq('strategy: max_drawdown in percent of equity', [rdp.trades[0].exitBar, rdp.trades[0].exitPrice], [3, 4])
+  const dayBars = [flat(0, 10, 0), flat(1, 10, 1 * 60000), flat(2, 7, 2 * 60000), flat(3, 7, 86400000), flat(4, 7, 86400000 + 60000)]
+  const ri = strat(`strategy.risk.max_intraday_loss(2, strategy.cash)
+if bar_index == 0 or bar_index == 2 or bar_index == 3
+    strategy.entry("L", strategy.long)`, dayBars)
+  eq('strategy: max_intraday_loss closes, blocks the day, allows the next day', tr(ri), [['L', 'Max intraday loss', 1, 10, 7, -3, false], ['L', null, 1, 7, null, 0, true]])
+  const rf = strat(`strategy.risk.max_intraday_filled_orders(2)
+if bar_index == 0 or bar_index == 1 or bar_index == 2
+    strategy.entry("L", strategy.long)`, [flat(0, 10), flat(1, 11), flat(2, 12), flat(3, 13), flat(4, 14)], ', pyramiding=5')
+  eq('strategy: max_intraday_filled_orders liquidates after N fills that day', tr(rf).map((t) => [t[0], t[1], t[4]]), [['L', 'Max filled orders', 12], ['L', 'Max filled orders', 12]])
+  const days = [flat(0, 10, 0), flat(1, 10, 86400000), flat(2, 9, 2 * 86400000), flat(3, 8, 3 * 86400000), flat(4, 7, 4 * 86400000), flat(5, 6, 5 * 86400000)]
+  const rc = strat(`strategy.risk.max_cons_loss_days(2)
+if bar_index == 0
+    strategy.entry("L", strategy.long)`, days)
+  eq('strategy: max_cons_loss_days liquidates after two losing days', tr(rc), [['L', 'Max loss days', 1, 10, 8, -2, false]])
+
+  // Margin call: equity cannot cover margin_long % of the position value.
+  const mg = strat(`if bar_index == 0
+    strategy.entry("L", strategy.long, qty=10)`, [flat(0, 10), flat(1, 10), flat(2, 8), flat(3, 9)], ', margin_long=50', {})
+  const mgR = runPine(`strategy("m", initial_capital=50, margin_long=50)
+if bar_index == 0
+    strategy.entry("L", strategy.long, qty=10)
+plot(close)`, [flat(0, 10), flat(1, 10), flat(2, 8), flat(3, 9)]).strategy
+  eq('strategy: no margin call while equity covers the margin', mg.summary.marginCalls, 0)
+  eq('strategy: margin call closes the position at the bar close', [tr(mgR), mgR.summary.marginCalls], [[['L', 'Margin call', 10, 10, 8, -20, false]], 1])
+
+  // Summary extras and the trade list rows.
+  eq('strategy: summary max run-up and contracts held', [px.summary.maxRunup, px.summary.maxContractsHeld], [12, 4])
+  eq('strategy: trade rows carry run-up / drawdown', [px.trades[0].runup, px.trades[0].drawdown], [4, 0])
 
   // Arrays.
   const ar = runPine(`indicator("arr")

@@ -17,8 +17,8 @@
 import { parse, PineError } from './parser.ts'
 import { linkProgram } from './link.ts'
 import type { Expr, FnParam, Stmt } from './parser.ts'
-import { createBroker, DEFAULT_STRATEGY, STRATEGY_VARS } from './strategy.ts'
-import type { Broker, StrategyConfig, StrategyReport } from './strategy.ts'
+import { createBroker, DEFAULT_STRATEGY, STRATEGY_VARS, TRADE_FIELDS } from './strategy.ts'
+import type { Broker, StrategyConfig, StrategyReport, TradeField } from './strategy.ts'
 import { createDrawings, DrawRef, NOT_DRAWING } from './drawings.ts'
 import type { DrawKind, PineDrawingsOut } from './drawings.ts'
 import { alignSecurity, normSymbol, normTf, securityKey, tfMs } from './security.ts'
@@ -822,6 +822,20 @@ const OTHER_FNS = [
   'strategy.close_all',
   'strategy.cancel',
   'strategy.cancel_all',
+  'strategy.convert_to_account',
+  'strategy.convert_to_symbol',
+  'strategy.default_entry_qty',
+  'strategy.risk.allow_entry_in',
+  'strategy.risk.max_drawdown',
+  'strategy.risk.max_intraday_loss',
+  'strategy.risk.max_position_size',
+  'strategy.risk.max_cons_loss_days',
+  'strategy.risk.max_intraday_filled_orders',
+  'strategy.closedtrades.entry_price',
+  'strategy.closedtrades.exit_price',
+  'strategy.closedtrades.profit',
+  'strategy.opentrades.entry_price',
+  'strategy.opentrades.size',
   'request.security',
   'label.new',
   'line.new',
@@ -2632,6 +2646,13 @@ export function runPine(
             slippage: numOr(named.slippage, D.slippage),
             mintick,
             processOnClose: truthy(named.process_orders_on_close ?? false),
+            currency: typeof named.currency === 'string' && named.currency ? named.currency : D.currency,
+            marginLong: numOr(named.margin_long, D.marginLong),
+            marginShort: numOr(named.margin_short, D.marginShort),
+            closeEntriesRule: pick(named.close_entries_rule, ['FIFO', 'ANY'], D.closeEntriesRule),
+            calcOnEveryTick: truthy(named.calc_on_every_tick ?? false),
+            calcOnOrderFills: truthy(named.calc_on_order_fills ?? false),
+            riskFreeRate: numOr(named.risk_free_rate, D.riskFreeRate),
           }
           broker = createBroker(cfg, candles)
         }
@@ -2658,20 +2679,26 @@ export function runPine(
       const side = () => (String(a(1, 'direction', 'long')) === 'short' ? -1 : 1)
       switch (f) {
         case 'strategy.entry':
-        case 'strategy.order':
-          broker[f === 'strategy.entry' ? 'entry' : 'order'](
-            String(a(0, 'id', '')),
-            side(),
-            optNum(2, 'qty'),
-            optNum(3, 'limit'),
-            optNum(4, 'stop'),
-            optStr(7, 'comment'),
-          )
+        case 'strategy.order': {
+          const ocaType = optStr(6, 'oca_type')
+          broker[f === 'strategy.entry' ? 'entry' : 'order']({
+            id: String(a(0, 'id', '')),
+            side: side(),
+            qty: optNum(2, 'qty'),
+            limit: optNum(3, 'limit'),
+            stop: optNum(4, 'stop'),
+            oca: optStr(5, 'oca_name'),
+            ocaType: ocaType === 'cancel' || ocaType === 'reduce' ? ocaType : 'none',
+            comment: optStr(7, 'comment'),
+          })
           return null
+        }
         case 'strategy.exit':
           broker.exit({
             id: String(a(0, 'id', '')),
             from: optStr(1, 'from_entry') ?? '',
+            qty: optNum(2, 'qty'),
+            qtyPct: optNum(3, 'qty_percent'),
             profit: optNum(4, 'profit'),
             limit: optNum(5, 'limit'),
             loss: optNum(6, 'loss'),
@@ -2679,8 +2706,40 @@ export function runPine(
             trailPrice: optNum(8, 'trail_price'),
             trailPoints: optNum(9, 'trail_points'),
             trailOffset: optNum(10, 'trail_offset'),
+            oca: optStr(11, 'oca_name'),
             comment: optStr(12, 'comment'),
+            commentProfit: optStr(13, 'comment_profit'),
+            commentLoss: optStr(14, 'comment_loss'),
+            commentTrailing: optStr(15, 'comment_trailing'),
           })
+          return null
+        case 'strategy.convert_to_account':
+        case 'strategy.convert_to_symbol':
+          // One account currency: the conversion is the identity.
+          return a(0, 'value', NA)
+        case 'strategy.default_entry_qty':
+          return broker.defaultQty(an(0, 'fill_price'))
+        case 'strategy.risk.allow_entry_in': {
+          const d = String(a(0, 'value', 'all'))
+          broker.risk({ kind: 'allow_entry_in', dir: d === 'long' || d === 'short' ? d : 'all' })
+          return null
+        }
+        case 'strategy.risk.max_drawdown':
+        case 'strategy.risk.max_intraday_loss':
+          broker.risk({
+            kind: f === 'strategy.risk.max_drawdown' ? 'max_drawdown' : 'max_intraday_loss',
+            value: an(0, 'value'),
+            pct: String(a(1, 'type', 'cash')) === 'percent_of_equity',
+          })
+          return null
+        case 'strategy.risk.max_position_size':
+          broker.risk({ kind: 'max_position_size', qty: an(0, 'contracts') })
+          return null
+        case 'strategy.risk.max_cons_loss_days':
+          broker.risk({ kind: 'max_cons_loss_days', n: an(0, 'count') })
+          return null
+        case 'strategy.risk.max_intraday_filled_orders':
+          broker.risk({ kind: 'max_intraday_filled_orders', n: an(0, 'count') })
           return null
         case 'strategy.close':
           broker.close(
@@ -2700,6 +2759,12 @@ export function runPine(
         case 'strategy.cancel_all':
           broker.cancelAll()
           return null
+      }
+      // strategy.closedtrades.entry_price(i), strategy.opentrades.size(i), …
+      const tm = /^strategy\.(closedtrades|opentrades)\.(\w+)$/.exec(f)
+      if (tm && (TRADE_FIELDS as readonly string[]).includes(tm[2])) {
+        const v = broker.trade(tm[1] as 'closedtrades' | 'opentrades', tm[2] as TradeField, Math.trunc(an(0, 'trade_num')))
+        return typeof v === 'number' && Number.isNaN(v) ? NA : v
       }
       if (!res.warnings.includes(f)) res.warnings.push(f)
       return null
