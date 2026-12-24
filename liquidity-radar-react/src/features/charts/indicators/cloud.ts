@@ -5,7 +5,8 @@
 // so each side gets its own colour, as TradingView draws it.
 //
 // Data points: { time, a, b, color? }. A point without both values is
-// whitespace; a colour overrides the fill for the step ending at it.
+// whitespace; a colour overrides the fill for the step ending at it. Only
+// neighbouring bars are joined, so a run of missing points is a gap.
 
 type Any = any
 
@@ -52,6 +53,11 @@ export function cloudView(): Any {
               const p0 = bars[i]?.originalData
               const p1 = bars[i + 1]?.originalData
               if (!p0 || !p1 || p0.a === undefined || p1.a === undefined) continue
+              // Bars the series has no point on (null values are skipped, and
+              // whitespace never reaches `bars`) leave a hole in the logical
+              // index: do not bridge it, or two session / order-block boxes
+              // get joined by one slanted band.
+              if (bars[i + 1].time - bars[i].time > 1) continue
               const ya0 = priceToCoordinate(p0.a)
               const yb0 = priceToCoordinate(p0.b)
               const ya1 = priceToCoordinate(p1.a)
