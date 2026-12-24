@@ -273,7 +273,8 @@ function OiVsPrice({ coin }: { coin: string }) {
   const st = usePoll(() => fetchOiHist(coin), SLOW_MS, coin)
   const h = st.data
   const priceChg = h ? pctChange(h.map((p) => p.price)) : null
-  const oiChg = h ? pctChange(h.map((p) => p.oiUsd)) : null
+  // Regime from contracts, not USD: USD OI rises with price on its own.
+  const oiChg = h ? pctChange(h.map((p) => p.coins)) : null
   const reg = oiRegime(priceChg, oiChg)
   return (
     <Card title={`OI vs price · ${coin}`} src="Binance openInterestHist · 1h × 48">

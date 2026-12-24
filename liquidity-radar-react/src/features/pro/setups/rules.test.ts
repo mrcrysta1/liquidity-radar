@@ -224,9 +224,9 @@ describe('parsers', () => {
     expect(avgDailyQuoteVolume(null)).toBeNaN()
   })
   it('oiHistChange reads first → last OI value', () => {
-    const raw = [{ sumOpenInterestValue: '100' }, { sumOpenInterestValue: '90' }, { sumOpenInterestValue: '110' }]
+    const raw = [{ sumOpenInterest: '100' }, { sumOpenInterest: '90' }, { sumOpenInterest: '110' }]
     expect(oiHistChange(raw)).toBeCloseTo(10)
-    expect(oiHistChange([{ sumOpenInterestValue: '0' }, { sumOpenInterestValue: '5' }])).toBeNaN()
+    expect(oiHistChange([{ sumOpenInterest: '0' }, { sumOpenInterest: '5' }])).toBeNaN()
     expect(oiHistChange([{}])).toBeNaN()
     expect(oiHistChange('x')).toBeNaN()
   })

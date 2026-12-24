@@ -61,8 +61,12 @@ export async function fetchOi(coin: string): Promise<OiByVenue> {
   }
   let bybit = Number.NaN
   if (by.status === 'fulfilled') {
-    const list = (by.value as { result?: { list?: { openInterestValue?: unknown }[] } }).result?.list
-    if (list?.[0]) bybit = num(list[0].openInterestValue)
+    const list = (by.value as { result?: { list?: { openInterestValue?: unknown; singleOpenInterestValue?: unknown }[] } }).result?.list
+    // openInterestValue counts both sides; Binance and Hyperliquid report one.
+    if (list?.[0]) {
+      bybit = num(list[0].singleOpenInterestValue)
+      if (!Number.isFinite(bybit)) bybit = num(list[0].openInterestValue)
+    }
   }
   // Hyperliquid: meta.universe[i].name lines up with assetCtxs[i]; OI is in coins.
   let hyperliquid = Number.NaN
@@ -166,7 +170,9 @@ export async function fetchBasis(coin: string): Promise<Basis> {
   return { perp, quarter }
 }
 
-export type OiHist = { t: number; oiUsd: number; price: number }[]
+// `coins` is open interest in coins (contracts x multiplier). Use it for
+// "did positions grow?": oiUsd moves with price even when no one opens.
+export type OiHist = { t: number; oiUsd: number; coins: number; price: number }[]
 
 /**
  * Open interest history (1h × 48 by default; the history card asks for 1h or
@@ -182,9 +188,9 @@ export async function fetchOiHist(coin: string, period: '1h' | '4h' = '1h', limi
     .map((r: Record<string, unknown>) => {
       const oi = num(r.sumOpenInterest)
       const oiUsd = num(r.sumOpenInterestValue)
-      return { t: num(r.timestamp), oiUsd, price: oi > 0 ? perCoin(oiUsd / oi, mult) : Number.NaN }
+      return { t: num(r.timestamp), oiUsd, coins: oi * mult, price: oi > 0 ? perCoin(oiUsd / oi, mult) : Number.NaN }
     })
-    .filter((p) => Number.isFinite(p.t) && Number.isFinite(p.oiUsd) && Number.isFinite(p.price))
+    .filter((p) => Number.isFinite(p.t) && Number.isFinite(p.oiUsd) && p.coins > 0 && Number.isFinite(p.price))
     .sort((a, b) => a.t - b.t)
   if (out.length < 2) throw new Error('no OI history')
   return out

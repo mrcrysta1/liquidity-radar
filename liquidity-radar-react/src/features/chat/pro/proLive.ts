@@ -70,7 +70,7 @@ async function loadOi(coin: string): Promise<OiFacts> {
   const h = val(hist)
   if (!venues && !h) throw new Error('no venue answered for ' + coin)
   const priceChgPct = h ? m.pctChange(h.map((p) => p.price)) : null
-  const oiChgPct = h ? m.pctChange(h.map((p) => p.oiUsd)) : null
+  const oiChgPct = h ? m.pctChange(h.map((p) => p.coins)) : null
   return {
     kind: 'oi',
     coin,

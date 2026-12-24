@@ -60,7 +60,7 @@ export type ParsedImport = {
 
 /** RFC-4180-ish split: quoted cells may hold the delimiter, quotes ("") and newlines. */
 export function parseCsv(text: string, delimiter?: string): string[][] {
-  const src = text.replace(/^﻿/, '')
+  const src = text.replace(/^\uFEFF/, '')
   const d = delimiter ?? detectDelimiter(src)
   const rows: string[][] = []
   let row: string[] = []

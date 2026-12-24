@@ -39,17 +39,17 @@ export function ImportPreview({ preview, onConfirm, onCancel }: { preview: Previ
           <table className="pro-table tl-trades">
             <thead>
               <tr>
-                <th>Entry (local)</th>
-                <th>Exit (local)</th>
-                <th>Symbol</th>
-                <th>Side</th>
-                <th>Entry</th>
-                <th>Exit</th>
-                <th>Size</th>
-                <th>Fees</th>
-                <th>PnL (USDT)</th>
-                <th>Exchange PnL</th>
-                <th>Status</th>
+                <th scope="col">Entry (local)</th>
+                <th scope="col">Exit (local)</th>
+                <th scope="col">Symbol</th>
+                <th scope="col">Side</th>
+                <th scope="col">Entry</th>
+                <th scope="col">Exit</th>
+                <th scope="col">Size</th>
+                <th scope="col">Fees</th>
+                <th scope="col">PnL (USDT)</th>
+                <th scope="col">Exchange PnL</th>
+                <th scope="col">Status</th>
               </tr>
             </thead>
             <tbody>

@@ -42,7 +42,7 @@ function resolveAll() {
     },
   ])
   api.fetchOi.mockResolvedValue({ binance: 1e9, bybit: 5e8, hyperliquid: 2e8 })
-  api.fetchOiHist.mockResolvedValue(pts([1e9, 1.1e9, 1.2e9]).map((p) => ({ t: p.t, oiUsd: p.v, price: 100 + p.v / 1e8 })))
+  api.fetchOiHist.mockResolvedValue(pts([1e9, 1.1e9, 1.2e9]).map((p) => ({ t: p.t, oiUsd: p.v, coins: p.v / 100, price: 100 + p.v / 1e8 })))
   api.fetchSentiment.mockResolvedValue({
     global: pts([1.1, 1.2]),
     topAccounts: pts([0.9, 0.8]),

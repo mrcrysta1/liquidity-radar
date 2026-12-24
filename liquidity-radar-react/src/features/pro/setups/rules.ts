@@ -409,10 +409,14 @@ export function avgDailyQuoteVolume(raw: unknown, days = 7): number {
   return vols.reduce((a, b) => a + b, 0) / vols.length
 }
 
-/** % change of sumOpenInterestValue from the first to the last row of a Binance openInterestHist answer. */
+/**
+ * % change of open interest in contracts (sumOpenInterest) from the first to
+ * the last row of a Binance openInterestHist answer. Contracts, not USD value:
+ * the USD figure rises with price even when no position is opened.
+ */
 export function oiHistChange(raw: unknown): number {
   if (!Array.isArray(raw) || raw.length < 2) return Number.NaN
-  const vals = raw.map((r) => Number((r as { sumOpenInterestValue?: unknown } | null)?.sumOpenInterestValue)).filter((v) => Number.isFinite(v))
+  const vals = raw.map((r) => Number((r as { sumOpenInterest?: unknown } | null)?.sumOpenInterest)).filter((v) => Number.isFinite(v))
   if (vals.length < 2 || vals[0] <= 0) return Number.NaN
   return ((vals[vals.length - 1] - vals[0]) / vals[0]) * 100
 }
