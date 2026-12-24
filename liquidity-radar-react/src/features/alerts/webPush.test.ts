@@ -186,7 +186,7 @@ describe('disable and resume', () => {
 })
 
 describe('serverJudged (mirror of the worker’s serverJudges)', () => {
-  it('price and technical rules on Binance markets only', () => {
+  it('price, technical, cond, deriv (not liquidation cascades) and watchlist rules on Binance markets', () => {
     const r = (o: Partial<Parameters<typeof serverJudged>[0]>) => serverJudged({ kind: 'price', sym: 'BTCUSDT', ...o })
     expect(r({})).toBe(true)
     expect(r({ kind: 'technical' })).toBe(true)
@@ -194,8 +194,10 @@ describe('serverJudged (mirror of the worker’s serverJudges)', () => {
     expect(r({ sym: 'AAPL' })).toBe(false)
     expect(r({ sym: 'BTCUSDT/ETHUSDT' })).toBe(false)
     expect(r({ sym: undefined })).toBe(false)
-    expect(r({ kind: 'watchlist', sym: undefined })).toBe(false)
-    expect(r({ kind: 'cond' })).toBe(false)
-    expect(r({ kind: 'deriv' })).toBe(false)
+    expect(r({ kind: 'watchlist', sym: undefined })).toBe(true)
+    expect(r({ kind: 'cond' })).toBe(true)
+    expect(r({ kind: 'deriv', condition: 'funding_above' })).toBe(true)
+    expect(r({ kind: 'deriv', condition: 'liq_total' })).toBe(false)
+    expect(r({ kind: 'deriv', sym: 'BTCUSDT/ETHUSDT' })).toBe(false)
   })
 })

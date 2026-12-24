@@ -287,6 +287,17 @@ function build(inst: PineInstance, r: PineResult, candles: CandleFlat[], ms?: nu
   }
 }
 
+/**
+ * The IndicatorDef a finished run gives — the same outputs (plot keys,
+ * labels) the chart draws and the legend lists. For callers that run
+ * runPine themselves, such as the server-side alert evaluator
+ * (radar-worker/src/push/pine.ts), so an alert's "indicator output" operand
+ * resolves to the very series the chart would show.
+ */
+export function pineDefOf(inst: PineInstance, result: PineResult, candles: CandleFlat[]): IndicatorDef {
+  return build(inst, result, candles).def
+}
+
 function failed(inst: PineInstance, e: unknown, overlay: boolean, inputs: PineInput[]): Built {
   const title = cleanTitle(inst.title || scriptTitle(inst.script || ''))
   const def: IndicatorDef = {
@@ -431,7 +442,7 @@ export function pinePeriod(tf: string): string {
   }
 }
 /** The price step for these candles: one unit of the last close's last decimal. */
-function mintickOf(candles: CandleFlat[]): number {
+export function mintickOf(candles: CandleFlat[]): number {
   const c = candles[candles.length - 1]?.c
   if (!c || !isFinite(c)) return 0.01
   const a = Math.abs(c)

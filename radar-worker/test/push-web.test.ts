@@ -274,7 +274,8 @@ test('the app\'s "judged on the server" mirror agrees with engine.serverJudges',
     assert.equal(serverJudged(r), serverJudges(r), 'rule ' + JSON.stringify(c))
   }
   assert.ok(serverJudged(rule()))
-  assert.ok(!serverJudged(rule({ kind: 'watchlist', sym: undefined })))
+  assert.ok(serverJudged(rule({ kind: 'watchlist', sym: undefined })))
+  assert.ok(!serverJudged(rule({ kind: 'deriv', condition: 'liq_total' as AlertRule['condition'] })))
 })
 
 // ---------------------------------------------------------------- SQL

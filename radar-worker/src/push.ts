@@ -13,8 +13,15 @@
 // (phones), VAPID_PUBLIC_KEY + VAPID_PRIVATE_KEY + VAPID_SUBJECT (browsers).
 // Without them it logs "push disabled" and exits 0: nothing else in the
 // worker depends on it.
+// Optional (all have defaults): PINE_LIB_BASE (site URL whose /api/pine-lib
+// relays TradingView libraries for Pine scripts that import them),
+// PUSH_PINE_MAX_RUNS (Pine runs per pass, 40), PUSH_PINE_MAX_MS (budget per
+// script run, 4000), PUSH_FAPI_REST / PUSH_BYBIT_REST / PUSH_HL_REST (test
+// stand-ins for the derivatives venues).
+import { DerivFeed } from './push/deriv.ts'
 import { Fcm, serviceAccountFrom } from './push/fcm.ts'
 import { MarketData } from './push/market.ts'
+import { PineRunner } from './push/pine.ts'
 import { newMemory, runPass } from './push/run.ts'
 import { Store, supaFrom } from './push/store.ts'
 import { WebPush, vapidFrom } from './push/webpush.ts'
@@ -54,11 +61,21 @@ async function main(): Promise<void> {
     )
     return
   }
+  const market = new MarketData(fetch, { spot: hostsFrom(process.env.PUSH_SPOT_REST), perp: hostsFrom(process.env.PUSH_PERP_REST) })
+  const num = (v: string | undefined) => (v && Number(v) > 0 ? Number(v) : undefined)
   const deps = {
     store: new Store(supa),
-    market: new MarketData(fetch, { spot: hostsFrom(process.env.PUSH_SPOT_REST), perp: hostsFrom(process.env.PUSH_PERP_REST) }),
+    market,
     fcm: sa ? new Fcm(sa, fetch, Date.now, process.env.FCM_API_BASE || undefined) : null,
     web: vapid ? new WebPush(vapid) : null,
+    pine: new PineRunner({
+      libBase: process.env.PINE_LIB_BASE || undefined,
+      maxRuns: num(process.env.PUSH_PINE_MAX_RUNS),
+      maxMs: num(process.env.PUSH_PINE_MAX_MS),
+      klines: (m, tf, l) => market.klines(m, tf, l),
+      log: console.log,
+    }),
+    deriv: new DerivFeed(fetch, { fapi: process.env.PUSH_FAPI_REST, bybit: process.env.PUSH_BYBIT_REST, hl: process.env.PUSH_HL_REST }),
   }
   const channels = [sa && 'fcm (project ' + sa.project_id + ')', vapid && 'web push (' + vapid.subject + ')'].filter(Boolean).join(', ')
   const mem = newMemory()

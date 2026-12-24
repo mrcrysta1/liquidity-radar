@@ -18,6 +18,10 @@
 # simply off (noted in the log).
 # Database: run radar-worker/sql/014_push_alerts.sql (and 016_web_push.sql
 # for browsers) once in Supabase first.
+# Also run radar-worker/sql/017_push_judge_all.sql (watchlist rules' memory).
+# Optional env (defaults are fine; see radar-worker/README.md "Push alerts"):
+# PINE_LIB_BASE, PUSH_PINE_MAX_RUNS, PUSH_PINE_MAX_MS. Derivatives rules fall
+# back to Bybit / Hyperliquid here, since fapi.binance.com answers 451.
 name: Push alerts
 
 on:

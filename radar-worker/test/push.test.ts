@@ -49,14 +49,16 @@ test('markets: spot pairs, instruments via their perpetual, nothing for Yahoo-on
   assert.equal(marketOf('BTCUSDT/ETHUSDT'), null)
   assert.ok(serverJudges(rule()))
   assert.ok(serverJudges(rule({ kind: 'technical', condition: 'rsi_above', tf: '1h' })))
-  assert.ok(!serverJudges(rule({ kind: 'watchlist', sym: undefined, condition: 'any_pct_24h_above' })))
+  // Watchlist rules are judged since the server expands the synced favourites; liquidation cascades stay app-only.
+  assert.ok(serverJudges(rule({ kind: 'watchlist', sym: undefined, condition: 'any_pct_24h_above' })))
+  assert.ok(!serverJudges(rule({ kind: 'deriv', condition: 'liq_total', value2: 5 })))
 })
 
 test('rules come from the synced settings string; disabled and app-only kinds are skipped', () => {
   const saved = JSON.stringify([
     rule(),
     rule({ id: 'off', enabled: false }),
-    { ...rule({ id: 'w' }), kind: 'watchlist', sym: undefined, condition: 'any_pct_24h_above' },
+    { ...rule({ id: 'liq' }), kind: 'deriv', condition: 'liq_total', value: 1e6, value2: 5 },
     rule({ id: 't', kind: 'technical', condition: 'rsi_below', value: 30, tf: '4h' }),
   ])
   assert.deepEqual(rulesFromSettings(saved).map((r) => r.id), ['r1', 't'])
@@ -287,7 +289,7 @@ test('pass: a crossing sends exactly one push to each of the owner\'s devices; a
 
 test('pass: nobody with a device = nothing fetched', async () => {
   const f = fakeDeps({ price: () => { throw new Error('should not fetch') }, devices: [] })
-  assert.deepEqual(await runPass(f.deps, newMemory()), { users: 0, rules: 0, fired: 0, sent: 0, dropped: 0, webSent: 0, webDropped: 0, errors: 0 })
+  assert.deepEqual(await runPass(f.deps, newMemory()), { users: 0, rules: 0, fired: 0, sent: 0, dropped: 0, webSent: 0, webDropped: 0, errors: 0, skipped: 0 })
 })
 
 // ---------------------------------------------------------------- SQL
