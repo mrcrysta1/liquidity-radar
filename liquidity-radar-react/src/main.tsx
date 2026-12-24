@@ -76,6 +76,15 @@ window.addEventListener('load', () => {
 // Not in the Android app: its files are already on the phone.
 if (import.meta.env.PROD && !isNativeApp && 'serviceWorker' in navigator) {
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => {})
+    navigator.serviceWorker
+      .register('/sw.js', { scope: '/' })
+      .then(() => {
+        // Background alerts (Web Push): a browser that already allowed
+        // notifications re-registers its subscription quietly and handles a
+        // tapped notification; everyone else never loads that code.
+        if (typeof Notification !== 'undefined' && Notification.permission === 'granted')
+          void import('./features/alerts/webPush').then((m) => m.resume())
+      })
+      .catch(() => {})
   })
 }

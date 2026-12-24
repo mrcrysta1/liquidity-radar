@@ -23,6 +23,10 @@ import './SettingsPage.css'
 const LearningLibrary = lazy(() =>
   import('./learn/LearningLibrary').then((m) => ({ default: m.LearningLibrary })),
 )
+// Background alerts (Web Push) for the website; shared with the Alerts dialog.
+const BackgroundAlertsCard = lazy(() =>
+  import('./alerts/BackgroundAlertsCard').then((m) => ({ default: m.BackgroundAlertsCard })),
+)
 
 const AGO = (ms: number): string => {
   if (!ms) return 'never'
@@ -295,6 +299,11 @@ export function SettingsPage() {
       {/* The Android app's updater, above the tabs so a stuck phone finds it at once. */}
       {isNativeApp && <AppUpdateCard />}
       {isNativeApp && <NotificationsCard />}
+      {!isNativeApp && (
+        <Suspense fallback={null}>
+          <BackgroundAlertsCard />
+        </Suspense>
+      )}
       <div className="set-tabs" role="tablist" aria-label="Settings sections">
         <button type="button" role="tab" aria-selected={tab === 'learning'} className={tab === 'learning' ? 'on' : ''} onClick={() => pick('learning')}>
           Learning

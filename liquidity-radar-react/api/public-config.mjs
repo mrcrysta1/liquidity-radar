@@ -1,7 +1,7 @@
-// GET /api/public-config → { supabaseUrl, supabaseAnonKey }
+// GET /api/public-config → { supabaseUrl, supabaseAnonKey, vapidPublicKey? }
 //
-// The two PUBLIC sign-in values the website is built with (the Supabase
-// project URL and its anon / publishable key — both ship in the site's own
+// The PUBLIC sign-in values the website is built with (the Supabase project
+// URL and its anon / publishable key — both ship in the site's own
 // JavaScript and are safe in a browser; row-level security decides what a
 // signed-in user can reach). The Android build (.github/workflows/
 // android-apk.yml) reads them from here when the GitHub secrets are not set,
@@ -10,9 +10,23 @@
 // with sign-in switched off ("the owner needs to add the Supabase project URL
 // and public key").
 //
+// vapidPublicKey (env VAPID_PUBLIC_KEY, only when set): the Web Push
+// application server key the browser subscribes with for background alerts
+// (features/alerts/webPush.ts). It is the public half of the pair the
+// evaluator signs with (radar-worker/src/push/webpush.ts); the private half
+// never reaches Vercel.
+//
 // Never returns a secret: a key that is (or decodes to) a service-role /
-// secret key is refused, and only these two fields are ever sent.
+// secret key is refused, and only these public fields are ever sent.
 import { appCors } from './_cors.mjs'
+
+/** The VAPID public key from the environment (a 65-byte P-256 point, base64url), or null. */
+export function vapidPublicKeyFrom(env = process.env) {
+  const k = String(env.VAPID_PUBLIC_KEY || '')
+    .trim()
+    .replace(/=+$/, '')
+  return /^[A-Za-z0-9_-]{87}$/.test(k) ? k : null
+}
 
 /** A Supabase key that must never leave the server. */
 export function isSecretKey(key) {
@@ -37,7 +51,8 @@ export function publicConfig(env = process.env) {
   const key = String(env.VITE_SUPABASE_ANON_KEY || env.VITE_WHALE_DB_KEY || '').trim()
   if (!/^https:\/\/[^/\s]+$/i.test(url) || !key || /\s/.test(key)) return null
   if (isSecretKey(key)) return null
-  return { supabaseUrl: url, supabaseAnonKey: key }
+  const vapidPublicKey = vapidPublicKeyFrom(env)
+  return vapidPublicKey ? { supabaseUrl: url, supabaseAnonKey: key, vapidPublicKey } : { supabaseUrl: url, supabaseAnonKey: key }
 }
 
 export default function handler(req, res) {
