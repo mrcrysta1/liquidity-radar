@@ -30,26 +30,11 @@ export function isLineFamily(id: string): boolean {
   return LINE_FAMILY.indexOf(id) !== -1
 }
 
-/**
- * `color` at opacity `a`, as rgba() — the chart library parses that reliably.
- * Takes #rgb / #rgba / #rrggbb / #rrggbbaa (the old alpha is dropped) and
- * rgb() / rgba(); anything else passes through. `a` may be a preformatted
- * string ("0.50") where the caller fixes the decimals. The one alpha helper
- * for the chart code: the palette, Pine runtime and multi-chart use this.
- */
-export function withAlpha(color: string, a: number | string): string {
-  const c = color.trim()
-  let m = /^#([0-9a-f]{3,8})$/i.exec(c)
-  if (m) {
-    let h = m[1]
-    if (h.length === 3 || h.length === 4) h = h.replace(/./g, (x) => x + x)
-    const n = parseInt(h.slice(0, 6), 16)
-    return 'rgba(' + ((n >> 16) & 255) + ',' + ((n >> 8) & 255) + ',' + (n & 255) + ',' + a + ')'
-  }
-  m = /^rgba?\(\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)/i.exec(c)
-  if (m) return 'rgba(' + m[1] + ',' + m[2] + ',' + m[3] + ',' + a + ')'
-  return c
-}
+// withAlpha lives in utils/colorAlpha (no chart dependency) so the Pine runtime
+// and the push evaluator can share it; re-exported here for the callers that
+// always imported it from the line family.
+export { withAlpha } from '../../../utils/colorAlpha.ts'
+import { withAlpha } from '../../../utils/colorAlpha.ts'
 
 /** Colour options for style `id` — used both to create and to re-theme it. */
 function colorOptions(id: string, k: LineFamilyColors): Any {
