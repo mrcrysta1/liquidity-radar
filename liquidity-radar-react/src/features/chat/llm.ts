@@ -145,7 +145,13 @@ export async function askLlm(
   const prev = [...history].reverse().find((t) => t.role === 'user')?.content
   const aboutSite = wantsProjectKnowledge(question, prev)
   const bot = aboutSite ? await botContext().catch(() => '') : ''
-  const context = [buildMarketContext(), appGuide([...learn.keys()]), aboutSite ? PROJECT_KNOWLEDGE : '', bot]
+  // Pro Desk numbers (funding, OI, liquidation map, options, whales, RSI
+  // scan, macro gauges) only when the question asks for them; the module
+  // that fetches them is loaded on demand, so it costs nothing otherwise.
+  const pro = await import('./pro/proLive')
+    .then((m) => m.proContext(question))
+    .catch(() => '')
+  const context = [buildMarketContext(), pro, appGuide([...learn.keys()]), aboutSite ? PROJECT_KNOWLEDGE : '', bot]
     .filter(Boolean)
     .join('\n\n')
 

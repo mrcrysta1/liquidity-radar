@@ -2,9 +2,12 @@
 // all-symbols endpoint, so one refresh is six calls however many perps
 // Binance lists: Binance premiumIndex + 24h tickers (+ exchangeInfo and
 // fundingInfo, cached for hours), Bybit linear tickers, Hyperliquid
-// metaAndAssetCtxs. Binance/Bybit go through jget (Binance rate limiter).
-import { jget } from '../../../api/client'
-import { cryptoPerpSet } from '../heatmaps/rsiMath'
+// metaAndAssetCtxs. Binance/Bybit go through jget (Binance rate limiter), and
+// the calls other sections also make go through the shared TTL cache
+// (features/pro/shared), so switching sub-tabs does not re-spend weight.
+import { INFO_TTL_MS, MARKET_TTL_MS, loadCryptoPerpSet, loadPremiumIndexAll, loadTicker24h } from '../shared/binance'
+import { cachedGet } from '../shared/cache'
+import { hlInfo } from '../shared/hyperliquid'
 import {
   addSnapshot,
   mergeRows,
@@ -20,40 +23,17 @@ import type { OiSnapshot, PerpRow } from './perpMath'
 
 const FAPI = 'https://fapi.binance.com/fapi/v1'
 const BYBIT = 'https://api.bybit.com/v5/market/tickers?category=linear'
-const HL_INFO = 'https://api.hyperliquid.xyz/info'
 
-async function hlPost(body: object, to = 15000): Promise<unknown> {
-  const c = new AbortController()
-  const h = setTimeout(() => c.abort(), to)
+// Funding intervals change rarely: read every 6 hours, retry 5 min after a
+// failure, and keep the last good answer meanwhile.
+let intervals = new Map<string, number>()
+async function loadIntervals(): Promise<Map<string, number>> {
   try {
-    const r = await fetch(HL_INFO, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-      signal: c.signal,
-    })
-    if (!r.ok) throw new Error('HTTP ' + r.status)
-    return await r.json()
-  } finally {
-    clearTimeout(h)
-  }
-}
-
-// Listings and funding intervals change rarely; read them every 6 hours and
-// keep the last good answer when a refresh fails.
-const SLOW_MS = 6 * 3_600_000
-type Cached<T> = { at: number; value: T }
-let universe: Cached<Set<string> | null> | null = null
-let intervals: Cached<Map<string, number>> | null = null
-
-async function slow<T>(c: Cached<T> | null, load: () => Promise<T>, fallback: T): Promise<Cached<T>> {
-  if (c && Date.now() - c.at < SLOW_MS) return c
-  try {
-    return { at: Date.now(), value: await load() }
+    intervals = await cachedGet(FAPI + '/fundingInfo', INFO_TTL_MS, undefined, { failTtlMs: 5 * 60_000 }).then(parseFundingInfo)
   } catch {
-    // Retry sooner than 6h after a failure.
-    return { at: Date.now() - SLOW_MS + 5 * 60_000, value: c?.value ?? fallback }
+    /* keep the last good map */
   }
+  return intervals
 }
 
 // ---------------------------------------------------------------------------
@@ -93,15 +73,12 @@ export type Screener = {
 }
 
 export async function fetchScreener(): Promise<Screener> {
-  ;[universe, intervals] = await Promise.all([
-    slow(universe, async () => cryptoPerpSet(await jget(FAPI + '/exchangeInfo', { to: 20_000 })), null),
-    slow(intervals, async () => parseFundingInfo(await jget(FAPI + '/fundingInfo')), new Map<string, number>()),
-  ])
+  const [universe, intervalMap] = await Promise.all([loadCryptoPerpSet(), loadIntervals()])
   const [prem, tick, by, hl] = await Promise.allSettled([
-    jget(FAPI + '/premiumIndex'),
-    jget(FAPI + '/ticker/24hr', { to: 20_000 }),
-    jget(BYBIT, { to: 20_000 }),
-    hlPost({ type: 'metaAndAssetCtxs' }),
+    loadPremiumIndexAll(),
+    loadTicker24h(),
+    cachedGet(BYBIT, MARKET_TTL_MS, { to: 20_000 }),
+    hlInfo({ type: 'metaAndAssetCtxs' }, { to: 15_000 }),
   ])
   // The 24h ticker is the row list itself; without it there is nothing to show.
   if (tick.status !== 'fulfilled') throw new Error('Binance 24h tickers failed')
@@ -117,10 +94,10 @@ export async function fetchScreener(): Promise<Screener> {
     return new Map<string, T>()
   }
   const sources = {
-    universe: universe.value,
+    universe,
     premium: val(prem, 'Binance premiumIndex', parsePremium),
     ticker,
-    intervals: intervals.value,
+    intervals: intervalMap,
     bybit: val(by, 'Bybit', parseBybit),
     hl: val(hl, 'Hyperliquid', parseHl),
   }
@@ -129,5 +106,5 @@ export async function fetchScreener(): Promise<Screener> {
   const base = pickBaseline(snaps, now)
   const rows = mergeRows(sources, base ? new Map(Object.entries(base.oi)) : null)
   if (!failed.includes('Bybit')) writeSnaps(addSnapshot(snaps, snapshotOf(rows, now)))
-  return { rows, baselineAt: base ? base.t : null, cryptoOnly: universe.value != null, failed }
+  return { rows, baselineAt: base ? base.t : null, cryptoOnly: universe != null, failed }
 }

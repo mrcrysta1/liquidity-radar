@@ -11,6 +11,7 @@ export type ProSection = {
 }
 
 export const PRO_SECTIONS: ProSection[] = [
+  { id: 'briefing', label: 'Briefing', sub: 'One plain-language read of the market from every Pro Desk source, with the levels that matter', load: () => import('./briefing').then((m) => m.BriefingPanel) },
   { id: 'derivatives', label: 'Derivatives', sub: 'Funding, open interest, long/short, basis and taker flow across exchanges', load: () => import('./derivatives').then((m) => m.DerivativesPanel) },
   { id: 'liqmap', label: 'Liquidation Map', sub: 'Estimated liquidation levels by leverage, plus live liquidations across exchanges', load: () => import('./liqmap').then((m) => m.LiqMapPanel) },
   { id: 'perps', label: 'Perp Screener', sub: 'Every perpetual in one table: price, open interest change, funding, long/short and volume', load: () => import('./perps').then((m) => m.PerpsPanel) },

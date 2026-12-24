@@ -2,10 +2,28 @@
 // pane this session adds — Delta (CVD), whale bubbles, liquidations, volume profile, MTF
 // confluence, book imbalance, ML and RL — grouped behind one rail button the
 // way chart style, drawing tools and indicators are.
-import { Fragment, useEffect, useRef, useState } from 'react'
+import { Fragment, lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { CvdBadge } from './CvdBadge'
 import { WallsPanel } from './WallsPanel'
 import { LiqPanel } from './LiqPanel'
+import {
+  getShowLiqLevels,
+  getShowOptLevels,
+  onProLevelsSettingsChange,
+  setShowLiqLevels,
+  setShowOptLevels,
+} from '../../features/charts/proLevels/proLevelsSettings'
+// The Pro levels overlays and their panels pull in the Pro Desk's liquidation
+// and options code, so they load only once either overlay is switched on
+// (now, or saved on from an earlier visit) — not with the first screen.
+const loadProLevels = () => import('./ProLevelsPanel')
+const LiqLevelsPanel = lazy(() => loadProLevels().then((m) => ({ default: m.LiqLevelsPanel })))
+const OptLevelsPanel = lazy(() => loadProLevels().then((m) => ({ default: m.OptLevelsPanel })))
+const bootProLevels = (): void => {
+  if (getShowLiqLevels() || getShowOptLevels()) void loadProLevels().catch(() => {})
+}
+bootProLevels()
+onProLevelsSettingsChange(bootProLevels)
 import { getShowLiquidations, onLiqSettingsChange, setShowLiquidations } from '../../features/liquidations/liqSettings'
 import { getShowWalls, onWallSettingsChange, setShowWalls } from '../../features/orderbook/wallSettings'
 import { useFitMenu } from './useFitMenu'
@@ -82,6 +100,24 @@ const PANES: Pane[] = [
     group: 'On the chart',
     get: getShowLiquidations,
     set: setShowLiquidations,
+  },
+  {
+    id: 'liqlv',
+    glyph: '≡',
+    name: 'Liquidation levels',
+    hint: 'Estimated liquidation clusters from the Pro Desk map (Binance perp)',
+    group: 'On the chart',
+    get: getShowLiqLevels,
+    set: setShowLiqLevels,
+  },
+  {
+    id: 'optlv',
+    glyph: 'OPT',
+    name: 'Options levels',
+    hint: 'Deribit max pain, top call / put OI strikes, GEX flip (BTC, ETH)',
+    group: 'On the chart',
+    get: getShowOptLevels,
+    set: setShowOptLevels,
   },
   {
     id: 'vp',
@@ -291,6 +327,7 @@ export function OverlayTogglePicker() {
   useEffect(() => onOverlayTogglesChange(() => force((n) => n + 1)), [])
   useEffect(() => onWallSettingsChange(() => force((n) => n + 1)), [])
   useEffect(() => onLiqSettingsChange(() => force((n) => n + 1)), [])
+  useEffect(() => onProLevelsSettingsChange(() => force((n) => n + 1)), [])
 
   useDismiss(open, () => setOpen(false), { inside: [wrapRef] })
 
@@ -346,6 +383,8 @@ export function OverlayTogglePicker() {
                     {p.id === 'vp' && on && <VolumeProfileSettings />}
                     {p.id === 'walls' && on && <WallsPanel />}
                     {p.id === 'liqs' && on && <LiqPanel />}
+                    {p.id === 'liqlv' && on && <Suspense fallback={null}><LiqLevelsPanel /></Suspense>}
+                    {p.id === 'optlv' && on && <Suspense fallback={null}><OptLevelsPanel /></Suspense>}
                     {p.id === 'delta' && on && <DeltaPaneSettings />}
                   </Fragment>
                 )

@@ -1,32 +1,21 @@
 // Fetchers for the Pro Desk Derivatives section. Free, keyless public APIs
 // only: Binance USDⓈ-M futures, Bybit v5 and the Hyperliquid info endpoint.
 // Binance/Bybit GETs go through jget (Binance is rate-limited there);
-// Hyperliquid is a POST, so it uses fetch with its own timeout.
+// Hyperliquid is a POST (shared/hyperliquid). Answers that the dashboard tile
+// and the Perp Screener also ask for go through the shared TTL cache, so the
+// same call within 30 s is made once app-wide.
 import { jget } from '../../../api/client'
+import { MARKET_TTL_MS } from '../shared/binance'
+import { cachedGet } from '../shared/cache'
+import { hlInfo } from '../shared/hyperliquid'
 import { parsePredictedFundings } from './derivMath'
 import type { FundingRow } from './derivMath'
 import { coinFromHl, perCoin, venueSymbols } from './symbols'
 
-const HL_INFO = 'https://api.hyperliquid.xyz/info'
 const FAPI = 'https://fapi.binance.com'
 const BYBIT = 'https://api.bybit.com'
 
-async function hlPost(body: object, to = 12000): Promise<unknown> {
-  const c = new AbortController()
-  const h = setTimeout(() => c.abort(), to)
-  try {
-    const r = await fetch(HL_INFO, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-      signal: c.signal,
-    })
-    if (!r.ok) throw new Error('HTTP ' + r.status)
-    return await r.json()
-  } finally {
-    clearTimeout(h)
-  }
-}
+const hlPost = (body: object): Promise<unknown> => hlInfo(body)
 
 const num = (v: unknown): number => {
   const n = Number(v)
@@ -55,7 +44,8 @@ export async function fetchOi(coin: string): Promise<OiByVenue> {
   const sym = v.binance.sym
   const [bOi, bMark, by, hl] = await Promise.allSettled([
     jget(`${FAPI}/fapi/v1/openInterest?symbol=${sym}`),
-    jget(`${FAPI}/fapi/v1/premiumIndex?symbol=${sym}`),
+    // The dashboard tile reads the same BTCUSDT premium index.
+    cachedGet(`${FAPI}/fapi/v1/premiumIndex?symbol=${sym}`, MARKET_TTL_MS),
     v.bybit
       ? jget(`${BYBIT}/v5/market/tickers?category=linear&symbol=${v.bybit.sym}`)
       : Promise.reject(new Error('not on Bybit')),

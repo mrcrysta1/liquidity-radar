@@ -2,10 +2,13 @@
 // key. One /ticker/24hr call picks the universe, then one small klines page
 // per coin per timeframe. Everything goes through jget, which spaces Binance
 // calls and honours its 429/418 cooldowns; pages are cached for 3 minutes so
-// reopening the tab or a re-scan does not re-spend weight.
+// reopening the tab or a re-scan does not re-spend weight. The klines go in
+// at 'low' priority: 160 of them must never queue ahead of the chart's own
+// history or the signal scanner.
 import { jget } from '../../../api/client'
 import { rsiSeries } from '../../../utils/indicators'
-import { RSI_PERIOD, cryptoPerpSet, findDivergences, pickUniverse } from './rsiMath'
+import { loadCryptoPerpSet, loadTicker24h } from '../shared/binance'
+import { RSI_PERIOD, findDivergences, pickUniverse } from './rsiMath'
 import type { Divergence, TickerRow } from './rsiMath'
 
 export const FAPI = 'https://fapi.binance.com/fapi/v1'
@@ -30,28 +33,15 @@ type CacheEntry<T> = { at: number; value: T }
 const tickerCache: { entry: CacheEntry<TickerRow[]> | null } = { entry: null }
 const tfCache = new Map<string, CacheEntry<TfResult>>()
 
-// Crypto-only filter, read once per 6 hours; without it (call failed) the
-// scan still runs, just unfiltered.
-const INFO_MS = 6 * 60 * 60_000
-let cryptoSet: { at: number; value: Set<string> | null } | null = null
-async function loadCryptoSet(isStale?: () => boolean): Promise<Set<string> | null> {
-  if (cryptoSet && Date.now() - cryptoSet.at < INFO_MS) return cryptoSet.value
-  try {
-    const value = cryptoPerpSet(await jget(FAPI + '/exchangeInfo', { isStale, to: 20_000 }))
-    cryptoSet = { at: Date.now(), value }
-    return value
-  } catch {
-    return cryptoSet?.value ?? null
-  }
-}
-
 export async function loadUniverse(isStale?: () => boolean): Promise<{ rows: TickerRow[]; at: number }> {
   const c = tickerCache.entry
   if (c && Date.now() - c.at < CACHE_MS) return { rows: c.value, at: c.at }
-  // The whole-market ticker is Binance's expensive call (weight 40 on Binance's schedule): once per
-  // 3 minutes at most.
-  const allow = await loadCryptoSet(isStale)
-  const raw = await jget(FAPI + '/ticker/24hr', { isStale })
+  // The whole-market ticker is Binance's expensive call (weight 40 on Binance's
+  // schedule): once per 3 minutes at most here, and shared with the Perp
+  // Screener through the app-wide cache. The crypto-only filter (exchangeInfo,
+  // 6 h) is shared the same way; without it the scan runs unfiltered.
+  const allow = await loadCryptoPerpSet()
+  const raw = await loadTicker24h({ isStale })
   const rows = pickUniverse(raw, UNIVERSE_SIZE, Date.now(), allow)
   if (!rows.length) throw new Error('empty ticker answer')
   const at = Date.now()
@@ -78,11 +68,32 @@ export function parseKlines(raw: unknown): { highs: number[]; lows: number[]; cl
   return { highs, lows, closes }
 }
 
+/**
+ * What the scan already holds, without fetching anything: the universe and
+ * a reader for each coin/timeframe RSI still fresh (within 3 cache periods).
+ * Null until the Heatmaps section has loaded the universe once. The Briefing
+ * uses it to quote market breadth only when the scan has run.
+ */
+export function peekScan(): { rows: TickerRow[]; rsi: (sym: string, tf: Tf) => number | null } | null {
+  const c = tickerCache.entry
+  if (!c) return null
+  return {
+    rows: c.value,
+    rsi: (sym, tf) => {
+      const e = tfCache.get(sym + '|' + tf)
+      return e && Date.now() - e.at < CACHE_MS * 3 ? e.value.rsi : null
+    },
+  }
+}
+
 export async function loadTf(sym: string, tf: Tf, isStale?: () => boolean): Promise<TfResult> {
   const key = sym + '|' + tf
   const c = tfCache.get(key)
   if (c && Date.now() - c.at < CACHE_MS) return c.value
-  const raw = await jget(FAPI + '/klines?symbol=' + sym + '&interval=' + tf + '&limit=' + KLINE_LIMIT, { isStale })
+  const raw = await jget(FAPI + '/klines?symbol=' + sym + '&interval=' + tf + '&limit=' + KLINE_LIMIT, {
+    isStale,
+    priority: 'low',
+  })
   const k = parseKlines(raw)
   if (!k || k.closes.length < RSI_PERIOD + 2) throw new Error('short klines for ' + sym + ' ' + tf)
   const rsi = rsiSeries(k.closes, RSI_PERIOD)

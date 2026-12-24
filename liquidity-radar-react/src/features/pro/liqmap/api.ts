@@ -3,6 +3,8 @@
 // OKX's public instrument list (for contract sizes).
 import { jget } from '../../../api/client'
 import { venueSymbols } from '../derivatives/symbols'
+import { MARKET_TTL_MS } from '../shared/binance'
+import { cachedGet } from '../shared/cache'
 import { parseOkxInstruments, type OkxSpec } from './liveMath'
 import { shareFromRatio, type MapCandle, type MapOi } from './mapMath'
 
@@ -95,7 +97,8 @@ const FALLBACK_TOP = ['BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'XRPUSDT', 'DOGEUSDT', 'B
  */
 export async function fetchBybitTop(n = 12): Promise<string[]> {
   try {
-    const raw = (await jget(`${BYBIT}/v5/market/tickers?category=linear`)) as {
+    // The Perp Screener reads the same all-symbols list; share it for 30 s.
+    const raw = (await cachedGet(`${BYBIT}/v5/market/tickers?category=linear`, MARKET_TTL_MS, { to: 20_000 })) as {
       result?: { list?: { symbol?: string; turnover24h?: string }[] }
     }
     const ranked = (raw?.result?.list ?? [])

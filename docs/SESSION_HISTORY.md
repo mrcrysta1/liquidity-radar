@@ -26,6 +26,71 @@ Entry format:
 
 ---
 
+## 2026-12-24 — Pro Desk round 3 (integration)
+- Asked: "keep working and improving, use your best model" (agents ran on
+  Fable 5.1), then "merge it to production when done".
+- Merged: Briefing section (positioning score -100..+100 from 9 weighted,
+  visible inputs; RSI momentum; key levels; template briefing + copy),
+  chart overlays (liquidation levels + Deribit options levels), AI
+  assistant Pro Desk answers, Hyperliquid whale trade tape + watch-list
+  alerts, perf (shared TTL cache: 19 -> 6 duplicate calls, Binance weight
+  144 -> 51; low-priority heatmap scan; Pro Desk smoke + render tests).
+- Integration fixes: main bundle went 80 -> 89 KB gz (budget 80); the Pro
+  levels panels/overlay and the derivatives alert poller now load on demand
+  and the dashboard Pro tile is lazy -> 78 KB.
+- Checks: lint, tsc, engine 2617 + api 239 + vitest 647, build, bundle,
+  smoke (incl. 2 new Pro Desk gates) all pass; Briefing checked live in
+  headless Chrome.
+
+## 2026-12-24 — Pro Desk: request audit, shared cache, smoke + render tests
+- Asked: audit every Pro Desk / tile network call, dedupe repeats with a
+  shared TTL cache, keep the heatmap scan from starving the chart, add Pro
+  Desk coverage to the smoke test and a render test per section.
+- Done (branch fix/pro-perf-tests): src/features/pro/shared/{cache,
+  hyperliquid,binance}.ts used by derivatives/perps/heatmaps/options/macro/
+  liqmap fetchers and the tile (names unchanged); slot queue gained a `low`
+  tier, heatmap klines use it; scripts/smoke.mjs opens the Pro Desk and
+  clicks all 9 sections (rendered + no ErrorBoundary, data not required);
+  9 × src/components/pro/<id>/index.test.tsx + cache + slotQueue tests.
+- Numbers: docs/research/pro-desk-requests-2026-12-24.md — in an 18 s
+  sub-tab sweep the shared calls went 19 → 6 (Binance weight 144 → 51);
+  smoke 14/14 PASS in 36 s (+16 s for the Pro step); vitest 550/550.
+- Open: PR to master; tile's limit=25/1 futures/data URLs still differ from
+  the section's limit=48 ones (weight-free, left alone).
+
+## 2026-12-24 — Chart overlays: Liquidation levels + Options levels (Pro Desk data on the chart)
+- Asked: two chart overlay indicators — estimated liquidation clusters (Pro Desk map) and Deribit
+  options levels (max pain, top 3 call/put OI strikes, GEX flip) — toggleable, hidden for unsupported
+  symbols, no errors offline. Branch feature/chart-pro-levels (no PR yet).
+- Done: Panes & overlays → "Liquidation levels" and "Options levels" (both OFF by default: each polls
+  every 5 min). One series primitive (features/charts/proLevels/) draws red long bands below / green
+  short bands above sized by USD with "$size · leverage mix" tags, and dashed option lines with
+  price-scale labels (amber max pain, red calls, green puts, violet GEX flip). Expiry: nearest /
+  nearest monthly / all. Reuses fetchMapData+buildLevels+bucketize and the Deribit book; new pure
+  gexFlip + isMonthlyExpiry in optionsMath (tested).
+- Why a layer, not a registry indicator: indicators/registry.ts is synchronous candle maths (also run
+  in the worker); these levels come from other venues on their own clock, like liqOverlay.
+- Status: lint/tsc/vitest (83 related tests)/build pass; headless Chrome checked dark, light, 360px
+  and SOL (options notice). Open: merge, confirm on device.
+
+## 2026-12-24 — Radar AI answers Pro Desk questions from live data
+- Asked: let the in-app assistant use Pro Desk data ("BTC funding", "ETH
+  liquidation clusters", "BTC max pain", "is the market overheated?",
+  "which coins are oversold?", "whales on SOL", "briefing for BTC").
+- Done (branch feature/ai-pro-tools): src/features/chat/pro/ — proIntents.ts
+  (pure intent + coin matching), proFormat.ts (pure answer lines, same text
+  for the built-in analyst and the model's LIVE PRO DESK DATA block),
+  proLive.ts (dynamic imports of features/pro fetchers, 60 s cache, per-
+  question time budget). New [[pro:<section>]] action tag → button that
+  opens the Pro Desk section (openProSection). llm.ts adds the live block
+  for Pro Desk questions; PROJECT_KNOWLEDGE (→ api/_knowledge.json) now
+  describes the Pro Desk; 7 new chat chips. Vitest: proIntents/proFormat.
+- Status: lint/tsc/build/test-engines/vitest green; headless-Chrome check
+  desktop dark + 360 px light: answers render with source/time and the
+  section button opens the right section. Whale sweep is slow without the
+  /api/hl-leaderboard proxy (static dist): answered after the budget note.
+- Open: no PR yet; owner to review/merge.
+
 ## 2026-12-20 — Bot: correlation-aware heat cap (measured, off by default)
 - Asked: the 24 coins move with BTC, so 4 open longs are nearly one bet;
   design a correlation-aware cap, measure it on F1's history (2018→now,

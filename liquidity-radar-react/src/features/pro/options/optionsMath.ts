@@ -245,6 +245,36 @@ export function gexByStrike(rows: OptionRow[], spot: number, nowMs: number): Gex
   return [...m.values()].sort((a, b) => a.strike - b.strike)
 }
 
+// GEX flip: the strike where cumulative net GEX (summed from the lowest
+// strike up) changes sign. Above it dealers are net long gamma (moves get
+// dampened), below it net short (moves get chased) — under the same
+// positioning convention as gexByStrike. With several crossings the one
+// nearest `spot` is returned; null when the cumulative never changes sign.
+export function gexFlip(gex: GexStrike[], spot?: number): number | null {
+  const sorted = [...gex].sort((a, b) => a.strike - b.strike)
+  const flips: number[] = []
+  let cum = 0
+  let prevSign = 0
+  for (const g of sorted) {
+    cum += g.net
+    const sign = cum > 0 ? 1 : cum < 0 ? -1 : 0
+    if (sign !== 0 && prevSign !== 0 && sign !== prevSign) flips.push(g.strike)
+    if (sign !== 0) prevSign = sign
+  }
+  if (!flips.length) return null
+  if (spot == null || !Number.isFinite(spot)) return flips[0]
+  return flips.reduce((best, k) => (Math.abs(k - spot) < Math.abs(best - spot) ? k : best))
+}
+
+// Deribit's monthly (and quarterly) options expire on the last Friday of the
+// month at 08:00 UTC; weeklies on the other Fridays, dailies any day.
+export function isMonthlyExpiry(expiryMs: number): boolean {
+  const d = new Date(expiryMs)
+  if (d.getUTCDay() !== 5) return false
+  const daysInMonth = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate()
+  return d.getUTCDate() + 7 > daysInMonth
+}
+
 // Deribit volatility series: DVOL rows are [ts, open, high, low, close];
 // historical volatility rows are [ts, value]. Both become {t, v} sorted by
 // time with duplicates (Deribit repeats the first HV row) removed.
