@@ -59,14 +59,19 @@ const BUDGETS = [
   // 49 → 54 (2026-12-23, feature/pine-library-imports): the Pine runtime it
   // carries learned TradingView library imports (linker, overloads by type,
   // enums, chart.point, polyline): 52 KB gz measured.
-  { match: /^store-/, kb: 54 },
+  // 54 → 58 (2026-12-24, feature/pine-strategy-parity): the strategy broker
+  // learned partial exits, OCA groups, stop-limit, FIFO/ANY, margin and risk
+  // rules, and the closedtrades/opentrades functions: 56 KB gz measured.
+  { match: /^store-/, kb: 58 },
   { match: /AiAssistant/, kb: 41 },
   { match: /BubblesCanvas/, kb: 33 },
   // The Pine Script worker (its own thread, fetched when a script runs). It sat
   // at 28 KB; the v6 value casts (color(na), string(x)…) tipped it to 29.
   // 29 → 34 (2026-12-23): TradingView library imports (see store- above),
   // 32 KB gz measured.
-  { match: /pine\.worker/, kb: 34 },
+  // 34 → 37 (2026-12-24, feature/pine-strategy-parity): the strategy broker
+  // (see store- above), 35 KB gz measured.
+  { match: /pine\.worker/, kb: 37 },
   // The owner's TradingView ports (twelve Pine sources, ~41 KB gz; the Candle
   // King toolkit alone is ~14 KB since its 2026-12-13 update): fetched only
   // when the Pine panel's example list mounts, never on first load.
