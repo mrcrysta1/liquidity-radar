@@ -86,11 +86,11 @@ function GroupTable({ title, rows }: { title: string; rows: GroupStats[] }) {
         <table className="pro-table">
           <thead>
             <tr>
-              <th>{title.replace(/^By /, '')}</th>
-              <th>Trades</th>
-              <th>Win %</th>
-              <th>Net (USDT)</th>
-              <th>Avg R</th>
+              <th scope="col">{title.replace(/^By /, '')}</th>
+              <th scope="col">Trades</th>
+              <th scope="col">Win %</th>
+              <th scope="col">Net (USDT)</th>
+              <th scope="col">Avg R</th>
             </tr>
           </thead>
           <tbody>
@@ -338,17 +338,17 @@ export function Journal() {
             <table className="pro-table tl-trades">
               <thead>
                 <tr>
-                  <th>Date</th>
-                  <th>Symbol</th>
-                  <th>Side</th>
-                  <th>Entry</th>
-                  <th>Exit</th>
-                  <th>Size</th>
-                  <th>PnL (USDT)</th>
-                  <th>R</th>
-                  <th>Setup</th>
-                  <th>Emotion</th>
-                  <th />
+                  <th scope="col">Date</th>
+                  <th scope="col">Symbol</th>
+                  <th scope="col">Side</th>
+                  <th scope="col">Entry</th>
+                  <th scope="col">Exit</th>
+                  <th scope="col">Size</th>
+                  <th scope="col">PnL (USDT)</th>
+                  <th scope="col">R</th>
+                  <th scope="col">Setup</th>
+                  <th scope="col">Emotion</th>
+                  <th scope="col" />
                 </tr>
               </thead>
               <tbody>

@@ -50,8 +50,8 @@ if (!existsSync(DIST)) throw new Error('dist/ not found — run `npm run build` 
 
 const server = http.createServer((req, res) => {
   const pathname = decodeURIComponent((req.url || '/').split('?')[0])
-  // /c/<coin> and /chart/<coin> are the app too (vercel.json rewrites them to index.html).
-  const spa = pathname === '/' || /^\/(c|chart)(\/|$)/.test(pathname)
+  // /c/<coin>, /chart/<coin> and /pro/<section> are the app too (vercel.json rewrites them to index.html).
+  const spa = pathname === '/' || /^\/(c|chart|pro)(\/|$)/.test(pathname)
   const file = resolve(DIST, spa ? 'index.html' : pathname.slice(1))
   if (!file.startsWith(DIST + '\\') && !file.startsWith(DIST + '/')) {
     res.writeHead(403)

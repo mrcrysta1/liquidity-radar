@@ -66,12 +66,12 @@ export function LiveLiqs() {
         <table className="pro-table">
           <thead>
             <tr>
-              <th>Exchange</th>
-              <th>Long liq</th>
-              <th>Short liq</th>
-              <th>Total</th>
-              <th>#</th>
-              <th className="lm-bar-cell">Long / short</th>
+              <th scope="col">Exchange</th>
+              <th scope="col">Long liq</th>
+              <th scope="col">Short liq</th>
+              <th scope="col">Total</th>
+              <th scope="col">#</th>
+              <th scope="col" className="lm-bar-cell">Long / short</th>
             </tr>
           </thead>
           <tbody>
@@ -132,12 +132,12 @@ export function LiveLiqs() {
         <table className="pro-table">
           <thead>
             <tr>
-              <th>Time</th>
-              <th>Exchange</th>
-              <th>Symbol</th>
-              <th>Side</th>
-              <th>Size</th>
-              <th>Price</th>
+              <th scope="col">Time</th>
+              <th scope="col">Exchange</th>
+              <th scope="col">Symbol</th>
+              <th scope="col">Side</th>
+              <th scope="col">Size</th>
+              <th scope="col">Price</th>
             </tr>
           </thead>
           <tbody>

@@ -193,11 +193,11 @@ function StablesCard() {
             <table className="pro-table">
               <thead>
                 <tr>
-                  <th>Coin</th>
-                  <th>Circulating</th>
-                  <th>1d</th>
-                  <th>7d</th>
-                  <th>30d</th>
+                  <th scope="col">Coin</th>
+                  <th scope="col">Circulating</th>
+                  <th scope="col">1d</th>
+                  <th scope="col">7d</th>
+                  <th scope="col">30d</th>
                 </tr>
               </thead>
               <tbody>
@@ -324,10 +324,10 @@ function TreasuriesCard() {
             <table className="pro-table">
               <thead>
                 <tr>
-                  <th>Company</th>
-                  <th>BTC</th>
-                  <th>Value</th>
-                  <th>% 21M</th>
+                  <th scope="col">Company</th>
+                  <th scope="col">BTC</th>
+                  <th scope="col">Value</th>
+                  <th scope="col">% 21M</th>
                 </tr>
               </thead>
               <tbody>
@@ -364,10 +364,10 @@ function SectorsCard() {
           <table className="pro-table">
             <thead>
               <tr>
-                <th>Sector</th>
-                <th>24h</th>
-                <th>Mkt cap</th>
-                <th>Volume</th>
+                <th scope="col">Sector</th>
+                <th scope="col">24h</th>
+                <th scope="col">Mkt cap</th>
+                <th scope="col">Volume</th>
               </tr>
             </thead>
             <tbody>

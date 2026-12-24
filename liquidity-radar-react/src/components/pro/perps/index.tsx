@@ -70,7 +70,7 @@ function PerpTable({ rows, cols, sort, onSort }: { rows: PerpRow[]; cols: Col[];
             {cols.map((c) => {
               const on = sort.key === c.key || (c.key === 'chg24' && sort.key === 'absChg24')
               return (
-                <th key={c.key} title={c.title} aria-sort={on ? (sort.dir === 'asc' ? 'ascending' : 'descending') : 'none'}>
+                <th scope="col" key={c.key} title={c.title} aria-sort={on ? (sort.dir === 'asc' ? 'ascending' : 'descending') : 'none'}>
                   <button type="button" className={'perps-th' + (on ? ' on' : '')} onClick={() => onSort(c.key)}>
                     {c.label}
                     {on ? (sort.dir === 'asc' ? ' ▲' : ' ▼') : ''}

@@ -157,10 +157,10 @@ function SizeCalc() {
               <table className="pro-table">
                 <thead>
                   <tr>
-                    <th>Target</th>
-                    <th>Price</th>
-                    <th>Reward (USDT)</th>
-                    <th>R:R</th>
+                    <th scope="col">Target</th>
+                    <th scope="col">Price</th>
+                    <th scope="col">Reward (USDT)</th>
+                    <th scope="col">R:R</th>
                   </tr>
                 </thead>
                 <tbody>
