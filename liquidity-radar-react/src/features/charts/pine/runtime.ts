@@ -22,7 +22,7 @@ import type { Broker, StrategyConfig, StrategyReport } from './strategy.ts'
 import { createDrawings, DrawRef, NOT_DRAWING } from './drawings.ts'
 import type { DrawKind, PineDrawingsOut } from './drawings.ts'
 import { alignSecurity, normSymbol, normTf, securityKey, tfMs } from './security.ts'
-import { withAlpha as withAlphaCss } from '../series/lineFamily.ts'
+import { withAlpha as withAlphaCss } from '../../../utils/colorAlpha.ts'
 
 /** One bar — the same shape as the app's CandleFlat (time in ms). */
 export interface PineBar {

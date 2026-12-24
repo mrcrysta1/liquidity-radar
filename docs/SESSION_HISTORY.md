@@ -26,6 +26,25 @@ Entry format:
 
 ---
 
+## 2026-12-24 — Push alerts: every scheduled run was crashing (fix)
+- Asked: "continue" after the pause; first item was to confirm the
+  background-alert runs work after the YAML fix (#300).
+- Found: #300 restored the workflow, but a manual run then crashed at start:
+  the worker imports the app's Pine runtime, runtime.ts imported `withAlpha`
+  from charts/series/lineFamily.ts, and that file imports lightweight-charts,
+  which GitHub's runner (radar-worker deps only) does not have. Every 5-min
+  run since #299 had failed the same way, so no alert was judged server-side.
+- Done: `withAlpha` moved to src/utils/colorAlpha.ts (dependency-free),
+  re-exported from lineFamily for its chart callers; runtime imports the
+  util. New guard radar-worker/test/imports.test.ts walks the static import
+  graph from src/push.ts and fails on any bare package that is not a Node
+  builtin or installed in radar-worker — so this class of break is caught by
+  `npm test` locally, not by a dead schedule.
+- Checks: worker tests (incl. the new guard) pass; app lint, tsc, build,
+  bundle pass; a dispatched push-alerts run on master completes with a job.
+- Open: VAPID secrets/env and SQL 016/017 remain the owner's steps (phones
+  via FCM already work once the run is green).
+
 ## 2026-12-24 — Background alerts: Web Push + server judges every alert kind
 - Asked: TradingView-style alerts that fire with the tab closed; owner said
   "try" (zero budget: GitHub 5-min schedule + Supabase + Vercel + Web Push).
