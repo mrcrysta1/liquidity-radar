@@ -2449,6 +2449,50 @@ plot(na(k) and s == "a" ? 1 : 0)`, c)
   near('pine graph: SMA of a Pine plot', last(sm.outputs.v), (rs.at(-1) + rs.at(-2) + rs.at(-3)) / 3, 1e-9)
   eq('pine graph: an overlay on a Pine pane shares it', sm.host, 'g1')
 
+  // A script's input.source may read another indicator's output: indicator.ts
+  // binds the series (RunOptions.sources); a reference nothing resolves falls
+  // back to the source the script declares.
+  const srcScript = 'indicator("S")\nsrc = input.source(close, "Source")\nplot(ta.sma(src, 3), "S3")'
+  const ext = long.map((k) => k.v)
+  const pInst = { uid: 'g2', type: 'pine', params: {}, source: 'close', visible: true, script: srcScript, pineInputs: { Source: 's9.v' } }
+  const bound = P.pineLive(pInst, long, { 's9.v': ext })
+  const bo = bound.compute([], long, {})
+  near('pine sources: input.source reads the bound series', last(bo[bound.outputs[0].key]), (ext.at(-1) + ext.at(-2) + ext.at(-3)) / 3, 1e-9)
+  const unbound = P.pineLive({ ...pInst, uid: 'g3' }, long)
+  near('pine sources: an unbound reference falls back to the script default', last(unbound.compute([], long, {})[unbound.outputs[0].key]), last(M.sma(long.map((k) => k.c), 3)), 1e-9)
+  eq('pine sources: bindInputs drops a dangling reference only', P.bindInputs({ uid: 'x', type: 'pine', pineInputs: { Source: 's9.v', Length: 4 } }), { Length: 4 })
+  eq('pine sources: bindInputs keeps a bound one', P.bindInputs({ uid: 'x', type: 'pine', pineInputs: { Source: 's9.v' } }, { 's9.v': ext }), { Source: 's9.v' })
+  const tick2 = long.slice()
+  tick2[tick2.length - 1] = { ...tick2[tick2.length - 1], c: tick2[tick2.length - 1].c + 1 }
+  eq('pine sources: a tick with unchanged sources is throttled', P.pineLive(pInst, tick2, { 's9.v': ext }) === bound, true)
+  const ext2 = ext.slice()
+  ext2[ext2.length - 2] = ext2[ext2.length - 2] + 1000
+  ok('pine sources: a change in the bound series re-runs the script', P.pineLive(pInst, long, { 's9.v': ext2 }) !== bound)
+  // Through the graph: the SMA is computed first (defOf's dep) and handed to the script.
+  const gItems = [
+    { uid: 'g4', type: 'pine', params: {}, source: 'close', visible: true, script: srcScript, pineInputs: { Source: 's2.v' } },
+    { uid: 's2', type: 'sma', params: {}, source: 'close', visible: true },
+  ]
+  const gRes = computeAll(gItems, long, (i, cc, dep) => {
+    if (i.type !== 'pine') return smaDef
+    const d = dep('s2')
+    return P.pineLive(i, cc, d ? { 's2.v': d.outputs.v } : undefined)
+  }, (k, cc) => cc.map((x) => x.c))
+  const smaV = gRes.find((x) => x.inst.uid === 's2').outputs.v
+  const g4 = gRes.find((x) => x.inst.uid === 'g4')
+  near('pine graph: a script reading an SMA gets its values', last(g4.outputs[g4.def.outputs[0].key]), (smaV.at(-1) + smaV.at(-2) + smaV.at(-3)) / 3, 1e-9)
+  const CMP = await import(src('features/charts/indicators/compute.ts'))
+  eq('pine graph: a script reading an indicator keeps the set on the page', [CMP.readsPine(gItems), CMP.readsPine([gItems[1]])], [true, false])
+  // Plot display and the argument summary (registry).
+  const REG = await import(src('features/charts/indicators/registry.ts'))
+  eq('display: where each plot shows', [REG.showsIn({ display: 'pane' }, 'pane'), REG.showsIn({ display: 'pane' }, 'status_line'), REG.showsIn({ display: 'data_window' }, 'data_window'), REG.showsIn({ display: 'data_window' }, 'pane'), REG.showsIn({}, 'price_scale'), REG.showsIn({ display: 'none' }, 'pane'), REG.showsIn({ display: 'status_line' }, 'status_line'), REG.showsIn({ display: 'status_line' }, 'data_window')], [true, false, true, false, true, false, true, false])
+  eq('display: argument summary names params then the source', REG.instanceArgs(smaDef, { length: 5 }, 'close'), '5, close')
+  // indicator(precision=, format=) reach the def (read off the header; the run's values win when reported).
+  eq('format: precision and format off the header', P.scriptFormat('//@version=5\nindicator("P", overlay=true, precision=1, format=format.volume)\nplot(close)'), { precision: 1, format: 'volume' })
+  eq('format: strategy() header too, none when absent', [P.scriptFormat('strategy("S", precision=3)'), P.scriptFormat('indicator("X")\nx = 1 // precision=9')], [{ precision: 3 }, {}])
+  const fmtDef = P.pineLive({ uid: 'g5', type: 'pine', params: {}, source: 'close', visible: true, script: 'indicator("P", precision=2, format=format.percent)\nplot(close)' }, long)
+  eq('format: the live def carries them', [fmtDef.precision, fmtDef.format], [2, 'percent'])
+
   // Performance: a typical script over 5000 bars.
   const big = mk(5000)
   // Same scheme as the graph budget above: best of 5 after a warm-up, judged
@@ -6199,7 +6243,7 @@ alertcondition(close > 12, "Up", "close above 12")`, k)
   eq('r4ux settings: hollow keeps per-bar bodies', CS.settingsSeriesOptions(custom, 'hollow'), { priceLineVisible: true, lastValueVisible: false, wickDownColor: '#aa0000' })
   eq('r4ux settings: line styles take no candle colours', CS.settingsSeriesOptions(custom, 'line'), { priceLineVisible: true, lastValueVisible: false })
   eq('r4ux settings: a border colour turns borders on', CS.settingsSeriesOptions({ ...CS.DEFAULT_SETTINGS, borderUp: '#123456' }, 'candle').borderVisible, true)
-  eq('r4ux settings: legend classes', CS.legendHideClasses({ ...CS.DEFAULT_SETTINGS, legendVolume: false }), { 'cs-hide-ohlc': false, 'cs-hide-chg': false, 'cs-hide-vol': true, 'cs-hide-indv': false, 'cs-hide-mx': false })
+  eq('r4ux settings: legend classes', CS.legendHideClasses({ ...CS.DEFAULT_SETTINGS, legendVolume: false }), { 'cs-hide-ohlc': false, 'cs-hide-chg': false, 'cs-hide-vol': true, 'cs-hide-indv': false, 'cs-hide-indt': false, 'cs-hide-inda': false, 'cs-hide-mx': false })
 
   const WM = await import(src('features/whales/whaleMath.ts'))
   const now = 1_800_000_000_000

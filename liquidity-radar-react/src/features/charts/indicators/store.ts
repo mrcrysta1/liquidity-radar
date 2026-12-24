@@ -22,7 +22,7 @@ import {
   takesMtf,
   valueOutputs,
 } from './registry.ts'
-import { cleanPlacement, createsCycle, sourceRef } from './graph.ts'
+import { cleanPlacement, createsCycle, depRefs, isSourceRef, sourceRef } from './graph.ts'
 import type { PanePlacement } from './graph.ts'
 import { barStepMs, isMtfKey } from './mtf.ts'
 import { moveBefore } from './paneMath.ts'
@@ -62,7 +62,31 @@ export interface IndicatorInstance {
   /** Pane menu "Move to": where it draws instead of its def's pane (./graph
    *  resolvePlacements); unset = the def's placement. */
   pane?: PanePlacement
+  /** Status line (legend) parts switched off for this instance; unset = all shown. */
+  status?: Partial<Record<StatusPart, boolean>>
 }
+
+/** The parts of an indicator's legend row TradingView lets you hide. */
+export type StatusPart = 'title' | 'args' | 'values'
+export const STATUS_PARTS: Array<{ key: StatusPart; label: string }> = [
+  { key: 'title', label: 'Title' },
+  { key: 'args', label: 'Arguments' },
+  { key: 'values', label: 'Values' },
+]
+/** Is this part of the instance's legend row shown? */
+export const statusShown = (inst: IndicatorInstance, part: StatusPart): boolean =>
+  inst.status?.[part] !== false
+
+/** Messages for the user about automatic changes (a source falling back to close). */
+const noticeListeners: Array<(msg: string) => void> = []
+export function onIndicatorNotice(fn: (msg: string) => void): () => void {
+  noticeListeners.push(fn)
+  return () => {
+    const i = noticeListeners.indexOf(fn)
+    if (i !== -1) noticeListeners.splice(i, 1)
+  }
+}
+const notice = (msg: string) => noticeListeners.slice().forEach((fn) => fn(msg))
 
 /** The placement field of a stored instance, cleaned (unset when absent). */
 const placementOf = (r: Record<string, unknown>): Partial<IndicatorInstance> => {
@@ -169,6 +193,13 @@ export function sanitizeLook(r: Record<string, unknown>): Partial<IndicatorInsta
     })
     if (Object.keys(tf).length) out.tfVisibility = tf
   }
+  if (r.status && typeof r.status === 'object') {
+    const st: Partial<Record<StatusPart, boolean>> = {}
+    STATUS_PARTS.forEach(({ key }) => {
+      if ((r.status as Record<string, unknown>)[key] === false) st[key] = false
+    })
+    if (Object.keys(st).length) out.status = st
+  }
   return out
 }
 
@@ -179,6 +210,7 @@ function lookOf(i: IndicatorInstance): Partial<IndicatorInstance> {
   if (i.precision != null) out.precision = i.precision
   if (i.levels) out.levels = i.levels
   if (i.tfVisibility && Object.keys(i.tfVisibility).length) out.tfVisibility = i.tfVisibility
+  if (i.status && Object.keys(i.status).length) out.status = i.status
   return out
 }
 
@@ -189,6 +221,7 @@ function withoutLook(i: IndicatorInstance): IndicatorInstance {
   delete out.precision
   delete out.levels
   delete out.tfVisibility
+  delete out.status
   return out
 }
 
@@ -210,6 +243,14 @@ export function remapUids(raw: unknown, mkUid: () => string): unknown[] {
     o.uid = map.get(o.uid as string) ?? mkUid()
     const ref = typeof o.source === 'string' ? sourceRef(o.source) : null
     if (ref) o.source = map.has(ref.uid) ? map.get(ref.uid) + '.' + ref.key : 'close'
+    if (o.pineInputs && typeof o.pineInputs === 'object') {
+      const inputs = { ...(o.pineInputs as Record<string, unknown>) }
+      for (const k in inputs) {
+        const r = isSourceRef(inputs[k]) ? sourceRef(inputs[k] as string) : null
+        if (r) inputs[k] = map.has(r.uid) ? map.get(r.uid) + '.' + r.key : 'close'
+      }
+      o.pineInputs = inputs
+    }
     const p = cleanPlacement(o.pane)
     if (p && typeof p === 'object') {
       if (map.has(p.with)) o.pane = { with: map.get(p.with) }
@@ -250,6 +291,21 @@ function validSource(list: IndicatorInstance[], inst: IndicatorInstance, source:
   const def = dep ? instanceDef(dep) : null
   if (!def || !valueOutputs(def).some((o) => o.key === ref.key)) return false
   return !createsCycle(list, inst.uid, source)
+}
+
+/** "RSI 14" / a script's title, for notices. */
+function labelOf(inst: IndicatorInstance): string {
+  const def = instanceDef(inst)
+  return def ? instanceLabel(def, inst.params) : inst.type
+}
+/** Why a source was refused, for the notice. */
+function sourceRejected(list: IndicatorInstance[], inst: IndicatorInstance, source: string): string {
+  const ref = sourceRef(source)
+  const dep = ref ? list.find((i) => i.uid === ref.uid) : null
+  const what = dep ? labelOf(dep) : 'that source'
+  if (dep && createsCycle(list, inst.uid, source))
+    return labelOf(inst) + " can't read " + what + ': it would loop back on itself'
+  return labelOf(inst) + " can't read " + what + ': it is not on this chart'
 }
 
 function make(
@@ -327,14 +383,25 @@ export function sanitizeIndicators(raw: unknown, max = MAX, prefix = 'i'): Indic
     })
   }
   // References are checked once every instance is known: a source may point
-  // at a later entry. Anything dangling or circular falls back to close.
+  // at a later entry. Anything dangling or circular falls back to close —
+  // a Pine script's input.source bound to an indicator the same way.
   out.forEach((inst) => {
     if (!validSource(out, inst, inst.source)) inst.source = 'close'
+    const inputs = inst.pineInputs
+    if (inputs)
+      for (const k in inputs) {
+        const v = inputs[k]
+        if (isSourceRef(v) && !validSource(out, inst, v)) inputs[k] = 'close'
+      }
   })
   // A second pass: a fallback above can only remove edges, but keep this
   // strictly acyclic even for hand-edited storage.
   out.forEach((inst) => {
     if (createsCycle(out, inst.uid, inst.source)) inst.source = 'close'
+    const inputs = inst.pineInputs
+    if (inputs)
+      for (const k in inputs)
+        if (isSourceRef(inputs[k]) && createsCycle(out, inst.uid, inputs[k] as string)) inputs[k] = 'close'
   })
   return dropDanglingPanes(out)
 }
@@ -403,6 +470,8 @@ export interface IndicatorStore {
   /** Replace the guide levels; null goes back to the def's. */
   setLevels(uid: string, levels: number[] | null): void
   setTfVisible(uid: string, group: TfGroup, on: boolean): void
+  /** Status line: show or hide one part (title / arguments / values) of the instance's legend row. */
+  setStatusLine(uid: string, part: StatusPart, on: boolean): void
   /** Multi-timeframe input ('5m' … '1w'); null computes on the chart's bars. */
   setTimeframe(uid: string, tf: string | null): void
   setWaitClose(uid: string, on: boolean): void
@@ -509,10 +578,16 @@ export function createIndicatorStore(opts: IndicatorStoreOptions): IndicatorStor
       commit()
     },
     setPineInput(uidToEdit, key, value) {
+      const inst = items.find((i) => i.uid === uidToEdit)
+      if (!inst || inst.type !== PINE_TYPE) return
+      // An input.source bound to another indicator: the same checks as a
+      // built-in's source (it exists, holds values, and does not loop back).
+      if (isSourceRef(value) && !validSource(items, inst, value)) {
+        notice(sourceRejected(items, inst, value))
+        return
+      }
       items = items.map((i) =>
-        i.uid === uidToEdit && i.type === PINE_TYPE
-          ? { ...i, pineInputs: { ...(i.pineInputs || {}), [key]: value } }
-          : i,
+        i.uid === uidToEdit ? { ...i, pineInputs: { ...(i.pineInputs || {}), [key]: value } } : i,
       )
       commit()
     },
@@ -523,12 +598,28 @@ export function createIndicatorStore(opts: IndicatorStoreOptions): IndicatorStor
 
     removeIndicator(uidToDrop) {
       forgetPine(uidToDrop)
+      const gone = items.find((i) => i.uid === uidToDrop)
+      const goneName = gone ? labelOf(gone) : 'its source'
       // Anything built on the removed one goes back to reading price.
+      const fell: string[] = []
       items = dropDanglingPanes(
         items
           .filter((i) => i.uid !== uidToDrop)
-          .map((i) => (sourceRef(i.source)?.uid === uidToDrop ? { ...i, source: 'close' } : i)),
+          .map((i) => {
+            const refs = depRefs(i).filter((r) => r.uid === uidToDrop)
+            if (!refs.length) return i
+            fell.push(labelOf(i))
+            const next = { ...i }
+            if (sourceRef(i.source)?.uid === uidToDrop) next.source = 'close'
+            const inputs = { ...(i.pineInputs || {}) }
+            refs.forEach((r) => {
+              if (r.input) inputs[r.input] = 'close'
+            })
+            if (i.pineInputs) next.pineInputs = inputs
+            return next
+          }),
       )
+      if (fell.length) notice(fell.join(', ') + ' now read' + (fell.length === 1 ? 's' : '') + ' close: ' + goneName + ' was removed')
       commit()
     },
     setPlacement(uidToPlace, pane, beforeUid) {
@@ -590,7 +681,11 @@ export function createIndicatorStore(opts: IndicatorStoreOptions): IndicatorStor
     setSource(uidToEdit, source) {
       const inst = items.find((i) => i.uid === uidToEdit)
       const def = inst ? indicatorDef(inst.type) : null
-      if (!inst || !def?.sourced || !validSource(items, inst, source)) return
+      if (!inst || !def?.sourced) return
+      if (!validSource(items, inst, source)) {
+        notice(sourceRejected(items, inst, source))
+        return
+      }
       items = items.map((i) => (i.uid === uidToEdit ? { ...i, source } : i))
       commit()
     },
@@ -627,6 +722,16 @@ export function createIndicatorStore(opts: IndicatorStoreOptions): IndicatorStor
         if (on) delete tf[group]
         else tf[group] = false
         return { ...i, tfVisibility: tf }
+      })
+    },
+    setStatusLine(uidToEdit, part, on) {
+      edit(uidToEdit, (i) => {
+        const st = { ...(i.status || {}) }
+        if (on) delete st[part]
+        else st[part] = false
+        const next = { ...i }
+        delete next.status
+        return Object.keys(st).length ? { ...next, status: st } : next
       })
     },
     setTimeframe(uidToEdit, tf) {

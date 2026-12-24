@@ -58,8 +58,12 @@ const BUDGETS = [
   { match: /^content-/, kb: 53 },
   // 49 → 54 (2026-12-23, feature/pine-library-imports): the Pine runtime it
   // carries learned TradingView library imports (linker, overloads by type,
-  // enums, chart.point, polyline): 52 KB gz measured.
-  { match: /^store-/, kb: 54 },
+  // enums, chart.point, polyline): 52 KB gz measured. 54 → 56 (2026-12-24,
+  // feature/data-window-sources): Pine input.source bound to indicator
+  // outputs (graph refs, source binding, removal fallback + notices), plot
+  // display / precision / format, status-line parts, Data Window rows:
+  // 54.7 KB gz before, 56.0 KB gz with it.
+  { match: /^store-/, kb: 56 },
   { match: /AiAssistant/, kb: 41 },
   { match: /BubblesCanvas/, kb: 33 },
   // The Pine Script worker (its own thread, fetched when a script runs). It sat

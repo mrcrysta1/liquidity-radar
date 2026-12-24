@@ -142,6 +142,12 @@ export interface RunOptions {
   securityCtx?: { key: string; captures: Map<string, unknown[]> }
   /** Sources of the TradingView libraries the script imports, by path ("Author/Library/7"). */
   libraries?: Record<string, string>
+  /**
+   * Series an input.source may name besides the OHLC fields: another
+   * indicator's output on the chart, keyed as the input value spells it
+   * (`uid.outputKey`), one value per candle (../indicators/graph).
+   */
+  sources?: Record<string, ArrayLike<number | null | undefined>>
 }
 
 type Val =
@@ -852,8 +858,13 @@ export function runPine(
         return new Date(candles[i].t).getUTCHours()
       case 'minute':
         return new Date(candles[i].t).getUTCMinutes()
-      default:
-        return undefined
+      default: {
+        // An indicator's output bound to input.source (RunOptions.sources).
+        const ext = opts.sources?.[name]
+        if (!ext) return undefined
+        const v = ext[i]
+        return v == null || !isFinite(v) ? NA : v
+      }
     }
   }
   const cs = (id: number | string, extra = '') => {

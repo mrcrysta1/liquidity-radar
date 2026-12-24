@@ -3,10 +3,11 @@
 // 'volume', …) or another instance's output, written `uid.outputKey` — an RSI
 // of an OBV, an SMA of Volume, a Z-score of MACD.
 //
-// Every instance has at most one source, so the dependencies form chains, and
-// a cycle is found by walking a chain until it repeats. Kept free of runtime
-// imports (defs and base sources are passed in) so the engine tests can run
-// it directly under Node.
+// A catalogue instance has at most one source; a Pine script may read one
+// per input.source (its `pineInputs` hold the same `uid.outputKey` strings),
+// so the dependencies form a graph, walked depth-first with a visiting set.
+// Kept free of runtime imports (defs and base sources are passed in) so the
+// engine tests can run it directly under Node.
 import type { CandleFlat } from '../../../services/market'
 import type { Series } from './math'
 import type { IndicatorDef, SourceKey } from './registry'
@@ -27,6 +28,8 @@ export interface GraphInstance {
   params: Record<string, number>
   source: string
   visible: boolean
+  /** Pine only: input values; a source input set to another instance's output is `uid.key`. */
+  pineInputs?: Record<string, unknown>
 }
 
 export interface Computed<I extends GraphInstance = GraphInstance> {
@@ -42,22 +45,53 @@ export function sourceRef(source: string): { uid: string; key: string } | null {
   return dot > 0 ? { uid: source.slice(0, dot), key: source.slice(dot + 1) } : null
 }
 
+/** A `uid.key` reference as the store writes them (uids are short alphanumerics). */
+const REF_RE = /^[a-z0-9]{1,32}\.[A-Za-z0-9_]{1,64}$/i
+export const isSourceRef = (v: unknown): v is string => typeof v === 'string' && REF_RE.test(v)
+
+/**
+ * Every other instance's output this one reads: its `source`, plus — for a
+ * Pine script — each input.source pointing at an indicator (`input` names
+ * the input key, so the binding can be dropped when the target goes).
+ */
+export function depRefs(inst: GraphInstance): Array<{ uid: string; key: string; input?: string }> {
+  const out: Array<{ uid: string; key: string; input?: string }> = []
+  const own = sourceRef(inst.source)
+  if (own) out.push(own)
+  if (inst.pineInputs)
+    for (const k in inst.pineInputs) {
+      const v = inst.pineInputs[k]
+      const ref = isSourceRef(v) ? sourceRef(v) : null
+      if (ref) out.push({ ...ref, input: k })
+    }
+  return out
+}
+
 /**
  * True when giving `uid` this source would make it depend on itself, directly
- * or through a chain. A chain that already loops (bad saved state) counts too.
+ * or through others. A graph that already loops (bad saved state) counts too.
  */
 export function createsCycle(items: GraphInstance[], uid: string, source: string): boolean {
-  const seen = new Set<string>()
-  let ref = sourceRef(source)
-  while (ref) {
-    if (ref.uid === uid || seen.has(ref.uid)) return true
-    seen.add(ref.uid)
-    const id = ref.uid
-    const next = items.find((i) => i.uid === id)
-    if (!next) return false
-    ref = sourceRef(next.source)
+  const ref = sourceRef(source)
+  if (!ref) return false
+  if (ref.uid === uid) return true
+  // Depth-first from the new source: reaching `uid` closes a loop; a node met
+  // twice on one path is a loop that is already there.
+  const byUid = new Map(items.map((i) => [i.uid, i]))
+  const done = new Set<string>()
+  const path = new Set<string>()
+  const walk = (id: string): boolean => {
+    if (id === uid || path.has(id)) return true
+    if (done.has(id)) return false
+    const inst = byUid.get(id)
+    if (!inst) return false
+    path.add(id)
+    const hit = depRefs(inst).some((r) => walk(r.uid))
+    path.delete(id)
+    done.add(id)
+    return hit
   }
-  return false
+  return walk(ref.uid)
 }
 
 /**
@@ -69,8 +103,10 @@ export function computeAll<I extends GraphInstance>(
   items: I[],
   candles: CandleFlat[],
   /** The def for an instance: a catalogue lookup by type, or — for a Pine
-   *  script — one built from the script's run over these candles. */
-  defOf: (inst: I, candles: CandleFlat[]) => IndicatorDef | null,
+   *  script — one built from the script's run over these candles. `dep`
+   *  computes another instance first (a script's input.source reading an
+   *  indicator); null for one missing or on a cycle. */
+  defOf: (inst: I, candles: CandleFlat[], dep: (uid: string) => Computed<I> | null) => IndicatorDef | null,
   baseSource: (key: SourceKey, c: CandleFlat[]) => number[],
   /** A higher timeframe to compute an instance on, or null for the chart's. */
   frameOf?: (inst: I, def: IndicatorDef) => Frame | null,
@@ -83,12 +119,13 @@ export function computeAll<I extends GraphInstance>(
   const get = (uid: string): Computed<I> | null => {
     if (done.has(uid)) return done.get(uid) as Computed<I> | null
     const inst = byUid.get(uid)
-    const def = inst ? defOf(inst, candles) : null
-    if (!inst || !def || visiting.has(uid)) return null
+    if (!inst || visiting.has(uid)) return null
+    // Marked before the def is built: a Pine def's dependencies resolve here.
     visiting.add(uid)
-    let result: Computed<I> | null
+    let result: Computed<I> | null = null
     try {
-      result = evaluate(inst, def)
+      const def = defOf(inst, candles, get)
+      if (def) result = evaluate(inst, def)
     } finally {
       visiting.delete(uid)
     }

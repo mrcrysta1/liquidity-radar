@@ -18,10 +18,11 @@
 //    slow scripts). Errors are caught per script and reported, never thrown
 //    into the chart.
 import type { CandleFlat } from '../../../services/market'
-import type { IndicatorDef, OutputDef } from '../indicators/registry'
+import type { IndicatorDef, OutputDef, PlotDisplay, ValueFormat } from '../indicators/registry'
 import type { Series } from '../indicators/math'
+import { isSourceRef } from '../indicators/graph.ts'
 import { runPine } from './runtime.ts'
-import type { InputValue, PineInput, PineResult, PineShape, StrategyReport } from './runtime.ts'
+import type { InputValue, PineInput, PineResult, PineShape, RunOptions, StrategyReport } from './runtime.ts'
 import { onSecurityData, requestSecurity, securityData } from './securityFeed.ts'
 import { isLibraryLoading, librariesFor, loadLibraries, onLibrariesLoaded } from './libraries.ts'
 
@@ -85,6 +86,72 @@ const signature = (inst: PineInstance) =>
   '\u0000' +
   JSON.stringify(inst.pineInputs || {}) +
   (hasImports(inst.script || '') ? '\u0000' + libGen : '')
+
+/** Other indicators' outputs a script's input.source values name, by `uid.key` (../indicators/graph). */
+export type PineSources = Record<string, ArrayLike<number | null | undefined>>
+
+/**
+ * The input overrides a run gets: a source input bound to an indicator that
+ * is not on the chart any more (or sits on a cycle) is dropped, so the
+ * script falls back to the source its code declares instead of failing.
+ */
+export function bindInputs(inst: PineInstance, sources?: PineSources): Record<string, InputValue> {
+  const raw = inst.pineInputs || {}
+  let out: Record<string, InputValue> | null = null
+  for (const k in raw) {
+    const v = raw[k]
+    if (isSourceRef(v) && !sources?.[v]) {
+      out ??= { ...raw }
+      delete out[k]
+    }
+  }
+  return out ?? raw
+}
+/** What of the bound sources a run depends on: their length, a middle value and the last. */
+const sourcesShape = (sources?: PineSources): [string, string] => {
+  if (!sources) return ['', '']
+  let shape = ''
+  let last = ''
+  for (const k in sources) {
+    const s = sources[k]
+    const n = s.length
+    shape += '|' + k + ':' + n + ':' + (n > 1 ? s[n - 2] : '')
+    last += '|' + (n ? s[n - 1] : '')
+  }
+  return [shape, last]
+}
+
+const PLOT_DISPLAYS: PlotDisplay[] = ['all', 'none', 'pane', 'data_window', 'status_line', 'price_scale']
+/** The display= of a plot, when the runtime reports one. */
+const plotDisplay = (p: unknown): PlotDisplay | undefined => {
+  const d = (p as { display?: unknown }).display
+  return typeof d === 'string' && PLOT_DISPLAYS.includes(d as PlotDisplay) && d !== 'all'
+    ? (d as PlotDisplay)
+    : undefined
+}
+/** indicator(precision=, format=) of a run, when the runtime reports them. */
+function resultFormat(r: unknown): { precision?: number; format?: ValueFormat } {
+  const x = r as { precision?: unknown; format?: unknown }
+  const out: { precision?: number; format?: ValueFormat } = {}
+  if (typeof x.precision === 'number' && Number.isInteger(x.precision) && x.precision >= 0 && x.precision <= 10)
+    out.precision = x.precision
+  if (x.format === 'volume' || x.format === 'percent' || x.format === 'price') out.format = x.format
+  return out
+}
+/**
+ * indicator(precision=, format=) read off the script's header line, for a
+ * runtime that does not report them (the run's own values win when it does).
+ */
+export function scriptFormat(src: string): { precision?: number; format?: ValueFormat } {
+  const out: { precision?: number; format?: ValueFormat } = {}
+  const head = /(?:indicator|study|strategy)\s*\(([^\n]*)/.exec(src)?.[1]
+  if (!head) return out
+  const p = /\bprecision\s*=\s*(\d{1,2})\b/.exec(head)
+  if (p && Number(p[1]) <= 10) out.precision = Number(p[1])
+  const f = /\bformat\s*=\s*format\.(price|volume|percent)\b/.exec(head)
+  if (f) out.format = f[1] as ValueFormat
+  return out
+}
 
 function outputKind(style: string): OutputDef['kind'] {
   if (style === 'histogram' || style === 'columns') return 'histogram'
@@ -188,6 +255,7 @@ function build(inst: PineInstance, r: PineResult, candles: CandleFlat[], ms?: nu
   })
   r.plots.forEach((p) => {
     const key = plotKey(p.key)
+    const display = plotDisplay(p)
     outputs.push({
       key,
       label: cleanTitle(p.title),
@@ -195,6 +263,7 @@ function build(inst: PineInstance, r: PineResult, candles: CandleFlat[], ms?: nu
       kind: outputKind(p.style),
       width: Math.max(1, Math.min(4, Math.round(p.linewidth))),
       colors: p.colors,
+      ...(display ? { display } : {}),
     })
     series[key] = p.values
   })
@@ -265,6 +334,8 @@ function build(inst: PineInstance, r: PineResult, candles: CandleFlat[], ms?: nu
     outputs,
     placement: r.overlay ? 'overlay' : 'pane',
     sourced: false,
+    ...scriptFormat(inst.script || ''),
+    ...resultFormat(r),
     hlines: r.hlines.map((h) => ({ ...h, title: cleanTitle(h.title || '').slice(0, 24) })),
     // Results come from a worker, so the chart may already hold different
     // candles (history paged in, the 5000-bar cap, another coin): line them
@@ -438,13 +509,13 @@ function mintickOf(candles: CandleFlat[]): number {
   const d = a >= 100 ? 2 : a >= 1 ? 4 : a >= 0.01 ? 5 : a >= 0.0001 ? 6 : 8
   return Number((10 ** -d).toFixed(d))
 }
-function runOpts(candles: CandleFlat[], uid?: string, script = '') {
+function runOpts(candles: CandleFlat[], uid?: string, script = '', sources?: PineSources): RunOptions {
   const keys = uid ? secKeys.get(uid) : undefined
   const security =
     keys && candles.length ? securityData(keys, candles[0].t, candles[candles.length - 1].t) : undefined
   // Throws while an imported library is still downloading (see ./libraries).
   const libraries = librariesFor(script)
-  return { ticker: chartSym, period: chartPeriod, mintick: mintickOf(candles), security, libraries }
+  return { ticker: chartSym, period: chartPeriod, mintick: mintickOf(candles), security, libraries, sources }
 }
 /**
  * Worker budget: scripts built on TradingView libraries (pattern scanners
@@ -493,6 +564,9 @@ interface Job {
   shape: string
   last: string
   candles: CandleFlat[]
+  /** The input overrides as bound (bindInputs) and the indicator outputs they name. */
+  inputs: Record<string, InputValue>
+  sources?: PineSources
   /** The run covers only the last N bars (the full history was over budget). */
   window?: number
 }
@@ -546,7 +620,7 @@ function pineWorker(): Worker | null {
   return worker
 }
 
-function store(inst: PineInstance, b: Built, ms: number, job: Omit<Job, 'inst' | 'candles'>): void {
+function store(inst: PineInstance, b: Built, ms: number, job: Pick<Job, 'sig' | 'shape' | 'last'>): void {
   b.status.ms = ms
   const prev = live.get(inst.uid)
   live.set(inst.uid, {
@@ -587,14 +661,15 @@ function onWorkerResult(msg: {
       windowOf.set(job.inst.uid, { sig: job.sig, n })
       const slice = job.candles.slice(-n)
       const id = ++jobSeq
-      jobs.set(id, { ...job, candles: slice, window: n })
+      const sources = job.sources ? sliceSources(job.sources, job.candles.length - n) : undefined
+      jobs.set(id, { ...job, candles: slice, sources, window: n })
       inFlight.set(job.inst.uid, id)
       w.postMessage({
         id,
         script: job.inst.script || '',
         candles: slice.map((k) => ({ t: k.t, o: k.o, h: k.h, l: k.l, c: k.c, v: k.v })),
-        inputs: job.inst.pineInputs || {},
-        opts: { ...runOpts(slice, job.inst.uid, job.inst.script), maxMs: workerMs(job.inst.script || '') },
+        inputs: job.inputs,
+        opts: { ...runOpts(slice, job.inst.uid, job.inst.script, sources), maxMs: workerMs(job.inst.script || '') },
       })
       return
     }
@@ -616,14 +691,27 @@ function onWorkerResult(msg: {
   resultListeners.slice().forEach((fn) => fn())
 }
 
-/** The def to draw with, computed over `candles` (cached/throttled). */
-export function pineLive(inst: PineInstance, candles: CandleFlat[]): IndicatorDef {
+/** Bound sources cut to a run's newest-bars window, so indices keep lining up. */
+function sliceSources(sources: PineSources, from: number): PineSources {
+  const out: PineSources = {}
+  for (const k in sources) out[k] = Array.prototype.slice.call(sources[k], from)
+  return out
+}
+
+/**
+ * The def to draw with, computed over `candles` (cached/throttled).
+ * `sources`: the indicator outputs the script's input.source values name
+ * (a change in them re-runs the script like a change in the candles).
+ */
+export function pineLive(inst: PineInstance, candles: CandleFlat[], sources?: PineSources): IndicatorDef {
   const n = candles.length
   if (!n) return pineMeta(inst).def
   const sig = signature(inst) + '\u0000' + (inst.title || '')
   const lc = candles[n - 1]
-  const shape = [n, candles[0].t, candles[0].c, lc.t, n > 1 ? candles[n - 2].c : ''].join(':')
-  const last = [lc.o, lc.h, lc.l, lc.c, lc.v].join(':')
+  const [srcShape, srcLast] = sourcesShape(sources)
+  const shape = [n, candles[0].t, candles[0].c, lc.t, n > 1 ? candles[n - 2].c : ''].join(':') + srcShape
+  const last = [lc.o, lc.h, lc.l, lc.c, lc.v].join(':') + srcLast
+  const inputs = bindInputs(inst, sources)
   const prev = live.get(inst.uid)
   const now = Date.now()
   if (prev && prev.sig === sig && prev.shape === shape && !prev.stale) {
@@ -644,24 +732,35 @@ export function pineLive(inst: PineInstance, candles: CandleFlat[]): IndicatorDe
     // A script known to be over budget on the full history runs on its window.
     const win = windowOf.get(inst.uid)
     if (win && win.sig !== sig) windowOf.delete(inst.uid)
-    const run = win && win.sig === sig && candles.length > win.n ? candles.slice(-win.n) : candles
+    const windowed = !!win && win.sig === sig && candles.length > win.n
+    const run = windowed ? candles.slice(-win!.n) : candles
+    const runSources = windowed && sources ? sliceSources(sources, candles.length - win!.n) : sources
     const bars = run.map((k) => ({ t: k.t, o: k.o, h: k.h, l: k.l, c: k.c, v: k.v }))
-    let opts: ReturnType<typeof runOpts>
+    let opts: RunOptions
     try {
-      opts = runOpts(run, inst.uid, inst.script)
+      opts = runOpts(run, inst.uid, inst.script, runSources)
     } catch (e) {
       // An imported library is still downloading (or failed): say so until it lands.
       const m = pineMeta(inst)
       store(inst, failed(inst, e, m.status.overlay, m.status.inputs), 0, { sig, shape, last })
       return live.get(inst.uid)!.def
     }
-    jobs.set(id, { inst, sig, shape, last, candles: run, window: run.length < candles.length ? run.length : undefined })
+    jobs.set(id, {
+      inst,
+      sig,
+      shape,
+      last,
+      candles: run,
+      inputs,
+      sources: runSources,
+      window: run.length < candles.length ? run.length : undefined,
+    })
     inFlight.set(inst.uid, id)
     w.postMessage({
       id,
       script: inst.script || '',
       candles: bars,
-      inputs: inst.pineInputs || {},
+      inputs,
       opts: { ...opts, maxMs: workerMs(inst.script || '') },
     })
     return shown
@@ -669,7 +768,7 @@ export function pineLive(inst: PineInstance, candles: CandleFlat[]): IndicatorDe
   const t0 = Date.now()
   let b: Built
   try {
-    const r = runPine(inst.script || '', candles, inst.pineInputs, runOpts(candles, inst.uid, inst.script))
+    const r = runPine(inst.script || '', candles, inputs, runOpts(candles, inst.uid, inst.script, sources))
     b = build(inst, r, candles)
     afterRun(inst.uid, r, candles)
   } catch (e) {
