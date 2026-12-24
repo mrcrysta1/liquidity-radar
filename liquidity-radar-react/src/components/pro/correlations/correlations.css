@@ -1,0 +1,74 @@
+/* Pro Desk: Correlations section (matrix, beta table, rolling line, seasonality grid). */
+.cx{display:flex;flex-direction:column;gap:12px;min-width:0}
+.cx .card{margin-bottom:0;min-width:0}
+.cx-status{padding:10px 14px}
+.cx-controls{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.cx-badges{display:flex;flex-wrap:wrap;gap:6px;margin-left:auto}
+.cx-badge{font:600 var(--text-2xs) var(--mono);padding:3px 8px;border-radius:999px;border:1px solid var(--border);color:var(--muted)}
+.cx-badge-warn{color:var(--amber);border-color:var(--amber)}
+.cx-seg{display:inline-flex;flex-wrap:wrap;gap:4px}
+.cx-seg button{font:600 var(--text-2xs) var(--mono);color:var(--muted);background:transparent;border:1px solid var(--border);border-radius:6px;padding:4px 8px;cursor:pointer}
+.cx-seg button.on{color:var(--primary);border-color:var(--primary)}
+.cx-custom{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px}
+.cx-custom input{flex:1 1 220px;min-width:0;font:var(--text-xs) var(--mono);color:var(--txt);background:var(--card2);border:1px solid var(--border);border-radius:6px;padding:6px 8px}
+.cx-custom button{font:600 var(--text-xs) var(--mono);color:var(--primary);background:transparent;border:1px solid var(--primary);border-radius:6px;padding:5px 10px;cursor:pointer}
+.cx-muted{color:var(--dim);font-size:var(--text-2xs)}
+
+.cx-head{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;margin-bottom:8px}
+.cx-title{margin:0;font-size:14px;color:var(--txt)}
+.cx-coin{font:600 var(--text-xs) var(--mono);color:var(--primary);background:transparent;border:0;padding:0;cursor:pointer}
+.cx-coin:hover{text-decoration:underline}
+.cx-detail{display:flex;flex-wrap:wrap;gap:12px;align-items:center;min-height:24px;font:var(--text-xs) var(--mono);color:var(--txt);margin-top:6px}
+.cx-hot{color:var(--red)}
+.cx-cold{color:var(--cyan)}
+
+/* Matrix: square cells, rotated column heads, value text only when there is room (.compact hides it). */
+.cx-matrix{border-collapse:separate;border-spacing:2px;font:var(--text-2xs) var(--mono);color:var(--txt)}
+.cx-matrix th{font-weight:600;color:var(--muted);padding:0 4px;text-align:left;white-space:nowrap}
+.cx-matrix thead th{vertical-align:bottom;height:44px}
+.cx-matrix thead th span{display:inline-block;writing-mode:vertical-rl;transform:rotate(180deg);line-height:1}
+.cx-cell{width:34px;min-width:34px;height:26px;text-align:center;border-radius:3px;cursor:pointer;color:var(--txt)}
+.cx-matrix.compact .cx-cell{width:22px;min-width:22px;height:20px}
+.cx-cell.diag{background:var(--hair-2);cursor:default}
+.cx-cell.na{color:var(--dim)}
+.cx-cell.on{outline:2px solid var(--txt);outline-offset:-2px}
+
+.cx-callouts{display:flex;flex-wrap:wrap;gap:6px}
+.cx-callout{font:var(--text-2xs) var(--mono);color:var(--muted);border:1px solid var(--border);border-radius:999px;padding:3px 10px}
+.cx-callout strong{color:var(--txt)}
+.cx-stats{max-height:460px;overflow-y:auto}
+.cx-stats tr.on td{background:color-mix(in srgb,var(--primary) 10%,transparent)}
+.cx-pick{display:inline-flex;gap:6px;align-items:center;font:var(--text-xs) var(--mono);color:var(--muted)}
+.cx-pick select{font:var(--text-xs) var(--mono);color:var(--txt);background:var(--card2);border:1px solid var(--border);border-radius:6px;padding:4px 6px}
+
+/* Rolling line: drawn at the container's pixel width so text never scales. */
+.cx-chart{width:100%;min-width:0;overflow:hidden}
+.cx-chart svg{display:block}
+.cx-axis{stroke:var(--border);stroke-width:1}
+.cx-axis-mid{stroke:var(--muted);stroke-width:1;stroke-dasharray:3 3}
+.cx-tick{fill:var(--dim);font:10px var(--mono)}
+.cx-line-btc{fill:none;stroke:var(--primary);stroke-width:1.5}
+.cx-line-eth{fill:none;stroke:var(--purple);stroke-width:1.5}
+.cx-legend{display:flex;gap:14px;font:var(--text-2xs) var(--mono);color:var(--muted);margin-top:4px}
+.cx-line-btc-sw::before,.cx-line-eth-sw::before{content:'';display:inline-block;width:14px;height:2px;vertical-align:middle;margin-right:6px;background:var(--primary)}
+.cx-line-eth-sw::before{background:var(--purple)}
+
+/* Seasonality: one CSS grid so the session bands line up under the hour columns. */
+.cx-season-wrap{overflow-x:auto}
+.cx-season{display:grid;grid-template-columns:34px repeat(24,minmax(11px,1fr));gap:2px;min-width:300px;font:var(--text-2xs) var(--mono);color:var(--muted)}
+.cx-s-row,.cx-s-sessions{display:contents}
+.cx-s-corner{grid-column:1}
+.cx-s-hour{text-align:center;font-size:9px;line-height:14px;white-space:nowrap;overflow:visible}
+.cx-s-hour.hot{color:var(--red);font-weight:700}
+.cx-s-hour.cold{color:var(--cyan);font-weight:700}
+.cx-s-day{display:flex;align-items:center;font-weight:600;padding-right:4px}
+.cx-s-cell{height:18px;border-radius:2px;background:var(--hair-1)}
+.cx-s-cell.max{outline:2px solid var(--red);outline-offset:-2px}
+.cx-s-cell.min{outline:2px solid var(--cyan);outline-offset:-2px}
+.cx-s-row.all .cx-s-cell{height:12px;margin-top:4px}
+.cx-s-row.all .cx-s-day{margin-top:4px;color:var(--dim)}
+.cx-s-band{height:14px;border-radius:3px;font-size:9px;line-height:14px;padding:0 4px;overflow:hidden;white-space:nowrap;color:var(--txt);background:color-mix(in srgb,var(--cyan) 18%,transparent)}
+.cx-s-band.london{background:color-mix(in srgb,var(--purple) 20%,transparent)}
+.cx-s-band.newyork{background:color-mix(in srgb,var(--primary) 20%,transparent)}
+/* Phone: 24 hour columns fit a 360px card without scrolling. */
+@media (max-width:480px){.cx-s-cell{height:14px}.cx-matrix thead th{height:40px}.cx-season{grid-template-columns:28px repeat(24,minmax(9px,1fr));gap:1px;min-width:0}.cx-s-hour{font-size:8px}}
