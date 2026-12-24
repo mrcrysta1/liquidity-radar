@@ -12,15 +12,19 @@ import { tscLatest } from '../../services/tscMath.ts'
 import type { Bar as TscBar, TscHit } from '../../services/tscMath.ts'
 import { MAX_MESSAGE, condText, isExpired, normalizeConds, validWebhookUrl } from './conditions.ts'
 import type { Cond } from './conditions.ts'
+import { DERIV_CONDS, DERIV_COOLDOWN_MIN, DERIV_LABELS, LIQ_SIDES, derivText, isDerivCond } from './derivRules.ts'
+import type { DerivCond, LiqSide } from './derivRules.ts'
 
 /** 'cond': TradingView-style conditions (indicator outputs, drawings, Pine
  *  alertconditions; up to five joined with AND) — see ./conditions. */
-export type AlertKind = 'price' | 'technical' | 'watchlist' | 'cond'
+export type AlertKind = 'price' | 'technical' | 'watchlist' | 'cond' | 'deriv'
+/** 'deriv': Binance USDⓈ-M funding, OI change, liquidations, long/short — see ./derivRules. */
 export const ALERT_LIMITS: Record<AlertKind, number> = {
   price: 1000,
   technical: 1000,
   watchlist: 15,
   cond: 400,
+  deriv: 100,
 }
 
 export type PriceCond =
@@ -46,7 +50,7 @@ export type TechCond =
   | 'tsc_any'
 /** any_technical: a technical condition (`tech`) on any favourite. */
 export type WatchCond = 'any_pct_24h_above' | 'any_pct_24h_below' | 'count_above_pct' | 'any_technical'
-export type AlertCond = PriceCond | TechCond | WatchCond | 'conditions'
+export type AlertCond = PriceCond | TechCond | WatchCond | DerivCond | 'conditions'
 
 export const PRICE_CONDS: PriceCond[] = [
   'crosses_above',
@@ -110,6 +114,7 @@ export const CONDS_BY_KIND: Record<AlertKind, AlertCond[]> = {
   technical: TECH_CONDS,
   watchlist: WATCH_CONDS,
   cond: ['conditions'],
+  deriv: DERIV_CONDS,
 }
 
 /**
@@ -142,6 +147,9 @@ export interface IndSnap {
 export const LEVEL_CONDS: AlertCond[] = ['crosses_above', 'crosses_below', 'above', 'below']
 
 export const DEFAULT_COOLDOWN_MIN = 15
+/** A repeating rule's cooldown in minutes: its own, else its kind's default. */
+export const cooldownOf = (r: Pick<AlertRule, 'cooldownMin' | 'kind'>): number =>
+  r.cooldownMin ?? (r.kind === 'deriv' ? DERIV_COOLDOWN_MIN : DEFAULT_COOLDOWN_MIN)
 
 export interface AlertRule {
   id: string
@@ -182,6 +190,8 @@ export interface AlertRule {
   /** cond kind: the conditions (AND) and the indicator instances they read. */
   conds?: Cond[]
   inds?: IndSnap[]
+  /** deriv liq_total: which liquidated side counts. */
+  liqSide?: LiqSide
 }
 
 export interface AlertEvent {
@@ -203,7 +213,7 @@ interface LegacyAlert {
 }
 
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
-const ALL_CONDS = new Set<string>([...PRICE_CONDS, ...TECH_CONDS, ...WATCH_CONDS, 'conditions'])
+const ALL_CONDS = new Set<string>([...PRICE_CONDS, ...TECH_CONDS, ...WATCH_CONDS, ...DERIV_CONDS, 'conditions'])
 
 /** A saved indicator snapshot, minimally checked (the indicator code
  *  re-validates params when it computes). Pine scripts keep their cap. */
@@ -283,6 +293,7 @@ export function normalizeRules(raw: unknown): AlertRule[] {
         tech,
         conds: conds ?? undefined,
         inds: kind === 'cond' ? normalizeInds(o.inds) : undefined,
+        liqSide: o.condition === 'liq_total' ? (LIQ_SIDES.find((x) => x === o.liqSide) ?? 'any') : undefined,
       })
       return
     }
@@ -311,7 +322,8 @@ const TSC_LABELS: Record<string, string> = {
   tsc_short: 'TSC short (sell)',
   tsc_any: 'TSC buy or sell',
 }
-export const condLabel = (c: string): string => TSC_LABELS[c] ?? c.replace(/_/g, ' ').replace('pct', '%')
+export const condLabel = (c: string): string =>
+  TSC_LABELS[c] ?? (isDerivCond(c) ? DERIV_LABELS[c] : c.replace(/_/g, ' ').replace('pct', '%'))
 
 /** Short human name, e.g. "BTCUSDT crosses above 70000" or "ETHUSDT 1h rsi above 70". */
 /** "≥ 50%" / "all grades" — a TSC rule's grade threshold in words. */
@@ -322,6 +334,7 @@ export function ruleName(r: AlertRule): string {
     ? tscGradeLabel(r.value)
     : r.value + (r.value2 != null ? '/' + r.value2 : '')
   if (r.kind === 'cond') return r.sym + ' ' + (r.tf || '15m') + ' ' + (r.conds || []).map(condText).join(' AND ')
+  if (r.kind === 'deriv') return derivText(r)
   if (r.kind === 'watchlist' && r.tech)
     return 'Watchlist ' + (r.tf || '15m') + ': any ' + condLabel(r.tech) + ' ' + v
   if (r.kind === 'watchlist') return 'Watchlist: ' + condLabel(r.condition) + ' ' + v
@@ -543,7 +556,7 @@ export function stepRule(
   const edge = perSymbol
     ? matched!.some((s) => !prevMatched.includes(s))
     : hit && !rule.lastState
-  const cdMs = (rule.cooldownMin ?? DEFAULT_COOLDOWN_MIN) * 60000
+  const cdMs = cooldownOf(rule) * 60000
   const cooling = !rule.once && rule.lastTriggered != null && now - rule.lastTriggered < cdMs
   if (edge && cooling) {
     // Hold the edge: keep the old state so it can fire when the cooldown ends.

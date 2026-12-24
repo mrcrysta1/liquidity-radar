@@ -1710,7 +1710,7 @@ const bar = (i, h, l, c) => ({ t: i * 60000, o: c, h, l, c, v: 1 })
   const kl = (closes) => closes.map((c, i) => ({ t: i * 60000, o: c, h: c + 1, l: c - 1, c, v: 1 }))
   const ramp = (n, f) => Array.from({ length: n }, (_, i) => f(i))
 
-  eq('alerts: limits', ALERT_LIMITS, { price: 1000, technical: 1000, watchlist: 15, cond: 400 })
+  eq('alerts: limits', ALERT_LIMITS, { price: 1000, technical: 1000, watchlist: 15, cond: 400, deriv: 100 })
 
   // The charted candles only stand in for a rule when they are that market's.
   {

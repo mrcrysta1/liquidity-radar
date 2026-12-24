@@ -37,6 +37,7 @@ import {
   MIN_TECH_CANDLES,
   chartedCandlesFit,
   condLabel,
+  cooldownOf,
   evalPrice,
   evalTechnical,
   isTscCond,
@@ -67,6 +68,9 @@ import {
 } from './conditions'
 import type { Cond } from './conditions'
 import { condContext, forgetCondRule, onCondData, snapshotFor } from './condRuntime'
+import { ALL_SYMBOLS, DERIV_COOLDOWN_MIN, derivText, evalDeriv, validateDeriv } from './derivRules'
+import type { LiqSide } from './derivRules'
+import { derivDataFor, derivWaiting, onDerivData, syncDerivPolling } from './derivFeed'
 
 /** @deprecated old price-alert shape; kept for importers. Rules are AlertRule now. */
 export type AlertItem = AlertRule
@@ -86,6 +90,8 @@ export function loadRules(): AlertRule[] {
 }
 function saveRules(a: AlertRule[]): void {
   storageSet(AL_KEY, a)
+  // Derivatives data is polled only while an enabled rule needs it.
+  syncDerivPolling(a)
   listeners.forEach((f) => f())
 }
 export function loadLog(): AlertEvent[] {
@@ -330,6 +336,8 @@ function sendWebhook(url: string, message: string): void {
 
 function evaluate(fetchMore: boolean): void {
   const rules = loadRules()
+  // Also picks up rules changed elsewhere (account sync, another tab).
+  syncDerivPolling(rules)
   const active = rules.filter((r) => r.enabled)
   if (!active.length) return
   const now = Date.now()
@@ -397,6 +405,14 @@ function evaluate(fetchMore: boolean): void {
           detail = r.sym + ' ' + (r.tf || '15m') + ' close $' + pfmt(close)
         }
       }
+    } else if (r.kind === 'deriv' && r.sym) {
+      const res = evalDeriv(r, derivDataFor(r), now)
+      if (res) {
+        hit = res.hit
+        detail = res.detail
+        // {{close}} reports the measured value for these rules.
+        close = res.value
+      }
     } else if (r.kind === 'watchlist' && r.tech) {
       const tf = r.tf || '15m'
       const bySym = watchSymbols()
@@ -434,7 +450,7 @@ function evaluate(fetchMore: boolean): void {
       const message = r.message
         ? fillTemplate(r.message, {
             ticker,
-            close: close != null ? pfmt(close) : undefined,
+            close: close != null ? (r.kind === 'deriv' ? String(+close.toFixed(4)) : pfmt(close)) : undefined,
             interval: r.tf || '',
             time: new Date(now).toISOString(),
           })
@@ -442,6 +458,8 @@ function evaluate(fetchMore: boolean): void {
           ? detail
           : (r.kind === 'cond'
             ? (r.conds || []).map(condText).join(' AND ')
+            : r.kind === 'deriv'
+            ? derivText(r)
             : condLabel(r.tech || r.condition) + ' ' + r.value + (r.value2 != null ? '/' + r.value2 : '')) +
           ' — ' +
           detail
@@ -477,6 +495,8 @@ export function testAlert(): void {
 
 // A Pine run for a conditions rule landed: judge with it now, not in 20s.
 onCondData(() => evaluate(false))
+// Derivatives data (60 s poll, or a liquidation burst) landed: judge now.
+onDerivData(() => evaluate(false))
 
 /** Called from the ticker loop: judge every enabled rule on current data. */
 export function checkAlerts(): void {
@@ -504,6 +524,8 @@ export interface NewRule {
   tech?: TechCond
   /** cond kind; the indicator instances they read are snapshotted from the chart. */
   conds?: Cond[]
+  /** deriv liq_total: liquidated side that counts (default any). */
+  liqSide?: LiqSide
 }
 
 export function normSym(sym: string): string {
@@ -525,12 +547,21 @@ export function addRule(n: NewRule): string | null {
   const count = rules.filter((r) => r.kind === n.kind).length
   if (count >= ALERT_LIMITS[n.kind]) return 'Limit of ' + ALERT_LIMITS[n.kind] + ' ' + n.kind + ' alerts reached'
   if (!Number.isFinite(n.value)) return 'Enter a numeric value'
-  const sym = n.kind === 'watchlist' ? undefined : normSym(n.sym || '')
+  const sym =
+    n.kind === 'watchlist'
+      ? undefined
+      : n.kind === 'deriv' && n.sym === ALL_SYMBOLS
+        ? ALL_SYMBOLS
+        : normSym(n.sym || '')
   if (n.kind !== 'watchlist' && !sym) return 'Enter a symbol'
   if (n.kind === 'price' && !/pct/.test(n.condition) && !(n.value > 0)) return 'Enter the alert price'
   const conds = n.kind === 'cond' ? normalizeConds(n.conds) : null
   if (n.kind === 'cond' && !conds) return 'Complete every condition (1–' + MAX_CONDS + ')'
   if (n.condition === 'any_technical' && !n.tech) return 'Pick a technical condition'
+  if (n.kind === 'deriv') {
+    const bad = validateDeriv({ ...n, sym })
+    if (bad) return bad
+  }
   const webhook = n.webhook && n.webhook.trim() ? validWebhookUrl(n.webhook) : undefined
   if (webhook === null) return 'Webhook must be a public https:// URL'
   if (n.expires != null && !(n.expires > Date.now())) return 'Expiry must be in the future'
@@ -547,7 +578,8 @@ export function addRule(n: NewRule): string | null {
     value: n.value,
     value2: n.value2 != null && Number.isFinite(n.value2) ? n.value2 : undefined,
     once,
-    cooldownMin: freq === 'every' ? (n.cooldownMin ?? DEFAULT_COOLDOWN_MIN) : undefined,
+    cooldownMin:
+      freq === 'every' ? (n.cooldownMin ?? (n.kind === 'deriv' ? DERIV_COOLDOWN_MIN : DEFAULT_COOLDOWN_MIN)) : undefined,
     onClose: barBased ? freq === 'close' || !!n.onClose : undefined,
     freq: n.freq,
     expires: n.expires,
@@ -556,6 +588,7 @@ export function addRule(n: NewRule): string | null {
     tech: n.condition === 'any_technical' ? n.tech : undefined,
     conds: conds ?? undefined,
     inds: conds ? snapshotFor(condUids(conds)) : undefined,
+    liqSide: n.kind === 'deriv' && n.condition === 'liq_total' ? (n.liqSide ?? 'any') : undefined,
     enabled: true,
     created: Date.now(),
     triggerCount: 0,
@@ -661,6 +694,10 @@ function statusOf(r: AlertRule): string {
       ? '<span style="color:var(--muted)"> · fired</span>'
       : '<span style="color:var(--muted)"> · paused</span>'
   }
+  if (r.kind === 'deriv') {
+    const w = derivWaiting(r)
+    return w ? '<span style="color:var(--amber,#ffc107)"> · ' + esc(w) + '</span>' : ''
+  }
   if (r.kind === 'price' && r.sym && !isTrackable(r.sym) && !tickerOf(r.sym)) {
     return '<span style="color:var(--amber,#ffc107)" title="Not tracked yet — fetching its price in the background"> · waiting for price</span>'
   }
@@ -676,12 +713,12 @@ function ruleRow(r: AlertRule): string {
     r.kind === 'watchlist'
       ? '<b>Watchlist</b> <span class="al-cur">(' + watchList().length + ' coins' +
         (r.tech ? ', ' + esc(r.tf || '15m') : '') + ')</span>'
-      : '<b>' + esc(r.sym || '') + '</b>' +
+      : '<b>' + esc(r.sym === ALL_SYMBOLS ? 'All symbols' : r.sym || '') + '</b>' +
         (r.tf ? ' <span class="al-cur">' + esc(r.tf) + '</span>' : '')
   const freq = freqOf(r)
   const meta =
     ' <span class="al-cur">· ' +
-    (freq === 'every' ? 'every time, ' + (r.cooldownMin ?? DEFAULT_COOLDOWN_MIN) + 'm cooldown' : FREQ_TEXT[freq]) +
+    (freq === 'every' ? 'every time, ' + cooldownOf(r) + 'm cooldown' : FREQ_TEXT[freq]) +
     (r.expires ? ' · until ' + new Date(r.expires).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '') +
     (r.webhook ? ' · webhook' : '') +
     (r.triggerCount ? ' · fired ' + r.triggerCount + '×' : '') +
@@ -689,6 +726,8 @@ function ruleRow(r: AlertRule): string {
   const what =
     r.kind === 'cond'
       ? '<span class="al-tgt">' + esc((r.conds || []).map(condText).join(' AND ')) + '</span>'
+      : r.kind === 'deriv'
+      ? '<span class="al-tgt">' + esc(derivText({ ...r, sym: '' }).trim()) + '</span>'
       : esc(condLabel(r.tech || r.condition).toUpperCase()) + ' <span class="al-tgt">' + tgt + '</span>'
   return (
     '<div class="al-item" data-al-id="' + esc(r.id) + '"' + (r.enabled ? '' : ' style="opacity:.55"') + '>' +
