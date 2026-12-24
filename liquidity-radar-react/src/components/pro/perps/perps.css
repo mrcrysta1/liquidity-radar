@@ -1,0 +1,25 @@
+/* Pro Desk Perp Screener. Shared table/grid rules live in pro.css. */
+.perps{display:flex;flex-direction:column;gap:10px;min-width:0}
+.perps-head{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:4px 10px}
+.perps-head h3{margin:0;font-size:14px;color:var(--txt)}
+.perps-src{font-size:var(--text-2xs);color:var(--dim)}
+.perps-presets{display:flex;gap:6px;overflow-x:auto;scrollbar-width:thin;padding-bottom:2px}
+.perps-filters{display:flex;flex-wrap:wrap;gap:6px}
+.perps-filters input,.perps-filters select{font:var(--text-xs) var(--mono);color:var(--txt);background:var(--card);border:1px solid var(--border);border-radius:8px;padding:7px 10px;min-width:0}
+.perps-filters input{flex:1 1 160px;max-width:260px}
+.perps-filters select{flex:0 1 auto}
+.perps-filters input:focus,.perps-filters select:focus{outline:none;border-color:var(--primary)}
+.perps-status{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:var(--text-xs);color:var(--muted)}
+.perps-err{color:var(--red)}
+.perps-stale{color:var(--amber)}
+.perps-th{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer;white-space:nowrap}
+.perps-th.on{color:var(--primary)}
+.perps-table tbody tr{cursor:pointer}
+.perps-table tbody tr:hover td{background:color-mix(in srgb,var(--primary) 5%,transparent)}
+.perps-table th:first-child,.perps-table td:first-child{position:sticky;left:0;background:var(--card);z-index:1}
+.perps-sym{font:600 var(--text-xs) var(--mono);color:var(--txt);background:none;border:0;padding:0;cursor:pointer}
+.perps-dim{color:var(--dim)}
+.perps-hot{font-weight:700;background:color-mix(in srgb,var(--amber) 16%,transparent)}
+.perps-pager{display:flex;justify-content:center;align-items:center;gap:10px;font:var(--text-xs) var(--mono);color:var(--muted)}
+.perps-pager button{font:600 var(--text-xs) var(--mono);color:var(--txt);background:var(--card);border:1px solid var(--border);border-radius:8px;padding:6px 12px;cursor:pointer}
+.perps-pager button:disabled{opacity:.4;cursor:default}
