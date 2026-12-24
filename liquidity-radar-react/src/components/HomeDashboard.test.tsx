@@ -183,9 +183,15 @@ describe('HomeDashboard', () => {
     expect(home.refreshSeries).toHaveBeenCalledWith('BTCUSDT', '1D')
   })
 
-  it('renders eleven tiles and the shortcut row', () => {
+  it('renders eleven tiles and the shortcut row', async () => {
     render(<HomeDashboard />)
     expect(document.querySelectorAll('.dash-grid > .dt')).toHaveLength(11)
+    // The Pro snapshot tile is lazy-loaded: let its chunk resolve (fake timers
+    // are on, so findBy* polling would never tick).
+    await act(async () => {
+      await import('./home/ProSnapshotTile')
+      await vi.advanceTimersByTimeAsync(0)
+    })
     expect(screen.getByText(/Reading funding, open interest and options/)).toBeInTheDocument()
     const links = screen.getByRole('navigation', { name: 'Shortcuts' })
     expect(within(links).getAllByRole('button')).toHaveLength(7)

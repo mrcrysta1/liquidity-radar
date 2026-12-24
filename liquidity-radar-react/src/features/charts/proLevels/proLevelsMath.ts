@@ -35,11 +35,9 @@ export function liqCoinOf(symbol: string): string {
 
 // --------------------------------------------------------- liquidations
 
-export const LIQ_TOP_DEFAULT = 6
-export const LIQ_TOP_MIN = 1
-export const LIQ_TOP_MAX = 12
-export const clampLiqTop = (n: number): number =>
-  Number.isFinite(n) ? Math.min(LIQ_TOP_MAX, Math.max(LIQ_TOP_MIN, Math.round(n))) : LIQ_TOP_DEFAULT
+export { LIQ_TOP_DEFAULT, LIQ_TOP_MIN, LIQ_TOP_MAX, clampLiqTop, OPT_MODES, isOptMode } from './proLevelsConst'
+export type { OptExpiryMode } from './proLevelsConst'
+import { clampLiqTop, type OptExpiryMode } from './proLevelsConst'
 
 export type LiqCluster = {
   side: Side
@@ -90,13 +88,6 @@ export function liqClusterLabel(c: LiqCluster, maxTiers = 2): string {
 
 // -------------------------------------------------------------- options
 
-export type OptExpiryMode = 'nearest' | 'monthly' | 'all'
-export const OPT_MODES: Array<{ id: OptExpiryMode; label: string }> = [
-  { id: 'nearest', label: 'Nearest expiry' },
-  { id: 'monthly', label: 'Nearest monthly' },
-  { id: 'all', label: 'All expiries' },
-]
-export const isOptMode = (v: unknown): v is OptExpiryMode => v === 'nearest' || v === 'monthly' || v === 'all'
 
 /** Band of strikes considered, as a multiple of spot (the Pro Desk uses the same). */
 export const OPT_BAND = [0.5, 1.6] as const

@@ -26,6 +26,22 @@ Entry format:
 
 ---
 
+## 2026-12-24 — Pro Desk round 3 (integration)
+- Asked: "keep working and improving, use your best model" (agents ran on
+  Fable 5.1), then "merge it to production when done".
+- Merged: Briefing section (positioning score -100..+100 from 9 weighted,
+  visible inputs; RSI momentum; key levels; template briefing + copy),
+  chart overlays (liquidation levels + Deribit options levels), AI
+  assistant Pro Desk answers, Hyperliquid whale trade tape + watch-list
+  alerts, perf (shared TTL cache: 19 -> 6 duplicate calls, Binance weight
+  144 -> 51; low-priority heatmap scan; Pro Desk smoke + render tests).
+- Integration fixes: main bundle went 80 -> 89 KB gz (budget 80); the Pro
+  levels panels/overlay and the derivatives alert poller now load on demand
+  and the dashboard Pro tile is lazy -> 78 KB.
+- Checks: lint, tsc, engine 2617 + api 239 + vitest 647, build, bundle,
+  smoke (incl. 2 new Pro Desk gates) all pass; Briefing checked live in
+  headless Chrome.
+
 ## 2026-12-24 — Pro Desk: request audit, shared cache, smoke + render tests
 - Asked: audit every Pro Desk / tile network call, dedupe repeats with a
   shared TTL cache, keep the heatmap scan from starving the chart, add Pro

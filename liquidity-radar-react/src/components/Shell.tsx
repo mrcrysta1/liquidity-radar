@@ -383,7 +383,7 @@ export function Shell() {
       </section>
       
       <section className="tab-section" id="tab-pro">
-        <DashHead zone="analytics" name="Pro Desk" sub="Derivatives, options, whales, heatmaps, macro and trader tools from free public data" />
+        <DashHead zone="analytics" name="Pro Desk" sub="Briefing, derivatives, liquidation map, perp screener, options, whales, heatmaps, macro and trader tools from free public data" />
         <Guard name="Pro Desk"><WhenTab tab="pro" prefetch={loadProDesk}><Suspense fallback={<TabLoading />}><ProDesk /></Suspense></WhenTab></Guard>
       </section>
 

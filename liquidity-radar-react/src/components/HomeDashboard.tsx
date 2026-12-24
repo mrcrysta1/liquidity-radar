@@ -7,7 +7,7 @@
 // they cost no extra requests. The few that need data nobody else fetches
 // (market-wide stats, Fear & Greed history, longer BTC ranges) come from
 // features/home/homeData, cached and throttled to how often each changes.
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode, RefObject } from 'react'
 import { state } from '../services/store'
 import { signalData } from '../features/signals'
@@ -39,7 +39,8 @@ import type { Range } from '../features/home/homeData'
 import { CoinBadge } from './common/CoinBadge'
 import { Sk, TileSkeleton } from './home/Skeleton'
 // Small: its fetchers import the Pro Desk parsers lazily (features/home/proSnapshot).
-import { ProSnapshotTile } from './home/ProSnapshotTile'
+// Loaded when its deferred tile comes near the viewport, not with the first screen.
+const ProSnapshotTile = lazy(() => import('./home/ProSnapshotTile').then((m) => ({ default: m.ProSnapshotTile })))
 
 const w = window as unknown as { switchTab?: (t: string) => void; setSymbol?: (s: string) => void }
 const go = (tab: string) => w.switchTab?.(tab)
@@ -717,7 +718,9 @@ export function HomeDashboard() {
           <MarketOverviewTile now={now} />
         </Tile>
         <Tile area="pro" title="Pro Snapshot" icon="pro" tab="pro" cta="Pro Desk" defer>
-          <ProSnapshotTile />
+          <Suspense fallback={null}>
+            <ProSnapshotTile />
+          </Suspense>
         </Tile>
       </div>
       <nav className="quick-links" aria-label="Shortcuts">

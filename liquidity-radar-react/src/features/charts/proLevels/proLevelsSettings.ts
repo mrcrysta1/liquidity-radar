@@ -3,7 +3,7 @@
 // each one costs network calls every five minutes (four Binance futures
 // endpoints, or Deribit's ~1k-row option book), so they are opt-in.
 import { storageGet, storageSet } from '../../../services/storage'
-import { LIQ_TOP_DEFAULT, clampLiqTop, isOptMode, type OptExpiryMode } from './proLevelsMath'
+import { LIQ_TOP_DEFAULT, clampLiqTop, isOptMode, type OptExpiryMode } from './proLevelsConst'
 
 const LIQ_KEY = 'lr-showLiqLevels'
 const LIQ_TOP_KEY = 'lr-liqLevelsTop'

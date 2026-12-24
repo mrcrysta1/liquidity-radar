@@ -69,8 +69,37 @@ import {
 import type { Cond } from './conditions'
 import { condContext, forgetCondRule, onCondData, snapshotFor } from './condRuntime'
 import { ALL_SYMBOLS, DERIV_COOLDOWN_MIN, derivText, evalDeriv, validateDeriv } from './derivRules'
-import type { LiqSide } from './derivRules'
-import { derivDataFor, derivWaiting, onDerivData, syncDerivPolling } from './derivFeed'
+import type { DerivData, DerivRuleLike, LiqSide } from './derivRules'
+
+// The derivatives poller (Binance REST + the liquidation stream) loads only
+// once an enabled derivatives rule exists, so the first bundle carries none
+// of it for the many visitors who never set one.
+type DerivFeed = typeof import('./derivFeed')
+let derivFeed: DerivFeed | null = null
+let derivFeedLoading: Promise<DerivFeed> | null = null
+let derivRulesSeen: AlertRule[] = []
+function syncDerivPolling(rules: AlertRule[]): void {
+  derivRulesSeen = rules
+  if (derivFeed) {
+    derivFeed.syncDerivPolling(rules)
+    return
+  }
+  if (!rules.some((r) => r.kind === 'deriv' && r.enabled)) return
+  if (!derivFeedLoading) {
+    derivFeedLoading = import('./derivFeed')
+    derivFeedLoading
+      .then((m) => {
+        derivFeed = m
+        m.onDerivData(() => evaluate(false))
+        m.syncDerivPolling(derivRulesSeen)
+      })
+      .catch(() => {
+        derivFeedLoading = null
+      })
+  }
+}
+const derivDataFor = (r: DerivRuleLike): DerivData => (derivFeed ? derivFeed.derivDataFor(r) : { liqLive: false })
+const derivWaiting = (r: DerivRuleLike): string => (derivFeed ? derivFeed.derivWaiting(r) : 'waiting for data')
 
 /** @deprecated old price-alert shape; kept for importers. Rules are AlertRule now. */
 export type AlertItem = AlertRule
@@ -496,7 +525,6 @@ export function testAlert(): void {
 // A Pine run for a conditions rule landed: judge with it now, not in 20s.
 onCondData(() => evaluate(false))
 // Derivatives data (60 s poll, or a liquidation burst) landed: judge now.
-onDerivData(() => evaluate(false))
 
 /** Called from the ticker loop: judge every enabled rule on current data. */
 export function checkAlerts(): void {
