@@ -1,6 +1,6 @@
 // The Pro Desk tab: derivatives, options, whales, heatmaps, macro and trader
 // tools, one sub-tab each. The chosen sub-tab is remembered per browser.
-import { lazy, Suspense, useState } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import type { ComponentType, LazyExoticComponent } from 'react'
 import { Guard } from '../ErrorBoundary'
 import { PRO_SECTIONS } from './sections'
@@ -39,6 +39,16 @@ export function ProDesk() {
       /* storage blocked */
     }
   }
+  // The dashboard's Pro snapshot asks for a section (features/home/openPro);
+  // storage is only read on mount, so a desk already open listens for this.
+  useEffect(() => {
+    const on = (e: Event) => {
+      const id = (e as CustomEvent<unknown>).detail
+      if (typeof id === 'string' && PRO_SECTIONS.some((s) => s.id === id)) setActive(id)
+    }
+    window.addEventListener('lr:pro-section', on)
+    return () => window.removeEventListener('lr:pro-section', on)
+  }, [])
   return (
     <div className="pro-desk">
       <div className="pro-tabs" role="tablist" aria-label="Pro Desk sections">

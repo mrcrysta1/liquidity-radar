@@ -18,6 +18,7 @@ export type HomeIconId =
   | 'bubbles'
   | 'calendar'
   | 'bell'
+  | 'pro'
 
 const COLOR: Record<HomeIconId, string> = {
   radar: 'var(--primary)',
@@ -36,6 +37,7 @@ const COLOR: Record<HomeIconId, string> = {
   bubbles: 'var(--purple)',
   calendar: 'var(--green)',
   bell: 'var(--amber)',
+  pro: 'var(--purple)',
 }
 
 export function HomeIcon({ id, size = 20 }: { id: HomeIconId; size?: number }) {
@@ -212,6 +214,18 @@ export function HomeIcon({ id, size = 20 }: { id: HomeIconId; size?: number }) {
         <>
           <path d="M6 16V11a6 6 0 1 1 12 0v5l1.5 2h-15L6 16Z" {...f} />
           <path d="M6 16V11a6 6 0 1 1 12 0v5l1.5 2h-15L6 16ZM10 20.5a2 2 0 0 0 4 0" {...s} />
+        </>
+      )
+      break
+    case 'pro':
+      // A trading desk: a monitor with a candle pair on it.
+      body = (
+        <>
+          <rect x="3" y="4" width="18" height="12.5" rx="2.2" {...f} />
+          <rect x="3" y="4" width="18" height="12.5" rx="2.2" {...s} />
+          <path d="M9 20h6M12 16.5V20M9 7.5v6M15 8.5v5" {...s} />
+          <rect x="7.8" y="9" width="2.4" height="3" rx=".5" fill={c} />
+          <rect x="13.8" y="10" width="2.4" height="2.5" rx=".5" {...s} strokeWidth={1.4} />
         </>
       )
       break
