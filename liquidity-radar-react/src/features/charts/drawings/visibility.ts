@@ -43,3 +43,9 @@ export function toggleHidden(d: { hideOn?: unknown }, g: TfGroup): TfGroup[] | u
   const next = cur.includes(g) ? cur.filter((x) => x !== g) : cur.concat(g)
   return next.length ? next : undefined
 }
+
+/** Hide on every group but `g`: "only this interval" for the group `tf` is in. */
+export function onlyGroup(tf: unknown): TfGroup[] {
+  const keep = tfGroup(tf)
+  return TF_GROUPS.map((x) => x.id).filter((id) => id !== keep)
+}

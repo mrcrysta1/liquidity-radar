@@ -7,6 +7,15 @@
 import { storageGet, storageGetRaw, storageSet, storageSetRaw } from '../../services/storage'
 import { DRAW_GROUPS, DRAW_TOOLS, drawToolDef } from './drawings/catalog'
 import type { DrawGroup, DrawToolDef } from './drawings/catalog'
+import {
+  TEMPLATES_KEY_V1 as TEMPLATES_KEY,
+  TEMPLATES_KEY_V2,
+  defaultTemplate,
+  defaultTemplateName,
+  migrateTemplates,
+  templatesOf,
+} from './drawings/templates'
+import type { DrawStyle, NamedTemplate, TemplateStore } from './drawings/templates'
 
 export { DRAW_GROUPS, DRAW_TOOLS, drawToolDef }
 export type { DrawGroup, DrawToolDef }
@@ -14,7 +23,6 @@ export type { DrawGroup, DrawToolDef }
 const MAGNET_KEY = 'lr-chartMagnet'
 const STAY_KEY = 'lr-drawStay'
 const FAVS_KEY = 'lr-drawFavs'
-const TEMPLATES_KEY = 'lr-drawTemplates'
 
 /**
  * Weak snaps to the nearest open/high/low/close only when the cursor is near
@@ -109,35 +117,40 @@ export function toggleFavouriteTool(id: string): void {
 }
 
 /**
- * Per-tool default style ("Save as default" on the selection toolbar): a new
- * drawing of that tool starts with it instead of the catalogue colour.
+ * Named style templates per tool ("Save as template" on the selection
+ * toolbar), one of which can be the default a new drawing of that tool
+ * starts with instead of the catalogue colour. The rules and the migration
+ * of the old single default live in drawings/templates; this is the store.
  */
-export interface DrawTemplate {
-  color?: string
-  width?: number
-  dash?: DrawDash
-  fontSize?: number
-}
-let templates: Record<string, DrawTemplate> = (() => {
-  const v = storageGet<unknown>(TEMPLATES_KEY, {})
-  return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, DrawTemplate>) : {}
-})()
-export function toolTemplate(id: string): DrawTemplate | null {
-  return templates[id] || null
-}
-export function saveToolTemplate(id: string, t: DrawTemplate): void {
-  if (!drawToolDef(id)) return
-  templates = { ...templates, [id]: { ...t } }
-  storageSet(TEMPLATES_KEY, templates)
-  emit()
-}
-export function resetToolTemplate(id: string): void {
-  if (!templates[id]) return
-  const next = { ...templates }
-  delete next[id]
+export type DrawTemplate = DrawStyle
+export type { NamedTemplate }
+let templates: TemplateStore = migrateTemplates(
+  storageGet<unknown>(TEMPLATES_KEY, null),
+  storageGet<unknown>(TEMPLATES_KEY_V2, null),
+)
+/**
+ * Commit a new store (from drawings/templatesEdit); false when it is the
+ * same object, i.e. the edit was a no-op.
+ */
+export function updateTemplateStore(next: TemplateStore): boolean {
+  if (next === templates) return false
   templates = next
-  storageSet(TEMPLATES_KEY, templates)
+  storageSet(TEMPLATES_KEY_V2, templates)
   emit()
+  return true
+}
+export function templateStore(): TemplateStore {
+  return templates
+}
+/** The style new drawings of the tool start with, or null. */
+export function toolTemplate(id: string): DrawTemplate | null {
+  return defaultTemplate(templates, id)
+}
+export function toolTemplates(id: string): NamedTemplate[] {
+  return templatesOf(templates, id)
+}
+export function defaultToolTemplateName(id: string): string | null {
+  return defaultTemplateName(templates, id)
 }
 
 export function drawingCount(): number {

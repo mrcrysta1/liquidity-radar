@@ -121,6 +121,7 @@ import { visibleOnTf } from './drawings/visibility'
 import type { Drawing, MapCtx, Shape } from './drawings/geometry'
 import { handleAt, hitShape, shiftPoints } from './drawings/edit'
 import { logicalToTime, timeToLogical } from './drawings/timeMap'
+import { logicalToX } from './drawings/sync'
 import { cloneDrawing, constrainAngle, fixPositionSides, reorder } from './drawings/ops'
 import { fetchOlderKlines, historyExhausted } from '../../services/marketData'
 import { chartRoute } from '../../services/priceSource'
@@ -2757,7 +2758,7 @@ function mapCtx(cw: number, ch: number): MapCtx {
     // loaded bars had no x and the whole drawing vanished.
     x: (t: number) => {
       const logical = timeToLogical(shownBarTimes(), snapChartTime(t))
-      return logical == null ? null : ts.logicalToCoordinate(logical as Any)
+      return logical == null ? null : logicalToX(logical, (i) => ts.logicalToCoordinate(i as Any))
     },
     y: (pr: number) => (candleSeries ? candleSeries.priceToCoordinate(pr) : null),
     cw: cw,
