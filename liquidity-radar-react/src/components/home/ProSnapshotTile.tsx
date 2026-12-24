@@ -45,7 +45,7 @@ function rowsOf(s: ProSnapshot): Row[] {
     {
       key: 'extreme',
       label: ex ? 'Top funding · ' + ex.coin : 'Top funding',
-      meta: ex ? 'Hyperliquid predicted · per 8h' : 'Hyperliquid · ' + NA,
+      meta: ex ? 'Binance predicted · per 8h · coins on all 3 venues' : 'Binance · ' + NA,
       value: fundingPct(ex?.rate8h),
       sub: ex ? aprPct(ex.apr) + ' APR' : undefined,
       cls: tone(ex?.rate8h),

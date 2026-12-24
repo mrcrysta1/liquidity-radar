@@ -11,15 +11,21 @@ export type FundingLike = {
 export type ExtremeFunding = { coin: string; rate8h: number; apr: number }
 
 /**
- * The coin with the largest absolute predicted funding on Hyperliquid itself.
- * Usually a thin or near-delisted market — that is the point: it is where
- * positioning is most lopsided.
+ * The coin with the largest absolute predicted funding on `venue` (Binance by
+ * default), among coins listed on every venue in `listedOn`. Requiring a
+ * listing on all three keeps out thin, near-delisted markets whose funding
+ * sits pinned at the cap and says nothing about crowd positioning.
  */
-export function extremeFunding(rows: readonly FundingLike[], venue = 'HlPerp'): ExtremeFunding | null {
+export function extremeFunding(
+  rows: readonly FundingLike[],
+  venue = 'BinPerp',
+  listedOn: readonly string[] = ['BinPerp', 'BybitPerp', 'HlPerp'],
+): ExtremeFunding | null {
   let best: ExtremeFunding | null = null
   for (const r of rows) {
     const f = r.venues[venue]
     if (!f || !Number.isFinite(f.apr)) continue
+    if (!listedOn.every((v) => r.venues[v])) continue
     if (!best || Math.abs(f.apr) > Math.abs(best.apr)) best = { coin: r.coin, rate8h: f.rate8h, apr: f.apr }
   }
   return best

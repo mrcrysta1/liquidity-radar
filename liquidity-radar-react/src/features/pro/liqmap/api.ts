@@ -2,7 +2,7 @@
 // Binance USDⓈ-M futures (through jget's rate limiter), Bybit v5 tickers and
 // OKX's public instrument list (for contract sizes).
 import { jget } from '../../../api/client'
-import { binanceSymbol } from '../derivatives/api'
+import { venueSymbols } from '../derivatives/symbols'
 import { parseOkxInstruments, type OkxSpec } from './liveMath'
 import { shareFromRatio, type MapCandle, type MapOi } from './mapMath'
 
@@ -46,7 +46,9 @@ function ratioMap(raw: unknown, field: string): Map<number, number> {
 
 /** OI history, candles and the long/short split for one coin over the last 500 periods. */
 export async function fetchMapData(coin: string, period: Period): Promise<MapData> {
-  const sym = binanceSymbol(coin)
+  // 1000-unit contracts (1000PEPEUSDT) are rescaled to one coin: prices
+  // divide by the multiplier, coin counts multiply, so USD sizes stay put.
+  const { sym, mult } = venueSymbols(coin).binance
   const q = `symbol=${sym}&period=${period}&limit=${LIMIT}`
   const [oiR, kR, tkR, acR] = await Promise.allSettled([
     jget(`${FAPI}/futures/data/openInterestHist?${q}`),
@@ -63,12 +65,12 @@ export async function fetchMapData(coin: string, period: Period): Promise<MapDat
   for (const r of oiRaw as Record<string, unknown>[]) {
     const t = num(r?.timestamp)
     const coins = num(r?.sumOpenInterest)
-    if (Number.isFinite(t) && coins > 0) oi.push({ t, coins })
+    if (Number.isFinite(t) && coins > 0) oi.push({ t, coins: coins * mult })
     oiUsd = num(r?.sumOpenInterestValue)
   }
   const candles: MapCandle[] = []
   for (const k of kRaw as unknown[][]) {
-    const c = { t: num(k?.[0]), h: num(k?.[2]), l: num(k?.[3]), c: num(k?.[4]) }
+    const c = { t: num(k?.[0]), h: num(k?.[2]) / mult, l: num(k?.[3]) / mult, c: num(k?.[4]) / mult }
     if (Number.isFinite(c.t) && c.h > 0 && c.l > 0 && c.c > 0) candles.push(c)
   }
   if (oi.length < 10 || candles.length < 10) throw new Error('too little history for ' + sym)

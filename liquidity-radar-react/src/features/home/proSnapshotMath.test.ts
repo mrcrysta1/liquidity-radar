@@ -20,11 +20,13 @@ const rows: FundingLike[] = [
 ]
 
 describe('extremeFunding', () => {
-  it('picks the largest absolute Hyperliquid rate, sign kept', () => {
-    expect(extremeFunding(rows)).toEqual({ coin: 'INIT', rate8h: -4, apr: -4380 })
+  it('picks the largest absolute Binance rate among coins on every venue, sign kept', () => {
+    const all = rows.map((r) => (r.coin === 'INIT' ? r : { ...r, venues: { ...r.venues, BybitPerp: { rate8h: 0, apr: 0, intervalH: 8 } } }))
+    expect(extremeFunding(all)).toEqual({ coin: 'DOGE', rate8h: 9, apr: 9855 })
   })
-  it('only looks at the requested venue', () => {
-    expect(extremeFunding(rows, 'BinPerp')?.coin).toBe('DOGE')
+  it('skips coins missing a venue (thin markets)', () => {
+    expect(extremeFunding(rows)).toBeNull()
+    expect(extremeFunding(rows, 'HlPerp', ['HlPerp'])?.coin).toBe('INIT')
   })
   it('null when no row has the venue', () => {
     expect(extremeFunding([{ coin: 'A', venues: {} }])).toBeNull()
