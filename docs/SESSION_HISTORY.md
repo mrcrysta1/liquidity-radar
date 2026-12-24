@@ -26,6 +26,28 @@ Entry format:
 
 ---
 
+## 2026-12-24 — Background alerts: Web Push + server judges every alert kind
+- Asked: TradingView-style alerts that fire with the tab closed; owner said
+  "try" (zero budget: GitHub 5-min schedule + Supabase + Vercel + Web Push).
+- Done (2 Fable agents + integration, branch feature/server-alerts-1):
+  radar-worker sends Web Push (VAPID, `web-push` package) next to FCM; new
+  sql/016_web_push.sql (push_web_subscriptions + register_web_push) and
+  sql/017_push_judge_all.sql (push_alert_state.last_matched); the evaluator
+  now judges price, technical, chart-condition (built-in indicators AND Pine
+  alertcondition, run with the app's own Pine engine in Node on the last
+  closed bar), derivatives (funding/OI/long-short; fapi first, Bybit +
+  Hyperliquid when fapi answers 451) and watchlist rules — only liquidation
+  cascades stay app-only. Website: sw.js push + click handlers, "Background
+  alerts" card (Alerts modal + Settings) with Enable/Disable/Send test and
+  per-rule server check/fire times, api/push-test.mjs, public-config serves
+  the VAPID public key. docs/PUSH-ALERTS.md.
+- Checks: worker 410 tests pass; web lint/tsc, engine 2617 + api 257 +
+  vitest 780, build, bundle (index 80/80 KB gz — no headroom left) pass.
+- Owner/lead steps: run sql/016 + sql/017 in Supabase; set GitHub secrets
+  VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY / VAPID_SUBJECT and Vercel env
+  VAPID_PUBLIC_KEY (+ PRIVATE/SUBJECT for Send test); keys generated locally
+  in %TEMP%\lr-vapid.json (not in the repo).
+
 ## 2026-12-24 — Pro Desk round 4 + math review fixes
 - Asked: "keep working", then "merge it to production when done".
 - Done (5 Fable agents + integration): Setups section (6 rule scans:

@@ -1,0 +1,21 @@
+-- Push alerts, every rule kind judged on the server (radar-worker/src/push/*):
+-- the evaluator now judges conditions (indicator / Pine), derivatives and
+-- watchlist rules besides price and technical ones. Run once in the Supabase
+-- SQL editor, after 014_push_alerts.sql. Safe to run again.
+--
+-- Watchlist "any symbol" rules fire when a NEW symbol joins the matching set
+-- (features/alerts/rules.ts stepRule, lastMatched), so the server has to
+-- remember which symbols matched last time:
+--   push_alert_state.last_matched  jsonb array of symbols, null for other kinds
+-- Until this column exists the evaluator saves those rows without it (it logs
+-- "run sql/017") and a watchlist rule may re-fire on every pass.
+--
+-- Open-interest history for "OI rises/drops N% in M minutes" rules lives in
+-- push_meta (014) under the key 'deriv_oi': { "<SYMBOL>": { src, samples:
+-- [{t, v}, …] } }, one row for every symbol, written when a sample is added.
+-- No new table is needed for that.
+--
+-- ROLLBACK: alter table push_alert_state drop column if exists last_matched;
+--           delete from push_meta where key = 'deriv_oi';
+
+alter table push_alert_state add column if not exists last_matched jsonb;

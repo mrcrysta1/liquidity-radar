@@ -9,11 +9,16 @@
 //   /api/* (feed proxy, chat) — is not intercepted at all, so live data is
 //   never cached.
 //
+// It also receives the server's background alerts (Web Push, see the 'push'
+// handler at the end): the evaluator (radar-worker/src/push/webpush.ts) posts
+// to this browser's subscription while no tab is open, and the notification
+// is shown from here.
+//
 // Because HTML is always fetched fresh when online, a deploy is picked up on
 // the next load whatever version of this file is running. Bump VERSION only
 // when this file's own logic changes. To retire the worker, ship a version
 // whose install/activate delete every cache and call registration.unregister().
-const VERSION = 'v1'
+const VERSION = 'v2'
 const SHELL = 'lr-shell-' + VERSION
 // Not versioned: an open tab from the previous deploy can still lazy-load its
 // own hashed chunks from here after Vercel stops serving them. Trimmed instead.
@@ -113,19 +118,63 @@ async function networkFirst(req) {
   }
 }
 
+// Background alerts: the evaluator's Web Push arrives here while no tab is
+// open. Payload (radar-worker/src/push/webpush.ts WebPayload):
+//   { title, body, tag, data: { sym, tf, ruleId, kind, url } }
+// The same tag replaces the earlier notification of that rule; renotify makes
+// the replacement ring again. A payload that is not JSON is shown as text.
+function pushPayload(data) {
+  if (!data) return {}
+  try {
+    const p = data.json()
+    return p && typeof p === 'object' ? p : {}
+  } catch (err) {
+    try {
+      return { body: data.text() }
+    } catch (err2) {
+      return {}
+    }
+  }
+}
+
+self.addEventListener('push', (e) => {
+  const p = pushPayload(e.data)
+  const title = typeof p.title === 'string' && p.title ? p.title : 'Liquidity Radar'
+  const opts = {
+    body: typeof p.body === 'string' ? p.body : '',
+    tag: typeof p.tag === 'string' && p.tag ? p.tag : 'lr-alert',
+    renotify: true,
+    icon: '/icon-192.png',
+    badge: '/icon-192.png',
+    data: p.data && typeof p.data === 'object' ? p.data : {},
+  }
+  e.waitUntil(self.registration.showNotification(title, opts))
+})
+
+// Where a tapped notification goes: its own same-origin path, or the app's root.
+function clickUrl(data) {
+  const u = data && typeof data.url === 'string' ? data.url : '/'
+  return u.startsWith('/') && !u.startsWith('//') ? u : '/'
+}
+
 // Alert notifications are shown through the registration (Android Chrome
-// rejects `new Notification()`); tapping one brings the app forward, or opens
-// it when no window is left.
+// rejects `new Notification()`); tapping one brings the app forward and tells
+// it which market to show (features/alerts/webPush.ts listens), or opens the
+// app on that market when no window is left.
 self.addEventListener('notificationclick', (e) => {
   e.notification.close()
+  const data = e.notification.data || {}
   e.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => {
       const own = list.find((c) => {
         const u = new URL(c.url)
         return u.origin === self.location.origin && 'focus' in c
       })
-      if (own) return own.focus()
-      return self.clients.openWindow ? self.clients.openWindow('/') : undefined
+      if (own) {
+        if (data.sym && own.postMessage) own.postMessage({ type: 'lr:open', sym: data.sym, url: clickUrl(data) })
+        return own.focus()
+      }
+      return self.clients.openWindow ? self.clients.openWindow(clickUrl(data)) : undefined
     }),
   )
 })

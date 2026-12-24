@@ -1,15 +1,27 @@
 # Background push alerts, scheduled fallback: every 5 minutes, one pass of
 # the evaluator (radar-worker/src/push.ts --once) judges every signed-in
-# user's synced alerts against Binance and sends a Firebase push to their
-# phones. An always-on `npm run push` (seconds, not minutes) makes these runs
-# skip themselves via its heartbeat. GitHub may delay or drop scheduled runs
-# under load; perpetual-only symbols (gold) cannot be judged from GitHub's US
+# user's synced alerts against Binance and sends a push to their phones
+# (Firebase, the Android app) and browsers (Web Push, the website). An
+# always-on `npm run push` (seconds, not minutes) makes these runs skip
+# themselves via its heartbeat. GitHub may delay or drop scheduled runs under
+# load; perpetual-only symbols (gold) cannot be judged from GitHub's US
 # runners (fapi.binance.com answers 451).
 #
-# Secrets: FCM_SERVICE_ACCOUNT_B64 (base64 of the Firebase service-account
-# JSON), SUPABASE_URL (or VITE_WHALE_DB_URL) and SUPABASE_SERVICE_ROLE_KEY.
-# Missing any of them: the run says which and stops, green.
-# Database: run radar-worker/sql/014_push_alerts.sql once in Supabase first.
+# Secrets:
+#   SUPABASE_URL (or VITE_WHALE_DB_URL) and SUPABASE_SERVICE_ROLE_KEY — required
+#   FCM_SERVICE_ACCOUNT_B64 (base64 of the Firebase service-account JSON) — phones
+#   VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, VAPID_SUBJECT (mailto:…) — browsers;
+#     from `npx web-push generate-vapid-keys`; the public key must equal the
+#     Vercel env VAPID_PUBLIC_KEY the website subscribes with (docs/PUSH-ALERTS.md)
+# At least one channel must be configured. Missing Supabase or both channels:
+# the run says which and stops, green. A channel whose secrets are missing is
+# simply off (noted in the log).
+# Database: run radar-worker/sql/014_push_alerts.sql (and 016_web_push.sql
+# for browsers) once in Supabase first.
+# Also run radar-worker/sql/017_push_judge_all.sql (watchlist rules' memory).
+# Optional env (defaults are fine; see radar-worker/README.md "Push alerts"):
+# PINE_LIB_BASE, PUSH_PINE_MAX_RUNS, PUSH_PINE_MAX_MS. Derivatives rules fall
+# back to Bybit / Hyperliquid here, since fapi.binance.com answers 451.
 name: Push alerts
 
 on:
@@ -33,18 +45,27 @@ jobs:
         id: cfg
         env:
           FCM: ${{ secrets.FCM_SERVICE_ACCOUNT_B64 }}
+          VAPID_PUB: ${{ secrets.VAPID_PUBLIC_KEY }}
+          VAPID_PRIV: ${{ secrets.VAPID_PRIVATE_KEY }}
+          VAPID_SUB: ${{ secrets.VAPID_SUBJECT }}
           S_URL: ${{ secrets.SUPABASE_URL }}
           S_URL2: ${{ secrets.VITE_WHALE_DB_URL }}
           S_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: |
           missing=""
-          [ -z "$FCM" ] && missing="$missing FCM_SERVICE_ACCOUNT_B64"
           [ -z "$S_URL" ] && [ -z "$S_URL2" ] && missing="$missing SUPABASE_URL"
           [ -z "$S_KEY" ] && missing="$missing SUPABASE_SERVICE_ROLE_KEY"
+          web=true
+          [ -z "$VAPID_PUB" ] || [ -z "$VAPID_PRIV" ] || [ -z "$VAPID_SUB" ] && web=false
+          if [ -z "$FCM" ] && [ "$web" = false ]; then
+            missing="$missing FCM_SERVICE_ACCOUNT_B64 (phones) and/or VAPID_PUBLIC_KEY+VAPID_PRIVATE_KEY+VAPID_SUBJECT (browsers)"
+          fi
           if [ -n "$missing" ]; then
             echo "::notice::Push alerts are off: add the repository secret(s)$missing (Settings → Secrets and variables → Actions)"
             echo on=false >> "$GITHUB_OUTPUT"
           else
+            [ -z "$FCM" ] && echo "::notice::Phone pushes are off (no FCM_SERVICE_ACCOUNT_B64); browsers only"
+            [ "$web" = false ] && echo "::notice::Browser pushes are off (VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY / VAPID_SUBJECT incomplete); phones only"
             echo on=true >> "$GITHUB_OUTPUT"
           fi
       - if: steps.cfg.outputs.on == 'true'
@@ -56,12 +77,21 @@ jobs:
         with:
           # Node 24: the worker runs .ts files directly with built-in type stripping.
           node-version: 24
+          cache: npm
+          cache-dependency-path: radar-worker/package-lock.json
+      - if: steps.cfg.outputs.on == 'true'
+        name: "Install (web-push for VAPID signing and payload encryption)"
+        working-directory: radar-worker
+        # Runtime dependencies only (pg, web-push); the FCM path still needs nothing but Node.
+        run: npm ci --omit=dev --no-audit --no-fund
       - if: steps.cfg.outputs.on == 'true'
         name: One evaluator pass
         working-directory: radar-worker
-        # No npm install: the evaluator uses only Node built-ins and fetch.
         run: node src/push.ts --once
         env:
           FCM_SERVICE_ACCOUNT_B64: ${{ secrets.FCM_SERVICE_ACCOUNT_B64 }}
+          VAPID_PUBLIC_KEY: ${{ secrets.VAPID_PUBLIC_KEY }}
+          VAPID_PRIVATE_KEY: ${{ secrets.VAPID_PRIVATE_KEY }}
+          VAPID_SUBJECT: ${{ secrets.VAPID_SUBJECT }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL || secrets.VITE_WHALE_DB_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}

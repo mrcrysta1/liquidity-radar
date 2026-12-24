@@ -46,6 +46,13 @@ function set(p: Partial<AuthState>): void {
   listeners.forEach((f) => f())
 }
 export const getAuth = () => st
+/** Called on every auth-state change (outside React; features/alerts/webPush.ts waits for sign-in this way). */
+export function subscribeAuth(fn: () => void): () => void {
+  listeners.add(fn)
+  return () => {
+    listeners.delete(fn)
+  }
+}
 export function useAuth(): AuthState {
   useSyncExternalStore(
     (f) => {
@@ -81,6 +88,14 @@ function getClient(): Promise<SupabaseClient> {
       throw e
     })
   return clientP
+}
+
+/**
+ * The Supabase client for a feature's own rows (background alerts:
+ * push_web_subscriptions, push_alert_state). null while sign-in is off.
+ */
+export function authClient(): Promise<SupabaseClient> | null {
+  return AUTH_ON ? getClient() : null
 }
 
 function toAccount(u: User): Account {
