@@ -200,6 +200,23 @@ export interface RunOptions {
    * (`uid.outputKey`), one value per candle (../indicators/graph).
    */
   sources?: Record<string, ArrayLike<number | null | undefined>>
+  /**
+   * The last bar is still forming (its close time is ahead of the clock):
+   * barstate.isconfirmed is false there and a strategy's order calls on it
+   * wait for the close unless calc_on_every_tick=true. Omitted = closed.
+   */
+  forming?: boolean
+  /**
+   * Index of the first bar that arrived while this chart session was live:
+   * barstate.isrealtime from here on, barstate.ishistory before. Omitted =
+   * the last bar only.
+   */
+  liveFirstBar?: number
+  /**
+   * The chart style id ('candle', 'heikin', 'renko', …) for chart.is_*. The
+   * candles handed in are already that style's bars (the page derives them).
+   */
+  chartStyle?: string
 }
 
 type Val =
@@ -280,9 +297,18 @@ class PineMatrix {
  * script left them, as long as the last bar is still the same bar.
  */
 const varipStore = new Map<string, { t: number; vals: Map<string, Val> }>()
-/** Forget every varip value (tests, or when a script is removed). */
+/**
+ * The last bar each script instance was evaluated on (same key as varipStore):
+ * barstate.isnew is true on the first run over a bar and false on the tick
+ * re-runs of that same bar.
+ */
+const barSeen = new Map<string, number>()
+/** Chart styles whose bars are derived from the candles (chart.is_standard false; strategies get a warning). */
+const NON_STANDARD = new Set(['heikin', 'renko', 'linebreak', 'kagi', 'pnf', 'range'])
+/** Forget every varip value and bar-seen mark (tests, or when a script is removed). */
 export function resetVarip(): void {
   varipStore.clear()
+  barSeen.clear()
 }
 /** Ids plot()/hline() return, so fill() can name what it shades between. */
 const PLOT_REF = '\u0001plot:'
@@ -1076,14 +1102,25 @@ export function runPine(
     'syminfo.pricescale': 10 ** Math.max(0, -Math.floor(Math.log10(mintick))),
     'chart.left_visible_bar_time': opts.visible?.left ?? NA,
     'chart.right_visible_bar_time': opts.visible?.right ?? NA,
-    'chart.is_standard': true,
-    'chart.is_heikinashi': false,
-    'chart.is_renko': false,
-    'chart.is_kagi': false,
-    'chart.is_linebreak': false,
-    'chart.is_pnf': false,
-    'chart.is_range': false,
+    // chart.is_*: from the chart style the page reports (indicator.ts); the
+    // bars are already that style's, as TradingView hands Heikin Ashi / Renko
+    // bars to a script. Hollow, line, area, baseline… count as standard.
+    'chart.is_standard': !NON_STANDARD.has(opts.chartStyle ?? ''),
+    'chart.is_heikinashi': opts.chartStyle === 'heikin',
+    'chart.is_renko': opts.chartStyle === 'renko',
+    'chart.is_kagi': opts.chartStyle === 'kagi',
+    'chart.is_linebreak': opts.chartStyle === 'linebreak',
+    'chart.is_pnf': opts.chartStyle === 'pnf',
+    'chart.is_range': opts.chartStyle === 'range',
   }
+  // Bar-state model (TradingView semantics, one run = one tick):
+  //  - forming: the last bar's close is still ahead → not isconfirmed there;
+  //  - liveFirst: bars from here arrived while the chart was live (isrealtime);
+  //  - isnew on the last bar only the first time this script sees that bar.
+  const forming = !!opts.forming && n > 0
+  const liveFirst = Math.min(n - 1, Math.max(0, Math.trunc(opts.liveFirstBar ?? n - 1) || 0))
+  const lastConfirmed = forming ? n - 2 : n - 1
+  const newLastBar = n === 0 || !!opts.securityCtx || barSeen.get(varipKey) !== candles[n - 1].t
   // Bar-level facts that do not vary per bar: read at run start (TradingView
   // moves timenow per tick; here a tick is a re-run anyway).
   const runNow = Date.now()
@@ -1254,17 +1291,20 @@ export function runPine(
       case 'last_bar_index':
         return n - 1
       case 'barstate.islast':
-      case 'barstate.isrealtime':
         return i === n - 1 ? 1 : 0
+      case 'barstate.isrealtime':
+        return i >= liveFirst ? 1 : 0
       case 'barstate.isfirst':
         return i === 0 ? 1 : 0
       case 'barstate.ishistory':
-        return i === n - 1 ? 0 : 1
+        return i < liveFirst ? 1 : 0
       case 'barstate.isconfirmed':
+        return forming && i === n - 1 ? 0 : 1
       case 'barstate.isnew':
-        return 1
+        // History is seen once per run; the live bar only on its first run.
+        return i === n - 1 && !newLastBar ? 0 : 1
       case 'barstate.islastconfirmedhistory':
-        return i === n - 1 ? 1 : 0
+        return i === lastConfirmed ? 1 : 0
       case 'year':
         return new Date(candles[i].t).getUTCFullYear()
       case 'month':
@@ -2654,7 +2694,12 @@ export function runPine(
             calcOnOrderFills: truthy(named.calc_on_order_fills ?? false),
             riskFreeRate: numOr(named.risk_free_rate, D.riskFreeRate),
           }
-          broker = createBroker(cfg, candles)
+          // On the forming bar, orders wait for the close unless calc_on_every_tick (see strategy.ts).
+          broker = createBroker(cfg, candles, { forming })
+          if (NON_STANDARD.has(opts.chartStyle ?? ''))
+            res.warnings.push(
+              `Strategy on ${opts.chartStyle} bars: fills use the derived bars' prices, as TradingView warns, not the real candles`,
+            )
         }
       }
       return null
@@ -4167,6 +4212,11 @@ export function runPine(
     varipStore.set(varipKey, { t: candles[n - 1].t, vals })
     // Keep the store small: scripts come and go.
     if (varipStore.size > 64) varipStore.delete(varipStore.keys().next().value!)
+  }
+  if (n && !opts.securityCtx) {
+    // The next run over this same last bar is a tick re-run: barstate.isnew false.
+    barSeen.set(varipKey, candles[n - 1].t)
+    if (barSeen.size > 256) barSeen.delete(barSeen.keys().next().value!)
   }
   if (broker) res.strategy = broker.report()
   if (fillsByKey.size)

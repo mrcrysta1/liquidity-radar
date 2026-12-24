@@ -2,7 +2,9 @@
 //
 // The catalogue lives here so the picker UI and the renderer agree on what
 // exists and on which styles need OHLC data rather than a single value.
-import { storageGet, storageSet } from '../../services/storage'
+// With its extension: pine/indicator.ts imports this module, and Node runs
+// that file as is (scripts/test-engines.mjs, radar-worker).
+import { storageGet, storageSet } from '../../services/storage.ts'
 
 export type ChartStyleId =
   | 'candle'
