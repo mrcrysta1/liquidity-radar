@@ -8,10 +8,13 @@
 // Plain commands are also understood locally, so they work instantly and even
 // when no language model is configured. Parsing is pure (tested).
 
-export type ActionKind = 'tab' | 'open' | 'learn'
+// .ts extension: scripts/test-engines.mjs runs this file under plain Node.
+import { PRO_SECTION_IDS, proSectionLabel } from './pro/proIntents.ts'
+
+export type ActionKind = 'tab' | 'open' | 'learn' | 'pro'
 export interface ChatAction {
   kind: ActionKind
-  /** Tab id, market text (resolved later), or Learning topic id. */
+  /** Tab id, market text (resolved later), Learning topic id, or Pro Desk section id. */
   arg: string
 }
 
@@ -34,7 +37,7 @@ export const TABS: Array<{ id: string; label: string; what: string; words: strin
 
 const TAB_IDS = new Set(TABS.map((t) => t.id))
 
-const TAG = /\[\[\s*(tab|open|learn)\s*:\s*([^\]\n]{1,40}?)\s*\]\]/gi
+const TAG = /\[\[\s*(tab|open|learn|pro)\s*:\s*([^\]\n]{1,40}?)\s*\]\]/gi
 
 /** Pull action tags out of a model answer. */
 export function parseActions(text: string): { text: string; actions: ChatAction[] } {
@@ -43,7 +46,8 @@ export function parseActions(text: string): { text: string; actions: ChatAction[
   const clean = text.replace(TAG, (_m, kind: string, arg: string) => {
     const a: ChatAction = { kind: kind.toLowerCase() as ActionKind, arg: arg.trim() }
     if (a.kind === 'tab' && !TAB_IDS.has(a.arg.toLowerCase())) return ''
-    if (a.kind === 'tab') a.arg = a.arg.toLowerCase()
+    if (a.kind === 'pro' && !PRO_SECTION_IDS.has(a.arg.toLowerCase())) return ''
+    if (a.kind === 'tab' || a.kind === 'pro') a.arg = a.arg.toLowerCase()
     const k = a.kind + ':' + a.arg.toLowerCase()
     if (!seen.has(k)) {
       seen.add(k)
@@ -68,7 +72,11 @@ const NAV_VERB = /^\s*(?:please\s+|can you\s+|pls\s+|plz\s+)?(open|go to|goto|ta
  * Returns null for anything that is not clearly a command, so questions still
  * go to the model ("show me why BTC dropped" is not a navigation).
  */
+// "open interest on ETH" is a derivatives question, not "open <market>".
+const OPEN_INTEREST = /^\s*(?:please\s+|can you\s+|pls\s+|plz\s+)?open\s+interest\b/i
+
 export function localCommand(msg: string, isMarket: (s: string) => boolean): ChatAction | null {
+  if (OPEN_INTEREST.test(msg)) return null
   const m = NAV_VERB.exec(msg)
   if (!m) return null
   const target = m[2].toLowerCase().replace(/^(the|my)\s+/, '').replace(/\s+(tab|page|section|screen)$/, '').trim()
@@ -87,13 +95,14 @@ export function localCommand(msg: string, isMarket: (s: string) => boolean): Cha
 
 /** Did the user ask to go somewhere (so the first action can run on its own)? */
 export function isCommand(msg: string): boolean {
-  return NAV_VERB.test(msg)
+  return !OPEN_INTEREST.test(msg) && NAV_VERB.test(msg)
 }
 
 /** Button label for an action. */
 export function actionLabel(a: ChatAction, learnTitle?: (id: string) => string | undefined): string {
   if (a.kind === 'tab') return 'Open ' + (TABS.find((t) => t.id === a.arg)?.label ?? a.arg)
   if (a.kind === 'open') return 'Open ' + a.arg.toUpperCase() + ' chart'
+  if (a.kind === 'pro') return 'Pro Desk: ' + proSectionLabel(a.arg)
   return 'Learn: ' + (learnTitle?.(a.arg) ?? a.arg)
 }
 
@@ -105,7 +114,8 @@ export function appGuide(learnIds: string[]): string {
     '',
     'ACTIONS: you can operate the app for the user. To offer one, put a tag on its own line at the very end of your answer:',
     '[[tab:<tab id>]] opens a tab. [[open:<ticker>]] opens that market on Radar (e.g. [[open:SOL]], [[open:XAUUSD]]). [[learn:<topic id>]] opens that Learning guide entry.',
-    'Use at most 3 tags, only when they help (the user asked to go somewhere, wants to see a coin, or is learning a concept). Never invent tab or topic ids.',
+    '[[pro:<section>]] opens one Pro Desk section: briefing, derivatives (funding, OI, long/short, basis), liqmap (liquidation map), perps (perp screener), options (max pain, IV), whales (Hyperliquid whale tracker), heatmaps (RSI heatmap), macro (cycle gauges, stablecoins), tools (calculators, journal).',
+    'Use at most 3 tags, only when they help (the user asked to go somewhere, wants to see a coin, or is learning a concept). Never invent tab, section or topic ids.',
     '',
     'LEARNING TOPIC IDS (Settings → Learning, each a full guide with formula and diagram): ' + learnIds.join(', '),
     'When someone is learning: explain simply first, then offer the matching [[learn:id]].',

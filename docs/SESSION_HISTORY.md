@@ -57,6 +57,24 @@ Entry format:
 - Status: lint/tsc/vitest (83 related tests)/build pass; headless Chrome checked dark, light, 360px
   and SOL (options notice). Open: merge, confirm on device.
 
+## 2026-12-24 — Radar AI answers Pro Desk questions from live data
+- Asked: let the in-app assistant use Pro Desk data ("BTC funding", "ETH
+  liquidation clusters", "BTC max pain", "is the market overheated?",
+  "which coins are oversold?", "whales on SOL", "briefing for BTC").
+- Done (branch feature/ai-pro-tools): src/features/chat/pro/ — proIntents.ts
+  (pure intent + coin matching), proFormat.ts (pure answer lines, same text
+  for the built-in analyst and the model's LIVE PRO DESK DATA block),
+  proLive.ts (dynamic imports of features/pro fetchers, 60 s cache, per-
+  question time budget). New [[pro:<section>]] action tag → button that
+  opens the Pro Desk section (openProSection). llm.ts adds the live block
+  for Pro Desk questions; PROJECT_KNOWLEDGE (→ api/_knowledge.json) now
+  describes the Pro Desk; 7 new chat chips. Vitest: proIntents/proFormat.
+- Status: lint/tsc/build/test-engines/vitest green; headless-Chrome check
+  desktop dark + 360 px light: answers render with source/time and the
+  section button opens the right section. Whale sweep is slow without the
+  /api/hl-leaderboard proxy (static dist): answered after the budget note.
+- Open: no PR yet; owner to review/merge.
+
 ## 2026-12-20 — Bot: correlation-aware heat cap (measured, off by default)
 - Asked: the 24 coins move with BTC, so 4 open longs are nearly one bet;
   design a correlation-aware cap, measure it on F1's history (2018→now,
