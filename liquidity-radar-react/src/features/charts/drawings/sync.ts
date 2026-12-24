@@ -9,6 +9,12 @@
 // (./timeMap: fractional between bars, extrapolated past the ends). What
 // this module decides is *whether* a cell mirrors at all, and which
 // drawing events a chart should act on.
+//
+// Undo: the mirrored cells are views, not editors — only the main chart has
+// an undo stack (./history), and undoing there rewrites the symbol's set,
+// which the cells then repaint. A cell never undoes anything of its own, so
+// one chart's undo cannot reach into another chart's history; switching the
+// main chart to a cell (making it the editor) starts a fresh stack.
 import type { LinkGroup, LinkScope } from '../linkGroupsMath.ts'
 import { timeToLogical } from './timeMap'
 

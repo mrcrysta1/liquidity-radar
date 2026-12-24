@@ -5480,6 +5480,8 @@ dialog.cset-dialog[open],dialog.kbd-dialog[open]{position:fixed;inset:0;margin:a
   position:absolute;top:96px;right:76px;z-index:9;width:220px;display:grid;gap:8px;padding:10px;
   background:var(--card);border:1px solid var(--tv-line);border-radius:6px;box-shadow:var(--tv-menu-shadow);
   font-size:12px;color:var(--tv-txt);
+  /* Same cap as .dp-bar: in a narrow layout cell the popover ran off the left edge. */
+  max-width:calc(100% - 92px);
 }
 #radarChartCard .dp-pop label{display:grid;grid-template-columns:1fr 96px;align-items:center;gap:8px}
 #radarChartCard .dp-pop input{
