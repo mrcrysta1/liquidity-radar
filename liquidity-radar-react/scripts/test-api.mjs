@@ -835,6 +835,81 @@ ok(!feed.allowedUrl('https://api.allorigins.win/raw?url=x'), 'api allow: allorig
   r = mockRes()
   pc.default({ method: 'POST', headers: {} }, r)
   ok(r.statusCode === 405, 'public-config: POST refused')
+  // Web Push: the VAPID public key rides along only when set and well-formed.
+  const VAPID_PUB = 'B' + 'A'.repeat(86)
+  ok(pc.vapidPublicKeyFrom({ VAPID_PUBLIC_KEY: VAPID_PUB + '=' }) === VAPID_PUB, 'public-config: VAPID public key, padding trimmed')
+  ok(pc.vapidPublicKeyFrom({ VAPID_PUBLIC_KEY: 'short' }) === null && pc.vapidPublicKeyFrom({}) === null, 'public-config: malformed / missing VAPID key → absent')
+  ok(
+    JSON.stringify(pc.publicConfig({ VITE_SUPABASE_URL: url, VITE_SUPABASE_ANON_KEY: jwt('anon'), VAPID_PUBLIC_KEY: VAPID_PUB })) ===
+      JSON.stringify({ supabaseUrl: url, supabaseAnonKey: jwt('anon'), vapidPublicKey: VAPID_PUB }),
+    'public-config: vapidPublicKey is the third (and last) public field',
+  )
+  ok(!('vapidPublicKey' in (pc.publicConfig({ VITE_SUPABASE_URL: url, VITE_SUPABASE_ANON_KEY: jwt('anon'), VAPID_PRIVATE_KEY: 'q'.repeat(43) }) || {})), 'public-config: the private key is never a source')
+  Object.assign(process.env, saved)
+}
+
+// ---- /api/push-test: one Web Push to the signed-in user's browsers ----
+{
+  const pt = await import(mod('api/push-test.mjs'))
+  const VAPID = { VAPID_PUBLIC_KEY: 'B' + 'A'.repeat(86), VAPID_PRIVATE_KEY: 'q'.repeat(43), VAPID_SUBJECT: 'mailto:alerts@example.com' }
+  ok(pt.vapidFrom(VAPID)?.subject === 'mailto:alerts@example.com', 'push-test: VAPID config read')
+  ok(pt.vapidFrom({ ...VAPID, VAPID_SUBJECT: 'nope' }) === null && pt.vapidFrom({}) === null, 'push-test: incomplete VAPID → null')
+  ok(pt.bearerOf({ headers: { authorization: 'Bearer abc.def.ghi' } }) === 'abc.def.ghi' && pt.bearerOf({ headers: {} }) === '', 'push-test: bearer token parsed')
+  ok(pt.classify(201) === 'ok' && pt.classify(410) === 'drop' && pt.classify(404) === 'drop' && pt.classify(403) === 'error', 'push-test: push-service statuses classified')
+  const payload = pt.testPayload(0)
+  ok(payload.tag === 'lr-push-test' && payload.data.url === '/' && /background alerts/.test(payload.title), 'push-test: test payload')
+
+  const cfg = { url: 'https://abc.supabase.co', key: 'service-key' }
+  const authUser = (status, body) => async () => new Response(JSON.stringify(body), { status })
+  const subsUrl = cfg.url + '/rest/v1/push_web_subscriptions?select=endpoint,p256dh,auth&enabled=eq.true&user_id=eq.u1'
+  const gone = 'https://push.example/gone'
+  const sent = []
+  const sender = async (sub, body, opts) => {
+    sent.push({ endpoint: sub.endpoint, body: JSON.parse(body), opts })
+    if (sub.endpoint === gone) throw Object.assign(new Error('gone'), { statusCode: 410 })
+    return { statusCode: 201 }
+  }
+  mockFetch({
+    [cfg.url + '/auth/v1/user']: authUser(200, { id: 'u1', email: 'a@b.c' }),
+    [subsUrl]: async () => new Response(JSON.stringify([{ endpoint: 'https://push.example/one', p256dh: 'p', auth: 'a' }, { endpoint: gone, p256dh: 'p', auth: 'a' }, { endpoint: 'http://plain', p256dh: 'p', auth: 'a' }]), { status: 200 }),
+    [cfg.url + '/rest/v1/push_web_subscriptions?endpoint=eq.' + encodeURIComponent(gone)]: async () => new Response('', { status: 204 }),
+  })
+  ok(
+    (await pt.userFromToken(cfg, 'tok', globalThis.fetch))?.id === 'u1' &&
+      calls[0].init.headers.apikey === 'service-key' &&
+      calls[0].init.headers.authorization === 'Bearer tok',
+    'push-test: the token is checked with Supabase Auth using the service key',
+  )
+  const out = await pt.sendTestPush({ cfg, vapid: pt.vapidFrom(VAPID), userId: 'u1', fetchFn: globalThis.fetch, sender, now: 0 })
+  ok(out.sent === 1 && out.dropped === 1 && out.total === 2, 'push-test: one sent, the gone one dropped, the http one ignored: ' + JSON.stringify(out))
+  ok(sent[0].opts.vapidDetails.publicKey === VAPID.VAPID_PUBLIC_KEY && sent[0].opts.TTL === 60 && sent[0].body.tag === 'lr-push-test', 'push-test: web-push gets our VAPID details and a short TTL')
+  ok(calls.some((c) => c.href.endsWith(encodeURIComponent(gone)) && c.init.method === 'DELETE'), 'push-test: the gone subscription is deleted')
+
+  const saved = { ...process.env }
+  const same = { 'sec-fetch-site': 'same-origin', 'x-forwarded-for': '203.0.113.77' }
+  let r = mockRes()
+  await pt.default({ method: 'GET', headers: same }, r)
+  ok(r.statusCode === 405, 'push-test: GET refused')
+  r = mockRes()
+  await pt.default({ method: 'POST', headers: same }, r)
+  ok(r.statusCode === 503 && JSON.parse(r.body).error === 'not_configured', 'push-test: 503 without the server keys')
+  Object.assign(process.env, { SUPABASE_URL: cfg.url, SUPABASE_SERVICE_ROLE_KEY: cfg.key, ...VAPID })
+  r = mockRes()
+  await pt.default({ method: 'POST', headers: { 'x-forwarded-for': '203.0.113.78', origin: 'https://evil.example', host: 'liquidity-radar-seven.vercel.app' } }, r)
+  ok(r.statusCode === 403, 'push-test: foreign origin refused')
+  mockFetch({ [cfg.url + '/auth/v1/user']: authUser(401, { msg: 'bad jwt' }) })
+  r = mockRes()
+  await pt.default({ method: 'POST', headers: { ...same, authorization: 'Bearer forged' } }, r, { sender })
+  ok(r.statusCode === 401 && JSON.parse(r.body).error === 'sign_in', 'push-test: a token Supabase rejects → 401')
+  mockFetch({
+    [cfg.url + '/auth/v1/user']: authUser(200, { id: 'u1' }),
+    [subsUrl]: async () => new Response(JSON.stringify([{ endpoint: 'https://push.example/one', p256dh: 'p', auth: 'a' }]), { status: 200 }),
+  })
+  sent.length = 0
+  r = mockRes()
+  await pt.default({ method: 'POST', headers: { ...same, authorization: 'Bearer good' } }, r, { sender })
+  ok(r.statusCode === 200 && JSON.parse(r.body).sent === 1 && sent.length === 1, 'push-test: signed-in POST sends one test push: ' + r.body)
+  for (const k of ['SUPABASE_URL', 'SUPABASE_SERVICE_ROLE_KEY', ...Object.keys(VAPID)]) delete process.env[k]
   Object.assign(process.env, saved)
 }
 

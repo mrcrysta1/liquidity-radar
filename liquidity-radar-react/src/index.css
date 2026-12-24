@@ -5107,6 +5107,7 @@ html[data-palette="glass"] .acct-card{background:linear-gradient(145deg,rgba(255
 .scr-card{padding:14px}
 .sc-toolbar{display:flex;flex-direction:column;gap:10px;margin-bottom:10px}
 .sc-presets{display:flex;flex-wrap:wrap;gap:6px}
+.sc-views{display:flex;gap:6px;margin-bottom:10px}
 .sc-chip{font:inherit;font-size:var(--text-sm);font-weight:600;padding:5px 11px;border-radius:999px;border:1px solid var(--border);background:var(--sunk-1);color:var(--muted);cursor:pointer;transition:color .15s,background-color .15s,border-color .15s}
 .sc-chip:hover{border-color:var(--border2);color:var(--txt)}
 .sc-chip.on{background:rgb(var(--pRGB)/.14);border-color:rgb(var(--pRGB)/.5);color:var(--primary)}

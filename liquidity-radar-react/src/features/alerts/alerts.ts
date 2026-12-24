@@ -26,6 +26,7 @@ import { isRateLimited } from '../../api/rateLimit'
 import { COINS } from '../../constants/market'
 import { isInstrument } from '../../constants/instruments'
 import { isSynthetic } from '../../services/syntheticSymbol'
+import { serverJudged } from './serverJudged'
 import { symOf, watchList } from '../favorites/favorites'
 import { tscTitle } from '../../services/tscMath'
 import { isNativeApp } from '../../nativeDetect'
@@ -750,6 +751,9 @@ function ruleRow(r: AlertRule): string {
     (r.expires ? ' · until ' + new Date(r.expires).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '') +
     (r.webhook ? ' · webhook' : '') +
     (r.triggerCount ? ' · fired ' + r.triggerCount + '×' : '') +
+    // Price/technical rules on Binance markets are also judged by the server
+    // (background alerts, features/alerts/webPush.ts); the rest are in-app only.
+    (!isNativeApp && serverJudged(r) ? ' · <span title="Also judged on the server while this tab is closed, when Background alerts are on">server</span>' : '') +
     '</span>'
   const what =
     r.kind === 'cond'

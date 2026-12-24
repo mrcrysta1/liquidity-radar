@@ -37,7 +37,8 @@
     "lightweight-charts": "^5.2.1",
     "matter-js": "^0.20.0",
     "react": "^19.2.8",
-    "react-dom": "^19.2.8"
+    "react-dom": "^19.2.8",
+    "web-push": "^4.0.0"
   },
   "devDependencies": {
     "@capacitor/cli": "^9.0.0",
