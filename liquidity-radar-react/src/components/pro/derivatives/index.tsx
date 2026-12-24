@@ -1,9 +1,9 @@
 // Pro Desk section: Derivatives. A CoinGlass-style board for one coin:
 // cross-exchange funding (with arb spread), open interest by venue,
-// long/short and taker ratios, basis, and OI vs price with a regime line.
+// long/short and taker ratios, basis, OI vs price with a regime line, and
+// the history cards (funding heatmap, OI by exchange, long/short) in history.tsx.
 // Every number comes from a free public API and is labelled with its source.
 import { useMemo, useState } from 'react'
-import type { ReactNode } from 'react'
 import {
   fetchBasis,
   fetchFundings,
@@ -27,7 +27,9 @@ import {
 import type { FundingRow } from '../../../features/pro/derivatives/derivMath'
 import { contractNote, fmtPrice, normalizeCoin, venueSymbols } from '../../../features/pro/derivatives/symbols'
 import { usePoll } from '../../../features/pro/derivatives/usePoll'
-import type { PollState } from '../../../features/pro/derivatives/usePoll'
+import { Card, Status } from './bits'
+import { signCls } from './fmt'
+import { FundingHeatmap, LsHistoryCard, OiHistoryCard } from './history'
 import './derivatives.css'
 
 const PRESETS = ['BTC', 'ETH', 'SOL', 'XRP', 'DOGE', 'BNB']
@@ -44,27 +46,6 @@ const TOP = [
 const FAST_MS = 60_000
 const SLOW_MS = 300_000
 
-const hhmm = (t: number) => new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-
-function Status<T>({ st, what }: { st: PollState<T>; what: string }) {
-  if (st.loading) return <div className="deriv-status">Loading {what}…</div>
-  if (st.error && st.data == null) return <div className="deriv-status deriv-err">Couldn't load {what} — retrying</div>
-  if (st.error) return <div className="deriv-status deriv-stale">Stale — last update failed, showing {hhmm(st.at)} data</div>
-  return <div className="deriv-status">Updated {hhmm(st.at)}</div>
-}
-
-function Card({ title, src, children }: { title: string; src: string; children: ReactNode }) {
-  return (
-    <section className="card deriv-card">
-      <header className="deriv-head">
-        <h3>{title}</h3>
-        <span className="deriv-src">{src}</span>
-      </header>
-      {children}
-    </section>
-  )
-}
-
 function Spark({ pts, w = 120, h = 28, cls = 'deriv-line' }: { pts: number[]; w?: number; h?: number; cls?: string }) {
   const d = sparkPath(pts, w, h)
   if (!d) return <span className="deriv-dim">—</span>
@@ -75,7 +56,6 @@ function Spark({ pts, w = 120, h = 28, cls = 'deriv-line' }: { pts: number[]; w?
   )
 }
 
-const signCls = (v: number) => (v > 0 ? 'pro-up' : v < 0 ? 'pro-down' : '')
 
 // ---------------------------------------------------------------------------
 
@@ -362,6 +342,11 @@ export function DerivativesPanel() {
         <SentimentCards coin={coin} />
         <BasisCard coin={coin} />
       </div>
+      <div className="pro-grid">
+        <OiHistoryCard coin={coin} />
+        <LsHistoryCard coin={coin} />
+      </div>
+      <FundingHeatmap />
     </div>
   )
 }
