@@ -27,6 +27,8 @@ import {
 import type { AlertCond, AlertKind } from '../../features/alerts'
 import { CONDS_BY_KIND, TECH_CONDS, condLabel, isTscCond, tscGradeLabel } from '../../features/alerts/rules'
 import type { AlertFreq, TechCond } from '../../features/alerts/rules'
+import { ALL_SYMBOLS, DERIV_COOLDOWN_MIN, LIQ_SIDES, LIQ_WINDOWS, OI_WINDOWS } from '../../features/alerts/derivRules'
+import type { LiqSide } from '../../features/alerts/derivRules'
 import { alertSoundOn, requestNativeNotify, setAlertSound } from '../../features/alerts/nativeNotify'
 import { isNativeApp } from '../../nativeDetect'
 import {
@@ -53,7 +55,7 @@ const TSC_GRADES: Array<[string, string]> = [
   ['50', 'Grades 100% + 50%'],
   ['1', 'All grades (incl. weak)'],
 ]
-const COOLDOWNS = [0, 1, 5, 15, 60, 240]
+const COOLDOWNS = [0, 1, 5, 15, 30, 60, 240]
 const FREQ_LABEL: Record<AlertFreq, string> = {
   once: 'Only once',
   bar: 'Once per bar',
@@ -65,9 +67,15 @@ const KIND_LABEL: Record<AlertKind, string> = {
   technical: 'Technical',
   cond: 'Conditions',
   watchlist: 'Watchlist',
+  deriv: 'Derivatives',
 }
+const LIQ_SIDE_LABEL: Record<LiqSide, string> = { any: 'Longs + shorts', long: 'Longs liquidated', short: 'Shorts liquidated' }
 
 function valueHint(c: AlertCond): string {
+  if (c.startsWith('funding')) return 'Funding % / 8h (0.05)'
+  if (c.startsWith('oi_')) return 'OI change % (3)'
+  if (c === 'liq_total') return 'Total $ (1000000)'
+  if (c.startsWith('ls_')) return 'Long/short ratio (2)'
   if (c.startsWith('ema')) return 'Fast EMA (9)'
   if (c.includes('sma')) return 'SMA length (50)'
   if (c.startsWith('macd')) return '—'
@@ -326,6 +334,10 @@ export function AlertsModal() {
   const [message, setMessage] = useState('')
   const [webhook, setWebhook] = useState('')
   const [rows, setRows] = useState<Row[]>([newRow()])
+  // Derivatives: the window (OI change / liquidations), liquidated side, all symbols.
+  const [win, setWin] = useState(15)
+  const [liqSide, setLiqSide] = useState<LiqSide>('any')
+  const [allSyms, setAllSyms] = useState(false)
   const [picks, setPicks] = useState<Picks>({ outputs: [], pine: [], lines: [], selLines: [] })
   const boxRef = useRef<HTMLDivElement>(null)
 
@@ -362,7 +374,12 @@ export function AlertsModal() {
   const shown: AlertCond = watchTech ? tech : cond
   const needsValue = kind !== 'cond' && !shown.startsWith('macd')
   const hasValue2 =
-    kind !== 'cond' && (shown.startsWith('ema') || shown.startsWith('move') || shown === 'count_above_pct')
+    kind !== 'cond' && kind !== 'deriv' && (shown.startsWith('ema') || shown.startsWith('move') || shown === 'count_above_pct')
+  const isDeriv = kind === 'deriv'
+  const derivWins = !isDeriv ? null : cond === 'liq_total' ? LIQ_WINDOWS : cond === 'oi_rise' || cond === 'oi_drop' ? OI_WINDOWS : null
+  /** The picked window, or the list's 15 m / 5 m default when it is not one of this condition's. */
+  const winOk = derivWins ? (derivWins.includes(win) ? win : derivWins[1]) : undefined
+  const liqAll = isDeriv && cond === 'liq_total' && allSyms
   const barBased = kind === 'technical' || kind === 'cond' || watchTech
   const freqs: AlertFreq[] = barBased ? ['once', 'bar', 'close', 'every'] : ['once', 'every']
 
@@ -372,6 +389,11 @@ export function AlertsModal() {
     setValue('')
     setValue2('')
     if (!['once', 'every'].includes(freq) && k !== 'technical' && k !== 'cond') setFreq('once')
+    // Derivatives alerts repeat by default, at most every 30 min.
+    if (k === 'deriv') {
+      setFreq('every')
+      setCooldown(DERIV_COOLDOWN_MIN)
+    }
     if (k === 'cond') setPicks(readPicks())
   }
 
@@ -410,11 +432,11 @@ export function AlertsModal() {
     const pineMsg = isCond && !message.trim() ? pineMessage(conds!, picks) : ''
     const err = addRule({
       kind,
-      sym: kind === 'watchlist' ? undefined : isCond ? state.symbol : sym,
+      sym: kind === 'watchlist' ? undefined : isCond ? state.symbol : liqAll ? ALL_SYMBOLS : sym,
       tf: barBased ? (isCond ? state.tf : tf) : undefined,
       condition: cond,
       value: v,
-      value2: hasValue2 && value2.trim() !== '' ? Number(value2) : undefined,
+      value2: winOk ?? (hasValue2 && value2.trim() !== '' ? Number(value2) : undefined),
       once: eff === 'once',
       freq: eff,
       cooldownMin: eff === 'every' ? cooldown : undefined,
@@ -423,6 +445,7 @@ export function AlertsModal() {
       webhook: webhook.trim() || undefined,
       tech: watchTech ? tech : undefined,
       conds,
+      liqSide: isDeriv && cond === 'liq_total' ? liqSide : undefined,
     })
     if (err) {
       showToast(err)
@@ -432,7 +455,7 @@ export function AlertsModal() {
     if (isNativeApp) void requestNativeNotify().then(() => renderAlerts())
     showToast(
       'Alert set: ' +
-        (kind === 'watchlist' ? 'watchlist' : isCond ? state.symbol : sym.toUpperCase()) +
+        (kind === 'watchlist' ? 'watchlist' : isCond ? state.symbol : liqAll ? 'all symbols' : sym.toUpperCase()) +
         ' ' +
         (isCond ? rows.length + ' condition' + (rows.length > 1 ? 's' : '') : condLabel(shown)) +
         (needsValue ? ' ' + (tsc ? tscGradeLabel(v) : value) : ''),
@@ -470,14 +493,16 @@ export function AlertsModal() {
           </button>
         </div>
         <div className="modal-body">
-          <div className="al-kinds" role="tablist" aria-label="Alert type">
-            {(['price', 'technical', 'cond', 'watchlist'] as AlertKind[]).map((k) => (
+          {/* Five tabs: wrap onto a second row on a phone rather than clip the labels. */}
+          <div className="al-kinds" role="tablist" aria-label="Alert type" style={{ flexWrap: 'wrap' }}>
+            {(['price', 'technical', 'cond', 'watchlist', 'deriv'] as AlertKind[]).map((k) => (
               <button
                 key={k}
                 type="button"
                 role="tab"
                 aria-selected={kind === k}
                 className={'al-kind' + (kind === k ? ' on' : '')}
+                style={{ minWidth: 'max-content' }}
                 onClick={() => pickKind(k)}
               >
                 {KIND_LABEL[k]}
@@ -517,6 +542,8 @@ export function AlertsModal() {
                 <span className="al-wl" title={watchList().join(', ')}>
                   All favourites ({watchList().length})
                 </span>
+              ) : liqAll ? (
+                <span className="al-wl">All Binance perps</span>
               ) : (
                 <CoinPicker
                   value={sym}
@@ -561,6 +588,49 @@ export function AlertsModal() {
                   {TECH_CONDS.map((c) => (
                     <option key={c} value={c}>
                       {condLabel(c)}
+                    </option>
+                  ))}
+                </select>
+              )}
+              {isDeriv && cond === 'liq_total' && (
+                <select
+                  className="pf-input"
+                  value={allSyms ? 'all' : 'one'}
+                  onChange={(e) => setAllSyms(e.target.value === 'all')}
+                  style={{ flex: '0 1 120px' }}
+                  aria-label="Liquidations on"
+                >
+                  <option value="one">This symbol</option>
+                  <option value="all">All symbols</option>
+                </select>
+              )}
+              {isDeriv && cond === 'liq_total' && (
+                <select
+                  className="pf-input"
+                  value={liqSide}
+                  onChange={(e) => setLiqSide(e.target.value as LiqSide)}
+                  style={{ flex: '1 1 130px' }}
+                  aria-label="Liquidated side"
+                >
+                  {LIQ_SIDES.map((x) => (
+                    <option key={x} value={x}>
+                      {LIQ_SIDE_LABEL[x]}
+                    </option>
+                  ))}
+                </select>
+              )}
+              {derivWins && (
+                <select
+                  className="pf-input"
+                  value={winOk}
+                  onChange={(e) => setWin(Number(e.target.value))}
+                  style={{ flex: '0 0 82px' }}
+                  aria-label="Window"
+                  title="Measured over the last N minutes"
+                >
+                  {derivWins.map((m) => (
+                    <option key={m} value={m}>
+                      {'in ' + (m >= 60 ? m / 60 + 'h' : m + 'm')}
                     </option>
                   ))}
                 </select>
@@ -713,6 +783,15 @@ export function AlertsModal() {
             )}
           </div>
           <div style={{ marginTop: '8px', fontSize: '11px', color: 'var(--dim)' }}>
+            {isDeriv && (
+              <>
+                Derivatives: Binance USDⓈ-M funding (normalised to % per 8h), open interest in contracts and
+                the all-accounts long/short ratio, polled every 60 s only while such an alert is on; an OI
+                change needs that much history first. Liquidations come from Binance&apos;s forceOrder
+                stream (at most one print per symbol per second, so totals are a lower bound) and count
+                from when the alert is on.{' '}
+              </>
+            )}
             {isNativeApp
               ? 'Alerts ring and vibrate while the app is open or recently used; Android stops a closed app. '
               : ''}
