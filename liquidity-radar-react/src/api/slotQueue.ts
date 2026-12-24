@@ -28,10 +28,13 @@ export function isStaleRequest(e: unknown): boolean {
   return e instanceof Error && e.name === 'StaleRequestError'
 }
 
-export type SlotPriority = 'high' | 'normal'
+export type SlotPriority = 'high' | 'normal' | 'low'
 
 export interface SlotRequest {
-  /** 'high' jumps every queued 'normal' request. Default 'normal'. */
+  /**
+   * 'high' jumps every queued 'normal' request; 'low' (background scans such
+   * as the Pro Desk heatmap's 160 klines) waits behind both. Default 'normal'.
+   */
   priority?: SlotPriority
   /** Checked when the request's turn comes; true drops it without spending a slot. */
   isStale?: () => boolean
@@ -66,17 +69,18 @@ export function createSlotQueue(
 ): SlotQueue {
   const high: Entry[] = []
   const normal: Entry[] = []
+  const low: Entry[] = []
   let last = -Infinity
   let armed = false
 
   function next(): Entry | undefined {
-    return high.shift() ?? normal.shift()
+    return high.shift() ?? normal.shift() ?? low.shift()
   }
 
   function pump(): void {
     armed = false
     for (;;) {
-      if (!high.length && !normal.length) return
+      if (!high.length && !normal.length && !low.length) return
       const wait = last + gapMs - now()
       if (wait > 0) {
         armed = true
@@ -101,10 +105,11 @@ export function createSlotQueue(
       return new Promise<void>((resolve, reject) => {
         const e: Entry = { isStale: req.isStale, resolve, reject }
         if (req.priority === 'high') high.push(e)
+        else if (req.priority === 'low') low.push(e)
         else normal.push(e)
         if (!armed) pump()
       })
     },
-    pending: () => high.length + normal.length,
+    pending: () => high.length + normal.length + low.length,
   }
 }

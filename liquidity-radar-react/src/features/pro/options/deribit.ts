@@ -1,11 +1,20 @@
 // Deribit public API (free, no key, CORS open) for the Options section.
 // Everything goes through jget so calls show up in the data-source monitor.
+// The book summary (~0.5 MB) is also read by the dashboard's Pro tile, so it
+// goes through the shared TTL cache.
 import { jget } from '../../../api/client'
+import { cachedGet } from '../shared/cache'
 import { parseBookSummary, parseSeries, type OptionRow } from './optionsMath'
 
 export type OptCurrency = 'BTC' | 'ETH'
 
-const BASE = 'https://www.deribit.com/api/v2/public/'
+export const BASE = 'https://www.deribit.com/api/v2/public/'
+/** Half the section's 60 s poll: a caller never gets an answer older than its own clock. */
+export const BOOK_TTL_MS = 30_000
+
+/** The raw get_book_summary_by_currency answer for one currency, once per 30 s app-wide. */
+export const fetchBookSummaryRaw = (currency: OptCurrency): Promise<unknown> =>
+  cachedGet(BASE + 'get_book_summary_by_currency?currency=' + currency + '&kind=option', BOOK_TTL_MS, 15000)
 
 // Deribit wraps every answer as { result }; an error answer has { error }.
 function result(raw: unknown): unknown {
@@ -23,7 +32,7 @@ export type OptionsSnapshot = {
 // The option book (~1k rows for BTC) plus the index price. Heavy: poll >= 60s.
 export async function fetchOptionsSnapshot(currency: OptCurrency): Promise<OptionsSnapshot> {
   const [book, idx] = await Promise.all([
-    jget(BASE + 'get_book_summary_by_currency?currency=' + currency + '&kind=option', 15000),
+    fetchBookSummaryRaw(currency),
     jget(BASE + 'get_index_price?index_name=' + currency.toLowerCase() + '_usd'),
   ])
   const rows = parseBookSummary(result(book))

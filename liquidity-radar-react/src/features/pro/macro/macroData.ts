@@ -1,8 +1,11 @@
 // Pro Desk / Macro: fetchers for the macro cards. Every source is free, public
 // and keyless. Answers are cached per module for a TTL, so flipping between
 // Pro Desk sub-tabs does not refetch (CoinGecko's free tier is tight, and the
-// DefiLlama answers are megabytes).
+// DefiLlama answers are megabytes). The cache is the Pro Desk's shared one
+// (features/pro/shared/cache), so the dashboard tile's premium read and the
+// Macro card's share one pair of ticker calls.
 import { jget } from '../../../api/client'
+import { cached as sharedCached } from '../shared/cache'
 import { coinbasePremium, mergeKlineCloses, pushRolling } from './macroMath'
 import {
   parseDex,
@@ -41,19 +44,8 @@ export const EVERY = {
   premium: 30_000,
 } as const
 
-const cache = new Map<string, { at: number; val: Promise<unknown> }>()
-
 /** Runs `fn` at most once per `ttl`; a failure is not cached. */
-function cached<T>(key: string, ttl: number, fn: () => Promise<T>): Promise<T> {
-  const hit = cache.get(key)
-  if (hit && Date.now() - hit.at < ttl) return hit.val as Promise<T>
-  const val = fn()
-  cache.set(key, { at: Date.now(), val })
-  val.catch(() => {
-    if (cache.get(key)?.val === val) cache.delete(key)
-  })
-  return val
-}
+const cached = <T>(key: string, ttl: number, fn: () => Promise<T>): Promise<T> => sharedCached('macro:' + key, ttl, fn)
 
 /** Throws instead of returning an empty shape, so the card shows its error state. */
 function must<T>(v: T | null, what: string): T {
@@ -115,12 +107,16 @@ let premiumHist: PremiumTick[] = []
 
 export const premiumHistory = (): readonly PremiumTick[] => premiumHist
 
-export async function loadPremium(): Promise<readonly PremiumTick[]> {
-  const [cbRaw, bnRaw] = await Promise.all([jget(URLS.coinbase, 8000), jget(URLS.binance, 8000)])
-  const cb = parsePrice(cbRaw)
-  const bn = parsePrice(bnRaw)
-  const pct = cb != null && bn != null ? coinbasePremium(cb, bn) : null
-  if (cb == null || bn == null || pct == null) throw new Error('bad ticker answer')
-  premiumHist = pushRolling(premiumHist, { t: Date.now(), cb, bn, pct }, HIST_MAX)
-  return premiumHist
-}
+/** Shorter than the 30 s card poll, so every card tick is a real sample; the tile's 2-min read piggybacks. */
+const PREMIUM_TTL_MS = 10_000
+
+export const loadPremium = (): Promise<readonly PremiumTick[]> =>
+  cached('premium', PREMIUM_TTL_MS, async () => {
+    const [cbRaw, bnRaw] = await Promise.all([jget(URLS.coinbase, 8000), jget(URLS.binance, 8000)])
+    const cb = parsePrice(cbRaw)
+    const bn = parsePrice(bnRaw)
+    const pct = cb != null && bn != null ? coinbasePremium(cb, bn) : null
+    if (cb == null || bn == null || pct == null) throw new Error('bad ticker answer')
+    premiumHist = pushRolling(premiumHist, { t: Date.now(), cb, bn, pct }, HIST_MAX)
+    return premiumHist
+  })

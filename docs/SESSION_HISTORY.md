@@ -26,6 +26,22 @@ Entry format:
 
 ---
 
+## 2026-12-24 — Pro Desk: request audit, shared cache, smoke + render tests
+- Asked: audit every Pro Desk / tile network call, dedupe repeats with a
+  shared TTL cache, keep the heatmap scan from starving the chart, add Pro
+  Desk coverage to the smoke test and a render test per section.
+- Done (branch fix/pro-perf-tests): src/features/pro/shared/{cache,
+  hyperliquid,binance}.ts used by derivatives/perps/heatmaps/options/macro/
+  liqmap fetchers and the tile (names unchanged); slot queue gained a `low`
+  tier, heatmap klines use it; scripts/smoke.mjs opens the Pro Desk and
+  clicks all 9 sections (rendered + no ErrorBoundary, data not required);
+  9 × src/components/pro/<id>/index.test.tsx + cache + slotQueue tests.
+- Numbers: docs/research/pro-desk-requests-2026-12-24.md — in an 18 s
+  sub-tab sweep the shared calls went 19 → 6 (Binance weight 144 → 51);
+  smoke 14/14 PASS in 36 s (+16 s for the Pro step); vitest 550/550.
+- Open: PR to master; tile's limit=25/1 futures/data URLs still differ from
+  the section's limit=48 ones (weight-free, left alone).
+
 ## 2026-12-20 — Bot: correlation-aware heat cap (measured, off by default)
 - Asked: the 24 coins move with BTC, so 4 open longs are nearly one bet;
   design a correlation-aware cap, measure it on F1's history (2018→now,

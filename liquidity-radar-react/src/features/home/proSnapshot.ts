@@ -8,7 +8,6 @@ import { binanceInterval, extremeFunding, latestLongShort, nearestWeekly, oiChan
 import type { ExtremeFunding, LongShort, OiChange } from './proSnapshotMath'
 
 const FAPI = 'https://fapi.binance.com'
-const DERIBIT = 'https://www.deribit.com/api/v2/public/'
 
 export type BtcFunding = { rate8h: number; apr: number; intervalH: number }
 export type MaxPainRow = { expiry: string; strike: number; pcOi: number | null }
@@ -34,9 +33,12 @@ async function loadFunding(): Promise<{ btc: BtcFunding | null; extreme: Extreme
     import('../pro/derivatives/api'),
     import('../pro/derivatives/derivMath'),
   ])
+  // Both answers are shared with the Derivatives section through the Pro
+  // Desk cache (features/pro/shared), so an open desk costs the tile nothing.
+  const { cachedGet } = await import('../pro/shared/cache')
   const [hl, prem] = await Promise.allSettled([
     api.fetchFundings(),
-    jget(`${FAPI}/fapi/v1/premiumIndex?symbol=BTCUSDT`),
+    cachedGet(`${FAPI}/fapi/v1/premiumIndex?symbol=BTCUSDT`, 30_000),
   ])
   const rows = hl.status === 'fulfilled' ? hl.value : []
   let btc: BtcFunding | null = null
@@ -52,10 +54,9 @@ async function loadFunding(): Promise<{ btc: BtcFunding | null; extreme: Extreme
 
 async function loadMaxPain(): Promise<MaxPainRow> {
   if (optionsCache && Date.now() - optionsCache.at < OPTIONS_TTL) return optionsCache.row
-  const m = await import('../pro/options/optionsMath')
-  const raw = (await jget(DERIBIT + 'get_book_summary_by_currency?currency=BTC&kind=option', 15000)) as {
-    result?: unknown
-  }
+  const [m, d] = await Promise.all([import('../pro/options/optionsMath'), import('../pro/options/deribit')])
+  // Same cached read as the Options section's, so an open Options tab makes this free.
+  const raw = (await d.fetchBookSummaryRaw('BTC')) as { result?: unknown }
   const rows = m.parseBookSummary(raw?.result)
   const exp = nearestWeekly(m.listExpiries(rows, Date.now()))
   const mp = exp ? m.maxPain(m.oiByStrike(rows.filter((r) => r.expiryCode === exp.code))) : null

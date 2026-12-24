@@ -68,6 +68,16 @@ const server = http.createServer((req, res) => {
 })
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+/** Polls `fn` in the page every 250 ms until `ok(value)` or `ms` is up; returns the last value. */
+async function waitFor(page, fn, ok, ms, arg) {
+  const until = Date.now() + ms
+  let v
+  for (;;) {
+    v = await page.evaluate(fn, arg)
+    if (ok(v) || Date.now() >= until) return v
+    await sleep(250)
+  }
+}
 const results = {}
 const jsErrors = []
 const allLogs = []
@@ -176,6 +186,43 @@ server.listen(PORT, async () => {
       active: document.querySelector('.tab-section.active')?.id,
       fxRows: document.querySelectorAll('#forexList .fx-row, #forexList .fx').length,
     }))
+
+    // Pro Desk: open it, click every section tab and check each one mounts a
+    // card without tripping its ErrorBoundary. "Rendered and no crash", never
+    // "has data": CI runners in the US get HTTP 451 from Binance, so a section
+    // is allowed (expected, even) to show its error state here.
+    await page.evaluate(() => window.switchTab('pro'))
+    const proTabs = await waitFor(
+      page,
+      () => [...document.querySelectorAll('#tab-pro .pro-tabs [role="tab"]')].map((b) => b.textContent.trim()),
+      (tabs) => tabs.length > 0,
+      10000,
+    )
+    results.pro = { tabs: proTabs || [], sections: [] }
+    for (let i = 0; i < (proTabs || []).length; i++) {
+      await page.evaluate((k) => document.querySelectorAll('#tab-pro .pro-tabs [role="tab"]')[k].click(), i)
+      // The section body is lazy: wait for its Suspense fallback to go, then
+      // give the first fetches a moment to land or fail.
+      const label = proTabs[i]
+      const mounted = await waitFor(
+        page,
+        (l) => !document.querySelector('#tab-pro .pro-empty')?.textContent.startsWith('Loading ' + l),
+        (ok) => ok === true,
+        8000,
+        label,
+      )
+      await sleep(1200)
+      const probe = await page.evaluate(() => {
+        const root = document.querySelector('#tab-pro .pro-desk')
+        const boundary = root?.querySelector('.eb') != null
+        const cards = root ? root.querySelectorAll('.card').length : 0
+        // The body comes right after the sub-title; its first words say which state it is in.
+        const body = root?.querySelector('.pro-sub')?.nextElementSibling
+        const text = (body?.textContent || '').replace(/\s+/g, ' ').slice(0, 80)
+        return { boundary, cards, text }
+      })
+      results.pro.sections.push({ label, mounted: mounted === true, ...probe })
+    }
   } catch (e) {
     results.fatal = String(e && e.message)
   } finally {
@@ -209,6 +256,12 @@ server.listen(PORT, async () => {
     ['window globals exposed', Object.values(results.globals || {}).every((t) => t === 'function')],
     ['signal tab activates', results.signalsActive === 'tab-signals'],
     ['analysis tab activates', results.analysis?.active === 'tab-analysis'],
+    ['pro desk opens with its section tabs', (results.pro?.tabs.length ?? 0) >= 9],
+    [
+      'pro desk: every section renders a card, none crashes',
+      (results.pro?.sections.length ?? 0) >= 9 &&
+        results.pro.sections.every((s) => s.mounted && s.cards >= 1 && !s.boundary),
+    ],
     ['no app-level js errors', jsErrors.length === 0],
   ]
   console.log('--- verdict ---')
