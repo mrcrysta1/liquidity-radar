@@ -2,8 +2,14 @@
 // TradingView-style. Rows come from the shared ticker poll; indicator columns
 // load lazily for the rows on screen (features/screener/data). Clicking a row
 // opens that coin on the Charts tab; the star adds it to the favourites.
-import { useEffect, useState } from 'react'
+// A second view, the Pine Screener (lazy chunk), runs a Pine script across a
+// universe of symbols; a `lr-pine-screener` window event (detail: { script,
+// inputs }) opens it with that script.
+import { lazy, Suspense, useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
+import { Loading } from '../common/State'
+import { storageGetRaw, storageSetRaw } from '../../services/storage'
+import type { PineHandoff } from './PineScreener'
 import { CoinBadge } from '../common/CoinBadge'
 import { Empty, ErrorState } from '../common/State'
 import { Sk } from '../home/Skeleton'
@@ -39,6 +45,9 @@ import {
 } from '../../features/screener/logic'
 
 const TABS = ['screener'] as const
+const VIEW_KEY = 'lr-screenerView'
+type View = 'market' | 'pine'
+const PineScreener = lazy(() => import('./PineScreener').then((m) => ({ default: m.PineScreener })))
 
 const COLS: Array<{ key: SortKey; label: string; title: string; tech?: boolean }> = [
   { key: 'sym', label: 'Symbol', title: 'Coin' },
@@ -180,6 +189,46 @@ function SkeletonRows({ n }: { n: number }) {
 }
 
 export function Screener() {
+  const [view, setView] = useState<View>(() => (storageGetRaw(VIEW_KEY) === 'pine' ? 'pine' : 'market'))
+  const [handoff, setHandoff] = useState<PineHandoff | null>(null)
+  useEffect(() => {
+    const onHandoff = (e: Event) => {
+      const d = (e as CustomEvent<PineHandoff>).detail
+      if (d && typeof d.script === 'string') {
+        setHandoff({ script: d.script, inputs: d.inputs })
+        setView('pine')
+      }
+    }
+    window.addEventListener('lr-pine-screener', onHandoff)
+    return () => window.removeEventListener('lr-pine-screener', onHandoff)
+  }, [])
+  const pickView = (v: View) => {
+    setView(v)
+    storageSetRaw(VIEW_KEY, v)
+  }
+  const tabs = (
+    <div className="sc-views" role="tablist" aria-label="Screener view">
+      <button type="button" role="tab" className={'sc-chip' + (view === 'market' ? ' on' : '')} aria-selected={view === 'market'} onClick={() => pickView('market')}>
+        Market
+      </button>
+      <button type="button" role="tab" className={'sc-chip' + (view === 'pine' ? ' on' : '')} aria-selected={view === 'pine'} onClick={() => pickView('pine')}>
+        Pine Screener
+      </button>
+    </div>
+  )
+  if (view === 'pine')
+    return (
+      <div className="card scr-card">
+        {tabs}
+        <Suspense fallback={<Loading />}>
+          <PineScreener handoff={handoff} />
+        </Suspense>
+      </div>
+    )
+  return <MarketScreener tabs={tabs} />
+}
+
+function MarketScreener({ tabs }: { tabs: ReactNode }) {
   useTick(3000, TABS)
   useTechVersion()
   const favs = useFavorites()
@@ -221,6 +270,7 @@ export function Screener() {
 
   return (
     <div className="card scr-card">
+      {tabs}
       <div className="sc-toolbar">
         <div className="sc-presets" role="group" aria-label="Presets">
           {PRESETS.map((p) => (

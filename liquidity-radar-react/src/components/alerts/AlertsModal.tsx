@@ -9,7 +9,7 @@
 // against a value, another series, or a drawing's line / channel — or a Pine
 // script's alertcondition(). It is tied to the charted symbol and interval,
 // since that is where the indicators and drawings it reads live.
-import { useEffect, useRef, useState } from 'react'
+import { Suspense, lazy, useEffect, useRef, useState } from 'react'
 import type { MouseEvent } from 'react'
 import { state } from '../../services/store'
 import { closeModal, showToast } from '../../utils/dom'
@@ -47,6 +47,9 @@ import { chartOutputs, chartPineConditions } from '../../features/alerts/condRun
 import type { OutputPick, PinePick } from '../../features/alerts/condRuntime'
 import { chartDrawings } from '../../features/charts/chartRender'
 import { CoinPicker } from '../chart/CoinPicker'
+
+// Background alerts (Web Push) for the website: its own chunk, loaded with the dialog's first open.
+const BackgroundAlertsCard = lazy(() => import('./BackgroundAlertsCard').then((m) => ({ default: m.BackgroundAlertsCard })))
 
 const TECH_TFS = ['1m', '5m', '15m', '30m', '45m', '1h', '4h', '1d']
 /** TSC rules: the lowest grade that fires (the rule's value). */
@@ -761,7 +764,8 @@ export function AlertsModal() {
               />
             </label>
             <div className="al-note">
-              Alerts are checked in this browser: they (and their webhooks) only fire while the app is open.
+              Alerts are checked in this browser: they (and their webhooks) only fire while the app is open —
+              except price and technical alerts, which the server also judges when Background alerts are on.
             </div>
           </details>
           <button id="alSubmit" className="tb-btn" style={{ width: '100%', marginTop: '2px' }} onClick={submit}>
@@ -782,6 +786,12 @@ export function AlertsModal() {
               </label>
             )}
           </div>
+          {/* The website: alerts while the tab is closed (the app has Firebase push instead). */}
+          {!isNativeApp && (
+            <Suspense fallback={null}>
+              <BackgroundAlertsCard compact />
+            </Suspense>
+          )}
           <div style={{ marginTop: '8px', fontSize: '11px', color: 'var(--dim)' }}>
             {isDeriv && (
               <>
