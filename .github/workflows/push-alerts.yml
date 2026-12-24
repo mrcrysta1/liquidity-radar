@@ -80,7 +80,7 @@ jobs:
           cache: npm
           cache-dependency-path: radar-worker/package-lock.json
       - if: steps.cfg.outputs.on == 'true'
-        name: Install (web-push: VAPID signing + payload encryption)
+        name: "Install (web-push for VAPID signing and payload encryption)"
         working-directory: radar-worker
         # Runtime dependencies only (pg, web-push); the FCM path still needs nothing but Node.
         run: npm ci --omit=dev --no-audit --no-fund
