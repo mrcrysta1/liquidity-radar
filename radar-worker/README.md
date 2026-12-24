@@ -307,23 +307,37 @@ Actions → "Bot self-test (testnet)" → Run workflow.
 ## Push alerts (phone notifications while the app is closed)
 
 `src/push.ts` judges every signed-in user's alerts (the ones the account sync
-saves in `user_settings`, key `lr_alerts_v1`) against Binance with the app's
-own rule code, and sends a Firebase Cloud Messaging push to each of their
-phones. Price and technical rules on Binance markets are judged; watchlist and
-chart-condition rules still ring only while the app runs.
+saves in `user_settings`, key `lr_alerts_v1`) with the app's own rule code,
+and sends a Firebase Cloud Messaging push to each of their phones. Every kind
+is judged on the server (`src/push/engine.ts` `whyAppOnly` is the single list
+of exceptions the app shows next to a rule):
+
+| kind        | data                                                          | notes |
+| ----------- | ------------------------------------------------------------- | ----- |
+| price       | Binance 24h ticker (+ 1m range between far-apart checks)      | |
+| technical   | 300 klines                                                    | |
+| cond        | 500 klines → indicators (`indicators/graph`) and Pine scripts (`pine/runtime`), `src/push/pine.ts` | Pine `alertcondition()`s are judged on the last **closed** bar; the script's message fills `{{ticker}}` etc. A failing script never fires: its error is kept in `push_alert_state.last_message` (prefix `⚠ `). Pine runs are capped per pass (`PUSH_PINE_MAX_RUNS`, 40) and shared out round-robin across users; one run serves every user on the same script and bars. |
+| deriv       | funding, OI change, long/short — `src/push/deriv.ts`           | Binance `fapi` first; on a US address (HTTP 451) the same coin from Hyperliquid `predictedFundings` (Binance's own predicted rate) / Bybit tickers, Bybit `account-ratio`, Hyperliquid `metaAndAssetCtxs`, units as `pro/derivatives/derivMath.ts`. OI buffers persist in `push_meta` key `deriv_oi`. Liquidation cascades stay app-only (live stream). |
+| watchlist   | the user's synced favourites (`lr-favCoins`, `lr-pinCoin`, `lr-watchlists`) → tickers or klines, `src/push/watch.ts` | "any symbol" rules remember the matched set in `push_alert_state.last_matched` (`sql/017`). |
 
 1. Supabase SQL editor: run `sql/014_push_alerts.sql` once (devices, per-rule
-   state, heartbeat; RLS on).
+   state, heartbeat; RLS on), then `sql/017_push_judge_all.sql` (the
+   `last_matched` column for watchlist rules).
 2. Env: `SUPABASE_URL` (or `VITE_WHALE_DB_URL`), `SUPABASE_SERVICE_ROLE_KEY`,
    and `FCM_SERVICE_ACCOUNT_B64` (base64 of the Firebase service-account JSON)
-   or `FCM_SERVICE_ACCOUNT_JSON`.
+   or `FCM_SERVICE_ACCOUNT_JSON`. Optional: `PINE_LIB_BASE` (site whose
+   `/api/pine-lib` relays TradingView libraries for scripts that `import`
+   them; default the production site), `PUSH_PINE_MAX_RUNS`,
+   `PUSH_PINE_MAX_MS` (per-script budget, 4000), `PUSH_FAPI_REST` /
+   `PUSH_BYBIT_REST` / `PUSH_HL_REST` (test stand-ins).
 3. `npm run push` (always on, a pass every 10 s) or `npm run push:once`. The
    GitHub workflow `push-alerts.yml` runs `--once` every 5 minutes as a
    fallback and skips itself while an always-on worker's heartbeat is fresh.
 
 Dead tokens (FCM `UNREGISTERED`) are deleted; a rule fires once per crossing
 or edge and honours its cooldown, and "once" rules are not fired again until
-the app has caught up.
+the app has caught up. A pass logs its data timings when it took over 5 s or
+left rules for the next pass (`skipped` in the pass summary).
 
 ## Development
 

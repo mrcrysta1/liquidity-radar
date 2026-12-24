@@ -77,6 +77,33 @@ export class Store {
     return out
   }
 
+  /**
+   * The synced favourites of users with watchlist rules (features/favorites:
+   * lr-favCoins, lr-pinCoin, lr-watchlists), still as the saved strings. Only
+   * these three keys travel, as with alerts(). PostgREST reads a hyphenated
+   * JSON key as written; the quoted spelling is the fallback should it not.
+   */
+  async prefs(userIds: string[]): Promise<Array<{ user_id: string; favs: string | null; pin: string | null; lists: string | null }>> {
+    type Row = { user_id: string; favs: string | null; pin: string | null; lists: string | null }
+    const out: Row[] = []
+    const q = (quoted: boolean) => {
+      const k = (name: string) => (quoted ? '"' + name + '"' : name)
+      return 'user_settings?select=user_id,favs:data->>' + k('lr-favCoins') + ',pin:data->>' + k('lr-pinCoin') + ',lists:data->>' + k('lr-watchlists')
+    }
+    for (let i = 0; i < userIds.length; i += 100) {
+      const ids = '&user_id=in.(' + userIds.slice(i, i + 100).map(encodeURIComponent).join(',') + ')'
+      let rows: unknown
+      try {
+        rows = await this.req(q(false) + ids)
+      } catch (e) {
+        if (!/HTTP 400/.test(String(e))) throw e
+        rows = await this.req(q(true).replace(/"/g, '%22') + ids)
+      }
+      if (Array.isArray(rows)) out.push(...(rows as Row[]))
+    }
+    return out
+  }
+
   async states(userIds: string[]): Promise<AlertState[]> {
     const out: AlertState[] = []
     for (let i = 0; i < userIds.length; i += 100) {
@@ -87,13 +114,35 @@ export class Store {
     return out
   }
 
+  /** sql/017 not run yet: last_matched is left out of saves (logged once). */
+  private noMatchedColumn = false
+
   async saveStates(rows: AlertState[]): Promise<void> {
     for (let i = 0; i < rows.length; i += 500) {
-      await this.req('push_alert_state?on_conflict=user_id,alert_id', {
-        method: 'POST',
-        prefer: 'resolution=merge-duplicates,return=minimal',
-        body: JSON.stringify(rows.slice(i, i + 500).map((r) => ({ ...r, updated_at: new Date().toISOString() }))),
-      })
+      const chunk = rows.slice(i, i + 500)
+      const body = (strip: boolean) =>
+        JSON.stringify(
+          chunk.map((r) => {
+            const row: Record<string, unknown> = { ...r, updated_at: new Date().toISOString() }
+            // The column exists only after sql/017; rows of other kinds never carry it.
+            if (strip || row.last_matched === undefined) delete row.last_matched
+            return row
+          }),
+        )
+      const post = (strip: boolean) =>
+        this.req('push_alert_state?on_conflict=user_id,alert_id', {
+          method: 'POST',
+          prefer: 'resolution=merge-duplicates,return=minimal',
+          body: body(strip),
+        })
+      try {
+        await post(this.noMatchedColumn)
+      } catch (e) {
+        if (this.noMatchedColumn || !/last_matched/.test(String(e))) throw e
+        this.noMatchedColumn = true
+        console.warn('[push] push_alert_state has no last_matched column: run radar-worker/sql/017_push_judge_all.sql (watchlist rules may re-fire until then)')
+        await post(true)
+      }
     }
   }
 
