@@ -72,11 +72,55 @@ import {
 import {
   SESSIONS,
   boxSlots,
+  equalLevels,
+  eqSeries,
   fairValueGaps,
   latestZones,
+  premiumDiscount,
   sessionSeries,
   structure,
 } from './smc.ts'
+import {
+  MA_KINDS,
+  RATING_TEXTS,
+  accDist,
+  alignExt,
+  alligator,
+  alma,
+  autoPitchfork,
+  balanceOfPower,
+  bbTrend,
+  chaikinOsc,
+  chandeKroll,
+  chopZone,
+  connorsRsi,
+  cvd,
+  dema,
+  easeOfMovement,
+  elderForce,
+  envelopes,
+  fractals,
+  klinger,
+  maOf,
+  mcginley,
+  median,
+  netVolume,
+  ppo,
+  pvt,
+  rvi,
+  smi,
+  smiErgodic,
+  technicalRatings,
+  tema,
+  trendStrength,
+  upDownVolume,
+  vixFix,
+  volumeOsc,
+  vwapAnchored,
+  woodiesCci,
+} from './mathExtra.ts'
+import type { ExtData } from './mathExtra'
+import { CANDLE_LABELS, CANDLE_TREND_RULES, candlePatterns } from './candlePatterns.ts'
 
 /** TSC indicator: the "Show grades" choices and the minimum grade of each. */
 const TSC_SHOW = ['100% only', '100% and 50%', 'All (incl. weak)']
@@ -109,8 +153,10 @@ export function showsIn(out: { display?: PlotDisplay }, where: DisplayPlace): bo
 }
 /** Value format of an indicator (Pine format.*): counts read as 1.2M, percents get a %. */
 export type ValueFormat = 'price' | 'volume' | 'percent'
-/** Volume Profile's range choices, by `mode` param value. */
-export const VP_RANGE_MODES = ['Visible range', 'Session', 'Fixed lookback']
+/** Volume Profile's range choices, by `mode` param value (see ./vprofile). */
+export const VP_RANGE_MODES = ['Visible range', 'Session', 'Fixed lookback', 'Periodic', 'Auto anchor']
+const VP_PERIODS = ['Day', 'Week', 'Month']
+const VP_ANCHORS = ['Highest high', 'Lowest low', 'Largest volume']
 
 export const SOURCES: Array<{ key: SourceKey; label: string }> = [
   { key: 'close', label: 'Close' },
@@ -186,7 +232,7 @@ export const valueOutputs = (def: IndicatorDef): OutputDef[] =>
 export interface IndicatorDef {
   id: string
   name: string
-  group: 'Moving averages' | 'Bands & channels' | 'Trend' | 'Oscillators' | 'Volatility' | 'Volume'
+  group: 'Moving averages' | 'Bands & channels' | 'Trend' | 'Oscillators' | 'Volatility' | 'Volume' | 'Price action'
   params: ParamDef[]
   outputs: OutputDef[]
   placement: 'overlay' | 'pane'
@@ -208,7 +254,9 @@ export interface IndicatorDef {
   /** No higher-timeframe input: drawings tied to the chart's own bars
    *  (ZigZag turns, patterns, trendlines, the volume profile). */
   noMtf?: boolean
-  compute(src: number[], candles: CandleFlat[], p: Record<string, number>): Record<string, Series>
+  /** An external series this indicator reads (./extFeed): 'oi' = open interest. */
+  ext?: 'oi'
+  compute(src: number[], candles: CandleFlat[], p: Record<string, number>, ext?: ExtData): Record<string, Series>
 }
 
 const L = (key: string, label: string, def: number, min = 1, max = 500): ParamDef => ({
@@ -323,7 +371,12 @@ export const INDICATORS: IndicatorDef[] = [
     name: 'VWAP (anchored)',
     group: 'Moving averages',
     params: [
-      { ...L('anchor', 'Reset', 1, 1, 3), options: ['', 'Daily', 'Weekly', 'Monthly'] },
+      {
+        ...L('anchor', 'Anchor', 1, 1, 7),
+        options: ['', 'Session', 'Week', 'Month', 'Quarter', 'Year', 'Decade', 'Bar (date below)'],
+      },
+      // A date as a plain number so the settings panel can take it: 20251201.
+      L('date', 'Anchor date (YYYYMMDD)', 0, 0, 21000000),
       M('bands', 'Bands (σ, 0 = off)', 0, 0, 4),
     ],
     outputs: [
@@ -333,7 +386,10 @@ export const INDICATORS: IndicatorDef[] = [
     ],
     placement: 'overlay',
     sourced: false,
-    compute: (_s, c, p) => vwapBands(c, p.anchor ?? 1, p.bands ?? 0),
+    compute: (_s, c, p) =>
+      (p.anchor ?? 1) <= 3
+        ? vwapBands(c, p.anchor ?? 1, p.bands ?? 0)
+        : vwapAnchored(c, p.anchor, p.bands ?? 0, p.date ?? 0),
   },
   {
     id: 'bb',
@@ -534,16 +590,24 @@ export const INDICATORS: IndicatorDef[] = [
     compute: (s, _c, p) => ({ v: rma(s, p.length) }),
   },
   {
+    // TradingView's MA Ribbon: one MA type, eight lengths (the old EMA
+    // Ribbon's 20 + 5·k defaults; a length of 0 leaves that line out).
     id: 'ribbon',
-    name: 'EMA Ribbon',
+    name: 'MA Ribbon',
     group: 'Moving averages',
-    params: [L('start', 'First length', 20), L('step', 'Step', 5, 1, 100)],
-    outputs: RIBBON.map((color, i) => ({ key: 'e' + i, label: 'EMA ' + (i + 1), color })),
+    params: [
+      { key: 'kind', label: 'MA type', default: 1, min: 0, max: MA_KINDS.length - 1, step: 1, options: MA_KINDS },
+      ...RIBBON.map((_, i) => L('l' + i, 'Length ' + (i + 1), 20 + i * 5, 0, 1000)),
+    ],
+    outputs: RIBBON.map((color, i) => ({ key: 'e' + i, label: 'MA ' + (i + 1), color })),
     placement: 'overlay',
     sourced: true,
-    compute: (s, _c, p) => {
+    compute: (s, c, p) => {
       const out: Record<string, Series> = {}
-      RIBBON.forEach((_, i) => (out['e' + i] = ema(s, p.start + i * p.step)))
+      RIBBON.forEach((_, i) => {
+        const len = p['l' + i] ?? 20 + i * 5
+        out['e' + i] = len > 0 ? maOf(p.kind ?? 1, s, c, len) : Array(s.length).fill(null)
+      })
       return out
     },
   },
@@ -1146,8 +1210,10 @@ export const INDICATORS: IndicatorDef[] = [
     name: 'Volume Profile',
     group: 'Volume',
     params: [
-      { key: 'mode', label: 'Range', default: 0, min: 0, max: 2, step: 1, options: VP_RANGE_MODES },
+      { key: 'mode', label: 'Range', default: 0, min: 0, max: VP_RANGE_MODES.length - 1, step: 1, options: VP_RANGE_MODES },
       L('lookback', 'Fixed lookback (bars)', 200, 10, 5000),
+      { key: 'period', label: 'Periodic: period', default: 0, min: 0, max: 2, step: 1, options: VP_PERIODS },
+      { key: 'anchorBy', label: 'Auto: anchor at', default: 0, min: 0, max: 2, step: 1, options: VP_ANCHORS },
       L('rows', 'Rows', 48, 8, 200),
       L('va', 'Value area %', 70, 10, 99),
       L('width', 'Width %', 30, 5, 100),
@@ -1160,6 +1226,35 @@ export const INDICATORS: IndicatorDef[] = [
         label: 'Profile',
         color: 'rgba(41,98,255,.42)',
         colorDown: 'rgba(251,192,45,.42)',
+        kind: 'vprofile',
+      },
+    ],
+    placement: 'overlay',
+    sourced: false,
+    noMtf: true,
+    compute: () => ({}),
+  },
+  {
+    // Market profile by time: the same custom series counting bars per row
+    // (./vprofile buildTpoProfile), one profile per session by default.
+    id: 'tpo',
+    name: 'TPO (Market Profile)',
+    group: 'Volume',
+    params: [
+      { key: 'mode', label: 'Range', default: 1, min: 0, max: VP_RANGE_MODES.length - 1, step: 1, options: VP_RANGE_MODES },
+      L('lookback', 'Fixed lookback (bars)', 200, 10, 5000),
+      { key: 'period', label: 'Periodic: period', default: 0, min: 0, max: 2, step: 1, options: VP_PERIODS },
+      { key: 'anchorBy', label: 'Auto: anchor at', default: 0, min: 0, max: 2, step: 1, options: VP_ANCHORS },
+      L('rows', 'Rows', 24, 8, 200),
+      L('va', 'Value area %', 70, 10, 99),
+      L('width', 'Width %', 30, 5, 100),
+    ],
+    outputs: [
+      {
+        key: 'vp',
+        label: 'TPO',
+        color: 'rgba(171,71,188,.45)',
+        colorDown: 'rgba(171,71,188,.22)',
         kind: 'vprofile',
       },
     ],
@@ -1235,12 +1330,20 @@ export const INDICATORS: IndicatorDef[] = [
       F('fvgMin', 'Min FVG size %', 0.1, 0, 5, 0.01),
       { ...L('mit', 'Show mitigated', 0, 0, 1), options: ON_OFF },
       { ...L('labels', 'BOS / CHoCH labels', 1, 0, 1), options: ON_OFF },
+      { ...L('eq', 'Equal highs / lows', 1, 0, 1), options: ON_OFF },
+      F('eqTol', 'EQH / EQL tolerance %', 0.1, 0.01, 2, 0.01),
+      { ...L('pd', 'Premium / discount zones', 0, 0, 1), options: ON_OFF },
     ],
     outputs: [
       ...smcBoxes('obu', 'Bullish OB', 'rgba(8,153,129,.22)'),
       ...smcBoxes('obd', 'Bearish OB', 'rgba(242,54,69,.22)'),
       ...smcBoxes('fvu', 'Bullish FVG', 'rgba(0,188,212,.16)'),
       ...smcBoxes('fvd', 'Bearish FVG', 'rgba(255,152,0,.16)'),
+      { key: 'eqh', label: 'EQH', color: 'rgba(242,54,69,.8)', kind: 'step', gaps: true, width: 1, dashed: true },
+      { key: 'eql', label: 'EQL', color: 'rgba(8,153,129,.8)', kind: 'step', gaps: true, width: 1, dashed: true },
+      { key: 'pdP', label: 'Premium', color: 'rgba(242,54,69,.10)', kind: 'cloud', between: ['pdT', 'pdE'] },
+      { key: 'pdD', label: 'Discount', color: 'rgba(8,153,129,.10)', kind: 'cloud', between: ['pdE', 'pdB'] },
+      { key: 'pdE', label: 'Equilibrium', color: 'rgba(120,123,134,.7)', gaps: true, width: 1, dashed: true },
       {
         key: 'bosU',
         label: 'Bullish break',
@@ -1290,6 +1393,15 @@ export const INDICATORS: IndicatorDef[] = [
       out.bosU = bosU
       out.bosD = bosD
       out.scode = scode
+      // Equal highs / lows (liquidity) and the swing range's premium / discount halves.
+      const none: Series = Array(n).fill(null)
+      const eq = (p.eq ?? 1) > 0 ? eqSeries(n, equalLevels(c, p.len ?? 5, p.eqTol ?? 0.1)) : null
+      out.eqh = eq ? eq.hi : none
+      out.eql = eq ? eq.lo : none
+      const pd = (p.pd ?? 0) > 0 ? premiumDiscount(c, p.len ?? 5) : null
+      out.pdT = pd ? pd.top : none
+      out.pdE = pd ? pd.eq : none
+      out.pdB = pd ? pd.bot : none
       return out
     },
   },
@@ -1358,6 +1470,593 @@ export const INDICATORS: IndicatorDef[] = [
     sourced: true,
     compute: (s, _c, p) => ({ v: dpo(s, p.length) }),
   },
+
+  // ------------------------------------------ TradingView built-in parity
+  // Names and defaults follow TradingView's built-ins so the picker's search
+  // finds them under the names traders know. Maths in ./mathExtra.
+  {
+    id: 'dema',
+    name: 'DEMA',
+    group: 'Moving averages',
+    params: [L('length', 'Length', 9)],
+    outputs: [{ key: 'v', label: 'DEMA', color: '#43A047' }],
+    placement: 'overlay',
+    sourced: true,
+    compute: (s, _c, p) => ({ v: dema(s, p.length) }),
+  },
+  {
+    id: 'tema',
+    name: 'TEMA',
+    group: 'Moving averages',
+    params: [L('length', 'Length', 9)],
+    outputs: [{ key: 'v', label: 'TEMA', color: '#7E57C2' }],
+    placement: 'overlay',
+    sourced: true,
+    compute: (s, _c, p) => ({ v: tema(s, p.length) }),
+  },
+  {
+    id: 'alma',
+    name: 'ALMA (Arnaud Legoux)',
+    group: 'Moving averages',
+    params: [L('window', 'Window', 9, 1, 1000), F('offset', 'Offset', 0.85, 0, 1, 0.01), M('sigma', 'Sigma', 6, 0.1, 50)],
+    outputs: [{ key: 'v', label: 'ALMA', color: '#26A69A' }],
+    placement: 'overlay',
+    sourced: true,
+    compute: (s, _c, p) => ({ v: alma(s, p.window, p.offset, p.sigma) }),
+  },
+  {
+    id: 'mcginley',
+    name: 'McGinley Dynamic',
+    group: 'Moving averages',
+    params: [L('length', 'Length', 14)],
+    outputs: [{ key: 'v', label: 'MD', color: '#FF7043' }],
+    placement: 'overlay',
+    sourced: true,
+    compute: (s, _c, p) => ({ v: mcginley(s, p.length) }),
+  },
+  {
+    id: 'median',
+    name: 'Median',
+    group: 'Moving averages',
+    params: [L('length', 'Length', 3, 1, 1000)],
+    outputs: [{ key: 'v', label: 'Median', color: '#FFA726' }],
+    placement: 'overlay',
+    sourced: true,
+    compute: (s, _c, p) => ({ v: median(s, p.length) }),
+  },
+  {
+    id: 'envelopes',
+    name: 'Envelopes',
+    group: 'Bands & channels',
+    params: [L('length', 'Length', 20), M('pct', 'Percent', 10, 0.1, 100), { ...L('exp', 'Exponential', 0, 0, 1), options: ON_OFF }],
+    outputs: [
+      { key: 'u', label: 'Upper', color: '#2962FF', width: 1 },
+      { key: 'm', label: 'Basis', color: '#FF6D00', width: 1 },
+      { key: 'l', label: 'Lower', color: '#2962FF', width: 1 },
+    ],
+    placement: 'overlay',
+    sourced: true,
+    compute: (s, _c, p) => {
+      const e = envelopes(s, p.length, p.pct, (p.exp ?? 0) > 0)
+      return { u: e.upper, m: e.basis, l: e.lower }
+    },
+  },
+  {
+    id: 'chandekroll',
+    name: 'Chande Kroll Stop',
+    group: 'Bands & channels',
+    params: [L('p', 'ATR length', 10), M('x', 'ATR coefficient', 1, 0.1, 10), L('q', 'Stop length', 9)],
+    outputs: [
+      { key: 'l', label: 'Long stop', color: '#089981', width: 1 },
+      { key: 's', label: 'Short stop', color: '#F23645', width: 1 },
+    ],
+    placement: 'overlay',
+    sourced: false,
+    compute: (_s, c, p) => {
+      const k = chandeKroll(c, p.p, p.x, p.q)
+      return { l: k.long, s: k.short }
+    },
+  },
+  {
+    id: 'alligator',
+    name: 'Williams Alligator',
+    group: 'Trend',
+    params: [
+      L('jaw', 'Jaw length', 13),
+      L('jawOff', 'Jaw offset', 8, 0, 100),
+      L('teeth', 'Teeth length', 8),
+      L('teethOff', 'Teeth offset', 5, 0, 100),
+      L('lips', 'Lips length', 5),
+      L('lipsOff', 'Lips offset', 3, 0, 100),
+    ],
+    outputs: [
+      { key: 'jaw', label: 'Jaw', color: '#2962FF' },
+      { key: 'teeth', label: 'Teeth', color: '#E91E63' },
+      { key: 'lips', label: 'Lips', color: '#66BB6A' },
+    ],
+    placement: 'overlay',
+    sourced: false,
+    compute: (_s, c, p) => alligator(c, p.jaw, p.jawOff, p.teeth, p.teethOff, p.lips, p.lipsOff),
+  },
+  {
+    id: 'fractals',
+    name: 'Williams Fractals',
+    group: 'Price action',
+    params: [L('n', 'Periods', 2, 1, 50)],
+    outputs: [
+      { key: 'up', label: 'Up fractal', color: '#F23645', kind: 'signal', marker: { shape: 'arrowUp', position: 'aboveBar' } },
+      { key: 'down', label: 'Down fractal', color: '#089981', kind: 'signal', marker: { shape: 'arrowDown', position: 'belowBar' } },
+    ],
+    placement: 'overlay',
+    sourced: false,
+    noMtf: true,
+    compute: (_s, c, p) => fractals(c, p.n),
+  },
+  {
+    id: 'pitchfork',
+    name: 'Auto Pitchfork',
+    group: 'Price action',
+    params: [M('dev', 'ZigZag deviation %', 3, 0.1, 50), L('depth', 'ZigZag depth', 5, 1, 200)],
+    outputs: [
+      { key: 'u', label: 'Upper', color: 'rgba(242,54,69,.8)', width: 1 },
+      { key: 'm', label: 'Median', color: '#2962FF', width: 1 },
+      { key: 'l', label: 'Lower', color: 'rgba(8,153,129,.8)', width: 1 },
+    ],
+    placement: 'overlay',
+    sourced: false,
+    noMtf: true,
+    compute: (_s, c, p) => {
+      const f = autoPitchfork(c, p.dev, p.depth)
+      return { u: f.upper, m: f.median, l: f.lower }
+    },
+  },
+  {
+    id: 'sweeps',
+    name: 'Liquidity Sweeps',
+    group: 'Price action',
+    params: [L('len', 'Swing length', 5, 2, 50), F('tol', 'Equal-level tolerance %', 0.1, 0.01, 2, 0.01)],
+    outputs: [
+      { key: 'hi', label: 'Equal highs', color: 'rgba(242,54,69,.7)', kind: 'step', gaps: true, width: 1, dashed: true },
+      { key: 'lo', label: 'Equal lows', color: 'rgba(8,153,129,.7)', kind: 'step', gaps: true, width: 1, dashed: true },
+      {
+        key: 'sweepHi',
+        label: 'Sweep of highs',
+        color: '#F23645',
+        kind: 'signal',
+        marker: { shape: 'arrowDown', position: 'aboveBar' },
+        labelFrom: { key: 'scode', texts: ['Sweep'] },
+      },
+      {
+        key: 'sweepLo',
+        label: 'Sweep of lows',
+        color: '#089981',
+        kind: 'signal',
+        marker: { shape: 'arrowUp', position: 'belowBar' },
+        labelFrom: { key: 'scode', texts: ['Sweep'] },
+      },
+    ],
+    placement: 'overlay',
+    sourced: false,
+    noMtf: true,
+    compute: (_s, c, p) => ({ ...eqSeries(c.length, equalLevels(c, p.len, p.tol)), scode: Array(c.length).fill(0) }),
+  },
+  {
+    id: 'candles',
+    name: 'Candlestick Patterns',
+    group: 'Price action',
+    params: [{ key: 'trend', label: 'Trend rule', default: 0, min: 0, max: 2, step: 1, options: CANDLE_TREND_RULES }],
+    outputs: [
+      {
+        key: 'bull',
+        label: 'Bullish',
+        color: '#089981',
+        kind: 'signal',
+        marker: { shape: 'arrowUp', position: 'belowBar' },
+        labelFrom: { key: 'code', texts: CANDLE_LABELS },
+      },
+      {
+        key: 'bear',
+        label: 'Bearish',
+        color: '#F23645',
+        kind: 'signal',
+        marker: { shape: 'arrowDown', position: 'aboveBar' },
+        labelFrom: { key: 'code', texts: CANDLE_LABELS },
+      },
+      {
+        key: 'neutral',
+        label: 'Neutral',
+        color: '#787B86',
+        kind: 'signal',
+        marker: { shape: 'circle', position: 'aboveBar' },
+        labelFrom: { key: 'code', texts: CANDLE_LABELS },
+      },
+    ],
+    placement: 'overlay',
+    sourced: false,
+    noMtf: true,
+    compute: (_s, c, p) => candlePatterns(c, p.trend ?? 0),
+  },
+  {
+    id: 'ratings',
+    name: 'Technical Ratings',
+    group: 'Trend',
+    params: [],
+    outputs: [
+      { key: 'v', label: 'Rating', color: 'rgba(41,98,255,.6)', kind: 'histogram' },
+      { key: 'ma', label: 'MAs', color: '#FF9800', width: 1 },
+      { key: 'osc', label: 'Oscillators', color: '#AB47BC', width: 1 },
+      {
+        key: 'tag',
+        label: 'Verdict',
+        color: '#2962FF',
+        kind: 'signal',
+        marker: { shape: 'circle', position: 'aboveBar' },
+        labelFrom: { key: 'code', texts: RATING_TEXTS },
+      },
+    ],
+    placement: 'pane',
+    guides: [-0.5, -0.1, 0.1, 0.5],
+    precision: 2,
+    sourced: false,
+    compute: (_s, c) => {
+      const r = technicalRatings(c)
+      // The verdict as text at the newest bar only.
+      const tag: Series = Array(c.length).fill(null)
+      const n = c.length
+      if (n && r.total[n - 1] != null) tag[n - 1] = r.total[n - 1]
+      return { v: r.total, ma: r.ma, osc: r.osc, tag, code: r.code }
+    },
+  },
+  {
+    id: 'bop',
+    name: 'Balance of Power',
+    group: 'Oscillators',
+    params: [],
+    outputs: [{ key: 'v', label: 'BOP', color: '#F23645' }],
+    placement: 'pane',
+    guides: [0],
+    sourced: false,
+    compute: (_s, c) => ({ v: balanceOfPower(c) }),
+  },
+  {
+    id: 'crsi',
+    name: 'Connors RSI',
+    group: 'Oscillators',
+    params: [L('rsi', 'RSI length', 3), L('streak', 'UpDown length', 2), L('rank', 'ROC length', 100)],
+    outputs: [{ key: 'v', label: 'CRSI', color: '#2962FF' }],
+    placement: 'pane',
+    guides: [30, 70],
+    sourced: true,
+    compute: (s, _c, p) => ({ v: connorsRsi(s, p.rsi, p.streak, p.rank) }),
+  },
+  {
+    id: 'ppo',
+    name: 'Price Oscillator (PPO)',
+    group: 'Oscillators',
+    params: [L('fast', 'Short length', 12), L('slow', 'Long length', 26), L('signal', 'Signal', 9)],
+    outputs: [
+      { key: 'h', label: 'Histogram', color: 'rgba(52,195,143,.6)', kind: 'histogram' },
+      { key: 'v', label: 'PPO', color: '#2962FF' },
+      { key: 's', label: 'Signal', color: '#FF6D00' },
+    ],
+    placement: 'pane',
+    guides: [0],
+    format: 'percent',
+    sourced: true,
+    compute: (s, _c, p) => {
+      const r = ppo(s, p.fast, p.slow, p.signal)
+      return { h: r.hist, v: r.line, s: r.signal }
+    },
+  },
+  {
+    id: 'rvi',
+    name: 'Relative Vigor Index',
+    group: 'Oscillators',
+    params: [L('length', 'Length', 10)],
+    outputs: [
+      { key: 'v', label: 'RVI', color: '#089981' },
+      { key: 's', label: 'Signal', color: '#F23645' },
+    ],
+    placement: 'pane',
+    guides: [0],
+    sourced: false,
+    compute: (_s, c, p) => {
+      const r = rvi(c, p.length)
+      return { v: r.rvi, s: r.signal }
+    },
+  },
+  {
+    id: 'smi',
+    name: 'SMI (Stochastic Momentum)',
+    group: 'Oscillators',
+    params: [L('k', '%K length', 10), L('d', '%D length', 3), L('ema', 'EMA length', 3)],
+    outputs: [
+      { key: 'v', label: 'SMI', color: '#2962FF' },
+      { key: 's', label: 'Signal', color: '#FF6D00' },
+    ],
+    placement: 'pane',
+    guides: [-40, 40],
+    sourced: false,
+    compute: (_s, c, p) => {
+      const r = smi(c, p.k, p.d, p.ema)
+      return { v: r.smi, s: r.signal }
+    },
+  },
+  {
+    id: 'smierg',
+    name: 'SMI Ergodic Indicator',
+    group: 'Oscillators',
+    params: [L('long', 'Long length', 20), L('short', 'Short length', 5), L('signal', 'Signal length', 5)],
+    outputs: [
+      { key: 'v', label: 'Ergodic', color: '#2962FF' },
+      { key: 's', label: 'Signal', color: '#FF6D00' },
+    ],
+    placement: 'pane',
+    guides: [0],
+    precision: 3,
+    sourced: true,
+    compute: (s, _c, p) => {
+      const r = smiErgodic(s, p.long, p.short, p.signal)
+      return { v: r.erg, s: r.signal }
+    },
+  },
+  {
+    id: 'woodies',
+    name: 'Woodies CCI',
+    group: 'Oscillators',
+    params: [L('length', 'CCI length', 14), L('turbo', 'Turbo length', 6)],
+    outputs: [
+      { key: 'v', label: 'CCI', color: 'rgba(41,98,255,.55)', kind: 'histogram' },
+      { key: 't', label: 'Turbo', color: '#FF6D00', width: 1 },
+    ],
+    placement: 'pane',
+    guides: [-100, 0, 100],
+    sourced: false,
+    compute: (_s, c, p) => {
+      const w = woodiesCci(c, p.length, p.turbo)
+      return { v: w.cci, t: w.turbo }
+    },
+  },
+  {
+    id: 'chopzone',
+    name: 'Chop Zone',
+    group: 'Oscillators',
+    params: [L('periods', 'Periods', 30, 2), L('ema', 'EMA length', 34)],
+    // TV paints a constant bar in nine colours; here the EMA angle itself
+    // is the bar, green rising and red falling.
+    outputs: [{ key: 'v', label: 'EMA angle °', color: 'rgba(38,198,218,.7)', kind: 'histogram' }],
+    placement: 'pane',
+    guides: [0],
+    precision: 0,
+    sourced: false,
+    compute: (_s, c, p) => ({ v: chopZone(c, p.periods, p.ema) }),
+  },
+  {
+    id: 'bbtrend',
+    name: 'Bollinger Bands Trend',
+    group: 'Trend',
+    params: [L('short', 'Short length', 20), L('long', 'Long length', 50), M('mult', 'Std dev', 2, 0.5, 5)],
+    outputs: [{ key: 'v', label: 'BBTrend', color: 'rgba(41,98,255,.6)', kind: 'histogram' }],
+    placement: 'pane',
+    guides: [0],
+    sourced: true,
+    compute: (s, _c, p) => ({ v: bbTrend(s, p.short, p.long, p.mult) }),
+  },
+  {
+    id: 'trendstrength',
+    name: 'Trend Strength Index',
+    group: 'Trend',
+    params: [L('length', 'Length', 14, 2)],
+    outputs: [{ key: 'v', label: 'TSI', color: '#2962FF' }],
+    placement: 'pane',
+    guides: [-1, -0.5, 0, 0.5, 1],
+    precision: 2,
+    sourced: true,
+    compute: (s, _c, p) => ({ v: trendStrength(s, p.length) }),
+  },
+  {
+    id: 'vixfix',
+    name: 'Williams Vix Fix',
+    group: 'Volatility',
+    params: [
+      L('pd', 'Lookback (std dev high)', 22),
+      L('bbl', 'Bollinger length', 20),
+      M('mult', 'Bollinger std dev', 2, 0.5, 5),
+      L('lb', 'Lookback (% high)', 50),
+      F('ph', 'Highest % (0.85 = 85 %)', 0.85, 0.1, 1, 0.01),
+    ],
+    outputs: [
+      { key: 'hot', label: 'Vix Fix (signal)', color: '#00E676', kind: 'histogram' },
+      { key: 'cold', label: 'Vix Fix', color: 'rgba(120,123,134,.6)', kind: 'histogram' },
+      { key: 'u', label: 'Upper band', color: 'rgba(41,98,255,.6)', width: 1, dashed: true },
+      { key: 'r', label: 'Range high', color: 'rgba(255,109,0,.6)', width: 1, dashed: true },
+    ],
+    placement: 'pane',
+    sourced: false,
+    compute: (_s, c, p) => {
+      const w = vixFix(c, p.pd, p.bbl, p.mult, p.lb, p.ph)
+      return { hot: w.hot, cold: w.cold, u: w.upper, r: w.rangeHigh }
+    },
+  },
+  {
+    id: 'ad',
+    name: 'Accumulation/Distribution',
+    group: 'Volume',
+    params: [],
+    outputs: [{ key: 'v', label: 'A/D', color: '#2962FF' }],
+    format: 'volume',
+    placement: 'pane',
+    sourced: false,
+    compute: (_s, c) => ({ v: accDist(c) }),
+  },
+  {
+    id: 'chaikinosc',
+    name: 'Chaikin Oscillator',
+    group: 'Volume',
+    params: [L('fast', 'Fast length', 3), L('slow', 'Slow length', 10)],
+    outputs: [{ key: 'v', label: 'Chaikin Osc', color: '#F23645' }],
+    format: 'volume',
+    placement: 'pane',
+    guides: [0],
+    sourced: false,
+    compute: (_s, c, p) => ({ v: chaikinOsc(c, p.fast, p.slow) }),
+  },
+  {
+    id: 'eom',
+    name: 'Ease of Movement',
+    group: 'Volume',
+    params: [L('length', 'Length', 14), L('div', 'Divisor', 10000, 1, 1000000000)],
+    outputs: [{ key: 'v', label: 'EOM', color: '#2962FF' }],
+    placement: 'pane',
+    guides: [0],
+    sourced: false,
+    compute: (_s, c, p) => ({ v: easeOfMovement(c, p.length, p.div) }),
+  },
+  {
+    id: 'efi',
+    name: 'Elder Force Index',
+    group: 'Volume',
+    params: [L('length', 'Length', 13)],
+    outputs: [{ key: 'v', label: 'EFI', color: '#F23645' }],
+    format: 'volume',
+    placement: 'pane',
+    guides: [0],
+    sourced: false,
+    compute: (_s, c, p) => ({ v: elderForce(c, p.length) }),
+  },
+  {
+    id: 'netvol',
+    name: 'Net Volume',
+    group: 'Volume',
+    params: [],
+    outputs: [{ key: 'v', label: 'Net volume', color: 'rgba(41,98,255,.6)', kind: 'histogram' }],
+    format: 'volume',
+    placement: 'pane',
+    sourced: false,
+    compute: (_s, c) => ({ v: netVolume(c) }),
+  },
+  {
+    id: 'pvt',
+    name: 'Price Volume Trend',
+    group: 'Volume',
+    params: [],
+    outputs: [{ key: 'v', label: 'PVT', color: '#2962FF' }],
+    format: 'volume',
+    placement: 'pane',
+    sourced: false,
+    compute: (_s, c) => ({ v: pvt(c) }),
+  },
+  {
+    id: 'volosc',
+    name: 'Volume Oscillator',
+    group: 'Volume',
+    params: [L('short', 'Short length', 5), L('long', 'Long length', 10)],
+    outputs: [{ key: 'v', label: 'Vol Osc', color: '#2962FF' }],
+    format: 'percent',
+    placement: 'pane',
+    guides: [0],
+    sourced: false,
+    compute: (_s, c, p) => ({ v: volumeOsc(c, p.short, p.long) }),
+  },
+  {
+    id: 'klinger',
+    name: 'Klinger Oscillator',
+    group: 'Volume',
+    params: [L('fast', 'Fast EMA', 34), L('slow', 'Slow EMA', 55), L('signal', 'Signal EMA', 13)],
+    outputs: [
+      { key: 'v', label: 'KVO', color: '#2962FF' },
+      { key: 's', label: 'Signal', color: '#43A047' },
+    ],
+    format: 'volume',
+    placement: 'pane',
+    guides: [0],
+    sourced: false,
+    compute: (_s, c, p) => {
+      const k = klinger(c, p.fast, p.slow, p.signal)
+      return { v: k.kvo, s: k.signal }
+    },
+  },
+  {
+    id: 'updown',
+    name: 'Up/Down Volume',
+    group: 'Volume',
+    params: [],
+    // Taker buy above zero, taker sell below (the kline's taker-buy volume;
+    // an up / down bar's whole volume where the feed has none), delta as a line.
+    outputs: [
+      { key: 'up', label: 'Up volume', color: 'rgba(8,153,129,.6)', kind: 'histogram' },
+      { key: 'down', label: 'Down volume', color: 'rgba(242,54,69,.6)', kind: 'histogram' },
+      { key: 'delta', label: 'Delta', color: '#787B86', width: 1 },
+    ],
+    format: 'volume',
+    placement: 'pane',
+    guides: [0],
+    sourced: false,
+    compute: (_s, c) => upDownVolume(c),
+  },
+  {
+    id: 'voldelta',
+    name: 'Volume Delta',
+    group: 'Volume',
+    params: [],
+    outputs: [{ key: 'v', label: 'Delta', color: 'rgba(8,153,129,.6)', kind: 'histogram' }],
+    format: 'volume',
+    placement: 'pane',
+    guides: [0],
+    sourced: false,
+    compute: (_s, c) => ({ v: upDownVolume(c).delta }),
+  },
+  {
+    id: 'cvd',
+    name: 'Cumulative Volume Delta',
+    group: 'Volume',
+    params: [{ ...L('reset', 'Reset', 1, 0, 3), options: ['None', 'Daily', 'Weekly', 'Monthly'] }],
+    outputs: [{ key: 'v', label: 'CVD', color: '#2962FF' }],
+    format: 'volume',
+    placement: 'pane',
+    guides: [0],
+    sourced: false,
+    compute: (_s, c, p) => ({ v: cvd(c, p.reset ?? 1) }),
+  },
+  {
+    // Open interest of the matching perpetual (Binance USDⓈ-M, else Bybit
+    // linear) from ./extFeed, aligned to the bars: the level as a line, the
+    // bar-to-bar change as a histogram. Spot-only coins get a note instead.
+    id: 'oi',
+    name: 'Open Interest',
+    group: 'Volume',
+    params: [],
+    outputs: [
+      { key: 'h', label: 'OI change', color: 'rgba(41,98,255,.5)', kind: 'histogram' },
+      { key: 'v', label: 'Open interest', color: '#FF9800' },
+      {
+        key: 'msg',
+        label: 'Note',
+        color: '#787B86',
+        kind: 'signal',
+        marker: { shape: 'circle', position: 'aboveBar' },
+        labelFrom: { key: 'mcode', texts: ['No open interest: perpetuals only'] },
+      },
+    ],
+    format: 'volume',
+    placement: 'pane',
+    sourced: false,
+    noMtf: true,
+    ext: 'oi',
+    compute: (_s, c, _p, ext) => {
+      const n = c.length
+      const s = ext?.oi
+      const msg: Series = Array(n).fill(null)
+      const mcode: Series = Array(n).fill(null)
+      if (s?.none && n) {
+        msg[n - 1] = 0
+        mcode[n - 1] = 0
+      }
+      const v = alignExt(c, s)
+      const h: Series = v.map((x, i) => (x != null && i && v[i - 1] != null ? x - (v[i - 1] as number) : null))
+      return { h, v, msg, mcode }
+    },
+  },
 ]
 
 export const INDICATOR_GROUPS: Array<IndicatorDef['group']> = [
@@ -1367,6 +2066,7 @@ export const INDICATOR_GROUPS: Array<IndicatorDef['group']> = [
   'Oscillators',
   'Volatility',
   'Volume',
+  'Price action',
 ]
 
 const BY_ID: Record<string, IndicatorDef> = {}
