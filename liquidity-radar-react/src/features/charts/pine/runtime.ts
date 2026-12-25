@@ -136,6 +136,8 @@ export interface PineResult {
   barcolors?: Array<string | undefined>
   /** alertcondition(): one entry per call, its condition on every bar (null = na). */
   alertconditions?: Array<{ title: string; message: string; values: (boolean | null)[] }>
+  /** alert() calls on the last two bars (forming + last closed), for "Any alert() function call" rules (features/alerts). */
+  alerts?: Array<{ bar: number; message: string; freq: 'once_per_bar' | 'once_per_bar_close' | 'all' }>
   /** A strategy() script: what the broker emulator did. */
   strategy?: StrategyReport
   /** label/line/box/table objects alive at the end of the run (x as times). */
@@ -2690,6 +2692,7 @@ export function runPine(
             oca: optStr(5, 'oca_name'),
             ocaType: ocaType === 'cancel' || ocaType === 'reduce' ? ocaType : 'none',
             comment: optStr(7, 'comment'),
+            alertMessage: optStr(8, 'alert_message'),
           })
           return null
         }
@@ -2711,6 +2714,10 @@ export function runPine(
             commentProfit: optStr(13, 'comment_profit'),
             commentLoss: optStr(14, 'comment_loss'),
             commentTrailing: optStr(15, 'comment_trailing'),
+            alertMessage: optStr(16, 'alert_message'),
+            alertProfit: optStr(17, 'alert_profit'),
+            alertLoss: optStr(18, 'alert_loss'),
+            alertTrailing: optStr(19, 'alert_trailing'),
           })
           return null
         case 'strategy.convert_to_account':
@@ -2748,10 +2755,11 @@ export function runPine(
             optNum(2, 'qty'),
             optNum(3, 'qty_percent'),
             truthy(a(5, 'immediately', false)),
+            optStr(4, 'alert_message'),
           )
           return null
         case 'strategy.close_all':
-          broker.closeAll(optStr(0, 'comment'), truthy(a(2, 'immediately', false)))
+          broker.closeAll(optStr(0, 'comment'), truthy(a(2, 'immediately', false)), optStr(1, 'alert_message'))
           return null
         case 'strategy.cancel':
           broker.cancel(String(a(0, 'id', '')))
@@ -2801,7 +2809,14 @@ export function runPine(
     }
     if (f === 'alert') {
       // Fires on the live bar only, as on TradingView (history never alerts).
-      if (bar === n - 1) logAt('alert', String(a(0, 'message', '')))
+      const msg = String(a(0, 'message', ''))
+      if (bar === n - 1) logAt('alert', msg)
+      // The last closed bar's calls too, with freq=: an alert rule on "once per
+      // bar close" judges that bar (features/alerts conditions pineAlertsAt).
+      if (bar >= n - 2 && !opts.securityCtx && (res.alerts?.length ?? 0) < 200) {
+        const fr = String(a(1, 'freq', 'once_per_bar'))
+        ;(res.alerts ??= []).push({ bar, message: msg, freq: fr === 'once_per_bar_close' || fr === 'all' ? fr : 'once_per_bar' })
+      }
       return null
     }
     if (f === 'log.info' || f === 'log.warning' || f === 'log.error') {

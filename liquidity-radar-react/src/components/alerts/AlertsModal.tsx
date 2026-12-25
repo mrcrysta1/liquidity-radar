@@ -39,10 +39,10 @@ import {
   OP_LABEL,
   PCT_OPS,
   PRICE_FIELDS,
-  drawingLines,
   operandLabel,
 } from '../../features/alerts/conditions'
 import type { Cond, CondOp, LineGeom, Operand, PriceField } from '../../features/alerts/conditions'
+import { drawingLines } from '../../features/alerts/condExtras'
 import { chartOutputs, chartPineConditions } from '../../features/alerts/condRuntime'
 import type { OutputPick, PinePick } from '../../features/alerts/condRuntime'
 import { chartDrawings } from '../../features/charts/chartRender'
@@ -92,7 +92,8 @@ const value2Hint = (c: AlertCond) => (c.startsWith('ema') ? 'Slow EMA (21)' : c.
 // ---------------------------------------------------------------- operand picks
 // A select's value encodes an operand: 'v' (typed value), 'p:close',
 // 'o:<uid>:<key>' (indicator output), 'l:<n>' (n-th drawing line in the
-// current pick list), 'c:<uid>:<idx>' (Pine alertcondition).
+// current pick list), 'c:<uid>:<idx>' (Pine alertcondition), 'a:<uid>' (any
+// alert() call of a script), 'f:<uid>' (a strategy's order fills).
 
 interface LinePick {
   label: string
@@ -149,8 +150,14 @@ function toOperand(code: string, num: string, p: Picks): Operand | null {
     const c = s?.conds.find((x) => x.idx === Number(b))
     return s && c ? { t: 'pine', uid: s.uid, idx: c.idx, title: s.title + ': ' + c.title } : null
   }
+  if (k === 'a' || k === 'f') {
+    const s = p.pine.find((x) => x.uid === a)
+    return s ? { t: k === 'a' ? 'pine_alert' : 'strategy_fill', uid: s.uid, label: s.title } : null
+  }
   return null
 }
+/** Operand codes that stand alone (the row needs no operator or right side). */
+const isPineCode = (code: string) => /^[caf]:/.test(code)
 
 interface Row {
   a: string
@@ -208,7 +215,7 @@ function CondRow({
   onRemove?: () => void
 }) {
   const set = (patch: Partial<Row>) => onChange({ ...row, ...patch })
-  const pine = row.a.startsWith('c:')
+  const pine = isPineCode(row.a)
   const channel = CHANNEL_OPS.includes(row.op)
   const pct = PCT_OPS.includes(row.op)
   const side = (code: string, num: string, key: 'b' | 'c') => (
@@ -239,19 +246,34 @@ function CondRow({
       <select
         className="pf-input al-cond-sel"
         value={row.a}
-        onChange={(e) => set({ a: e.target.value, op: e.target.value.startsWith('c:') ? 'true' : row.op === 'true' ? 'cross' : row.op })}
+        onChange={(e) => set({ a: e.target.value, op: isPineCode(e.target.value) ? 'true' : row.op === 'true' ? 'cross' : row.op })}
         aria-label="Series"
       >
         <SeriesOptions p={p} />
-        {p.pine.some((s) => s.conds.length) && (
-          <optgroup label="Pine alertcondition">
-            {p.pine.flatMap((s) =>
-              s.conds.map((c) => (
+        {p.pine.some((s) => s.conds.length || s.hasAlert || s.isStrategy) && (
+          <optgroup label="Pine scripts">
+            {p.pine.flatMap((s) => [
+              ...s.conds.map((c) => (
                 <option key={s.uid + c.idx} value={'c:' + s.uid + ':' + c.idx}>
                   {s.title + ': ' + c.title}
                 </option>
               )),
-            )}
+              // TradingView's rows for a script: every alert() call, and a strategy's order fills.
+              ...(s.hasAlert
+                ? [
+                    <option key={s.uid + ':a'} value={'a:' + s.uid}>
+                      {s.title + ': Any alert() function call'}
+                    </option>,
+                  ]
+                : []),
+              ...(s.isStrategy
+                ? [
+                    <option key={s.uid + ':f'} value={'f:' + s.uid}>
+                      {s.title + ': Order fills'}
+                    </option>,
+                  ]
+                : []),
+            ])}
           </optgroup>
         )}
       </select>
@@ -294,7 +316,7 @@ function CondRow({
           />
         </>
       )}
-      {pine && <span className="al-cur">is true</span>}
+      {pine && <span className="al-cur">{row.a.startsWith('a:') ? 'fires' : row.a.startsWith('f:') ? 'fills an order' : 'is true'}</span>}
       {onRemove && (
         <button type="button" className="al-act" onClick={onRemove} aria-label="Remove condition" title="Remove condition">
           ×
@@ -307,7 +329,7 @@ function CondRow({
 function rowToCond(r: Row, p: Picks): Cond | null {
   const a = toOperand(r.a, '', p)
   if (!a) return null
-  if (a.t === 'pine') return { a, op: 'true' }
+  if (a.t === 'pine' || a.t === 'pine_alert' || a.t === 'strategy_fill') return { a, op: 'true' }
   if (PCT_OPS.includes(r.op)) {
     const b = toOperand('v', r.bNum, p)
     return b ? { a, op: r.op, b, bars: Math.max(1, Math.round(Number(r.bars) || 1)) } : null
@@ -749,6 +771,12 @@ export function AlertsModal() {
                 value={message}
                 onChange={(e) => setMessage(e.target.value)}
                 aria-label="Alert message"
+                title={
+                  'Placeholders: {{ticker}} {{exchange}} {{interval}} {{close}} {{open}} {{high}} {{low}} {{volume}} {{time}} {{timenow}} ' +
+                  '{{syminfo.basecurrency}} {{syminfo.currency}} {{plot_0}} {{plot("Title")}} {{strategy.order.action}} {{strategy.order.contracts}} ' +
+                  '{{strategy.order.price}} {{strategy.order.id}} {{strategy.order.comment}} {{strategy.order.alert_message}} ' +
+                  '{{strategy.position_size}} {{strategy.market_position}} {{strategy.prev_market_position}}'
+                }
               />
             </label>
             <label className="al-more-row">

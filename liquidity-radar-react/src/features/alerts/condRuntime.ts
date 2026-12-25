@@ -8,10 +8,13 @@
 // pine/indicator's pineLive under an alert-only uid, so the alert's run never
 // replaces the chart's cached run of the same script on other candles.
 //
-// Pine alertcondition() values are not part of the IndicatorDef pineLive
-// builds, so they come from a run of our own: the same worker file the chart
-// uses (pine/pine.worker.ts posts the whole PineResult back). Runs are async:
-// until one lands the condition has no value and the rule is judged next time
+// Pine alertcondition() values, alert() calls, a strategy's fills and the
+// plots the message placeholders read are not part of the IndicatorDef
+// pineLive builds, so they come from a run of our own: the same worker file
+// the chart uses (pine/pine.worker.ts posts the whole PineResult back), kept
+// as conditions.ts extractPine distils it — the server (radar-worker
+// push/pine.ts) keeps the same extract of its own runs. Runs are async: until
+// one lands the condition has no value and the rule is judged next time
 // (onCondData tells the engine when to look again).
 import type { CandleFlat } from '../../services/market'
 import { computeAll } from '../charts/indicators/graph'
@@ -19,23 +22,17 @@ import { indicatorDef, sourceSeries, valueOutputs, instanceLabel } from '../char
 import type { IndicatorDef } from '../charts/indicators/registry'
 import { getIndicators, instanceDef } from '../charts/indicators/store'
 import type { IndicatorInstance } from '../charts/indicators/store'
-import { sourceRef } from '../charts/indicators/graph'
 import { PINE_TYPE, checkScript, forgetPine, onPineResult, pineLive, pinePeriod } from '../charts/pine/indicator'
 import { runPine } from '../charts/pine/runtime'
 import type { InputValue, PineResult } from '../charts/pine/runtime'
-import { condUids } from './conditions'
-import type { CondCtx } from './conditions'
+import { condLookback, condUids, condUidsOf, evalConds, pineAlertsAt } from './conditions'
+import type { Bar, CondCtx, StrategyFill, TemplateInput } from './conditions'
+import { condJudgedBar, extractPine, fillKeysFor, newFills, plotValuesAt } from './condExtras'
+import type { PineExtract } from './condExtras'
+import { freqOf } from './rules'
 import type { AlertRule, IndSnap } from './rules'
 
-/** What runtime.ts will expose (another change adds it): read defensively so
- *  this compiles and runs whether or not the field exists yet. */
-export interface PineAlertCondition {
-  title: string
-  message: string
-  values: (boolean | null)[]
-}
-const alertConditionsOf = (r: PineResult | undefined | null): PineAlertCondition[] =>
-  (r as (PineResult & { alertconditions?: PineAlertCondition[] }) | null | undefined)?.alertconditions ?? []
+export { snapshotFor } from './condSnapshot'
 
 const listeners = new Set<() => void>()
 /** Told when async data for a conditions rule arrives (a Pine run finished). */
@@ -89,8 +86,15 @@ export interface PinePick {
   uid: string
   title: string
   conds: Array<{ idx: number; title: string; message: string }>
+  /** The script calls alert(): offer TradingView's "Any alert() function call". */
+  hasAlert: boolean
+  /** A strategy() script: offer its order fills. */
+  isStrategy: boolean
 }
 const declared = new Map<string, PinePick['conds']>()
+/** `alert(` as a call (not `alertcondition(`, not `strategy.alert…`). */
+const callsAlert = (src: string) => /(^|[^\w.])alert\s*\(/m.test(src)
+const isStrategyScript = (src: string) => /^[ \t]*strategy\s*\(/m.test(src)
 /** The main chart's Pine scripts with their alertcondition() titles (probe run, cached). */
 export function chartPineConditions(): PinePick[] {
   return getIndicators()
@@ -99,44 +103,18 @@ export function chartPineConditions(): PinePick[] {
       const sig = inst.script || ''
       let conds = declared.get(sig)
       if (!conds) {
-        conds = alertConditionsOf(checkScript(sig).result).map((c, idx) => ({
-          idx,
-          title: String(c.title || 'Condition ' + (idx + 1)).slice(0, 120),
-          message: String(c.message || ''),
-        }))
+        conds = extractPine(checkScript(sig).result).conds.map((c, idx) => ({ idx, title: c.title, message: c.message }))
         if (declared.size > 32) declared.clear()
         declared.set(sig, conds)
       }
-      return { uid: inst.uid, title: instanceDef(inst)?.name || 'Pine script', conds }
+      return {
+        uid: inst.uid,
+        title: instanceDef(inst)?.name || 'Pine script',
+        conds,
+        hasAlert: callsAlert(sig),
+        isStrategy: isStrategyScript(sig),
+      }
     })
-}
-
-/**
- * The instances a rule must keep to recompute its operands: each referenced
- * one plus everything it reads from (indicator-on-indicator chains).
- */
-export function snapshotFor(uids: string[]): IndSnap[] {
-  const all = getIndicators()
-  const keep = new Map<string, IndicatorInstance>()
-  const add = (uid: string) => {
-    if (keep.has(uid)) return
-    const inst = all.find((i) => i.uid === uid)
-    if (!inst) return
-    keep.set(uid, inst)
-    const ref = sourceRef(inst.source)
-    if (ref) add(ref.uid)
-  }
-  uids.forEach(add)
-  return [...keep.values()].map((i) => ({
-    uid: i.uid,
-    type: i.type,
-    params: { ...i.params },
-    source: i.source,
-    visible: true,
-    script: i.script,
-    title: i.title,
-    pineInputs: i.pineInputs ? { ...i.pineInputs } : undefined,
-  }))
 }
 
 // ---------------------------------------------------------------- Pine runs
@@ -152,7 +130,7 @@ interface PineRun {
   lastT: number
   last: number
   at: number
-  conds: PineAlertCondition[]
+  pine: PineExtract
 }
 const runs = new Map<string, PineRun>()
 const inFlight = new Set<string>()
@@ -176,7 +154,7 @@ function pineWorker(): Worker | null {
       jobs.delete(e.data.id)
       if (!job) return
       inFlight.delete(job.key)
-      store(job.key, job.sig, job.candles, e.data.error ? [] : alertConditionsOf(e.data.result))
+      store(job.key, job.sig, job.candles, extractPine(e.data.error ? null : e.data.result))
       notifyData()
     }
     worker.onerror = () => {
@@ -189,17 +167,17 @@ function pineWorker(): Worker | null {
   return worker
 }
 
-function store(key: string, sig: string, c: CandleFlat[], conds: PineAlertCondition[]): void {
+function store(key: string, sig: string, c: CandleFlat[], pine: PineExtract): void {
   const n = c.length
-  runs.set(key, { sig, first: c[0]?.t ?? 0, n, lastT: c[n - 1]?.t ?? 0, last: c[n - 1]?.c ?? 0, at: Date.now(), conds })
+  runs.set(key, { sig, first: c[0]?.t ?? 0, n, lastT: c[n - 1]?.t ?? 0, last: c[n - 1]?.c ?? 0, at: Date.now(), pine })
 }
 
 /**
- * A Pine instance's alertconditions over `candles`: the last run when it was
- * over these very bars, else null (and a run is started). The forming bar
- * moving re-runs at most every few seconds.
+ * A Pine instance's run over `candles` (alertconditions, alert() calls, fills,
+ * plots): the last run when it was over these very bars, else null (and a run
+ * is started). The forming bar moving re-runs at most every few seconds.
  */
-function pineConditions(ruleId: string, inst: IndSnap, candles: CandleFlat[], sym: string, tf: string) {
+function pineExtract(ruleId: string, inst: IndSnap, candles: CandleFlat[], sym: string, tf: string): PineExtract | null {
   const key = ruleId + '|' + inst.uid
   const sig = (inst.script || '') + '\u0000' + JSON.stringify(inst.pineInputs || {})
   const n = candles.length
@@ -218,18 +196,19 @@ function pineConditions(ruleId: string, inst: IndSnap, candles: CandleFlat[], sy
       const bars = candles.map((k) => ({ t: k.t, o: k.o, h: k.h, l: k.l, c: k.c, v: k.v }))
       w.postMessage({ id, script: inst.script || '', candles: bars, inputs, opts })
     } else {
-      let conds: PineAlertCondition[] = []
+      let r: PineResult | null = null
       try {
-        conds = alertConditionsOf(runPine(inst.script || '', candles, inputs, { ...opts, maxMs: 1500 }))
+        r = runPine(inst.script || '', candles, inputs, { ...opts, maxMs: 1500 })
       } catch {
         /* a failing script has no conditions */
       }
-      store(key, sig, candles, conds)
-      return conds
+      const x = extractPine(r)
+      store(key, sig, candles, x)
+      return x
     }
   }
   // Same bars (the forming one may have moved since): the last run still lines up.
-  return same ? prev!.conds : null
+  return same ? prev!.pine : null
 }
 
 // ---------------------------------------------------------------- context
@@ -251,17 +230,59 @@ export function condContext(rule: AlertRule, candles: CandleFlat[]): CondCtx | n
       for (const k in outputs) ctx.outputs[inst.uid + '.' + k] = outputs[k]
     })
   }
-  const pineUids = new Set(
-    conds.flatMap((c) => [c.a, c.b, c.c]).filter((o) => o?.t === 'pine').map((o) => (o as { uid: string }).uid),
-  )
+  // Every script read as a condition (alertcondition, alert() calls, fills) runs once.
+  const pineUids = new Set([...condUidsOf(conds, 'pine'), ...condUidsOf(conds, 'pine_alert'), ...condUidsOf(conds, 'strategy_fill')])
   for (const uid of pineUids) {
     const inst = inds.find((i) => i.uid === uid)
     if (!inst) continue
-    const list = pineConditions(rule.id, inst, candles, rule.sym || '', rule.tf || '15m')
-    if (!list) return null
-    ctx.pine[uid] = list
+    const x = pineExtract(rule.id, inst, candles, rule.sym || '', rule.tf || '15m')
+    if (!x) return null
+    ctx.pine[uid] = x.conds
+    ;(ctx.alerts ??= {})[uid] = x.alerts
+    ;(ctx.fills ??= {})[uid] = x.fills
+    ;(ctx.plots ??= {})[uid] = x.plots
   }
   return ctx
+}
+
+/** What judging a conditions rule on `candles` found (alerts.ts evaluate). */
+export interface CondJudgement {
+  hit: boolean
+  /** The judged bar (its open time keys the once-per-bar frequencies). */
+  bar: Bar
+  /** Strategy-fill rules: keys of the fills in view, and the ones not reported yet. */
+  matched?: string[]
+  fills: StrategyFill[]
+  /** The script's alert() message(s) on the judged bar. */
+  pineText: string
+  plots: TemplateInput['plots']
+}
+
+/**
+ * Judge one conditions rule on `candles`: the forming bar, or the last closed
+ * one on "once per bar close" — also when the script's alert() calls all ask
+ * for bar close. Null while the rule's Pine run is pending or the candles are
+ * too few.
+ */
+export function judgeCondRule(r: AlertRule, candles: CandleFlat[]): CondJudgement | null {
+  const conds = r.conds || []
+  if (candles.length <= condLookback(conds) + 1) return null
+  const ctx = condContext(r, candles)
+  if (!ctx) return null
+  const i = condJudgedBar(candles.length, freqOf(r) === 'close', conds, ctx)
+  // Strategy fills: every new fill is an edge (keys, see rules.ts stepRule).
+  const matched = fillKeysFor(ctx, conds, i)
+  return {
+    hit: evalConds(conds, ctx, i),
+    bar: candles[i],
+    matched,
+    fills: matched ? newFills(ctx, conds, i, r.lastMatched) : [],
+    pineText: condUidsOf(conds, 'pine_alert')
+      .flatMap((u) => pineAlertsAt(ctx, u, i).map((a) => a.message))
+      .filter(Boolean)
+      .join(' · '),
+    plots: plotValuesAt(ctx, conds, i),
+  }
 }
 
 /** A deleted rule's cached runs. */

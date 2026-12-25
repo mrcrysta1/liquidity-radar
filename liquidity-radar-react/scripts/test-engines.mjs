@@ -5958,6 +5958,7 @@ plot(str.format_time(t, "EEE d MMMM h:mm a") == "Tue 5 March 2:07 PM" ? 1 : 0)`)
 // ---- round 3: alerts — conditions (AND), drawings, Pine, frequency, webhook ----
 {
   const C = await import(src('features/alerts/conditions.ts'))
+  const X = await import(src('features/alerts/condExtras.ts'))
   const R = await import(src('features/alerts/rules.ts'))
   const k = (t, c, extra = {}) => ({ t, o: c, h: c, l: c, c, v: 1, ...extra })
   const bars = [k(0, 10), k(1, 11), k(2, 13)]
@@ -5973,11 +5974,11 @@ plot(str.format_time(t, "EEE d MMMM h:mm a") == "Tue 5 March 2:07 PM" ? 1 : 0)`)
   eq('cond line: extended both ways', C.linePriceAt({ ...seg, span: 'extended' }, -1), 8)
   eq('cond line: level', C.linePriceAt({ t1: 0, p1: 5, t2: 0, p2: 5, span: 'level' }, 99), 5)
   // Drawings: chart seconds become candle ms; a parallel channel gives both sides.
-  const ch = C.drawingLines({ type: 'parallel', points: [{ time: 0, price: 10 }, { time: 2, price: 14 }, { time: 1, price: 15 }] })
+  const ch = X.drawingLines({ type: 'parallel', points: [{ time: 0, price: 10 }, { time: 2, price: 14 }, { time: 1, price: 15 }] })
   eq('cond drawing: channel has two sides', ch.map((x) => x.label), ['Channel bottom', 'Channel top'])
   eq('cond drawing: channel top offset by the third point', C.linePriceAt(ch[1].line, 1000), 15)
-  eq('cond drawing: hline is a level everywhere', C.drawingLines({ type: 'hline', points: [{ time: 50, price: 7 }] })[0].line.span, 'level')
-  eq('cond drawing: vline offers nothing', C.drawingLines({ type: 'vline', points: [{ time: 1, price: 1 }] }).length, 0)
+  eq('cond drawing: hline is a level everywhere', X.drawingLines({ type: 'hline', points: [{ time: 50, price: 7 }] })[0].line.span, 'level')
+  eq('cond drawing: vline offers nothing', X.drawingLines({ type: 'vline', points: [{ time: 1, price: 1 }] }).length, 0)
   // Operators.
   eq('cond: crossing up a value', C.evalCond({ a: close, op: 'cross_up', b: val(12) }, ctx(), 2), true)
   eq('cond: no cross on the first bar', C.evalCond({ a: close, op: 'cross', b: val(5) }, ctx(), 0), false)
@@ -6035,6 +6036,27 @@ plot(str.format_time(t, "EEE d MMMM h:mm a") == "Tue 5 March 2:07 PM" ? 1 : 0)`)
   eq('watchlist technical: only matching symbols', wt.matched, ['A'])
   // Message templates and webhook URLs.
   eq('template: placeholders filled, unknown kept', C.fillTemplate('{{ticker}} {{ close }} {{interval}} {{nope}}', { ticker: 'BTCUSDT', close: '1.5', interval: '1h' }), 'BTCUSDT 1.5 1h {{nope}}')
+  // TradingView's dotted / plot placeholders (templateVars builds them; the worker uses the same two functions).
+  const tv = C.templateVars({ ticker: 'ETHUSDT', exchange: 'BINANCE', interval: '1h', now: 0, bar: k(0, 10, { v: 3 }), plots: [{ title: 'Fast MA', value: 12.5 }], fill: { bar: 0, t: 0, action: 'buy', contracts: 2, price: 10, id: 'L', comment: '', alertMessage: '', positionSize: 2, marketPosition: 'long', prevMarketPosition: 'flat', kind: 'entry' } })
+  eq('template: dotted and plot placeholders', C.fillTemplate('{{syminfo.basecurrency}} {{plot_0}} {{plot("fast ma")}} {{volume}} {{strategy.order.action}} {{strategy.market_position}}', tv), 'ETH 12.5 12.5 3 buy long')
+  // Pine alert() calls on the last two bars, with freq=, and a strategy's alert_message= on its fills.
+  const { runPine: rp } = await import(src('features/charts/pine/runtime.ts'))
+  const abars = Array.from({ length: 10 }, (_, i) => k(i * 60000, 10 + (i % 2), { o: 10, h: 12, l: 9 }))
+  const ar = rp('indicator("a")\nif close > open\n    alert("up", alert.freq_once_per_bar_close)\nplot(close)', abars, {}, { ticker: 'X', period: '1' })
+  eq('pine alert(): calls of the last two bars recorded with freq', (ar.alerts || []).map((x) => [x.bar, x.freq]), [[9, 'once_per_bar_close']])
+  eq('pine alert(): the log pane still gets the live bar only', ar.logs.filter((l) => l.level === 'alert').length, 1)
+  const sr = rp('strategy("s")\nif bar_index == 2\n    strategy.entry("L", strategy.long, alert_message="in")\nif bar_index == 5\n    strategy.close("L", alert_message="out")', abars, {}, { ticker: 'X', period: '1' })
+  eq('strategy: alert_message kept on the trade', [sr.strategy.trades[0].entryAlertMessage, sr.strategy.trades[0].exitAlertMessage], ['in', 'out'])
+  const fills = X.strategyFills(sr.strategy.trades)
+  eq('strategy fills: entry then exit, position carried', fills.map((f) => [f.bar, f.action, f.marketPosition, f.alertMessage]), [[3, 'buy', 'long', 'in'], [6, 'sell', 'flat', 'out']])
+  eq('cond drawing: fib levels, rectangle edges, range, pitchfork median', [
+    X.drawingLines({ type: 'fibretr', points: [{ time: 0, price: 0 }, { time: 1, price: 100 }] }).length,
+    X.drawingLines({ type: 'rect', points: [{ time: 0, price: 1 }, { time: 1, price: 2 }] }).map((x) => x.label),
+    X.drawingLines({ type: 'pricerange', points: [{ time: 0, price: 1 }, { time: 1, price: 2 }] }).length,
+    C.linePriceAt(X.drawingLines({ type: 'pitchfork', points: [{ time: 0, price: 0 }, { time: 2, price: 20 }, { time: 4, price: 0 }] })[0].line, 6000),
+  ], [7, ['Rectangle top', 'Rectangle bottom'], 2, 20])
+  const sf = R.stepRule({ ...base, cooldownMin: 0 }, true, 1000, ['f1'])
+  eq('strategy fill rule: first look remembers, a new fill key fires, a known one does not', [sf.fire, R.stepRule(sf.next, true, 2000, ['f1', 'f2']).fire, R.stepRule(sf.next, true, 2000, ['f1']).fire], [false, true, false])
   eq('webhook url: https host ok', C.validWebhookUrl(' https://hooks.example.com/x '), 'https://hooks.example.com/x')
   eq('webhook url: http, IP, localhost, credentials refused', ['http://a.com', 'https://10.0.0.1/x', 'https://localhost/x', 'https://u:p@a.com'].map(C.validWebhookUrl), [null, null, null, null])
   const W = await import(pathToFileURL(resolve(__dirname, '..', 'api', 'alert-webhook.mjs')).href)
@@ -6042,6 +6064,9 @@ plot(str.format_time(t, "EEE d MMMM h:mm a") == "Tue 5 March 2:07 PM" ? 1 : 0)`)
   eq('relay: public addresses', ['8.8.8.8', '1.1.1.1', '2606:4700::1111'].some(W.isPrivateAddress), false)
   eq('relay: target checks', ['https://a.example.com/h', 'https://a.example.com:8443/h', 'https://1.2.3.4/h', 'https://x.internal/h'].map((u) => !!W.webhookTarget(u)), [true, false, false, false])
   eq('relay: JSON messages go out as JSON', [W.messageType('{"a":1}'), W.messageType('BTC up')], ['application/json', 'text/plain; charset=utf-8'])
+  eq('relay: a placeholder payload rides along as JSON; a JSON message is sent as written; junk values dropped',
+    [W.outgoing('BTC up', { ticker: 'BTCUSDT', 'strategy.order.action': 'buy', bad: { x: 1 } }), W.outgoing('{"a":1}', { ticker: 'X' }), W.outgoing('plain', undefined)],
+    [{ body: '{"message":"BTC up","ticker":"BTCUSDT","strategy.order.action":"buy"}', type: 'application/json' }, { body: '{"a":1}', type: 'application/json' }, { body: 'plain', type: 'text/plain; charset=utf-8' }])
 }
 
 // ---- r3-indicators: zigzag, auto fib, patterns, new indicators, style, templates ----
