@@ -57,20 +57,42 @@ import type { AlertCond, AlertEvent, AlertFreq, AlertKind, AlertRule, TechCond }
 import {
   MAX_CONDS,
   MAX_MESSAGE,
-  condLookback,
   condText,
   condUids,
-  evalConds,
   fillTemplate,
+  hasPineAlertCond,
   isExpired,
   judgedBar,
   normalizeConds,
+  templateVars,
   validWebhookUrl,
 } from './conditions'
-import type { Cond } from './conditions'
-import { condContext, forgetCondRule, onCondData, snapshotFor } from './condRuntime'
+import type { Bar, Cond, StrategyFill, TemplateInput } from './conditions'
+import { snapshotFor } from './condSnapshot'
 import { ALL_SYMBOLS, DERIV_COOLDOWN_MIN, derivText, evalDeriv, validateDeriv } from './derivRules'
 import type { DerivData, DerivRuleLike, LiqSide } from './derivRules'
+
+// Conditions rules (the indicator graph, Pine runs in a worker) are judged by
+// ./condRuntime, loaded with the first enabled one — as the derivatives feed
+// is — so the first bundle carries none of it. Until it lands such rules
+// have no verdict and are judged next time.
+type CondMod = typeof import('./condRuntime')
+let condMod: CondMod | null = null
+let condLoading: Promise<CondMod> | null = null
+function ensureCondRuntime(rules: AlertRule[]): void {
+  if (condMod || condLoading || !rules.some((r) => r.kind === 'cond' && r.enabled)) return
+  condLoading = import('./condRuntime')
+  condLoading
+    .then((m) => {
+      condMod = m
+      // A Pine run for a conditions rule landed: judge with it now, not in 20s.
+      m.onCondData(() => evaluate(false))
+      evaluate(false)
+    })
+    .catch(() => {
+      condLoading = null
+    })
+}
 
 // The derivatives poller (Binance REST + the liquidation stream) loads only
 // once an enabled derivatives rule exists, so the first bundle carries none
@@ -347,12 +369,13 @@ function notify(title: string, body: string, sym?: string): void {
  * evaluated here in the browser, so a webhook only fires while the app is
  * open somewhere — there is no server-side alert engine.
  */
-function sendWebhook(url: string, message: string): void {
+function sendWebhook(url: string, message: string, payload?: Record<string, string>): void {
   try {
     void fetch('/api/alert-webhook', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ url, message }),
+      // payload: the placeholders' values; the relay sends them as JSON next to the message.
+      body: JSON.stringify(payload ? { url, message, payload } : { url, message }),
       keepalive: true,
     })
       .then((r) => {
@@ -368,12 +391,13 @@ function evaluate(fetchMore: boolean): void {
   const rules = loadRules()
   // Also picks up rules changed elsewhere (account sync, another tab).
   syncDerivPolling(rules)
+  ensureCondRuntime(rules)
   const active = rules.filter((r) => r.enabled)
   if (!active.length) return
   const now = Date.now()
   const fired: AlertEvent[] = []
   let changed = false
-  const hooks: Array<{ url: string; message: string }> = []
+  const hooks: Array<{ url: string; message: string; payload?: Record<string, string> }> = []
   const next = rules.map((r) => {
     if (!r.enabled) return r
     if (isExpired(r.expires, now)) {
@@ -389,6 +413,12 @@ function evaluate(fetchMore: boolean): void {
     let close: number | undefined
     /** Notification title when it says more than the rule's name (TSC). */
     let title = ''
+    /** The judged bar, plots and strategy fills (conditions rules): placeholders and default text. */
+    let bar: Bar | undefined
+    let plots: TemplateInput['plots']
+    let fills: StrategyFill[] = []
+    /** A script's alert() message(s) on the judged bar: the rule's default text. */
+    let pineText = ''
     if (r.kind === 'price' && r.sym) {
       const t = tickerOf(r.sym)
       if (t) {
@@ -424,16 +454,17 @@ function evaluate(fetchMore: boolean): void {
       }
     } else if (r.kind === 'cond' && r.sym) {
       const c = candlesFor(r)
-      const conds = r.conds || []
-      if (c && c.length > condLookback(conds) + 1) {
-        const ctx = condContext(r, c)
-        if (ctx) {
-          const i = judgedBar(c.length, freqOf(r) === 'close')
-          hit = evalConds(conds, ctx, i)
-          barT = c[i]?.t
-          close = c[c.length - 1].c
-          detail = r.sym + ' ' + (r.tf || '15m') + ' close $' + pfmt(close)
-        }
+      const j = c && condMod ? condMod.judgeCondRule(r, c) : null
+      if (j) {
+        hit = j.hit
+        barT = j.bar.t
+        bar = j.bar
+        close = c![c!.length - 1].c
+        detail = r.sym + ' ' + (r.tf || '15m') + ' close $' + pfmt(close)
+        matched = j.matched
+        fills = j.fills
+        pineText = j.pineText
+        plots = j.plots
       }
     } else if (r.kind === 'deriv' && r.sym) {
       const res = evalDeriv(r, derivDataFor(r), now)
@@ -476,25 +507,37 @@ function evaluate(fetchMore: boolean): void {
     const st = stepRule(r, hit, now, matched, barT)
     if (JSON.stringify(st.next) !== JSON.stringify(r)) changed = true
     if (st.fire) {
-      const ticker = r.sym || (matched && matched.length ? matched.join(',') : 'WATCHLIST')
+      const pineRule = r.kind === 'cond' && hasPineAlertCond(r.conds)
+      const ticker = r.sym || (!pineRule && matched && matched.length ? matched.join(',') : 'WATCHLIST')
+      // The newest fill speaks for a strategy alert: its alert_message= is the default text.
+      const fill = fills[fills.length - 1]
+      const vars = templateVars({
+        ticker,
+        exchange: r.sym && !isInstrument(r.sym) && !isSynthetic(r.sym) ? 'BINANCE' : '',
+        close: close != null ? (r.kind === 'deriv' ? String(+close.toFixed(4)) : pfmt(close)) : undefined,
+        interval: r.tf || '',
+        now,
+        bar,
+        plots,
+        fill,
+      })
+      const script = pineText || fill?.alertMessage || ''
       const message = r.message
-        ? fillTemplate(r.message, {
-            ticker,
-            close: close != null ? (r.kind === 'deriv' ? String(+close.toFixed(4)) : pfmt(close)) : undefined,
-            interval: r.tf || '',
-            time: new Date(now).toISOString(),
-          })
-        : title
-          ? detail
-          : (r.kind === 'cond'
-            ? (r.conds || []).map(condText).join(' AND ')
-            : r.kind === 'deriv'
-            ? derivText(r)
-            : condLabel(r.tech || r.condition) + ' ' + r.value + (r.value2 != null ? '/' + r.value2 : '')) +
-          ' — ' +
-          detail
+        ? fillTemplate(r.message, vars)
+        : script
+          ? fillTemplate(script, vars)
+          : title
+            ? detail
+            : (r.kind === 'cond'
+              ? (r.conds || []).map(condText).join(' AND ')
+              : r.kind === 'deriv'
+              ? derivText(r)
+              : condLabel(r.tech || r.condition) + ' ' + r.value + (r.value2 != null ? '/' + r.value2 : '')) +
+            ' — ' +
+            detail
       fired.push({ id: 'ev-' + now + '-' + r.id, ruleId: r.id, name: title || ruleName(r), ts: now, message, sym: r.sym })
-      if (r.webhook) hooks.push({ url: r.webhook, message })
+      // Pine / strategy alerts also carry the placeholders' values as JSON for the webhook.
+      if (r.webhook) hooks.push({ url: r.webhook, message, payload: pineRule ? vars : undefined })
     }
     return st.next
   })
@@ -513,7 +556,7 @@ function evaluate(fetchMore: boolean): void {
     storageSet(LOG_KEY, [...fired, ...loadLog()].slice(0, LOG_MAX))
     fired.forEach((e) => notify(e.name, e.message, e.sym))
   }
-  hooks.forEach((h) => sendWebhook(h.url, h.message))
+  hooks.forEach((h) => sendWebhook(h.url, h.message, h.payload))
   if (changed || fired.length) renderAlerts()
   if (fetchMore) void refreshData(next.filter((r) => r.enabled))
 }
@@ -523,9 +566,6 @@ export function testAlert(): void {
   notify('Test alert', 'Sound and notification check \u2014 a real alert arrives like this', state.symbol)
 }
 
-// A Pine run for a conditions rule landed: judge with it now, not in 20s.
-onCondData(() => evaluate(false))
-// Derivatives data (60 s poll, or a liquidation burst) landed: judge now.
 
 /** Called from the ticker loop: judge every enabled rule on current data. */
 export function checkAlerts(): void {
@@ -690,7 +730,7 @@ export function removeAlert(idOrIndex: string | number): void {
     typeof idOrIndex === 'number'
       ? rules.filter((_, i) => i !== idOrIndex)
       : rules.filter((r) => r.id !== idOrIndex)
-  rules.filter((r) => !next.includes(r) && r.kind === 'cond').forEach(forgetCondRule)
+  if (condMod) rules.filter((r) => !next.includes(r) && r.kind === 'cond').forEach(condMod.forgetCondRule)
   saveRules(next)
   renderAlerts()
   showToast('Alert removed')

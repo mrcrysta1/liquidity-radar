@@ -1,7 +1,9 @@
 // Which alerts the background evaluator (radar-worker/src/push/engine.ts,
 // whyAppOnly / serverJudged) also judges while no tab is open: price,
 // technical and chart-condition rules on a Binance market (spot pairs,
-// instruments through their perpetual), derivatives rules on a Binance
+// instruments through their perpetual) — conditions include Pine
+// alertcondition()s, "any alert() call" and strategy order fills, all judged
+// on the last closed bar there —, derivatives rules on a Binance
 // futures symbol (all but liquidation cascades, which need the live stream),
 // and watchlist rules. Kept in step with the worker by its test
 // (push-web.test.ts compares the two on the same rules); the worker imports

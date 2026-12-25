@@ -120,6 +120,78 @@ test('frequencies: once fires once and is spent; once-per-bar-close fires again 
   assert.equal(k4.state.fire_count, 2)
 })
 
+const PINE_ALERT = [
+  '//@version=5',
+  'indicator("Alerter")',
+  'if close > open',
+  '    alert("Up {{ticker}} {{plot_0}} {{plot(\\"Close\\")}}", alert.freq_once_per_bar)',
+  'plot(close, title="Close")',
+].join('\n')
+
+test('Pine alert(): "any alert() call" fires on the last closed bar with the call\'s message and plot placeholders', async () => {
+  const r = condRule({
+    id: 'a1',
+    conds: [{ a: { t: 'pine_alert', uid: 'p1', label: 'Alerter' }, op: 'true' }],
+    inds: [{ uid: 'p1', type: 'pine', params: {}, source: 'close', visible: true, script: PINE_ALERT, title: 'Alerter' }],
+  })
+  // Forming bar up, closed bar down: nothing (first sight remembers "false").
+  const v1 = await judgeCond(r, bars(100, 'ddu'), null, T0)
+  assert.ok(v1 && !v1.fire)
+  assert.equal(v1.state.last_state, false)
+  // That bar closed: the alert() it made is the alert, its message expanded.
+  const c2 = bars(101, 'dud')
+  const v2 = await judgeCond(r, c2, v1.state, T0 + H)
+  assert.ok(v2?.fire)
+  assert.equal(v2.body, 'Up BTCUSDT ' + c2[99].c + ' ' + c2[99].c)
+  assert.equal(v2.title, 'BTCUSDT 1h Alerter: any alert() call')
+  // The rule's own message wins and knows the new placeholders.
+  const custom = condRule({ ...r, message: '{{exchange}}:{{syminfo.basecurrency}} o={{open}} {{plot_0}}' })
+  const c1 = await judgeCond(custom, bars(100, 'ddd'), null, T0)
+  const cv = await judgeCond(custom, c2, c1!.state, T0 + H)
+  assert.equal(cv!.body, 'BINANCE:BTC o=' + c2[99].o + ' ' + c2[99].c)
+  // Mirror: the app's serverJudged agrees these are server rules.
+  assert.ok(serverJudged(r))
+})
+
+const PINE_STRATEGY = [
+  '//@version=5',
+  'strategy("Fills", overlay=true)',
+  'if bar_index == 95',
+  '    strategy.entry("L", strategy.long, qty=2, alert_message="LONG {{strategy.order.contracts}} @ {{strategy.order.price}}")',
+  'if bar_index == 97',
+  '    strategy.close("L", alert_message="FLAT {{strategy.market_position}} was {{strategy.prev_market_position}}")',
+].join('\n')
+
+test('strategy fills: each new fill is one push with its alert_message; fills already seen are kept in last_matched', async () => {
+  const r = condRule({
+    id: 's1',
+    conds: [{ a: { t: 'strategy_fill', uid: 'p1', label: 'Fills' }, op: 'true' }],
+    inds: [{ uid: 'p1', type: 'pine', params: {}, source: 'close', visible: true, script: PINE_STRATEGY, title: 'Fills' }],
+  })
+  // 97 bars: the entry (placed on bar 95) filled at bar 96's open — the forming bar; nothing closed yet.
+  const v1 = await judgeCond(r, bars(97, 'ddd'), null, T0)
+  assert.ok(v1 && !v1.fire)
+  assert.deepEqual(v1.state.last_matched, [], 'first sight: no fill on a closed bar yet')
+  // Bar 96 closed: its fill is news.
+  const c2 = bars(98, 'dddd')
+  const v2 = await judgeCond(r, c2, v1.state, T0 + H)
+  assert.ok(v2?.fire)
+  assert.equal(v2.body, 'LONG 2 @ ' + c2[96].o)
+  assert.equal(v2.state.last_matched!.length, 1)
+  // Same bars again: quiet.
+  const v3 = await judgeCond(r, c2, v2.state, T0 + H + 5 * MIN)
+  assert.ok(v3 && !v3.fire)
+  // The close (placed on bar 97) fills at bar 98's open; once bar 98 closes it fires, the entry does not repeat.
+  const c4 = bars(100, 'dddddd')
+  const v4 = await judgeCond(r, c4, v3.state, T0 + 3 * H)
+  assert.ok(v4?.fire)
+  assert.equal(v4.body, 'FLAT flat was long')
+  assert.equal(v4.state.fire_count, 2)
+  const v5 = await judgeCond(r, bars(101, 'ddddddd'), v4.state, T0 + 4 * H)
+  assert.ok(v5 && !v5.fire)
+  assert.ok(serverJudged(r))
+})
+
 test('indicator condition: RSI(14) greater than 70 from the catalogue math, as the chart computes it', async () => {
   const r = condRule({
     id: 'i1',

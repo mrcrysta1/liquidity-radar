@@ -1,8 +1,9 @@
 // Conditions rules on the server: the series ./engine judges them on, built
 // with the chart's own code over the klines ./data fetched — indicator
 // outputs through indicators/graph computeAll (the catalogue's math, and a
-// Pine plot through pine/indicator pineDefOf), Pine alertcondition()s from a
-// run of pine/runtime runPine. The app's condRuntime.ts does the same on the
+// Pine plot through pine/indicator pineDefOf), Pine alertcondition()s, alert()
+// calls, strategy fills and plot values (conditions.ts extractPine) from a run
+// of pine/runtime runPine. The app's condRuntime.ts does the same on the
 // page with a worker; here runs are synchronous and budgeted:
 //   - one run per script + inputs + candle set per pass (several users'
 //     rules on the same script and market share it),
@@ -19,11 +20,13 @@ import { PINE_TYPE, mintickOf, pineDefOf, pinePeriod } from '../../../liquidity-
 import { runPine } from '../../../liquidity-radar-react/src/features/charts/pine/runtime.ts'
 import type { InputValue, PineBar, PineResult } from '../../../liquidity-radar-react/src/features/charts/pine/runtime.ts'
 import { importsOf } from '../../../liquidity-radar-react/src/features/charts/pine/link.ts'
-import { COINGECKO_GLOBAL, appTf, cryptocapValue } from '../../../liquidity-radar-react/src/features/charts/pine/security.ts'
+import { COINGECKO_GLOBAL, appTf, cryptocapValue, normSymbol } from '../../../liquidity-radar-react/src/features/charts/pine/security.ts'
 import type { CoinGeckoGlobal } from '../../../liquidity-radar-react/src/features/charts/pine/security.ts'
 import { fetchEconomicBars } from '../../../liquidity-radar-react/src/features/charts/pine/economic.ts'
 import { instrumentOf, isInstrument } from '../../../liquidity-radar-react/src/constants/instruments.ts'
+import { condUidsOf } from '../../../liquidity-radar-react/src/features/alerts/conditions.ts'
 import type { CondCtx } from '../../../liquidity-radar-react/src/features/alerts/conditions.ts'
+import { extractPine } from '../../../liquidity-radar-react/src/features/alerts/condExtras.ts'
 import type { AlertRule, IndSnap } from '../../../liquidity-radar-react/src/features/alerts/rules.ts'
 import type { Candle, Market } from './engine.ts'
 import { marketOf } from './engine.ts'
@@ -286,9 +289,12 @@ export class PineRunner {
   }
 }
 
-/** The pine operands a rule reads, by instance uid. */
+/** The pine alertcondition operands a rule reads, by instance uid. */
 const pineOperands = (rule: AlertRule) =>
   (rule.conds || []).flatMap((c) => [c.a, c.b, c.c]).filter((o): o is Extract<NonNullable<typeof o>, { t: 'pine' }> => o?.t === 'pine')
+/** Every script a rule reads as a condition: alertconditions, alert() calls or strategy fills. */
+const scriptUids = (rule: AlertRule) =>
+  new Set([...condUidsOf(rule.conds || [], 'pine'), ...condUidsOf(rule.conds || [], 'pine_alert'), ...condUidsOf(rule.conds || [], 'strategy_fill')])
 
 /**
  * The series a conditions rule reads over `candles` (condRuntime.ts
@@ -308,7 +314,7 @@ export async function condContext(
   // Every Pine instance the rule touches (as an output or as an alertcondition) runs once.
   const results = new Map<string, PineResult>()
   const needOut = conds.some((c) => [c.a, c.b, c.c].some((o) => o?.t === 'out'))
-  const pineUids = new Set(pineOperands(rule).map((o) => o.uid))
+  const pineUids = scriptUids(rule)
   for (const inst of inds) {
     if (inst.type !== PINE_TYPE) continue
     const wanted = pineUids.has(inst.uid) || (needOut && conds.some((c) => [c.a, c.b, c.c].some((o) => o?.t === 'out' && o.uid === inst.uid)))
@@ -329,15 +335,19 @@ export async function condContext(
     })
   }
   let pineMessage: string | undefined
-  for (const op of pineOperands(rule)) {
-    const r = results.get(op.uid)
+  // alert() calls, fills and plots of every script read (engine.ts judges the pine_alert / strategy_fill operands on them).
+  for (const uid of pineUids) {
+    const r = results.get(uid)
     if (!r) continue
-    const list = (r.alertconditions ?? []).map((a, idx) => ({
-      title: String(a.title || 'Condition ' + (idx + 1)).slice(0, 120),
-      message: String(a.message || ''),
-      values: a.values,
-    }))
-    ctx.pine[op.uid] = list
+    const x = extractPine(r)
+    ctx.pine[uid] = x.conds
+    ;(ctx.alerts ??= {})[uid] = x.alerts
+    ;(ctx.fills ??= {})[uid] = x.fills
+    ;(ctx.plots ??= {})[uid] = x.plots
+  }
+  for (const op of pineOperands(rule)) {
+    const list = ctx.pine[op.uid]
+    if (!list) continue
     if (pineMessage === undefined) {
       // conditions.ts pineConditionOf: the index, unless the title moved.
       const at = list[op.idx]

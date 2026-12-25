@@ -18,7 +18,9 @@ export function takeDrawingAlertRequest(): boolean {
   return v
 }
 
-/** Drawing types an alert can follow (features/alerts/conditions drawingLines). */
+/** Drawing types an alert can follow (features/alerts/condExtras drawingLines):
+ *  lines and channels, each fib retracement level, a rectangle's top / bottom,
+ *  a price range's two prices and a pitchfork's median. */
 export const ALERTABLE_DRAWINGS = [
   'trend',
   'arrow',
@@ -29,4 +31,10 @@ export const ALERTABLE_DRAWINGS = [
   'hray',
   'parallel',
   'flatchannel',
+  'fibretr',
+  'rect',
+  'pricerange',
+  'pitchfork',
+  'schiff',
+  'modschiff',
 ]

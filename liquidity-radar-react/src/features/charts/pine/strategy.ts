@@ -112,12 +112,15 @@ export interface StrategyTrade {
   entryTime: number
   entryPrice: number
   entryComment?: string
+  /** alert_message= of the entry / exit order, for strategy alerts (features/alerts). */
+  entryAlertMessage?: string
   /** Order id that closed it (exit id, close id, or the reversing entry). */
   exitId?: string
   exitBar?: number
   exitTime?: number
   exitPrice?: number
   exitComment?: string
+  exitAlertMessage?: string
   /** Net of commission. Open trades: marked at the last close. */
   profit: number
   profitPct: number
@@ -182,6 +185,8 @@ export interface OrderSpec {
   comment?: string
   oca?: string
   ocaType?: OcaType
+  /** alert_message=: what a strategy alert says when this order fills. */
+  alertMessage?: string
 }
 export interface ExitSpec {
   id: string
@@ -202,6 +207,10 @@ export interface ExitSpec {
   commentProfit?: string
   commentLoss?: string
   commentTrailing?: string
+  alertMessage?: string
+  alertProfit?: string
+  alertLoss?: string
+  alertTrailing?: string
 }
 export type RiskRule =
   | { kind: 'allow_entry_in'; dir: 'long' | 'short' | 'all' }
@@ -223,6 +232,7 @@ interface Order {
   comment?: string
   oca?: string
   ocaType?: OcaType
+  alertMessage?: string
 }
 interface Trade {
   entryId: string
@@ -234,6 +244,7 @@ interface Trade {
   pos: number
   commission: number
   comment?: string
+  alertMessage?: string
   /** Best / worst price since entry (trailing stop, run-up, drawdown). */
   best: number
   worst: number
@@ -328,8 +339,8 @@ export interface Broker {
   entry(o: OrderSpec): void
   order(o: OrderSpec): void
   exit(spec: ExitSpec): void
-  close(id: string, comment?: string, qty?: number, qtyPct?: number, immediately?: boolean): void
-  closeAll(comment?: string, immediately?: boolean): void
+  close(id: string, comment?: string, qty?: number, qtyPct?: number, immediately?: boolean, alertMessage?: string): void
+  closeAll(comment?: string, immediately?: boolean, alertMessage?: string): void
   cancel(id: string): void
   cancelAll(): void
   risk(rule: RiskRule): void
@@ -461,7 +472,7 @@ export function createBroker(cfg: StrategyConfig, bars: BrokerBar[], live?: Brok
   }
 
   /** Close `qty` of one trade at `price` (the FIFO redirect is in closeTrade). */
-  function closePart(t: Trade, qty: number, price: number, bar: number, exitId: string, comment?: string) {
+  function closePart(t: Trade, qty: number, price: number, bar: number, exitId: string, comment?: string, alertMessage?: string) {
     qty = Math.min(qty, t.qty)
     if (qty <= EPS) return
     const share = qty / t.qty
@@ -479,11 +490,13 @@ export function createBroker(cfg: StrategyConfig, bars: BrokerBar[], live?: Brok
       entryTime: bars[t.bar].t,
       entryPrice: t.price,
       entryComment: t.comment,
+      entryAlertMessage: t.alertMessage,
       exitId,
       exitBar: bar,
       exitTime: bars[bar].t,
       exitPrice: price,
       exitComment: comment,
+      exitAlertMessage: alertMessage,
       profit,
       profitPct: (profit / (t.price * qty)) * 100,
       commission: entryFee + exitFee,
@@ -499,14 +512,14 @@ export function createBroker(cfg: StrategyConfig, bars: BrokerBar[], live?: Brok
    * Close `qty` contracts because of `target`: under FIFO the oldest trades
    * on that side go first (the exit's levels still come from the target).
    */
-  function closeTrade(target: Trade, qty: number, price: number, bar: number, exitId: string, comment?: string) {
-    if (cfg.closeEntriesRule !== 'FIFO') return closePart(target, qty, price, bar, exitId, comment)
+  function closeTrade(target: Trade, qty: number, price: number, bar: number, exitId: string, comment?: string, alertMessage?: string) {
+    if (cfg.closeEntriesRule !== 'FIFO') return closePart(target, qty, price, bar, exitId, comment, alertMessage)
     const same = open.filter((t) => t.side === target.side).sort((a, b) => a.seq - b.seq)
     let left = Math.min(qty, target.qty)
     for (const t of same) {
       if (left <= EPS) break
       const q = Math.min(left, t.qty)
-      closePart(t, q, price, bar, exitId, comment)
+      closePart(t, q, price, bar, exitId, comment, alertMessage)
       left -= q
     }
   }
@@ -522,6 +535,7 @@ export function createBroker(cfg: StrategyConfig, bars: BrokerBar[], live?: Brok
       pos,
       commission: f,
       comment: o.comment,
+      alertMessage: o.alertMessage,
       best: price,
       worst: price,
       trailOn: false,
@@ -569,7 +583,7 @@ export function createBroker(cfg: StrategyConfig, bars: BrokerBar[], live?: Brok
       for (const t of hit) {
         if (left <= EPS) break
         const q = Math.min(left, t.qty)
-        closeTrade(t, q, price, bar, o.kind === 'close_all' ? 'Close all' : o.id, o.comment)
+        closeTrade(t, q, price, bar, o.kind === 'close_all' ? 'Close all' : o.id, o.comment, o.alertMessage)
         left -= q
       }
       return
@@ -580,12 +594,12 @@ export function createBroker(cfg: StrategyConfig, bars: BrokerBar[], live?: Brok
       if (allow !== 'all' && (o.side > 0 ? 'long' : 'short') !== allow) {
         // Not allowed to open this way: it only closes an opposite position.
         if (pos0 !== 0 && Math.sign(pos0) !== o.side)
-          for (const t of open.slice()) closePart(t, t.qty, price, bar, o.id, o.comment)
+          for (const t of open.slice()) closePart(t, t.qty, price, bar, o.id, o.comment, o.alertMessage)
         return
       }
       if (pos0 !== 0 && Math.sign(pos0) !== o.side) {
         // Reversal: the opposite position is closed by this entry, then it opens.
-        for (const t of open.slice()) closePart(t, t.qty, price, bar, o.id, o.comment)
+        for (const t of open.slice()) closePart(t, t.qty, price, bar, o.id, o.comment, o.alertMessage)
       } else if (open.filter((t) => t.side === o.side).length >= maxEntries) return
       const q = capQty(o.side, o.qty)
       if (q > EPS) openTrade(o, q, price, bar, pos)
@@ -599,7 +613,7 @@ export function createBroker(cfg: StrategyConfig, bars: BrokerBar[], live?: Brok
       if (q <= EPS) break
       if (t.side === o.side) continue
       const take = Math.min(q, t.qty)
-      closePart(t, take, price, bar, o.id, o.comment)
+      closePart(t, take, price, bar, o.id, o.comment, o.alertMessage)
       q -= take
     }
     q = capQty(o.side, q)
@@ -643,10 +657,10 @@ export function createBroker(cfg: StrategyConfig, bars: BrokerBar[], live?: Brok
     if (x.qty != null) return Math.min(x.qty, t.qty)
     return t.qty
   }
-  function runExit(x: ExitState, t: Trade, price: number, bar: number, comment: string | undefined) {
+  function runExit(x: ExitState, t: Trade, price: number, bar: number, comment: string | undefined, alertMessage?: string) {
     const q = exitQty(x.spec, t)
     x.done.add(t)
-    closeTrade(t, q, price, bar, x.spec.id, comment)
+    closeTrade(t, q, price, bar, x.spec.id, comment, alertMessage)
     if (x.spec.oca) {
       for (const o of pending.slice()) if (o.oca === x.spec.oca) pending = pending.filter((p) => p !== o)
     }
@@ -712,11 +726,12 @@ export function createBroker(cfg: StrategyConfig, bars: BrokerBar[], live?: Brok
                 slip(p, !long),
                 i,
                 (lv.trailing ? x.spec.commentTrailing : x.spec.commentLoss) ?? x.spec.comment,
+                (lv.trailing ? x.spec.alertTrailing : x.spec.alertLoss) ?? x.spec.alertMessage,
               ),
             )
           if (lv.limit != null)
             offer(reach(pts, lv.limit, long, start), (p) =>
-              runExit(x, t, p, i, x.spec.commentProfit ?? x.spec.comment),
+              runExit(x, t, p, i, x.spec.commentProfit ?? x.spec.comment, x.spec.alertProfit ?? x.spec.alertMessage),
             )
         }
       }
@@ -931,6 +946,7 @@ export function createBroker(cfg: StrategyConfig, bars: BrokerBar[], live?: Brok
     limit: opt(o.limit),
     stop: opt(o.stop),
     comment: o.comment,
+    alertMessage: o.alertMessage,
     oca: o.oca || undefined,
     ocaType: o.oca ? (o.ocaType ?? 'none') : undefined,
   })
@@ -947,6 +963,7 @@ export function createBroker(cfg: StrategyConfig, bars: BrokerBar[], live?: Brok
       entryTime: bars[t.bar].t,
       entryPrice: t.price,
       entryComment: t.comment,
+      entryAlertMessage: t.alertMessage,
       profit,
       profitPct: (profit / (t.price * t.qty)) * 100,
       commission: t.commission,
@@ -973,17 +990,17 @@ export function createBroker(cfg: StrategyConfig, bars: BrokerBar[], live?: Brok
         const v = opt(spec[k])
         if (v != null) clean[k] = v
       }
-      for (const k of ['oca', 'comment', 'commentProfit', 'commentLoss', 'commentTrailing'] as const)
+      for (const k of ['oca', 'comment', 'commentProfit', 'commentLoss', 'commentTrailing', 'alertMessage', 'alertProfit', 'alertLoss', 'alertTrailing'] as const)
         if (spec[k]) clean[k] = spec[k]
       exits.set(spec.id, { spec: clean, done: new Set() })
     },
-    close(id, comment, qty, qtyPct, immediately) {
+    close(id, comment, qty, qtyPct, immediately, alertMessage) {
       if (held()) return
-      place({ id, kind: 'close', side: 1, qty: opt(qty) ?? NaN, qtyPct: opt(qtyPct), comment }, immediately)
+      place({ id, kind: 'close', side: 1, qty: opt(qty) ?? NaN, qtyPct: opt(qtyPct), comment, alertMessage }, immediately)
     },
-    closeAll(comment, immediately) {
+    closeAll(comment, immediately, alertMessage) {
       if (held()) return
-      place({ id: '\u0000all', kind: 'close_all', side: 1, qty: NaN, comment }, immediately)
+      place({ id: ' all', kind: 'close_all', side: 1, qty: NaN, comment, alertMessage }, immediately)
     },
     cancel(id) {
       if (held()) return
