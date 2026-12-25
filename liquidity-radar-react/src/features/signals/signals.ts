@@ -21,7 +21,7 @@ import { $ } from '../../utils/dom'
 import { createLatest } from '../../utils/latest'
 import { jget } from '../../api/client'
 import { tradeTape } from '../../services/tradeTape'
-import { fetchKlineRows } from '../../services/failover'
+import { fetchKlineCandles, fetchKlineRows } from '../../services/failover'
 import { resolveMarketText } from '../markets/catalog'
 import { poll } from '../../services/pollScheduler'
 import { state } from '../../services/store'
@@ -210,6 +210,14 @@ function masterSignal(tfScores: Any[]): { score: number; type: string; breakdown
 // Cached kline fetch for the scanner: 1H/1D candles change slowly, so
 // reuse the in-memory candle cache across the 2-minute scans instead of
 // firing ~20 kline requests each cycle. TTL is generous but safe for these TF.
+/**
+ * Bars per request. The composite scores the last 60 as it always has
+ * (scanSignals slices); the strategies read all of them — Ichimoku's cloud
+ * (52 + 26 bars) and the 55-bar Donchian channel need the longer window.
+ * 99 keeps Binance's request weight at 1 (it doubles from 100 rows).
+ */
+const SCAN_BARS = 99
+const COMPOSITE_BARS = 60
 const scanCache: Record<string, { ts: number; candles: Any[] }> = {}
 function scanKlineFetch(sym: string, tfKey: string): Promise<Any[]> {
   const key = sym + '|' + tfKey
@@ -223,27 +231,55 @@ function scanKlineFetch(sym: string, tfKey: string): Promise<Any[]> {
   if (isInstrument(sym) || isSynthetic(sym)) {
     // marketData knows where each instrument is priced: gold is Binance's
     // perpetual shifted onto spot (the chart's price), the rest Yahoo.
-    return loadCandleWindow(sym, tfKey, 60).then(function (candles) {
+    return loadCandleWindow(sym, tfKey, SCAN_BARS).then(function (candles) {
       if (candles.length) scanCache[key] = { ts: Date.now(), candles: candles }
       return candles as Any[]
     })
   }
-  return fetchKlineRows(sym, tfKey, 60).then(function (data: Any) {
-    const candles = data.map((k: Any) => ({ t: k[0], o: +k[1], h: +k[2], l: +k[3], c: +k[4], v: +k[5] })).filter(mdVal.candle)
+  // CandleFlat rather than rows: Binance's taker-buy volume (`tb`) survives,
+  // which is what the CVD strategy reads.
+  return fetchKlineCandles(sym, tfKey, SCAN_BARS).then(function (data: Any) {
+    const candles = data.filter(mdVal.candle)
     if (candles.length) scanCache[key] = { ts: Date.now(), candles: candles }
     return candles
   })
 }
 
+// The strategies (strategies/scan.ts) load on the first sweep: they bring the
+// chart's indicator library with them, which this chunk otherwise never needs.
+type StrategyModule = typeof import('./strategies/scan.ts')
+let strategyMod: Promise<StrategyModule> | null = null
+let strategyLoaded: StrategyModule | null = null
+function strategies(): Promise<StrategyModule> {
+  if (!strategyMod) strategyMod = import('./strategies/scan.ts').then((m) => (strategyLoaded = m))
+  return strategyMod
+}
+/** Each strategy's graded record (empty until the strategies have loaded). */
+export function strategyRecords() {
+  return strategyLoaded ? strategyLoaded.strategyRecords() : {}
+}
+/** How long the last full sweep took, fetch to graded, in ms (0 before the first). */
+export let lastScanMs = 0
+
 export function scanSignals(): void {
+  const t0 = performance.now()
   const promises = SIGNAL_COINS.map(function (sym) {
+    const crypto = !(isInstrument(sym) || isSynthetic(sym))
+    // Open interest, funding and liquidations for the flow strategies start
+    // now, beside the kline fetches (low priority, cached 3 min), so they add
+    // no round trip after the candles land. Gold and FX have none.
+    const derivP: Promise<Any> = crypto
+      ? strategies().then((m) => m.prefetchDeriv(sym, true)).catch(() => undefined)
+      : Promise.resolve(undefined)
     const tfPromises = TF_LIST.map(function (tf) {
       return scanKlineFetch(sym, tf.key).then(function (candles) {
-        const sc = scoreTimeframe(closedOnly(candles, tf.key), tf.key)
+        const all = closedOnly(candles, tf.key)
+        const sc = scoreTimeframe(all.slice(-COMPOSITE_BARS), tf.key)
         // masterSignal weights each score by its timeframe, so the score has to
         // carry which timeframe it came from. Without this every coin threw and
         // was swallowed by the catch below — the scanner returned nothing at all.
-        return sc ? { ...sc, tf: tf.key } : null
+        // `all` is the full window, for the strategies.
+        return sc ? { ...sc, tf: tf.key, all } : null
       }).catch(function (e) {
         console.warn('signal tf', sym, tf.key, e)
         return null
@@ -320,7 +356,17 @@ export function scanSignals(): void {
       sig.terms = callTerms(sig)
       sig.regime = regimeOf((tfScores[2] as Any)?.candles)
       sig.at = Date.now()
-      return sig
+      // The strategies run on the same candles. Derivatives inputs (OI,
+      // funding, liquidations) exist for exchange pairs only; a failure here
+      // leaves the composite's card as it was rather than dropping the coin.
+      const byTf: Record<string, Any[] | undefined> = {}
+      TF_LIST.forEach((tf, i) => { byTf[tf.key] = (tfScores[i] as Any)?.all })
+      return strategies()
+        .then((m) => m.scanStrategies(sym, byTf, crypto, derivP))
+        .then(
+          (st) => { sig.strategies = st.hits; sig.best = st.best; return sig },
+          (e) => { console.warn('strategies', sym, e); return sig },
+        )
     }).catch(function (e) {
       // A coin dropping out used to be silent, which made a scanner returning
       // nothing at all indistinguishable from a quiet market.
@@ -334,6 +380,17 @@ export function scanSignals(): void {
     for (const s of signalData) s.since = trackSince(sideSince, s.sym, s.master.type, sweptAt)
     signalData.sort(function (a, b) { return Math.abs(b.score) - Math.abs(a.score) })
     recordSignalOutcomes()
+    // Grade the strategies' calls on the same hourly candles (strategies/scan.ts).
+    if (strategyLoaded) {
+      strategyLoaded.gradeStrategyCalls(
+        signalData.map((s: Any) => ({ sym: s.sym, hits: s.strategies ?? [], hourly: s.tfScores?.[0]?.candles })),
+        sweptAt,
+      )
+    }
+    lastScanMs = Math.round(performance.now() - t0)
+    // A performance entry too, so the sweep's wall time can be read from
+    // DevTools or a headless run without a window global.
+    try { performance.measure('lr:signal-scan', { start: t0, end: performance.now() }) } catch (e) { /* older WebView */ }
     // Train at most one market's direction model per sweep, and only while
     // the scanner is actually on screen. Nineteen models per sweep is the
     // shape of the bug that pinned this app at 7fps; one every couple of

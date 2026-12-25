@@ -2,9 +2,10 @@
 // tested (scripts/test-engines.mjs) and so each indicator's contribution is
 // visible: `parts` records what every term added, which is what lets the
 // scanner learn a weight per indicator from graded outcomes.
-import { aiComposite, calcRSI, forecastFrom, macdSeries } from '../../utils/indicators.ts'
+import { aiComposite, forecastFrom, macdSeries } from '../../utils/indicators.ts'
 import { pfmt } from '../../utils/format.ts'
 import { exchangeNow } from '../../services/exchangeClock.ts'
+import { rsiDivergence } from './strategies/rsiDiv.ts'
 
 export const TF_MINUTES: Record<string, number> = { '1h': 60, '4h': 240, '1d': 1440 }
 
@@ -78,15 +79,12 @@ export function scoreTimeframe(candles: CandleRow[], tfKey: string, w: ScoreWeig
   if (a.vt === 'RISING') add('vol', w.vol, 'Volume rising')
   else if (a.vt === 'FALLING') add('vol', -w.vol, 'Volume falling')
 
-  // Divergence: price makes a new 10-bar high (low) but RSI is clearly weaker
-  // (stronger) than 10 bars ago. RSI is taken over the full history up to each
-  // bar. (It used RSI over 10 closes, too few for RSI(14): both read 50 and the
-  // divergence never fired.)
-  const rsiThen = calcRSI(closes.slice(0, -10))
-  const rsiNow = calcRSI(closes)
-  const before = closes.slice(-11, -1)
-  if (last > Math.max(...before) && rsiNow < rsiThen - 5) add('diverge', -w.diverge, 'Bearish RSI div')
-  else if (last < Math.min(...before) && rsiNow > rsiThen + 5) add('diverge', w.diverge, 'Bullish RSI div')
+  // Divergence on confirmed price pivots (strategies/rsiDiv.ts, shared with
+  // the RSI-divergence strategy). It replaced a last-close-vs-10-bars check
+  // that compared the current bar with a window rather than swing with swing.
+  const div = rsiDivergence(candles, { left: 5, right: 2, within: 3 })
+  if (div?.kind === 'bearish') add('diverge', -w.diverge, 'Bearish RSI div')
+  else if (div?.kind === 'bullish') add('diverge', w.diverge, 'Bullish RSI div')
 
   const swingH = Math.max(...closes.slice(-20))
   const swingL = Math.min(...closes.slice(-20))
