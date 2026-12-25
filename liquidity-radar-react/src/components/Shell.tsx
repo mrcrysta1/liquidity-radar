@@ -172,7 +172,10 @@ export function Shell() {
   }, [])
   return (
     <>
-      <Sidebar />
+      {/* Tab order follows the screen: skip link, header (hamburger, search,
+          account…), then the navigation rail / tab bar, then the page. The
+          rail and bar are position:fixed, so their place in the DOM only
+          decides focus order. */}
       <a className="skip-link" href="#main">Skip to content</a>
       <header className="top">
         <NavToggle />
@@ -192,7 +195,7 @@ export function Shell() {
         {/* Prices change every second: a marquee is announced only on request (implicit aria-live="off"). */}
         <div className="tickerbar" role="marquee" aria-label="Price ticker"><div className="ticker-track" id="tickerTrack"></div></div>
       </header>
-      
+      <Sidebar />
       <div className="container">
       <main id="main" tabIndex={-1}>
       
