@@ -7,7 +7,7 @@
 .lm-cur{font:600 var(--text-xs) var(--mono);color:var(--primary)}
 .lm-card{min-width:0;display:flex;flex-direction:column;gap:8px}
 .lm-head{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:4px 10px}
-.lm-head h3{margin:0;font-size:14px;color:var(--txt)}
+.lm-head h3{margin:0;font-size:var(--text-md);color:var(--txt)}
 .lm-est{font:700 var(--text-2xs) var(--mono);letter-spacing:.05em;color:var(--amber);border:1px solid var(--amber);border-radius:4px;padding:1px 5px;margin-left:6px;vertical-align:middle}
 .lm-src{font-size:var(--text-2xs);color:var(--dim)}
 .lm-status{font-size:var(--text-xs);color:var(--muted)}
@@ -30,13 +30,13 @@
 .lm-chart{position:relative;width:100%;min-width:0}
 .lm-chart svg{display:block;width:100%;touch-action:pan-y}
 .lm-axis{stroke:var(--border);stroke-width:1}
-.lm-tick{fill:var(--muted);font:10px var(--mono)}
+.lm-tick{fill:var(--muted);font:var(--text-2xs) var(--mono)}
 .lm-price{stroke:var(--txt);stroke-width:1;stroke-dasharray:4 3}
-.lm-price-lbl{fill:var(--txt);font:600 10px var(--mono)}
+.lm-price-lbl{fill:var(--txt);font:600 var(--text-2xs) var(--mono)}
 .lm-cum-long{fill:none;stroke:var(--red);stroke-width:1.6}
 .lm-cum-short{fill:none;stroke:var(--green);stroke-width:1.6}
 .lm-hover{fill:color-mix(in srgb,var(--txt) 8%,transparent)}
-.lm-call{font:600 10px var(--mono)}
+.lm-call{font:600 var(--text-2xs) var(--mono)}
 .lm-call-up{fill:var(--green)}
 .lm-call-dn{fill:var(--red)}
 .lm-read{min-height:2.6em;font:var(--text-xs) var(--mono);color:var(--txt)}
@@ -46,7 +46,7 @@
 .lm-key-short{background:var(--green)}
 .lm-callouts{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px}
 .lm-callout{border:1px solid var(--border);border-radius:8px;padding:8px 10px;font:var(--text-xs) var(--mono);color:var(--txt)}
-.lm-callout b{display:block;font-size:14px}
+.lm-callout b{display:block;font-size:var(--text-md)}
 .lm-chips{display:flex;flex-wrap:wrap;gap:6px}
 .lm-chip{font:600 var(--text-2xs) var(--mono);border:1px solid var(--border);border-radius:999px;padding:2px 8px;color:var(--muted)}
 .lm-chip.open{color:var(--green);border-color:color-mix(in srgb,var(--green) 50%,var(--border))}

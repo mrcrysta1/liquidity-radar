@@ -14,7 +14,7 @@
 .opt-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px}
 .opt-stat{padding:10px 12px;min-width:0}
 .opt-k{color:var(--muted);font:600 var(--text-2xs) var(--mono);letter-spacing:.03em;text-transform:uppercase}
-.opt-v{color:var(--txt);font:700 20px var(--mono);margin:4px 0 2px}
+.opt-v{color:var(--txt);font:700 var(--text-xl) var(--mono);margin:4px 0 2px}
 .opt-s{color:var(--muted);font-size:var(--text-2xs);font-family:var(--mono)}
 
 .opt-card{padding:12px;min-width:0}
@@ -27,8 +27,8 @@
 .opt-svg{display:block;width:100%;height:auto;overflow:visible}
 .opt-axis{stroke:var(--border);stroke-width:1}
 .opt-grid{stroke:var(--border);stroke-width:1;stroke-dasharray:2 3;opacity:.6}
-.opt-tick{fill:var(--dim);font:11px var(--mono)}
-.opt-mlabel{font:600 11px var(--mono)}
+.opt-tick{fill:var(--dim);font:var(--text-xs) var(--mono)}
+.opt-mlabel{font:600 var(--text-xs) var(--mono)}
 .opt-marker{stroke-width:1.5;stroke-dasharray:4 3}
 .opt-line{fill:none;stroke-width:2;stroke-linejoin:round}
 .opt-dot{stroke:var(--card);stroke-width:2}
@@ -60,5 +60,5 @@
 @media (max-width:640px){
   .opt-stats{grid-template-columns:1fr 1fr}
   .opt-v{font-size:17px}
-  .opt-tick,.opt-mlabel{font-size:14px}
+  .opt-tick,.opt-mlabel{font-size:var(--text-md)}
 }

@@ -1,7 +1,7 @@
 /* Pro Desk Perp Screener. Shared table/grid rules live in pro.css. */
 .perps{display:flex;flex-direction:column;gap:10px;min-width:0}
 .perps-head{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:4px 10px}
-.perps-head h3{margin:0;font-size:14px;color:var(--txt)}
+.perps-head h3{margin:0;font-size:var(--text-md);color:var(--txt)}
 .perps-src{font-size:var(--text-2xs);color:var(--dim)}
 .perps-presets{display:flex;gap:6px;overflow-x:auto;scrollbar-width:thin;padding-bottom:2px}
 .perps-filters{display:flex;flex-wrap:wrap;gap:6px}

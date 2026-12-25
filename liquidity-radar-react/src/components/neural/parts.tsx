@@ -4,6 +4,7 @@ import { state } from '../../services/store'
 import { signalData } from '../../features/signals/signals'
 import { useTick } from '../useTick'
 import { NI } from './icons'
+import { Empty } from '../common/State'
 
 export function Ico({ d, size = 18 }: { d: string; size?: number }) {
   return (
@@ -24,9 +25,12 @@ export function NnCard({ title, icon, right, className, id, children }: {
 }) {
   return (
     <section className={'card nn-card ' + (className || '')} id={id}>
-      <header className="nn-head">
-        {icon && <span className="nn-ico"><Ico d={icon} size={16} /></span>}
-        <h3>{title}</h3>
+      {/* The same card header as every other card (.sec-head / .sec-title). */}
+      <header className="sec-head">
+        <h3 className="sec-title">
+          {icon && <span className="nn-ico"><Ico d={icon} size={16} /></span>}
+          {title}
+        </h3>
         {right}
       </header>
       {children}
@@ -38,7 +42,7 @@ export { CoinBadge } from '../common/CoinBadge'
 
 /** Account growth, compounded; red below the start line. */
 export function EquityCurve({ equity, height = 120 }: { equity: number[]; height?: number }) {
-  if (equity.length < 2) return <p className="nn-empty">No trades yet — the curve starts with the first closed trade.</p>
+  if (equity.length < 2) return <Empty as="p" className="nn-empty">No trades yet — the curve starts with the first closed trade.</Empty>
   const W = 600
   const lo = Math.min(...equity, 1)
   const hi = Math.max(...equity, 1)

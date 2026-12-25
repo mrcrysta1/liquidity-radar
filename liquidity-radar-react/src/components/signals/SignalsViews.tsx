@@ -31,6 +31,7 @@ import { CoinBadge } from '../common/CoinBadge'
 import { Empty } from '../common/State'
 import { SignalTrust, StrategyRecords } from './SignalTrust'
 import { TileSkeleton } from '../home/Skeleton'
+import { DashHead } from '../DashHead'
 
 type Candle = { t: number; o: number; h: number; l: number; c: number; v: number }
 type Side = 'BUY' | 'SELL' | 'WAIT'
@@ -195,15 +196,14 @@ export function SignalsHead() {
   // old "Avg. RR" was the plan's fixed 3:1.5 ATR ratio — 1:2.0 on every
   // signal by construction, so it said nothing about results.
   const exp = signalExpectancy()
+  // The same page heading as every other tab (DashHead); the three live
+  // figures sit in its right slot instead of a hero of their own.
   return (
-    <header className="sg-head">
-      <div className="sg-title">
-        <span className="sg-logo"><Ico d={BOLT} size={30} /></span>
-        <span>
-          <h2>Signal Scanner</h2>
-          <p>Real-time trading signals with multi-timeframe analysis &amp; smart filters</p>
-        </span>
-      </div>
+    <DashHead
+      name="Signal Scanner"
+      sub="Real-time trading signals with multi-timeframe analysis & smart filters"
+      icon={<Ico d={BOLT} size={16} />}
+      right={
       <div className="sg-stats">
         <Stat icon={<Ico d={BOLT} size={22} />} label="Active Signals"
           value={!list.length ? 'Scanning…' : stale ? 'Stale' : `${active.length} Now`}
@@ -219,7 +219,8 @@ export function SignalsHead() {
           value={exp && exp.n >= 10 ? (exp.meanR >= 0 ? '+' : '') + exp.meanR.toFixed(2) + 'R' : '—'}
           sub={exp && exp.n >= 10 ? `per graded call · ${exp.n} calls` : `needs 10 graded calls (${exp?.n ?? 0})`} />
       </div>
-    </header>
+      }
+    />
   )
 }
 

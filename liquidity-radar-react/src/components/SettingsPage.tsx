@@ -11,7 +11,7 @@ import { cooldownLeft, isRateLimited } from '../api/rateLimit'
 import { clockKnown, clockOffset, offsetLabel } from '../services/exchangeClock'
 import { PALETTES, applyPalette, activePalette } from '../features/theme/theme'
 import { useTick } from './useTick'
-import { Empty } from './common/State'
+import { Empty, Loading } from './common/State'
 import { storageGet, storageSet } from '../services/storage'
 import { isNativeApp } from '../nativeDetect'
 import { AppUpdateCard } from './settings/AppUpdateCard'
@@ -313,7 +313,7 @@ export function SettingsPage() {
         </button>
       </div>
       {tab === 'learning' ? (
-        <Suspense fallback={<div className="card lg-empty">Loading the Learning library…</div>}>
+        <Suspense fallback={<Loading className="card lg-empty">Loading the Learning library…</Loading>}>
           <LearningLibrary />
         </Suspense>
       ) : (

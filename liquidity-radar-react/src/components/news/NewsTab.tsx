@@ -10,18 +10,12 @@
 import { lazy, Suspense, useEffect } from 'react'
 import { Guard } from '../ErrorBoundary'
 import { WhenTab } from '../WhenTab'
+import { DashHead } from '../DashHead'
+import { Loading } from '../common/State'
 import { mountNewsUI } from '../../features/news/newsFeed'
 
 const loadCalendar = () => import('./EconomicCalendar')
 const EconomicCalendar = lazy(() => loadCalendar().then((m) => ({ default: m.EconomicCalendar })))
-
-function TabLoading() {
-  return (
-    <div className="tab-loading" role="status">
-      Loading…
-    </div>
-  )
-}
 
 export function NewsTab() {
   useEffect(() => {
@@ -29,13 +23,14 @@ export function NewsTab() {
   }, [])
   return (
     <>
+      <DashHead zone="flow" name="News" sub="Breaking wire, the economic calendar and which coins the stories name" />
       {/* 1 — breaking, 2 — economic calendar, 3 — news */}
       <div className="breaking-box" id="breakingBox" style={{ 'display': 'none' }}>
         <div className="sec-head" style={{ 'marginBottom': '6px' }}><div className="sec-title" style={{ 'color': 'var(--red)' }}>Breaking</div><span className="bb-live">LIVE WIRE</span></div>
         <div id="breakingList"></div>
       </div>
 
-      <Guard name="Economic calendar"><WhenTab tab="news" preload={loadCalendar}><Suspense fallback={<TabLoading />}><EconomicCalendar /></Suspense></WhenTab></Guard>
+      <Guard name="Economic calendar"><WhenTab tab="news" preload={loadCalendar}><Suspense fallback={<Loading className="tab-loading" />}><EconomicCalendar /></Suspense></WhenTab></Guard>
 
       <div className="news-grid">
         <div className="card">
@@ -50,7 +45,7 @@ export function NewsTab() {
           </div>
           <div className="news-src-strip" id="newsSrcStrip"></div>
           <div className="news-src-strip" id="newsCoinStrip"></div>
-          <div id="newsList"><div className="fc-note">Loading live feed…</div></div>
+          <div id="newsList"><Loading className="fc-note">Loading live feed…</Loading></div>
           <button className="news-more" id="newsMore" style={{ 'display': 'none' }}>Load more stories</button>
         </div>
         <div className="card">
@@ -59,7 +54,7 @@ export function NewsTab() {
             <span className="badge b-purple">IN THE NEWS</span>
           </div>
           <div className="tc-note">Ranked by how many stories in the feed name each coin — tap one to filter.</div>
-          <div id="trendingList"><div className="fc-note">Loading trends…</div></div>
+          <div id="trendingList"><Loading className="fc-note">Loading trends…</Loading></div>
         </div>
       </div>
     </>

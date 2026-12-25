@@ -18,7 +18,7 @@
 .tj-row:hover td,.tj-row.on td{background:var(--sunk-2)}
 .tj-real{color:var(--green)!important}
 .tj-paper{color:var(--amber)!important}
-.tj-x{width:24px;height:24px;border-radius:7px;border:1px solid var(--hair-2);background:var(--card);color:var(--txt);font-size:14px;line-height:1;cursor:pointer}
+.tj-x{width:24px;height:24px;border-radius:7px;border:1px solid var(--hair-2);background:var(--card);color:var(--txt);font-size:var(--text-md);line-height:1;cursor:pointer}
 .tj-more>td{white-space:normal!important;background:var(--sunk-2);border-top:0!important}
 .tj-detail{display:flex;flex-direction:column;gap:8px;padding:4px 2px 8px;font-family:'Inter',sans-serif;font-size:var(--text-xs);color:var(--muted);line-height:1.45}
 .tj-detail p{margin:0;overflow-wrap:anywhere}
@@ -32,7 +32,7 @@
 .tj-feats span{font-family:var(--mono);color:var(--txt)}
 .tj-feats small{font-family:'Inter',sans-serif;color:var(--dim);margin-right:4px}
 .tj-dim{color:var(--dim)}
-.tj-more-btn{align-self:center;padding:7px 14px;border-radius:9px;border:1px solid var(--hair-2);background:var(--sunk-2);color:var(--txt);font-size:12px;cursor:pointer}
+.tj-more-btn{align-self:center;padding:7px 14px;border-radius:9px;border:1px solid var(--hair-2);background:var(--sunk-2);color:var(--txt);font-size:var(--text-sm);cursor:pointer}
 @media (max-width:760px){
   .tj-tiles{grid-template-columns:repeat(2,minmax(0,1fr))}
   .tj-table .tj-opt{display:none}

@@ -1,6 +1,7 @@
 // The Neural Net tab: the self-learning engine's live dashboard, laid out
 // after the owner's reference design. Lazy-loaded with its tab.
 import { Guard } from '../ErrorBoundary'
+import { DashHead } from '../DashHead'
 import { NeuralChartCard } from './NeuralChart'
 import {
   AiInsights,
@@ -20,6 +21,7 @@ import {
 export function NeuralDashboard() {
   return (
     <div className="nn-page">
+      <DashHead zone="analytics" name="Neural Net" sub="The self-learning engine live: prediction, sentiment, trades and what it learned" />
       <Guard name="Neural header"><NnHeader /></Guard>
       <div className="nn-row nn-row-a">
         <Guard name="Neural chart"><NeuralChartCard /></Guard>
