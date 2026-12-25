@@ -1,7 +1,8 @@
 // The direction model card's headline follows the holdout evidence: a model
 // that does not beat always-guessing shows "No edge", never a LONG/SHORT call;
-// one with an edge shows its calibrated P(up) for the stated horizon. The rule
-// checklist is labelled as separate from the model.
+// one with an edge shows its calibrated P(up) for the stated horizon. The
+// card is the headline only: the evidence table and the rule checklist are on
+// the Neural Net page, which "Details →" opens.
 import { render, screen, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -76,14 +77,12 @@ describe('My Direction Model', () => {
     expect(ring).not.toHaveTextContent(/\d+%/)
     expect(ring).toHaveTextContent('—')
     expect(ring).toHaveTextContent('holdout accuracy does not beat always-guessing')
-    expect(c).toHaveTextContent('47.1% vs 65.5% always-guess · n=119')
-    expect(c).toHaveTextContent('ECE 8.0% on the holdout')
-    expect(c).toHaveTextContent('Last trained')
-    expect(c).toHaveTextContent('0.262 vs 0.241 base rate')
-    expect(c).toHaveTextContent('no edge beyond chance')
+    // One-line holdout summary; the full evidence table lives on the Neural Net page.
+    expect(c).toHaveTextContent('Holdout accuracy 47.1% on 119 bars vs 65.5% always-guessing — no edge beyond chance')
     expect(c).toHaveTextContent('next 3 bars on 15m')
-    const rules = within(c).getByRole('heading', { name: 'Rule checklist' })
-    expect(rules.parentElement).toHaveTextContent("not the model's reasons")
+    expect(c).not.toHaveTextContent('Rule checklist')
+    expect(c).not.toHaveTextContent('ECE')
+    expect(within(c).getByRole('button', { name: 'Details →' })).toBeInTheDocument()
   })
 
   it('shows the calibrated P(up) for the horizon when the model has an edge', () => {
