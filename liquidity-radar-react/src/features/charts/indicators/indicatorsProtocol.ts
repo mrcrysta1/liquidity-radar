@@ -1,9 +1,11 @@
 // Messages between indicatorsClient.ts (page) and indicators.worker.ts.
 // Types only: importing this pulls in no indicator code.
 import type { ComputeItem, OutPatch } from './compute'
+import type { ExtSeries } from './mathExtra'
 
-/** Candles as plain data; the indicators read only these fields. */
-export type WireCandle = { t: number; o: number; h: number; l: number; c: number; v: number }
+/** Candles as plain data; the indicators read only these fields (`tb`: the
+ *  kline's taker-buy volume, for the delta / up-down volume indicators). */
+export type WireCandle = { t: number; o: number; h: number; l: number; c: number; v: number; tb?: number }
 
 export type IndRequest =
   | {
@@ -18,6 +20,8 @@ export type IndRequest =
       items?: ComputeItem[]
       /** Higher-timeframe bars by timeframe; left out when unchanged. */
       htf?: Record<string, WireCandle[] | null>
+      /** External series (open interest…) by feed; left out when unchanged. */
+      ext?: Record<string, ExtSeries | null>
     }
   | { op: 'drop'; id: number; chart: number }
 

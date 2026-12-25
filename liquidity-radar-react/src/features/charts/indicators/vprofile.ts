@@ -7,11 +7,20 @@
 // profiled follows the `mode` option:
 //  0 visible range: the bars on screen, anchored to the right edge;
 //  1 session: one profile per UTC day in view, each from its day's start;
-//  2 fixed lookback: the newest `lookback` bars.
+//  2 fixed lookback: the newest `lookback` bars;
+//  3 periodic: one profile per day / week / month (`period`) in view;
+//  4 auto anchor: from the visible range's highest high, lowest low or
+//    busiest bar (`anchorBy`) to the last bar.
 // Being drawn by the series renderer, a visible-range profile follows every
-// scroll and zoom with no extra wiring.
+// scroll and zoom with no extra wiring. With `tpo` set the same series draws
+// a (simplified) TPO / market profile: each row counts the bars that traded
+// through it instead of summing their volume, so the POC is the price with
+// the most time at it. TradingView's letters per 30-minute block are not
+// drawn; the histogram, value area and POC are.
 import type { CandleFlat } from '../../../services/market'
-import { buildVolumeProfile } from '../volumeProfile.ts'
+import { buildVolumeProfile, clampRows } from '../volumeProfile.ts'
+import type { VolumeProfile } from '../volumeProfile.ts'
+import { vwapPeriod } from '../../../utils/indicators.ts'
 
 type Any = any
 
@@ -23,6 +32,12 @@ export interface VProfileOptions {
   va: number
   /** Histogram length at the busiest row, percent of the range's width. */
   width: number
+  /** Periodic mode: 0 day, 1 week, 2 month. */
+  period: number
+  /** Auto mode: anchor at the 0 highest high, 1 lowest low, 2 largest volume. */
+  anchorBy: number
+  /** Count bars per row (time at price) instead of volume. */
+  tpo: number
   upColor: string
   downColor: string
   pocColor: string
@@ -35,14 +50,19 @@ const DEFAULTS: VProfileOptions = {
   rows: 48,
   va: 70,
   width: 30,
+  period: 0,
+  anchorBy: 0,
+  tpo: 0,
   upColor: 'rgba(41,98,255,.42)',
   downColor: 'rgba(251,192,45,.42)',
   pocColor: '#F23645',
   vaLineColor: 'rgba(41,98,255,.9)',
 }
 
-const DAY = 86400000
 const MAX_SESSIONS = 40
+
+/** What the auto anchor needs of each bar. */
+export type RangeBar = { h: number; l: number; v: number }
 
 /** The bar index ranges a profile is drawn for, by mode. Exported for tests. */
 export function profileRanges(
@@ -50,6 +70,7 @@ export function profileRanges(
   mode: number,
   visible: { from: number; to: number } | null,
   lookback: number,
+  extra: { period?: number; anchorBy?: number; bars?: RangeBar[] } = {},
 ): Array<[number, number]> {
   const n = times.length
   if (!n) return []
@@ -57,19 +78,60 @@ export function profileRanges(
   const from = visible ? Math.max(0, Math.floor(visible.from)) : 0
   const to = visible ? Math.min(n - 1, Math.ceil(visible.to)) : n - 1
   if (to < from) return []
-  if (mode !== 1) return [[from, to]]
-  // Sessions: each UTC day touching the view, from its first bar.
+  if (mode === 4) {
+    // Anchor at the extreme of the bars on screen, run to the newest bar.
+    const bars = extra.bars
+    if (!bars) return [[from, n - 1]]
+    const by = extra.anchorBy ?? 0
+    let best = from
+    for (let i = from + 1; i <= to; i++) {
+      const c = bars[i]
+      const k = bars[best]
+      if (by === 0 ? c.h > k.h : by === 1 ? c.l < k.l : c.v > k.v) best = i
+    }
+    return [[best, n - 1]]
+  }
+  if (mode !== 1 && mode !== 3) return [[from, to]]
+  // Sessions / periods: each UTC day (week, month) touching the view, from its first bar.
   const out: Array<[number, number]> = []
   let s = from
-  const day = (i: number) => Math.floor(times[i] / DAY)
-  while (s > 0 && day(s - 1) === day(s)) s--
+  const anchor = mode === 3 ? (extra.period ?? 0) + 1 : 1
+  const key = (i: number) => vwapPeriod(times[i], anchor)
+  while (s > 0 && key(s - 1) === key(s)) s--
   for (let i = s; i <= to; i++) {
-    if (i === to || day(i + 1) !== day(i)) {
+    if (i === to || key(i + 1) !== key(i)) {
       out.push([s, i])
       s = i + 1
     }
   }
   return out.slice(-MAX_SESSIONS)
+}
+
+/**
+ * Time-at-price profile of these bars: a row's count is how many bars
+ * traded through it (one per bar, however many rows the bar spans), the
+ * buy share how many of those closed up. Same shape as a volume profile so
+ * the POC and value area come from the same code.
+ */
+export function buildTpoProfile(w: CandleFlat[], rows: number, valueArea: number): VolumeProfile | null {
+  if (!w.length) return null
+  rows = clampRows(rows)
+  let lo = Infinity
+  let hi = -Infinity
+  for (const c of w) {
+    if (c.l < lo) lo = c.l
+    if (c.h > hi) hi = c.h
+  }
+  if (!Number.isFinite(lo) || !Number.isFinite(hi)) return null
+  const binSize = (hi - lo || 1) / rows
+  const row = (p: number) => Math.max(0, Math.min(rows - 1, Math.floor((p - lo) / binSize)))
+  // Each bar's "volume" is the number of rows it touches: buildVolumeProfile
+  // spreads it evenly, so every row it crosses counts exactly one.
+  const counted = w.map((c) => {
+    const span = row(c.h) - row(c.l) + 1
+    return { ...c, v: span, tb: c.c >= c.o ? span : 0 }
+  })
+  return buildVolumeProfile(counted, rows, valueArea)
 }
 
 export function vprofileView(): Any {
@@ -91,7 +153,11 @@ export function vprofileView(): Any {
             if (!data || !data.bars.length) return
             const bars = data.bars
             const times = bars.map((b: Any) => (b.originalData?.time ?? 0) * 1000)
-            const ranges = profileRanges(times, opts.mode, data.visibleRange, opts.lookback)
+            const extra =
+              opts.mode === 4
+                ? { anchorBy: opts.anchorBy, bars: bars.map((b: Any) => b.originalData || { h: 0, l: 0, v: 0 }) }
+                : { period: opts.period }
+            const ranges = profileRanges(times, opts.mode, data.visibleRange, opts.lookback, extra)
             ranges.forEach(([a, b]) => {
               const w: CandleFlat[] = []
               for (let i = a; i <= b; i++) {
@@ -99,7 +165,9 @@ export function vprofileView(): Any {
                 if (d && d.v !== undefined)
                   w.push({ t: times[i], o: d.o, h: d.h, l: d.l, c: d.c, v: d.v })
               }
-              const vp = buildVolumeProfile(w, opts.rows, opts.va / 100)
+              const vp = opts.tpo
+                ? buildTpoProfile(w, opts.rows, opts.va / 100)
+                : buildVolumeProfile(w, opts.rows, opts.va / 100)
               if (!vp || !vp.totalVol) return
               const x0 = bars[a].x * hr
               const x1 = bars[b].x * hr

@@ -7063,7 +7063,9 @@ alertcondition(close > 12, "Up", "close above 12")`, k)
   ;['vprofile', 'autotrend', 'lrc', 'elder', 'massindex', 'coppock', 'dpo', 'supertrend', 'ichimoku', 'keltner', 'donchian', 'vortex', 'aroon', 'uo', 'cmf', 'trix', 'hv'].forEach((id) =>
     ok('catalogue: ' + id, !!R.indicatorDef(id)))
   const vpDef = R.indicatorDef('vprofile')
-  eq('vprofile: label names the range mode', R.instanceLabel(vpDef, { ...R.defaultParams(vpDef), mode: 1 }), 'Volume Profile Session/200/48/70/30')
+  // Periodic / auto-anchor modes added their period and anchor choices to the label.
+  eq('vprofile: label names the range mode', R.instanceLabel(vpDef, { ...R.defaultParams(vpDef), mode: 1 }), 'Volume Profile Session/200/Day/Highest high/48/70/30')
+  eq('vprofile: periodic and auto-anchor modes', R.VP_RANGE_MODES.slice(3), ['Periodic', 'Auto anchor'])
   eq('vprofile: no value outputs', R.valueOutputs(vpDef).length, 0)
   ok('vprofile / trendlines take no timeframe', !R.takesMtf(vpDef) && !R.takesMtf(R.indicatorDef('autotrend')) && R.takesMtf(R.indicatorDef('rsi')))
 

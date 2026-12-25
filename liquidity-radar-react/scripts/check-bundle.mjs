@@ -68,7 +68,11 @@ const BUDGETS = [
   // 64 → 66 (2026-12-24, feature/pine-strategy-parity): the strategy broker
   // learned partial exits, OCA groups, stop-limit, FIFO/ANY, margin and risk
   // rules, and the closedtrades/opentrades functions (+4 KB gz on its own).
-  { match: /^store-/, kb: 66 },
+  // 66 → 74 (2026-12-25, feature/indicators-tv-parity): the indicator
+  // catalogue this chunk carries grew by TradingView's remaining built-ins
+  // (36 defs, mathExtra, candlePatterns, the open-interest feed): 71 KB gz
+  // measured.
+  { match: /^store-/, kb: 74 },
   { match: /AiAssistant/, kb: 41 },
   { match: /BubblesCanvas/, kb: 33 },
   // The Pine Script worker (its own thread, fetched when a script runs). It sat
@@ -80,6 +84,12 @@ const BUDGETS = [
   // 40 → 43 (2026-12-24, feature/pine-strategy-parity): the strategy broker
   // (see store- above), +3 KB gz on its own.
   { match: /pine\.worker/, kb: 43 },
+  // The indicator worker (features/charts/indicators/indicators.worker.ts):
+  // the catalogue's maths on its own thread, fetched when a chart has
+  // indicators. It sat under the 16 KB default until the TradingView
+  // built-in parity round (feature/indicators-tv-parity: 36 new defs, the
+  // mathExtra / candlePatterns maths): 23 KB gz measured 2026-12-25.
+  { match: /indicators\.worker/, kb: 26 },
   // The owner's TradingView ports (twelve Pine sources, ~41 KB gz; the Candle
   // King toolkit alone is ~14 KB since its 2026-12-13 update): fetched only
   // when the Pine panel's example list mounts, never on first load.

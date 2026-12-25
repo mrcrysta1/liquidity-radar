@@ -41,9 +41,12 @@ import type { DataGroup } from './dataWindow'
 import { cloudView } from './cloud'
 import { vprofileView } from './vprofile'
 import { mtfApplies, mtfBarsNeeded, mtfLabel } from './mtf'
-import { htfNeeded, makeFramer, readsPine } from './compute'
+import { extNeeded, htfNeeded, makeFramer, readsPine } from './compute'
 import { openIndicatorChannel } from './indicatorsClient'
 import { mtfCandles, mtfVersion, subscribeMtf } from './mtfFeed'
+import { extSeries, extVersion, subscribeExt } from './extFeed'
+import type { ExtKind } from './extFeed'
+import type { ExtData, ExtSeries } from './mathExtra'
 import { state } from '../../../services/store'
 import { narrowPlot, volumeColor } from '../chartPalette'
 import { chartSettings } from '../chartSettings'
@@ -385,7 +388,8 @@ export function createIndicatorRenderer(
     const items = getItems()
     const n = candles.length
     const m = memo
-    const mtf = mtfVersion()
+    // External samples landing (extVersion) recompute like higher-timeframe bars do.
+    const mtf = mtfVersion() + extVersion() * 1e6
     if (
       m &&
       m.items === items &&
@@ -398,6 +402,16 @@ export function createIndicatorRenderer(
       return m.out
     const out = computeIn(items, candles)
     memo = { items, candles, n, last: candles[n - 1], mtf, ver: chan.version, out }
+    return out
+  }
+
+  /** External series (open interest) for this chart's symbol, by feed, for the instances that read one. */
+  function extFor(items: IndicatorInstance[], candles: CandleFlat[]): ExtData | undefined {
+    const kinds = extNeeded(items)
+    if (!kinds.length) return undefined
+    const sym = opts.symbol ? opts.symbol() : ''
+    const out: ExtData = {}
+    for (const k of kinds) out[k] = sym ? extSeries(k as ExtKind, sym, barStepMs(candles)) : null
     return out
   }
 
@@ -422,7 +436,7 @@ export function createIndicatorRenderer(
   }
   /** Everything computed here, on the page: the path without a worker. */
   function computeHere(items: IndicatorInstance[], candles: CandleFlat[]): Active[] {
-    return computeAll(items, candles, defOf, sourceSeries, framer(candles))
+    return computeAll(items, candles, defOf, sourceSeries, framer(candles), extFor(items, candles))
   }
 
   /**
@@ -472,7 +486,16 @@ export function createIndicatorRenderer(
       bars[tf] = b
       sig += '|' + tf + ':' + (b ? b.length + ':' + b[0]?.t + ':' + b[b.length - 1]?.t : '-')
     }
-    return { sig, bars }
+    // External series ride with the higher-timeframe bars (sent when either changes).
+    const ext = extFor(items, candles) as Record<string, ExtSeries | null> | undefined
+    if (ext) {
+      sig += '|x' + extVersion()
+      for (const k in ext) {
+        const s = ext[k]
+        sig += '|' + k + ':' + (s ? s.t.length + ':' + s.t[s.t.length - 1] + ':' + (s.none ? 'n' : '') : '-')
+      }
+    }
+    return { sig, bars, ext }
   }
 
   /**
@@ -1143,7 +1166,17 @@ export function createIndicatorRenderer(
             data.push({ time: Math.floor(c.t / 1000), o: c.o, h: c.h, l: c.l, c: c.c, v: c.v })
           pushData(h, data)
           const p = inst.params
-          const vpOpts = { mode: p.mode, lookback: p.lookback, rows: p.rows, va: p.va, width: p.width }
+          const vpOpts = {
+            mode: p.mode,
+            lookback: p.lookback,
+            rows: p.rows,
+            va: p.va,
+            width: p.width,
+            period: p.period ?? 0,
+            anchorBy: p.anchorBy ?? 0,
+            // The TPO indicator counts bars per row instead of summing volume.
+            tpo: def.id === 'tpo' ? 1 : 0,
+          }
           const sig = JSON.stringify(vpOpts)
           if (h.optSig !== sig) {
             h.optSig = sig
@@ -1714,6 +1747,7 @@ export function onIndicatorResult(fn: () => void): () => void {
 // Higher-timeframe bars landing redraw every chart (each renderer's memo is
 // keyed on the feed's version, so it recomputes).
 subscribeMtf(pokeIndicatorStores)
+subscribeExt(pokeIndicatorStores)
 export const attachIndicatorChart = (c: Any): void => main.attach(c)
 /** Full redraw for the given candles. Cheap enough to run on every data load.
  *  `fromResult`: redrawing a worker answer (asks the worker for nothing). */
