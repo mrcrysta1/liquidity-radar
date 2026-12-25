@@ -52,6 +52,13 @@ export const MoonIcon = (p: P) => (
   </Base>
 )
 
+/** Three strokes: the navigation toggle (hamburger). */
+export const MenuIcon = (p: P) => (
+  <Base {...p}>
+    <path d="M4 7h16M4 12h16M4 17h16" />
+  </Base>
+)
+
 export const SearchIcon = (p: P) => (
   <Base {...p}>
     <circle cx="11" cy="11" r="6.5" />

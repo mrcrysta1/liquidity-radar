@@ -25,6 +25,7 @@ import type { Series } from './math'
 import { applyPatch, computeSigs, wireItem } from './compute.ts'
 import type { ComputeItem } from './compute.ts'
 import type { IndRequest, IndResponse, WireCandle } from './indicatorsProtocol'
+import type { ExtSeries } from './mathExtra'
 
 let worker: Worker | null = null
 let broken = false
@@ -56,9 +57,18 @@ function breakAll(): void {
   channels.forEach((ch) => ch.fail())
 }
 
-const wire = (c: CandleFlat): WireCandle => ({ t: c.t, o: c.o, h: c.h, l: c.l, c: c.c, v: c.v })
+// Taker-buy volume rides along when the kline has it (delta indicators).
+const wire = (c: CandleFlat): WireCandle =>
+  c.tb != null ? { t: c.t, o: c.o, h: c.h, l: c.l, c: c.c, v: c.v, tb: c.tb } : { t: c.t, o: c.o, h: c.h, l: c.l, c: c.c, v: c.v }
 const same = (a: WireCandle, b: CandleFlat) =>
-  a.t === b.t && a.o === b.o && a.h === b.h && a.l === b.l && a.c === b.c && a.v === b.v
+  a.t === b.t && a.o === b.o && a.h === b.h && a.l === b.l && a.c === b.c && a.v === b.v && a.tb === b.tb
+
+/** What a request's higher-timeframe / external inputs look like right now. */
+export interface SideInputs {
+  sig: string
+  bars: Record<string, CandleFlat[] | null>
+  ext?: Record<string, ExtSeries | null>
+}
 
 /** One computed instance as the renderer draws it. */
 export interface ChannelResult {
@@ -95,7 +105,7 @@ class Channel {
   private sentHtfSig = ''
   private inFlight: { id: number; sigs: Map<string, string>; shape: Shape } | null = null
   /** The newest request made while one was in flight, sent when it answers. */
-  private queued: { items: ComputeItem[]; candles: CandleFlat[]; htf: () => { sig: string; bars: Record<string, CandleFlat[] | null> } } | null = null
+  private queued: { items: ComputeItem[]; candles: CandleFlat[]; htf: () => SideInputs } | null = null
   /** The last applied answer: outputs (patched in place), and what it was computed from. */
   private results = new Map<string, ChannelResult>()
   private appliedSigs = new Map<string, string>()
@@ -112,7 +122,7 @@ class Channel {
    * Have the worker compute `items` over `candles` (only what changed since
    * its copy is sent). False when there is no worker: compute on the page.
    */
-  request(items: ComputeItem[], candles: CandleFlat[], htf: () => { sig: string; bars: Record<string, CandleFlat[] | null> }): boolean {
+  request(items: ComputeItem[], candles: CandleFlat[], htf: () => SideInputs): boolean {
     if (this.dead) return false
     const w = getWorker()
     if (!w) return false
@@ -147,7 +157,7 @@ class Channel {
     sigs: Map<string, string>,
     candles: CandleFlat[],
     shape: Shape,
-    htf: () => { sig: string; bars: Record<string, CandleFlat[] | null> },
+    htf: () => SideInputs,
   ): void {
     const n = candles.length
     const m = this.sent.length
@@ -167,6 +177,7 @@ class Channel {
       const out: Record<string, WireCandle[] | null> = {}
       for (const tf in h.bars) out[tf] = h.bars[tf]?.map(wire) ?? null
       req.htf = out
+      req.ext = h.ext ?? {}
     }
     try {
       w.postMessage(req)

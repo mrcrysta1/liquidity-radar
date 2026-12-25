@@ -7,7 +7,8 @@ import { computeAll } from './graph'
 import { INDICATORS, defaultParams, indicatorDef, sourceSeries } from './registry'
 import { bollinger, ema, macd, rsi } from './math'
 import { alignIndex, mapAligned, mtfStepMs, resampleTo, withForming, barStepMs } from './mtf'
-import { PINE, applyPatch, computeBuiltins, computeSigs, diffFrom, makeFramer, readsPine } from './compute'
+import { PINE, applyPatch, computeBuiltins, computeSigs, diffFrom, extNeeded, makeFramer, readsPine } from './compute'
+import { alignExt } from './mathExtra'
 import type { ComputeItem } from './compute'
 import { createIndicatorsEngine } from './indicatorsEngine'
 import type { IndResponse } from './indicatorsProtocol'
@@ -72,6 +73,24 @@ describe('compute: the same values as the catalogue math', () => {
       item('v', 'ema', { source: 'volume' }),
     ]
     expect(byUid(computeBuiltins(items, candles, null))).toEqual(byUid(pageCompute(items, candles)))
+  })
+
+  it('an external series (open interest) reaches the def, and a missing one leaves a note', () => {
+    const c = fixture(50)
+    const oi = { t: c.map((k) => k.t + 1800000), v: c.map((_, i) => 1000 + i) }
+    const out = byUid(computeBuiltins([item('o', 'oi')], c, null, { oi }))
+    expect(out.o.outputs.v).toEqual(alignExt(c, oi))
+    expect(out.o.outputs.h[1]).toBe(1)
+    expect(out.o.outputs.msg.every((v) => v == null)).toBe(true)
+    const none = byUid(computeBuiltins([item('o', 'oi')], c, null, { oi: { t: [], v: [], none: true } }))
+    expect(none.o.outputs.v.every((v) => v == null)).toBe(true)
+    expect(none.o.outputs.msg[49]).toBe(0)
+    expect(none.o.outputs.mcode[49]).toBe(0)
+    // Without the feed yet: no values, no note.
+    const pending = byUid(computeBuiltins([item('o', 'oi')], c, null))
+    expect(pending.o.outputs.msg[49]).toBeNull()
+    expect(extNeeded([item('o', 'oi'), item('a', 'ema')])).toEqual(['oi'])
+    expect(extNeeded([item('a', 'ema')])).toEqual([])
   })
 
   it('a higher-timeframe input folds, forms and aligns like the chart did', () => {
@@ -187,6 +206,25 @@ describe('indicatorsEngine: live patches stay identical to a fresh compute', () 
     candles = all.slice(100, 603)
     send(false)
     check()
+  })
+
+  it('keeps the external series between requests and recomputes when it changes', () => {
+    const engine = createIndicatorsEngine()
+    const c = fixture(40)
+    const items = [item('o', 'oi')]
+    // Samples half an hour into each bar, so bar i takes sample i.
+    const oi = { t: c.map((k) => k.t + 1800000), v: c.map((_, i) => 500 + i) }
+    const first = engine.handle({ op: 'compute', id: 1, chart: 3, from: 0, bars: c, items, ext: { oi } }) as Extract<IndResponse, { ok: true }>
+    expect(first.ok).toBe(true)
+    expect(applyPatch([], first.results[0].outputs.v)).toEqual(alignExt(c, oi))
+    // A tick with no `ext`: the kept series still applies (the tail is unchanged).
+    const tick = engine.handle({ op: 'compute', id: 2, chart: 3, from: 39, bars: [{ ...c[39], c: c[39].c + 1 }] }) as Extract<IndResponse, { ok: true }>
+    expect(tick.results[0].outputs.v.tail).toEqual([])
+    // New samples: the changed bars come back.
+    const oi2 = { t: oi.t, v: oi.v.map((v, i) => (i >= 38 ? v + 10 : v)) }
+    const more = engine.handle({ op: 'compute', id: 3, chart: 3, from: 40, bars: [], ext: { oi: oi2 } }) as Extract<IndResponse, { ok: true }>
+    expect(more.results[0].outputs.v.from).toBe(38)
+    expect(more.results[0].outputs.v.tail).toEqual([548, 549])
   })
 
   it('drops a chart and refuses bars out of step', () => {

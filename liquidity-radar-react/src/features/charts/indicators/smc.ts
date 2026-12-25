@@ -239,3 +239,100 @@ export function boxSlots(n: number, boxes: Box[], slots: number): { top: Series[
   })
   return { top, bot }
 }
+
+// ------------------------------------------------ equal highs / lows, zones
+
+export interface EqLevel {
+  /** The two swing bars that made the level. */
+  a: number
+  b: number
+  level: number
+  high: boolean
+  /** Bar whose wick went through the level and closed back, or null. */
+  swept: number | null
+}
+
+/**
+ * Equal highs / lows: two consecutive swing highs (lows, math.pivots with
+ * `len` bars either side) within `tolPct` percent of each other — resting
+ * liquidity. A level is swept by the first later bar (after the second
+ * swing is confirmed) whose high trades above it but closes back below
+ * (the mirror for lows).
+ */
+export function equalLevels(c: CandleFlat[], len = 5, tolPct = 0.1): EqLevel[] {
+  const n = c.length
+  const out: EqLevel[] = []
+  if (n < 2 * len + 1) return out
+  const pv = pivots(c, len, len)
+  let lastH: { i: number; price: number } | null = null
+  let lastL: { i: number; price: number } | null = null
+  const near = (a: number, b: number) => (Math.abs(a - b) / Math.max(a, b)) * 100 <= tolPct
+  for (let p = 0; p < n; p++) {
+    const h = pv.high[p]
+    const l = pv.low[p]
+    if (h != null) {
+      if (lastH && near(h, lastH.price)) out.push({ a: lastH.i, b: p, level: Math.max(h, lastH.price), high: true, swept: null })
+      lastH = { i: p, price: h }
+    }
+    if (l != null) {
+      if (lastL && near(l, lastL.price)) out.push({ a: lastL.i, b: p, level: Math.min(l, lastL.price), high: false, swept: null })
+      lastL = { i: p, price: l }
+    }
+  }
+  for (const z of out)
+    for (let j = z.b + len + 1; j < n; j++) {
+      const k = c[j]
+      if (z.high ? k.h > z.level && k.c < z.level : k.l < z.level && k.c > z.level) {
+        z.swept = j
+        break
+      }
+    }
+  return out
+}
+
+/**
+ * Equal levels as series: `hi` / `lo` hold each level from its first swing
+ * to its sweep (or the last bar), `sweepHi` / `sweepLo` mark the sweeping
+ * bar at the level. Overlapping levels on one side share a series, so the
+ * newer one wins where they cross.
+ */
+export function eqSeries(n: number, levels: EqLevel[]): { hi: Series; lo: Series; sweepHi: Series; sweepLo: Series } {
+  const hi = empty(n)
+  const lo = empty(n)
+  const sweepHi = empty(n)
+  const sweepLo = empty(n)
+  for (const z of levels) {
+    const end = z.swept ?? n - 1
+    const s = z.high ? hi : lo
+    for (let i = z.a; i <= end && i < n; i++) s[i] = z.level
+    if (z.swept != null) (z.high ? sweepHi : sweepLo)[z.swept] = z.level
+  }
+  return { hi, lo, sweepHi, sweepLo }
+}
+
+/**
+ * Premium / discount zones of the current swing range: from the bar both a
+ * swing high and a swing low are confirmed, `top` / `bot` are the newest
+ * confirmed swing high / low and `eq` their midpoint. Above the midpoint
+ * is premium (sell side), below it discount (buy side).
+ */
+export function premiumDiscount(c: CandleFlat[], len = 5): { top: Series; eq: Series; bot: Series } {
+  const n = c.length
+  const top = empty(n)
+  const eq = empty(n)
+  const bot = empty(n)
+  if (n < 2 * len + 1) return { top, eq, bot }
+  const pv = pivots(c, len, len)
+  let sh: number | null = null
+  let sl: number | null = null
+  for (let i = 0; i < n; i++) {
+    const p = i - len
+    if (p >= 0 && pv.high[p] != null) sh = pv.high[p]
+    if (p >= 0 && pv.low[p] != null) sl = pv.low[p]
+    if (sh == null || sl == null || sh <= sl) continue
+    top[i] = sh
+    bot[i] = sl
+    eq[i] = (sh + sl) / 2
+  }
+  return { top, eq, bot }
+}

@@ -9,11 +9,13 @@ import type { Series } from './math'
 import { computeBuiltins, diffFrom } from './compute.ts'
 import type { ComputeItem, OutPatch } from './compute.ts'
 import type { IndRequest, IndResponse, IndResult, WireCandle } from './indicatorsProtocol'
+import type { ExtSeries } from './mathExtra'
 
 interface ChartState {
   candles: CandleFlat[]
   items: ComputeItem[]
   htf: Record<string, WireCandle[] | null>
+  ext: Record<string, ExtSeries | null>
   /** The outputs last sent, by uid then output key. */
   prev: Map<string, Record<string, Series>>
 }
@@ -29,7 +31,7 @@ export function createIndicatorsEngine() {
     const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now()
     let st = charts.get(req.chart)
     if (!st) {
-      st = { candles: [], items: [], htf: {}, prev: new Map() }
+      st = { candles: [], items: [], htf: {}, ext: {}, prev: new Map() }
       charts.set(req.chart, st)
     }
     if (req.from > st.candles.length) throw new Error('indicator bars out of step')
@@ -37,8 +39,9 @@ export function createIndicatorsEngine() {
     for (const b of req.bars) st.candles.push(b)
     if (req.items) st.items = req.items
     if (req.htf) st.htf = req.htf
+    if (req.ext) st.ext = req.ext
     const htf = st.htf
-    const computed = computeBuiltins(st.items, st.candles, (tf) => (htf[tf] as CandleFlat[] | null) ?? null)
+    const computed = computeBuiltins(st.items, st.candles, (tf) => (htf[tf] as CandleFlat[] | null) ?? null, st.ext)
     const results: IndResult[] = []
     const next = new Map<string, Record<string, Series>>()
     for (const c of computed) {

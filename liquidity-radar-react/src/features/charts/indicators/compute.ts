@@ -12,6 +12,7 @@ import { computeAll, depRefs, sourceRef } from './graph.ts'
 import type { Computed, Frame, GraphInstance } from './graph.ts'
 import { indicatorDef, sourceSeries, takesMtf } from './registry.ts'
 import type { IndicatorDef } from './registry.ts'
+import type { ExtData } from './mathExtra'
 import { alignIndex, barStepMs, mtfApplies, mtfBarsNeeded, mtfStepMs, resampleTo, withForming } from './mtf.ts'
 
 /** The Pine instance type ('pine', ../pine/indicator PINE_TYPE), spelled out
@@ -78,8 +79,19 @@ export function computeBuiltins<I extends ComputeItem>(
   items: I[],
   candles: CandleFlat[],
   fetched: FetchHtf | null,
+  ext?: ExtData,
 ): Array<Computed<I>> {
-  return computeAll(items, candles, (inst) => indicatorDef(inst.type), sourceSeries, makeFramer(candles, fetched))
+  return computeAll(items, candles, (inst) => indicatorDef(inst.type), sourceSeries, makeFramer(candles, fetched), ext)
+}
+
+/** The external feeds (def.ext) these instances need, each once. */
+export function extNeeded(items: ComputeItem[]): string[] {
+  const out: string[] = []
+  for (const inst of items) {
+    const def = inst.type !== PINE ? indicatorDef(inst.type) : null
+    if (def?.ext && !out.includes(def.ext)) out.push(def.ext)
+  }
+  return out
 }
 
 /**

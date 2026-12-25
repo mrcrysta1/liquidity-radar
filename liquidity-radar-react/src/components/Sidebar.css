@@ -1,0 +1,42 @@
+/* Navigation rail modes (features/nav/navState): open / rail / hidden.
+   The base rail, its collapsed (icon) look and the phone bar live in
+   index.css; this file adds the hamburger, the hidden mode and the room the
+   chart gains when the rail is out of the way. */
+
+/* 56px icon rail: 12px padding each side leaves 32px for the 20px icons. */
+:root{--nav-w-min:56px}
+/* Icon mode: the mark and the "<" button no longer fit side by side. */
+body.nav-collapsed .sidenav-top{flex-direction:column;gap:8px;padding-bottom:10px}
+body.nav-collapsed .sidenav-mark .logo-mark{width:30px;height:30px}
+/* The hover flyout labels sit outside the rail, which overflow-y:auto
+   clipped. The icon list is ~600px tall, so where it fits let it overflow. */
+@media(min-height:660px){body.nav-collapsed .sidenav{overflow:visible}}
+
+/* The hamburger: first in the header row, before the ticker. Phones have the
+   bottom bar (.theme-btn.icon-btn sets display, so match its specificity). */
+.nav-toggle{order:-1;flex-shrink:0;margin-left:12px}
+@media(max-width:900px){.theme-btn.nav-toggle{display:none}}
+
+/* Hidden: the rail slides off and the shell takes the whole width. The rail
+   keeps its open width while it moves (--nav-w is 0 for the shell's margin);
+   the visibility delay keeps it painted on the way out, then drops it from
+   the tab order. Showing again is instant (no delay on the base rule). */
+body.nav-hidden{--nav-w:0px}
+body.nav-hidden .sidenav{
+  width:232px;transform:translateX(-100%);pointer-events:none;visibility:hidden;
+  transition:transform .24s cubic-bezier(.2,.8,.2,1),visibility 0s .24s;
+}
+
+/* The payoff: with the rail gone the chart keeps the extra width (Radar's
+   four-column grid already gives the chart every column but the 300px side);
+   the chart side panel and the chart height grow with it. */
+@media(min-width:1101px){
+  body.nav-hidden .cs-panel{width:340px}
+}
+/* --ch must stay a plain pixel value: companionCharts.syncStageHeight reads
+   it from <html> with parseInt, so these steps stand in for
+   min(640px, 100vh - 280px). */
+@media(min-width:1024px){html:has(body.nav-hidden){--ch:460px}}
+@media(min-width:1024px) and (min-height:800px){html:has(body.nav-hidden){--ch:520px}}
+@media(min-width:1024px) and (min-height:880px){html:has(body.nav-hidden){--ch:600px}}
+@media(min-width:1024px) and (min-height:920px){html:has(body.nav-hidden){--ch:640px}}

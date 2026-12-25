@@ -431,10 +431,19 @@ const featureKlineChain = new ProviderChain<[string, string, number, number], Ca
  * OKX, then a last good copy from this session; throws when none exists.
  */
 export async function fetchKlineRows(sym: string, interval: string, limit: number): Promise<number[][]> {
+  return toKlineRows(await fetchKlineCandles(sym, interval, limit))
+}
+
+/**
+ * The same candles as fetchKlineRows, as CandleFlat: keeps Binance's
+ * taker-buy volume (`tb`), which the row shape drops and the signal
+ * scanner's CVD strategy reads.
+ */
+export async function fetchKlineCandles(sym: string, interval: string, limit: number): Promise<CandleFlat[]> {
   // Yahoo-priced instruments are not on any of these venues.
   if (isInstrument(sym)) throw new Error(sym + ' is not an exchange pair')
   const r = await featureKlineChain.get(String(mdSym(sym)), interval, limit, 0)
-  return toKlineRows(r.data)
+  return r.data
 }
 
 // ---- Tickers -----------------------------------------------------------
