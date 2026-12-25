@@ -450,7 +450,7 @@ export const CONCEPTS: LearnSection = {
         { tip: 'Place stops beyond the zone, not exactly on the line, where most other stops are clustered.' },
         { warn: 'Levels break. Repeated tests in quick succession often weaken a level rather than strengthen it.' },
       ],
-      inApp: 'Charts → side panel → Structure tab; Radar → Key Levels card',
+      inApp: 'Charts → side panel → Structure tab; Pro Desk → Briefing → Key levels',
       tags: ['support', 'resistance', 'key levels', 'sr', 'role reversal', 'flip'],
     },
 
@@ -597,7 +597,7 @@ export const CONCEPTS: LearnSection = {
         { tip: 'Let the highest timeframe set direction and the lowest choose timing.' },
         { warn: 'The votes are built on lagging indicators, so alignment often comes after much of the move has happened.' },
       ],
-      inApp: 'Radar → Multi-Timeframe Analysis; Analysis → Multi-Timeframe Analysis; chart → Panes → MTF confluence',
+      inApp: 'Radar → Multi-Timeframe Analysis; chart → Panes → MTF confluence',
       tags: ['confluence', 'multi timeframe', 'mtf', 'top down analysis', 'alignment'],
     },
     {

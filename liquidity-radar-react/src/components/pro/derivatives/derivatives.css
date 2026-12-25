@@ -7,7 +7,7 @@
 .deriv-cur{font:600 var(--text-xs) var(--mono);color:var(--primary)}
 .deriv-card{min-width:0;display:flex;flex-direction:column;gap:8px}
 .deriv-head{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:4px 10px}
-.deriv-head h3{margin:0;font-size:14px;color:var(--txt)}
+.deriv-head h3{margin:0;font-size:var(--text-md);color:var(--txt)}
 .deriv-src{font-size:var(--text-2xs);color:var(--dim)}
 .deriv-status{font-size:var(--text-xs);color:var(--muted)}
 .deriv-err{color:var(--red)}

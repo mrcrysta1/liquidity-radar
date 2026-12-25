@@ -98,3 +98,22 @@ export function toggleFavourite(type: string): void {
   storageSet(FAV_KEY, list)
   notify()
 }
+
+// Recently added: the dialog's "Recent" section (search.ts item keys — a
+// built-in id or ex:/tv:/my: + id), newest first.
+const RECENT_KEY = 'lr-indRecents'
+export const MAX_RECENTS = 8
+
+export function recents(): string[] {
+  const raw = storageGet<unknown>(RECENT_KEY, [])
+  return Array.isArray(raw)
+    ? raw.filter((x): x is string => typeof x === 'string' && x.length <= 60).slice(0, MAX_RECENTS)
+    : []
+}
+
+/** Note `key` as just added: moves to the front, the list stays at MAX_RECENTS. */
+export function pushRecent(key: string): void {
+  const list = [key].concat(recents().filter((k) => k !== key)).slice(0, MAX_RECENTS)
+  storageSet(RECENT_KEY, list)
+  notify()
+}

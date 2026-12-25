@@ -1,43 +1,31 @@
-// The landing page: a dashboard of the whole app — price, signals, book
-// quality, movers, venues, liquidations, sentiment, headlines, a watchlist,
-// a market overview and a Pro Desk snapshot — each with a way through to its
-// full section.
+// The landing page: seven tiles, one thing each — price, signals, book
+// quality, movers, liquidations, sentiment, headlines — plus a slim Pro Desk
+// strip, every one with a link to the page that owns the subject. What used
+// to be here as well (cross-exchange, watchlist, market overview) lives on
+// its owner page only, so the same figure is never on two screens at once.
 //
-// Almost every widget reads the live state the full sections already keep, so
-// they cost no extra requests. The few that need data nobody else fetches
-// (market-wide stats, Fear & Greed history, longer BTC ranges) come from
-// features/home/homeData, cached and throttled to how often each changes.
+// Every widget reads the live state the full sections already keep, so they
+// cost no extra requests. The one that needs data nobody else fetches (Fear &
+// Greed history) comes from features/home/homeData, cached and throttled.
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode, RefObject } from 'react'
 import { state } from '../services/store'
 import { signalData } from '../features/signals'
 import { bookMetrics, fmtUsd, liquidityScore } from '../features/charts/sidePanels/metrics'
-import type { CrossExRow } from '../features/advanced/advancedData'
-import { RATIO_NA, isSynthetic } from '../services/syntheticSymbol'
+import { isSynthetic } from '../services/syntheticSymbol'
 import { binancePerpOf, isInstrument } from '../constants/instruments'
 import { latestNews, newsLoadPhase, retryNews } from '../features/news/newsFeed'
-import { COINS } from '../constants/market'
 import { baseOf } from '../utils/coins'
 import { cfmt, pfmt } from '../utils/format'
-import { getPinned, useFavorites, watchList } from '../features/favorites/favorites'
 import { useTick } from './useTick'
 import { AreaChart, PairBars } from './home/charts'
-import { priceTicks } from './home/ticks'
 import { HomeIcon } from './home/icons'
 import type { HomeIconId } from './home/icons'
 import { Empty as EmptyState, ErrorState } from './common/State'
-import {
-  RANGES,
-  getFgHistory,
-  getGlobal,
-  getSeries,
-  refreshFgHistory,
-  refreshGlobal,
-  refreshSeries,
-} from '../features/home/homeData'
-import type { Range } from '../features/home/homeData'
+import { getFgHistory, getSeries, refreshFgHistory, refreshSeries } from '../features/home/homeData'
+import { openProSection } from '../features/home/openPro'
 import { CoinBadge } from './common/CoinBadge'
-import { Sk, TileSkeleton } from './home/Skeleton'
+import { TileSkeleton } from './home/Skeleton'
 // Small: its fetchers import the Pro Desk parsers lazily (features/home/proSnapshot).
 // Loaded when its deferred tile comes near the viewport, not with the first screen.
 const ProSnapshotTile = lazy(() => import('./home/ProSnapshotTile').then((m) => ({ default: m.ProSnapshotTile })))
@@ -127,6 +115,7 @@ function Tile({
   icon,
   tab,
   cta,
+  onOpen,
   area,
   defer,
   children,
@@ -135,6 +124,8 @@ function Tile({
   icon: HomeIconId | ReactNode
   tab?: string
   cta?: string
+  /** Replaces the plain tab switch (e.g. a Pro Desk section). */
+  onOpen?: () => void
   /** Grid slot, see .dash-grid in index.css. */
   area: string
   /** Below the fold in one column: build the body when near (useNearViewport). */
@@ -150,8 +141,8 @@ function Tile({
           {typeof icon === 'string' ? <HomeIcon id={icon as HomeIconId} /> : icon}
         </span>
         <h3 className="dt-title">{title}</h3>
-        {tab && cta && (
-          <button type="button" className="dt-cta" onClick={() => go(tab)}>
+        {cta && (tab || onOpen) && (
+          <button type="button" className="dt-cta" onClick={onOpen ?? (() => go(tab as string))}>
             {cta}
             <Arrow />
           </button>
@@ -195,8 +186,7 @@ function PriceTile() {
       </div>
       <div className="pt-row">
         <div className="pt-spark">
-          <small>{baseOf(state.symbol)} · recent candles</small>
-          <AreaChart values={closes} height={58} />
+          <AreaChart values={closes} height={48} />
         </div>
         <dl className="dt-kv">
           <dt>24h Low</dt>
@@ -336,43 +326,6 @@ function MoversTile() {
   )
 }
 
-function VenuesTile() {
-  const rows = (state.crossEx as CrossExRow[] | null) ?? []
-  const live = rows.filter((r) => r.last != null)
-  // Every venue answered "no market" (gold, FX, ratios): say so, don't poll forever.
-  if (!live.length && rows.length && rows.every((r) => r.err === 'no market' || r.err === RATIO_NA))
-    return <Empty>No public venue lists {baseOf(state.symbol)}.</Empty>
-  if (!live.length)
-    return (
-      <TileSkeleton shape="big" rows={2}>
-        Polling public venues…
-      </TileSkeleton>
-    )
-  const px = live.map((r) => r.last as number)
-  const lo = Math.min(...px)
-  const hi = Math.max(...px)
-  const gap = lo > 0 ? ((hi - lo) / lo) * 1e4 : 0
-  return (
-    <>
-      <div className="dt-big">
-        <b>{gap.toFixed(2)}</b>
-        <small>bps</small>
-        <span>spread across {live.length} venues</span>
-      </div>
-      <dl className="dt-kv">
-        <dt>Cheapest</dt>
-        <dd>
-          {live.find((r) => r.last === lo)?.name} {pfmt(lo)}
-        </dd>
-        <dt>Dearest</dt>
-        <dd>
-          {live.find((r) => r.last === hi)?.name} {pfmt(hi)}
-        </dd>
-      </dl>
-    </>
-  )
-}
-
 function LiquidationsTile({ now }: { now: number }) {
   const liqs =
     (state.liqs as Array<{ side: string; price: number; qty: number; ts: number }> | null) ?? []
@@ -409,8 +362,6 @@ function LiquidationsTile({ now }: { now: number }) {
         <dd>{cfmt(shorts)}</dd>
         <dt className="dn">Longs</dt>
         <dd>{cfmt(longs)}</dd>
-        <dt className="dim">Window</dt>
-        <dd className="dim">1h</dd>
       </dl>
     </div>
   )
@@ -501,139 +452,9 @@ function NewsTile({ now }: { now: number }) {
   )
 }
 
-/** A small push-pin, drawn so it sits at text size (the emoji rendered larger). */
-function PinIcon() {
-  return (
-    <svg className="wl-pin-ico" width="11" height="11" viewBox="0 0 24 24" aria-hidden="true">
-      <path
-        d="M15 3l6 6-3 1-4 4 1 5-2 2-4-4-5 5-1-1 5-5-4-4 2-2 5 1 4-4 1-3z"
-        fill="currentColor"
-      />
-    </svg>
-  )
-}
-
-/** Wishlist coins in priority order (pinned coin first, marked with a pin). */
-function WatchlistTile() {
-  useFavorites()
-  const WATCH = watchList()
-  const pinned = getPinned()
-  return (
-    <table className="wl">
-      <thead>
-        <tr>
-          <th>#</th>
-          <th>Coin</th>
-          <th>Price</th>
-          <th>24h</th>
-          <th aria-label="Open chart" />
-        </tr>
-      </thead>
-      <tbody>
-        {WATCH.filter((k) => COINS[k]).map((k, i) => {
-          const sym = COINS[k].sym
-          const t = state.tickers[sym] as { last?: number; pct?: number } | undefined
-          return (
-            <tr key={k}>
-              <td className="dim">{i + 1}</td>
-              <td>
-                <span className="wl-coin">
-                  <CoinBadge sym={sym} size={20} />
-                  <span className="wl-sym">{k}</span>
-                  {pinned === k && (
-                    <span
-                      className="wl-pin"
-                      title="Pinned — the Radar opens on this coin"
-                      aria-label="pinned"
-                    >
-                      <PinIcon />
-                    </span>
-                  )}
-                </span>
-              </td>
-              <td className="mono">{t?.last ? '$' + pfmt(t.last) : <Sk w={64} />}</td>
-              <td className={'mono ' + ((t?.pct ?? 0) >= 0 ? 'up' : 'dn')}>
-                {t?.pct != null ? pct(t.pct) : <Sk w={44} />}
-              </td>
-              <td>
-                <button
-                  type="button"
-                  className="wl-go"
-                  aria-label={'Open ' + k + ' chart'}
-                  onClick={() => open(sym)}
-                >
-                  <span className="wl-go-txt">Chart</span>
-                  <span className="wl-go-ico" aria-hidden="true">
-                    <Arrow />
-                  </span>
-                </button>
-              </td>
-            </tr>
-          )
-        })}
-      </tbody>
-    </table>
-  )
-}
-
-function MarketOverviewTile({ now }: { now: number }) {
-  const [range, setRange] = useState<Range>('1D')
-  useEffect(() => {
-    void refreshSeries('BTCUSDT', range)
-  }, [range, now])
-  const pts = getSeries('BTCUSDT', range)
-  const values = pts.map((p) => p[1])
-  const g = getGlobal()
-  const span = pts.length ? pts[pts.length - 1][0] - pts[0][0] : 0
-  const xTicks = pts.length
-    ? Array.from({ length: 5 }, (_, i) => {
-        const t = new Date(pts[0][0] + (span * i) / 4)
-        return range === '1D'
-          ? t.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-          : t.toLocaleDateString([], { month: 'short', day: 'numeric' })
-      })
-    : undefined
-  return (
-    <div className="mo">
-      <div className="mo-ranges" role="tablist" aria-label="Range">
-        {RANGES.map((r) => (
-          <button
-            key={r}
-            type="button"
-            role="tab"
-            aria-selected={r === range}
-            className={r === range ? 'on' : ''}
-            onClick={() => setRange(r)}
-          >
-            {r}
-          </button>
-        ))}
-      </div>
-      <AreaChart values={values} height={120} yTicks={priceTicks(values)} xTicks={xTicks} dot />
-      <div className="mo-stats">
-        <div>
-          <small title="Total market capitalisation">Market Cap</small>
-          <b>{g ? cfmt(g.totalMcapUsd) : <Sk w={56} h={14} />}</b>
-          <i className={g && g.mcapChg24h < 0 ? 'dn' : 'up'}>{g ? pct(g.mcapChg24h) : ''}</i>
-        </div>
-        <div>
-          <small title="Bitcoin dominance">BTC Dom.</small>
-          <b>{g ? g.btcDominance.toFixed(1) + '%' : <Sk w={44} h={14} />}</b>
-        </div>
-        <div>
-          <small title="Active coins tracked by CoinGecko">Coins</small>
-          <b>{g ? g.activeCoins.toLocaleString() : <Sk w={52} h={14} />}</b>
-        </div>
-      </div>
-    </div>
-  )
-}
-
+// Four shortcuts, to pages no tile above already links to.
 const LINKS: Array<{ label: string; tab: string; icon: HomeIconId }> = [
   { label: 'Liquidity Heatmap', tab: 'analysis', icon: 'heatmap' },
-  { label: 'Order Flow', tab: 'radar', icon: 'flow' },
-  { label: 'Whale Tracker', tab: 'radar', icon: 'whale' },
-  { label: 'Top Gainers/Losers', tab: 'market', icon: 'movers' },
   { label: 'Bubbles', tab: 'bubbles', icon: 'bubbles' },
   { label: 'Pro Desk', tab: 'pro', icon: 'pro' },
   { label: 'Economic Calendar', tab: 'news', icon: 'calendar' },
@@ -672,7 +493,6 @@ export function HomeHero() {
 export function HomeDashboard() {
   const now = useTick(2000, ['home'])
   useEffect(() => {
-    void refreshGlobal()
     void refreshFgHistory()
   }, [now])
 
@@ -694,15 +514,19 @@ export function HomeDashboard() {
         <Tile area="liquidity" title="Liquidity" icon="liquidity" tab="radar" cta="Order book">
           <LiquidityTile />
         </Tile>
-        <Tile area="movers" title="Biggest Movers" icon="movers" tab="market" cta="Market">
+        {/* In one column the three tiles above fill the first screen; these
+            start below it and are built as they come near (Tile `defer`). */}
+        <Tile area="movers" title="Biggest Movers" icon="movers" tab="market" cta="Market" defer>
           <MoversTile />
         </Tile>
-        {/* In one column the four tiles above fill the first screen; these
-            start below it and are built as they come near (Tile `defer`). */}
-        <Tile area="venues" title="Cross-Exchange" icon="venues" tab="radar" cta="Venues" defer>
-          <VenuesTile />
-        </Tile>
-        <Tile area="liqs" title="Liquidations" icon="liqs" tab="analysis" cta="Analysis" defer>
+        <Tile
+          area="liqs"
+          title="Liquidations 1h"
+          icon="liqs"
+          cta="Liq. map"
+          onOpen={() => openProSection('liqmap')}
+          defer
+        >
           <LiquidationsTile now={now} />
         </Tile>
         <Tile area="sentiment" title="Sentiment" icon="sentiment" tab="radar" cta="Index" defer>
@@ -710,12 +534,6 @@ export function HomeDashboard() {
         </Tile>
         <Tile area="news" title="Headlines" icon="news" tab="news" cta="News" defer>
           <NewsTile now={now} />
-        </Tile>
-        <Tile area="watch" title="Quick Watchlist" icon="star" tab="market" cta="All coins" defer>
-          <WatchlistTile />
-        </Tile>
-        <Tile area="overview" title="Market Overview" icon="overview" defer>
-          <MarketOverviewTile now={now} />
         </Tile>
         <Tile area="pro" title="Pro Snapshot" icon="pro" tab="pro" cta="Pro Desk" defer>
           <Suspense fallback={null}>

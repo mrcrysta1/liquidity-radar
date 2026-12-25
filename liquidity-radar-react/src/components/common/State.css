@@ -8,6 +8,6 @@
 .state-retry{
   display:inline-flex;align-items:center;margin:8px 0 0 6px;padding:5px 12px;border-radius:9px;
   border:1px solid var(--primary);background:none;color:var(--primary);
-  font:inherit;font-size:12px;font-weight:700;cursor:pointer;vertical-align:middle;
+  font:inherit;font-size:var(--text-sm);font-weight:700;cursor:pointer;vertical-align:middle;
 }
 .state-retry:hover{background:rgb(var(--pRGB)/.1)}

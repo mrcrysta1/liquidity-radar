@@ -7,7 +7,7 @@
 .brf-cur{font:600 var(--text-xs) var(--mono);color:var(--primary)}
 .brf-card{min-width:0;display:flex;flex-direction:column;gap:8px}
 .brf-head{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:4px 10px}
-.brf-head h3{margin:0;font-size:14px;color:var(--txt)}
+.brf-head h3{margin:0;font-size:var(--text-md);color:var(--txt)}
 .brf-src{font-size:var(--text-2xs);color:var(--dim)}
 .brf-status{font-size:var(--text-xs);color:var(--muted)}
 .brf-err{color:var(--red)}

@@ -99,7 +99,7 @@ import { MarketTab } from './market/MarketTab'
 import { NewsTab } from './news/NewsTab'
 import { Guard } from './ErrorBoundary'
 import { HomeDashboard, HomeHero } from './HomeDashboard'
-import { RadarHero, RadarLower, RadarMetrics, RadarSide } from './radar/RadarViews'
+import { RadarHero, RadarLower, RadarMetrics } from './radar/RadarViews'
 import { WorkspaceHead } from './charts/ChartsViews'
 import { MultiChartGrid } from './chart/MultiChartGrid'
 // Signals and Analysis views: the scanner itself (features/signals) runs from
@@ -125,12 +125,10 @@ const AnalysisHead = lazyTabPart('analysis', () => loadAnalysisViews().then((m) 
   fallback: <TabLoading />,
 })
 const LiqZones = lazyTabPart('analysis', () => loadAnalysisViews().then((m) => m.LiqZones))
-const AnalysisStats = lazyTabPart('analysis', () => loadAnalysisViews().then((m) => m.AnalysisStats))
 const VolumeProfile = lazyTabPart('analysis', () => loadAnalysisViews().then((m) => m.VolumeProfile))
 const OrderFlow = lazyTabPart('analysis', () => loadAnalysisViews().then((m) => m.OrderFlow))
 const LiqLevels = lazyTabPart('analysis', () => loadAnalysisViews().then((m) => m.LiqLevels))
 const TopZones = lazyTabPart('analysis', () => loadAnalysisViews().then((m) => m.TopZones))
-const MultiTf = lazyTabPart('analysis', () => loadAnalysisViews().then((m) => m.MultiTf))
 const AiAnalysis = lazyTabPart('analysis', () => loadAnalysisViews().then((m) => m.AiAnalysis))
 import { ClockChip } from './home/ClockChip'
 import { HeaderSearch } from './search/HeaderSearch'
@@ -292,12 +290,11 @@ export function Shell() {
           <Guard name="Chart bottom bar"><ChartBottomBar /></Guard>
         </div>
         </div>
+        </div>
         {/* Everything on the Radar tab besides the hero and the chart card is
             built the first time the tab opens: these panels only read live
             state (or, for the liquidations table, are re-rendered by the
             engine's own 1 s poll, which tolerates the missing ids). */}
-        <WhenTab tab="radar"><Guard name="Radar side"><RadarSide /></Guard></WhenTab>
-        </div>
         {/* The chart comes first, straight under the price header, as on
             TradingView; the stat cards follow it (they pushed it below the
             fold at 900px). */}
@@ -398,17 +395,13 @@ export function Shell() {
           <Guard name="Liquidation heatmap"><WhenTab tab="analysis" preload={loadLiqHeatmap}><Suspense fallback={<TabLoading />}><LiqHeatmap /></Suspense></WhenTab></Guard>
           <Guard name="Key liquidity zones"><LiqZones /></Guard>
         </div>
-        <Guard name="Analysis stats"><AnalysisStats /></Guard>
         <div className="an-row an-row-mid">
           <Guard name="Volume profile"><VolumeProfile /></Guard>
           <Guard name="Order flow"><OrderFlow /></Guard>
           <Guard name="Liquidation levels"><LiqLevels /></Guard>
           <Guard name="Top zones"><TopZones /></Guard>
         </div>
-        <div className="an-row an-row-low">
-          <Guard name="Multi-timeframe"><MultiTf /></Guard>
-          <Guard name="AI analysis"><AiAnalysis /></Guard>
-        </div>
+        <Guard name="AI analysis"><AiAnalysis /></Guard>
       </section>
 
       <section className="tab-section" id="tab-neuralnet">

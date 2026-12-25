@@ -15,6 +15,7 @@ import { useTick } from './useTick'
 import { canvasDpr } from '../features/charts/canvasDpr'
 import { MkIco } from './market/MarketHead'
 import { MK_ICONS } from './market/mkIcons'
+import { DashHead } from './DashHead'
 
 type Any = any
 
@@ -369,14 +370,11 @@ export function BubblesCanvas() {
 
   return (
     <div className="bub-page">
-      <header className="sg-head">
-        <div className="sg-title">
-          <span className="sg-logo"><MkIco d={MK_ICONS.bubbles} size={28} /></span>
-          <span>
-            <h2>Crypto Bubbles</h2>
-            <p>Every tracked coin as a bubble: size is how big it is, colour is how it moved</p>
-          </span>
-        </div>
+      <DashHead
+        name="Crypto Bubbles"
+        sub="Every tracked coin as a bubble: size is how big it is, colour is how it moved"
+        icon={<MkIco d={MK_ICONS.bubbles} size={16} />}
+        right={
         <div className="sg-stats bub-stats">
           <div className="sg-stat">
             <span className="sg-stat-ico"><MkIco d={MK_ICONS.breadth} size={20} /></span>
@@ -391,7 +389,8 @@ export function BubblesCanvas() {
             <span><small>Top loser</small><b>{worst ? name(worst.k) : '—'}</b><em className="dn">{worst ? sgn(worst.pct) : 'waiting for prices'}</em></span>
           </div>
         </div>
-      </header>
+        }
+      />
 
       <div className="card bub-card">
         <div className="bub-ctrl">

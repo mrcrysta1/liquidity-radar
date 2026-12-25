@@ -15,7 +15,7 @@
 @media (max-width:480px){.hm-summary{grid-template-columns:repeat(2,minmax(0,1fr))}}
 
 .hm-head{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;margin-bottom:8px}
-.hm-title{margin:0;font-size:14px;color:var(--txt)}
+.hm-title{margin:0;font-size:var(--text-md);color:var(--txt)}
 .hm-controls{display:flex;flex-wrap:wrap;gap:6px}
 .hm-seg{display:inline-flex;flex-wrap:wrap;gap:4px;margin-bottom:6px}
 .hm-seg button{font:600 var(--text-2xs) var(--mono);color:var(--muted);background:transparent;border:1px solid var(--border);border-radius:6px;padding:4px 8px;cursor:pointer}
@@ -29,7 +29,7 @@
 .hm-zone-os{fill:var(--green);opacity:.1}
 .hm-axis{stroke:var(--border);stroke-width:1}
 .hm-axis-mid{stroke:var(--border);stroke-width:1;stroke-dasharray:3 3}
-.hm-tick{fill:var(--dim);font:10px var(--mono)}
+.hm-tick{fill:var(--dim);font:var(--text-2xs) var(--mono)}
 .hm-dot{cursor:pointer}
 .hm-dot circle{stroke:var(--card);stroke-width:1}
 .hm-dot text{fill:var(--muted);font:600 9px var(--mono);pointer-events:none}

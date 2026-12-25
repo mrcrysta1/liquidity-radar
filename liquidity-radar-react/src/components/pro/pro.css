@@ -1,7 +1,7 @@
 /* Pro Desk shell: sub-tab strip and shared bits every section may use. */
 .pro-desk{display:flex;flex-direction:column;gap:12px;min-width:0}
 .pro-bar{display:flex;gap:8px;align-items:flex-start;min-width:0}
-.pro-tabs{display:flex;gap:6px;overflow-x:auto;scrollbar-width:thin;padding-bottom:2px;flex:1 1 auto;min-width:0}
+.pro-tabs{width:auto;overflow-x:auto;scrollbar-width:thin;flex:1 1 auto;min-width:0}
 /* Copy link: pinned after the strip so it stays in reach when the tabs scroll. */
 .pro-link{flex:0 0 auto;display:flex;align-items:center;gap:6px}
 .pro-link-btn{display:inline-flex;align-items:center;gap:5px}
@@ -9,9 +9,8 @@
 .pro-link-note:empty{display:none}
 .pro-panel{min-width:0;display:flex;flex-direction:column;gap:12px}
 @media (max-width:480px){.pro-link-txt{display:none}.pro-link-btn{padding:7px 9px}}
-.pro-tab{flex:0 0 auto;font:600 var(--text-xs) var(--mono);letter-spacing:.03em;color:var(--muted);background:var(--card);border:1px solid var(--border);border-radius:8px;padding:7px 12px;cursor:pointer}
-.pro-tab:hover{color:var(--txt);border-color:var(--border2)}
-.pro-tab.active{color:var(--primary);border-color:var(--primary)}
+/* Look: the shared segmented control in index.css (.tf-switch group). */
+.pro-tab{flex:0 0 auto}
 .pro-sub{margin:0;color:var(--muted);font-size:var(--text-xs)}
 .pro-empty{padding:24px;color:var(--muted);text-align:center}
 .pro-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:12px}

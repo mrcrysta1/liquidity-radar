@@ -127,13 +127,13 @@ describe('Shell', () => {
     expect(document.getElementById('newsList')).not.toBeNull()
   })
 
-  it('builds the Radar panels beside and below the chart on first open', () => {
+  it('builds the Radar panels below the chart on first open', () => {
     render(<Shell />)
     const radar = document.getElementById('tab-radar')!
     expect(radar.querySelector('.rd-hero')).not.toBeNull()
-    expect(radar.querySelector('.rd-side, .rd-metrics, .rd-lower, #advLiqBody')).toBeNull()
+    expect(radar.querySelector('.rd-metrics, .rd-lower, #advLiqBody')).toBeNull()
     act(() => switchTab('radar'))
-    for (const sel of ['.rd-side', '.rd-metrics', '.rd-lower', '#advLiqBody', '#advXexBadge'])
+    for (const sel of ['.rd-metrics', '.rd-lower', '#advLiqBody', '#advXexBadge'])
       expect(radar.querySelector(sel), sel).not.toBeNull()
   })
 

@@ -26,6 +26,40 @@ Entry format:
 
 ---
 
+## 2026-12-25 — UI round part B: simplest dashboard, design pass, indicator search, Pine libraries
+- Asked (dictated, same order as part A): simplest dashboard, remove duplicate
+  sections and redundant information, smarter consistent design, TradingView-
+  style indicator search, Pine library imports that never fail; "merge it to
+  production when done".
+- Done (4 Fable agents, branch feature/ui-round3b):
+  - Dashboard: 7 tiles + Pro snapshot, each figure owned by one page (Price →
+    Radar, Signals, Liquidity, Movers → Market, Liquidations → Pro liq map,
+    Sentiment, Headlines); Cross-exchange / Watchlist / Market-overview tiles
+    and 3 quick links removed. Radar lost Key Levels, Quick Stats, MarketWatch
+    and the paper-trade summary (chart row is now full width: 1094 px, 1326 px
+    with the rail hidden); Analysis lost the stats row and Multi-TF; Chart
+    Intelligence = Overview (with the quick stats) + Signals one-liner; Market
+    header lost Fear & Greed. Net −831 lines.
+  - Design: DashHead is the page header (Signals, Bubbles, News, Neural, Self
+    Learning), one card header (.sec-head), one segmented control for all 9
+    tab strips, State.tsx for loading/empty in 6 more places, 311 token
+    replacements (font sizes → --text-*, radius → --rad); index.css gz did not
+    grow.
+  - Indicator search: one fuzzy index over 97 built-ins (+ TradingView alias
+    table and one-line descriptions), Pine examples, TV ports and My scripts;
+    tabs Favourites / Built-ins / Community / My scripts with counts, info
+    popover, recents, Up/Down/Enter, "/" focuses; Pine panel "Find example".
+  - Pine libraries: digit authors, retry/backoff with Retry button, per-
+    request proxy timeouts + author-list cache + renamed-author resolution,
+    module-prefixed methods, builtin-namespace alias handling, two-version
+    errors, vite dev proxy; corpus of 28 real public libraries
+    (scripts/fixtures/pine-libs, refresh script, docs/PINE-LIBRARIES.md) —
+    28/28 parse, link and run; a dozen parser/runtime gaps fixed along the way.
+- Checks: see the PR (lint, tsc, engines, api, vitest, build, bundle, smoke,
+  sweep).
+- Open: dead CSS leftovers listed by the dashboard agent; learn/concepts.ts
+  text still points at removed Radar cards.
+
 ## 2026-12-25 — UI round part A: collapsible sidebar, TradingView indicators, signal strategies
 - Asked (dictated): keep the sidebar but make it collapse with a hamburger so
   the chart and pages go full width; simplest dashboard, remove duplicates,

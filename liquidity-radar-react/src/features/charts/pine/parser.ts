@@ -35,6 +35,7 @@ const OPS = [
   '-=',
   '*=',
   '/=',
+  '%=',
   '+',
   '-',
   '*',
@@ -113,7 +114,7 @@ export function lex(src: string): Tok[] {
       if (ind !== indents[indents.length - 1])
         throw new PineError('Inconsistent indentation', L, ind + 1)
     }
-    const s = line
+    let s = line
     let i = lead.length
     while (i < s.length) {
       const ch = s[i]
@@ -123,7 +124,8 @@ export function lex(src: string): Tok[] {
         continue
       }
       if (/[0-9]/.test(ch) || (ch === '.' && /[0-9]/.test(s[i + 1] ?? ''))) {
-        const m = /^\d*\.?\d+(e[+-]?\d+)?|^\d+\.?/i.exec(s.slice(i))!
+        // `0.` and `365.` (a trailing dot) are numbers too — real libraries write them.
+        const m = /^(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?/i.exec(s.slice(i))!
         out.push({ t: 'num', v: m[0], line: L, col })
         i += m[0].length
         continue
@@ -138,7 +140,23 @@ export function lex(src: string): Tok[] {
             j += 2
           } else v += s[j++]
         }
-        if (j >= s.length) throw new PineError('Unterminated string', L, col)
+        if (j >= s.length) {
+          // Pine wraps long strings over the following line(s) when they are
+          // indented at least as far: the break becomes one space.
+          const nxt = lines[ln + 1]
+          if (nxt !== undefined && nxt.match(/^\s*/)![0].replace(/\t/g, '    ').length >= ind) {
+            ln++
+            let merged = s + ' ' + nxt.trimStart()
+            for (let k = merged.indexOf('//', s.length); k >= 0; k = merged.indexOf('//', k + 1))
+              if (!inString(merged, k)) {
+                merged = merged.slice(0, k)
+                break
+              }
+            s = merged
+            continue
+          }
+          throw new PineError('Unterminated string', L, col)
+        }
         out.push({ t: 'str', v, line: L, col })
         i = j + 1
         continue
@@ -222,6 +240,8 @@ export type Expr =
       col: number
       /** A method call on an expression's value (`a.last().width()`); f is '.width'. */
       recv?: Expr
+      /** Set by ./link: the module prefixes whose methods this call site can see ('' = the script). */
+      mods?: string[]
     }
   | { k: 'idx'; e: Expr; i: Expr; id: number }
   /** A field of an expression's value (`a.get(0).price`). */
@@ -359,7 +379,7 @@ export function parse(src: string): Stmt[] {
       return body
     }
     if (is('dedent') || is('eof')) fail('Expected an indented block')
-    return [statement()]
+    return inlineBody()
   }
 
   function names(): string[] {
@@ -411,7 +431,7 @@ export function parse(src: string): Stmt[] {
       if (is('dedent') || is('eof')) break
       const c = is('op', '=>') ? null : expr()
       expect('op', '=>')
-      cases.push({ c, body: is('nl') ? block() : [statement()] })
+      cases.push({ c, body: is('nl') ? block() : inlineBody() })
     }
     if (is('dedent')) next()
     return { k: 'switch', subj, cases, line }
@@ -456,11 +476,25 @@ export function parse(src: string): Stmt[] {
     }
     // A library's `export` changes nothing here: every name is reachable.
     if (is('id', 'export') && at(1).t === 'id') next()
-    if (is('id', 'import') && at(1).t === 'id' && at(2).t === 'op' && at(2).v === '/') {
+    // An author or library name may start with a digit (`0xjc/lib/1`), which
+    // lexes as a number glued to a name: a path segment is the adjacent
+    // number/name tokens up to the `/`.
+    const segment = (): string => {
+      if (!is('id') && !is('num')) fail(`Expected a library author or name but found ${describe(peek())}`)
+      const t = next()
+      let v = t.v
+      while ((is('id') || is('num')) && peek().line === t.line && peek().col === t.col + v.length) v += next().v
+      return v
+    }
+    if (
+      is('id', 'import') &&
+      (at(1).t === 'id' || at(1).t === 'num') &&
+      ((at(2).t === 'op' && at(2).v === '/') || (at(2).t === 'id' && at(3).t === 'op' && at(3).v === '/'))
+    ) {
       next()
-      const author = next().v
+      const author = segment()
       expect('op', '/')
-      const lib = expect('id').v
+      const lib = segment()
       expect('op', '/')
       const ver = expect('num').v
       let alias = lib
@@ -622,7 +656,7 @@ export function parse(src: string): Stmt[] {
         endStmt()
         return { k: 'assign', name, e, mode: op === '=' ? 'let' : 'reassign', line }
       }
-      if (op === '+=' || op === '-=' || op === '*=' || op === '/=') {
+      if (op === '+=' || op === '-=' || op === '*=' || op === '/=' || op === '%=') {
         const t = next()
         next()
         const r = expr()
@@ -655,9 +689,19 @@ export function parse(src: string): Stmt[] {
 
   function endStmt() {
     if (is('nl')) next()
+    // `a = 1, b := a` — Pine lets a comma separate statements on one line.
+    else if (is('op', ',')) next()
     // An `if` / `switch` expression ends with its own block's dedent.
     else if (!is('dedent') && !is('eof') && toks[p - 1]?.t !== 'dedent')
       fail(`Unexpected ${describe(peek())}`)
+  }
+  /** Did the statement just parsed end at a comma (more statements follow on its line)? */
+  const afterComma = () => toks[p - 1]?.t === 'op' && toks[p - 1].v === ','
+  /** A one-line body: the statement(s) up to the end of the line. */
+  function inlineBody(): Stmt[] {
+    const out = [statement()]
+    while (afterComma() && !is('nl') && !is('eof')) out.push(statement())
+    return out
   }
 
   function expr(): Expr {
@@ -735,7 +779,9 @@ export function parse(src: string): Stmt[] {
   function postfix(): Expr {
     let e = primary()
     for (;;) {
-      if (is('op', '[')) {
+      // `[a, b] = …` on the line after an `x = switch …` block is a new
+      // statement, not an index on the block's value.
+      if (is('op', '[') && toks[p - 1]?.t !== 'dedent') {
         next()
         const i = expr()
         expect('op', ']')

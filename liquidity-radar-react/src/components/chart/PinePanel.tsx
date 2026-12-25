@@ -3,7 +3,7 @@
 // Save, the built-in examples, "My scripts", and beside the editor the Pine
 // Logs and the saved script's version history. Adapted from the Pro
 // terminal's IndicatorMenu editor tab.
-import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { PINE_EXAMPLES, PINE_TEMPLATE } from '../../features/charts/pine/examples'
 import type { PineExample } from '../../features/charts/pine/examples'
 import {
@@ -13,6 +13,7 @@ import {
   subscribePine,
 } from '../../features/charts/pine/indicator'
 import { parse } from '../../features/charts/pine/parser'
+import { libraryFailure, retryLibraries } from '../../features/charts/pine/libraries'
 import {
   deleteScript,
   saveScript,
@@ -26,6 +27,9 @@ import { exportPine, importPine, openInNewChart, shareText } from '../../feature
 import { getPineLogs, onPineLog } from '../../features/charts/pine/logs'
 import { mainIndicatorStore } from '../../features/charts/indicators/store'
 import type { IndicatorStore } from '../../features/charts/indicators/store'
+// The examples are found through the indicator dialog's index (same ranking,
+// same aliases) — a filter box beside the Examples select.
+import { buildIndex, highlight, search } from '../../features/charts/indicators/search'
 import { getDraft, setDraft } from '../../features/charts/pine/draft'
 import { revealLegend } from '../../features/charts/legendState'
 import { openStrategyTester } from './mountStrategyTester'
@@ -108,12 +112,21 @@ function liveCheck(code: string): Problem[] {
     }
     const r = checkScript(code)
     if (r.loading) return [] // libraries downloading: Compile reports the outcome
-    if (r.error) return [errorProblem(r.error)]
+    if (r.error) return [libraryProblem(code) ?? errorProblem(r.error)]
     return warningProblems(code, r.result!.warnings)
   } catch (e) {
     return [errorProblem(e instanceof Error ? e.message : String(e))]
   }
 }
+
+/** An import that failed to load → a "Library check" problem on its import line (the strip adds a Retry). */
+function libraryProblem(code: string): Problem | null {
+  const f = libraryFailure(code)
+  if (!f) return null
+  const i = code.split('\n').findIndex((l) => l.includes('import ' + f.path))
+  return { level: 'error', msg: LIB_CHECK + f.reason, line: i === -1 ? undefined : i + 1 }
+}
+const LIB_CHECK = 'Library check: '
 
 /** `store` is the chart the scripts go onto (the main chart by default). */
 export function PinePanel({ store = mainIndicatorStore }: { store?: IndicatorStore } = {}) {
@@ -144,6 +157,17 @@ export function PinePanel({ store = mainIndicatorStore }: { store?: IndicatorSto
   const [, force] = useState(0)
   const editor = useRef<CodeEditorHandle>(null)
   const fileRef = useRef<HTMLInputElement>(null)
+  // Examples filter: the dialog's index over the example list, ranked; the top six show under the bar.
+  const [exQuery, setExQuery] = useState('')
+  const exIndex = useMemo(() => buildIndex({ examples }), [examples])
+  const exHits = exQuery.trim() ? search(exIndex, exQuery).filter((h) => h.item.kind === 'example').slice(0, 6) : []
+  const loadExample = (id: string) => {
+    const ex = examples.find((x) => x.id === id)
+    if (ex) {
+      load(ex.script, ex.name, {})
+      setExQuery('')
+    }
+  }
 
   useEffect(() => subscribeSavedScripts(() => force((n) => n + 1)), [])
   useEffect(() => subscribePine(() => force((n) => n + 1)), [])
@@ -187,6 +211,11 @@ export function PinePanel({ store = mainIndicatorStore }: { store?: IndicatorSto
   const inst = uid ? getIndicators().find((i) => i.uid === uid) : undefined
   const live = inst ? pineStatus(inst) : null
 
+  /** The problems strip's Retry: forget the failed imports, fetch again, compile again. */
+  const retryLibs = () => {
+    setMsg({ kind: 'ok', text: 'Retrying TradingView libraries…' })
+    void retryLibraries(code).then(() => compile())
+  }
   /** The last compile was a strategy() (Add then opens the tester). */
   const isStrategy = useRef(false)
   /** `retry` runs again once the TradingView libraries the script imports have downloaded. */
@@ -198,7 +227,7 @@ export function PinePanel({ store = mainIndicatorStore }: { store?: IndicatorSto
       return false
     }
     if (r.error) {
-      const p = errorProblem(r.error)
+      const p = libraryProblem(code) ?? errorProblem(r.error)
       setProblems([p])
       setMsg({ kind: 'err', text: r.error, line: p.line })
       return false
@@ -304,14 +333,22 @@ export function PinePanel({ store = mainIndicatorStore }: { store?: IndicatorSto
           placeholder="Script name"
           aria-label="Script name"
         />
+        <input
+          className="ind-search pine-exq"
+          type="search"
+          value={exQuery}
+          placeholder="Find example"
+          aria-label="Find an example"
+          onChange={(e) => setExQuery(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && exHits[0]) loadExample(exHits[0].item.key.slice(3))
+          }}
+        />
         <select
           className="pine-examples"
           value=""
           aria-label="Load an example"
-          onChange={(e) => {
-            const ex = examples.find((x) => x.id === e.target.value)
-            if (ex) load(ex.script, ex.name, {})
-          }}
+          onChange={(e) => loadExample(e.target.value)}
         >
           <option value="">Examples…</option>
           {groupExamples(examples).map(([label, list]) => (
@@ -332,6 +369,30 @@ export function PinePanel({ store = mainIndicatorStore }: { store?: IndicatorSto
           New
         </button>
       </div>
+      {exQuery.trim() ? (
+        <div className="pine-exlist" role="list">
+          {!exHits.length && <div className="ind-empty">No example matches "{exQuery.trim()}".</div>}
+          {exHits.map((h) => (
+            <button
+              key={h.item.key}
+              type="button"
+              role="listitem"
+              className="ind-add"
+              title={'Open ' + h.item.name + ' in the editor'}
+              onClick={() => loadExample(h.item.key.slice(3))}
+            >
+              <span className="ind-dot ind-dot-pine" />
+              <span className="ind-add-txt">
+                <span className="ind-add-name">
+                  {highlight(h.item.name, h.ranges).map((p, k) => (p.hit ? <mark key={k}>{p.text}</mark> : p.text))}
+                </span>
+                <span className="ind-add-desc">{h.item.desc}</span>
+              </span>
+              <span className="ind-add-kind">{h.item.group}</span>
+            </button>
+          ))}
+        </div>
+      ) : null}
 
       <div className="pine-tabs" role="tablist" aria-label="Pine editor views">
         {(
@@ -372,19 +433,30 @@ export function PinePanel({ store = mainIndicatorStore }: { store?: IndicatorSto
           <CodeEditor ref={editor} value={code} onChange={setCode} problems={problems} onRun={run} />
           {problems.length ? (
             <div className="pine-problems" role="list">
-              {problems.slice(0, 6).map((p, i) => (
-                <button
-                  key={i}
-                  type="button"
-                  role="listitem"
-                  className={'pine-problem ' + p.level}
-                  onClick={() => (p.line ? jumpTo(p.line) : undefined)}
-                  title={p.line ? 'Go to line ' + p.line : undefined}
-                >
-                  <span className="pine-problem-ln">{p.line ? 'L' + p.line : '—'}</span>
-                  {p.msg}
-                </button>
-              ))}
+              {problems.slice(0, 6).map((p, i) =>
+                p.msg.startsWith(LIB_CHECK) ? (
+                  // A failed import: the reason plus a Retry (fetch again, compile again).
+                  <div key={i} role="listitem" className={'pine-problem ' + p.level}>
+                    <span className="pine-problem-ln">{p.line ? 'L' + p.line : '—'}</span>
+                    <span>{p.msg}</span>
+                    <button type="button" className="pine-btn sm" onClick={retryLibs}>
+                      Retry
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    key={i}
+                    type="button"
+                    role="listitem"
+                    className={'pine-problem ' + p.level}
+                    onClick={() => (p.line ? jumpTo(p.line) : undefined)}
+                    title={p.line ? 'Go to line ' + p.line : undefined}
+                  >
+                    <span className="pine-problem-ln">{p.line ? 'L' + p.line : '—'}</span>
+                    {p.msg}
+                  </button>
+                ),
+              )}
               {problems.length > 6 ? <div className="pine-problem">+{problems.length - 6} more</div> : null}
             </div>
           ) : null}

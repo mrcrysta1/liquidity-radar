@@ -88,7 +88,12 @@ const BUDGETS = [
   // the FRED field table (pine/economic), ticker.* derived bars through the
   // chart's own Renko / Line Break / Kagi / P&F builders, and the lower-TF
   // intrabar grouping: 46 KB gz measured.
-  { match: /pine\.worker/, kb: 47 },
+  // 47 → 50 (2026-12-25, feature/pine-lib-robustness): what the real-library
+  // corpus (scripts/fixtures/pine-libs) needed — module-scoped library
+  // methods, pruning a library's example code at link time, named array.*
+  // arguments, color.r/g/b/t, wrapped strings and comma statements in the
+  // parser: 47.8 → 49.7 KB gz measured (+1.9 KB, all engine semantics).
+  { match: /pine\.worker/, kb: 50 },
   // The indicator worker (features/charts/indicators/indicators.worker.ts):
   // the catalogue's maths on its own thread, fetched when a chart has
   // indicators. It sat under the 16 KB default until the TradingView

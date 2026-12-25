@@ -5,6 +5,7 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import type { ComponentType, KeyboardEvent, LazyExoticComponent } from 'react'
 import { Guard } from '../ErrorBoundary'
+import { Loading } from '../common/State'
 import { isNativeApp } from '../../nativeDetect'
 import { getActiveTab, subscribeActiveTab } from '../../features/actions/userActions'
 import { getRouteCoin, isProPath, onRouteCoin, parseProUrl, proUrlFor, setRouteCoin } from '../../features/pro/shared/proRoute'
@@ -193,7 +194,7 @@ export function ProDesk() {
       <p className="pro-sub" id="pro-sub">{sec.sub}</p>
       <div role="tabpanel" id={panelId(sec.id)} aria-labelledby={tabId(sec.id)} aria-describedby="pro-sub" className="pro-panel">
         <Guard name={'Pro Desk: ' + sec.label}>
-          <Suspense fallback={<div className="card pro-empty" role="status">Loading {sec.label}…</div>}>
+          <Suspense fallback={<Loading className="card pro-empty">Loading {sec.label}…</Loading>}>
             <SectionBody id={sec.id} />
           </Suspense>
         </Guard>

@@ -9,13 +9,8 @@ import { baseOf } from '../../utils/coins'
 import { useTick, CHART_TABS } from '../useTick'
 import { HomeIcon } from '../home/icons'
 import type { HomeIconId } from '../home/icons'
-import { evidence } from '../../features/analysis/insights'
-import {
-  getConfluenceRows,
-  confluenceSummary,
-  onConfluenceChange,
-} from '../../features/analysis/confluence'
-import { getMLState, onMLChange } from '../../features/ml/store'
+import { calcATR, calcBB, calcMACD, calcRSI } from '../../utils/indicators'
+import { confluenceSummary, onConfluenceChange } from '../../features/analysis/confluence'
 import { signalData } from '../../features/signals'
 import { getIndicators, subscribeIndicators } from '../../features/charts/indicators/store'
 import { indicatorDef, instanceLabel } from '../../features/charts/indicators/registry'
@@ -29,6 +24,7 @@ import { PanelIndicatorButtons } from '../chart/PanelIndicatorButtons'
 import { LinkSyncOptions } from '../chart/LinkSyncOptions'
 
 type Candle = { t: number; o: number; h: number; l: number; c: number; v: number }
+const w = window as unknown as { switchTab?: (t: string) => void }
 
 function useBump(sub: (fn: () => void) => () => void) {
   const [, f] = useState(0)
@@ -69,6 +65,60 @@ const Row = ({
     </div>
   </div>
 )
+
+/** Compact number for indicator readouts: 2 decimals, or 3 significant figures when tiny. */
+const short = (v: number) =>
+  Math.abs(v) >= 100 ? v.toFixed(0) : Math.abs(v) >= 1 ? v.toFixed(2) : v.toPrecision(3)
+const tag = (txt: string, tone: 'up' | 'dn' | 'mid' | 'dim') => <span className={'rd-tag ' + tone}>{txt}</span>
+
+/** RSI, MACD, Bollinger width and ATR on the charted bars (was the Radar tab's Quick Stats card). */
+function QuickStats({ cs }: { cs: Candle[] }) {
+  const closes = cs.map((c) => c.c)
+  const enough = closes.length >= 30
+  const rsi = enough ? calcRSI(closes) : null
+  const macd = enough ? calcMACD(closes) : null
+  const bb = enough ? calcBB(closes) : null
+  const atr = cs.length > 15 ? calcATR(cs) : null
+  const last = closes[closes.length - 1]
+  const bbw = bb && bb.mid ? ((bb.up - bb.lo) / bb.mid) * 100 : null
+  const atrPct = atr && last ? (atr / last) * 100 : null
+  return (
+    <div className="ci-inds ci-qs">
+      <small>Quick Stats</small>
+      <ul>
+        <li>
+          <span>RSI (14)</span>
+          <b>{rsi != null ? rsi.toFixed(1) : '—'}</b>
+          {rsi != null &&
+            (rsi >= 70
+              ? tag('Overbought', 'dn')
+              : rsi >= 55
+                ? tag('Bullish', 'up')
+                : rsi <= 30
+                  ? tag('Oversold', 'up')
+                  : rsi <= 45
+                    ? tag('Bearish', 'dn')
+                    : tag('Neutral', 'dim'))}
+        </li>
+        <li>
+          <span>MACD</span>
+          <b>{macd ? (macd.hist >= 0 ? '+' : '') + short(macd.hist) : '—'}</b>
+          {macd && (macd.hist >= 0 ? tag('Bullish', 'up') : tag('Bearish', 'dn'))}
+        </li>
+        <li>
+          <span>BB Width</span>
+          <b>{bbw != null ? bbw.toFixed(2) + '%' : '—'}</b>
+          {bbw != null && (bbw < 1.5 ? tag('Squeeze', 'mid') : bbw > 5 ? tag('Wide', 'mid') : tag('Normal', 'dim'))}
+        </li>
+        <li>
+          <span>ATR (14)</span>
+          <b>{atr != null ? short(atr) : '—'}</b>
+          {atrPct != null && (atrPct > 1.5 ? tag('High', 'dn') : atrPct > 0.6 ? tag('Medium', 'mid') : tag('Low', 'dim'))}
+        </li>
+      </ul>
+    </div>
+  )
+}
 
 function Overview() {
   const cs = state.candles as Candle[]
@@ -119,6 +169,7 @@ function Overview() {
           {volUp >= 1.15 ? 'Above average' : volUp <= 0.85 ? 'Below average' : 'Near average'}
         </span>
       </Row>
+      <QuickStats cs={cs} />
       <div className="ci-inds">
         <small>Active Indicators</small>
         {inds.length ? (
@@ -153,7 +204,6 @@ function Signals() {
       conv?: { agree: number; of: number }
     }>
   ).find((s) => s.sym === state.symbol)
-  const rows = getConfluenceRows()
   return (
     <div className="ci-list">
       <div className="ci-row">
@@ -172,100 +222,28 @@ function Signals() {
           )}
         </div>
       </div>
-      <table className="ci-mtf">
-        <thead>
-          <tr>
-            <th>TF</th>
-            <th>Trend</th>
-            <th>RSI</th>
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((r) => (
-            <tr key={r.tf}>
-              <td>{r.tf}</td>
-              <td
-                className={
-                  r.loading
-                    ? 'dim'
-                    : r.verdict === 'bull'
-                      ? 'up'
-                      : r.verdict === 'bear'
-                        ? 'dn'
-                        : 'dim'
-                }
-              >
-                {r.loading
-                  ? '…'
-                  : r.verdict === 'bull'
-                    ? 'Bullish ↑'
-                    : r.verdict === 'bear'
-                      ? 'Bearish ↓'
-                      : 'Neutral →'}
-              </td>
-              <td className="dim">{r.loading ? '' : r.rsi.toFixed(0)}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+      {/* One line: the timeframe-by-timeframe table is the Radar's Multi-Timeframe card. */}
       <small className="ci-foot">
-        Overall:{' '}
+        Multi-timeframe overall:{' '}
         {confluenceSummary() === 'bull'
           ? 'Bullish'
           : confluenceSummary() === 'bear'
             ? 'Bearish'
             : 'Neutral'}
+        {' · '}
+        <button type="button" className="rd-link" onClick={() => w.switchTab?.('radar')}>
+          Details →
+        </button>
       </small>
     </div>
   )
 }
 
-function Insights() {
-  useBump(onMLChange)
-  const ml = getMLState()
-  const pred = ml.prediction
-  return (
-    <div className="ci-list">
-      <div className="ci-row">
-        <div className="ci-txt">
-          <small>Direction model</small>
-          {pred ? (
-            <b className={pred.direction === 'up' ? 'up' : 'dn'}>
-              {pred.direction === 'up' ? 'Long' : 'Short'} · {Math.round(pred.confidence * 100)}%
-              confidence
-            </b>
-          ) : (
-            <span>
-              {ml.status === 'training'
-                ? 'Training on this market…'
-                : 'Not trained yet — train it from the Radar tab.'}
-            </span>
-          )}
-          {ml.trained?.backtestAccuracy != null && (
-            <span>
-              Backtest {(ml.trained.backtestAccuracy * 100).toFixed(1)}% on {ml.trained.backtestN}{' '}
-              held-out bars
-            </span>
-          )}
-        </div>
-      </div>
-      <ul className="ci-ev">
-        {evidence().map((e) => (
-          <li key={e.text} className={e.ok ? 'up' : 'dn'}>
-            <span aria-hidden="true">{e.ok ? '✓' : '✗'}</span>
-            {e.text}
-          </li>
-        ))}
-      </ul>
-      <small className="ci-foot">Statistical reads, not financial advice.</small>
-    </div>
-  )
-}
-
-const TABS = ['Overview', 'Signals', 'AI Insights'] as const
+// The model's own tab moved to the Neural Net page, which owns the direction model.
+const TABS = ['Overview', 'Signals'] as const
 
 /**
- * Trend, levels, signals and AI notes for the charted coin. It lives in the
+ * Trend, quick stats and the signal read for the charted coin. It lives in the
  * chart's right rail (ChartSidePanel), which supplies the heading; it used to
  * be a 330px card beside the chart on the Charts tab, competing with the rail.
  */
@@ -316,13 +294,13 @@ export function ChartIntel() {
         ))}
       </div>
       <div id="ci-panel" role="tabpanel" aria-labelledby={tabId(tab)}>
-        {tab === 'Overview' ? <Overview /> : tab === 'Signals' ? <Signals /> : <Insights />}
+        {tab === 'Overview' ? <Overview /> : <Signals />}
       </div>
     </div>
   )
 }
 
-/** A tab's element id ("AI Insights" has a space, which an id cannot). */
+/** A tab's element id (spaces are not allowed in one). */
 const tabId = (t: string): string => 'ci-tab-' + t.replace(/\s+/g, '-')
 
 export function WorkspaceHead() {
