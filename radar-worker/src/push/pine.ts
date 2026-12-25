@@ -19,7 +19,10 @@ import { PINE_TYPE, mintickOf, pineDefOf, pinePeriod } from '../../../liquidity-
 import { runPine } from '../../../liquidity-radar-react/src/features/charts/pine/runtime.ts'
 import type { InputValue, PineBar, PineResult } from '../../../liquidity-radar-react/src/features/charts/pine/runtime.ts'
 import { importsOf } from '../../../liquidity-radar-react/src/features/charts/pine/link.ts'
-import { appTf, normSymbol } from '../../../liquidity-radar-react/src/features/charts/pine/security.ts'
+import { COINGECKO_GLOBAL, appTf, cryptocapValue } from '../../../liquidity-radar-react/src/features/charts/pine/security.ts'
+import type { CoinGeckoGlobal } from '../../../liquidity-radar-react/src/features/charts/pine/security.ts'
+import { fetchEconomicBars } from '../../../liquidity-radar-react/src/features/charts/pine/economic.ts'
+import { instrumentOf, isInstrument } from '../../../liquidity-radar-react/src/constants/instruments.ts'
 import type { CondCtx } from '../../../liquidity-radar-react/src/features/alerts/conditions.ts'
 import type { AlertRule, IndSnap } from '../../../liquidity-radar-react/src/features/alerts/rules.ts'
 import type { Candle, Market } from './engine.ts'
@@ -46,6 +49,54 @@ export interface PineRunnerOpts {
 }
 
 type RunOutcome = { result: PineResult; ms: number } | { error: string }
+
+// ---- request.security() data the Binance klines cannot serve -------------
+/** Yahoo's interval to request for an app interval, and how many of them make one bar. */
+const YAHOO_PLAN: Record<string, [string, number]> = {
+  '1m': ['1m', 1], '3m': ['1m', 3], '5m': ['5m', 1], '15m': ['15m', 1], '30m': ['30m', 1], '1h': ['60m', 1], '2h': ['60m', 2],
+  '4h': ['60m', 4], '6h': ['60m', 6], '8h': ['60m', 8], '12h': ['60m', 12], '1d': ['1d', 1], '3d': ['1d', 3], '1w': ['1wk', 1], '1M': ['1mo', 1],
+}
+const YAHOO_MS: Record<string, number> = { '1m': 60000, '5m': 300000, '15m': 900000, '30m': 1800000, '60m': 3600000, '1d': 86400000, '1wk': 604800000, '1mo': 2592000000 }
+interface YahooChart {
+  chart?: { result?: Array<{ timestamp?: number[]; indicators?: { quote?: Array<Record<string, (number | null)[] | undefined>> } }> }
+}
+/**
+ * Candles for a Yahoo symbol (the app's services/yahoo does the same on the
+ * page through the site's proxy; the worker asks Yahoo directly). Gaps Yahoo
+ * pads with nulls are dropped; the result is folded to the app interval.
+ */
+export async function yahooKlines(fetchFn: FetchFn, yahooSym: string, tf: string, limit: number): Promise<Candle[]> {
+  const [src, mult] = YAHOO_PLAN[tf] ?? YAHOO_PLAN['1h']
+  const ms = YAHOO_MS[src] ?? 3600000
+  const days = Math.ceil((Math.max(limit * mult, 40) * ms) / 86400000) + 1
+  const range = src === '1m' ? '7d' : ms < 86400000 ? (days <= 5 ? '5d' : days <= 30 ? '1mo' : '60d') : days <= 365 ? '1y' : days <= 730 ? '2y' : days <= 1825 ? '5y' : 'max'
+  const url = 'https://query1.finance.yahoo.com/v8/finance/chart/' + encodeURIComponent(yahooSym) + '?interval=' + src + '&range=' + range + '&includePrePost=false'
+  const r = await fetchFn(url, { signal: AbortSignal.timeout(15_000), headers: { 'user-agent': 'Mozilla/5.0 LiquidityRadar' } })
+  if (!r.ok) throw new Error('Yahoo HTTP ' + r.status)
+  const body = (await r.json()) as YahooChart
+  const res = body?.chart?.result?.[0]
+  const ts = res?.timestamp
+  const q = res?.indicators?.quote?.[0]
+  if (!ts || !q?.close) return []
+  const rows: Candle[] = []
+  for (let i = 0; i < ts.length; i++) {
+    const c = q.close[i]
+    if (c == null || !Number.isFinite(c)) continue
+    const pick = (k: string) => {
+      const v = q[k]?.[i]
+      return v != null && Number.isFinite(v) ? v : c
+    }
+    rows.push({ t: ts[i] * 1000, o: pick('open'), h: pick('high'), l: pick('low'), c, v: Number(q.volume?.[i] ?? 0) || 0 })
+  }
+  rows.sort((a, b) => a.t - b.t)
+  if (mult <= 1) return rows.slice(-limit)
+  const out: Candle[] = []
+  for (let i = 0; i < rows.length; i += mult) {
+    const part = rows.slice(i, i + mult)
+    out.push({ t: part[0].t, o: part[0].o, h: Math.max(...part.map((k) => k.h)), l: Math.min(...part.map((k) => k.l)), c: part[part.length - 1].c, v: part.reduce((s, k) => s + k.v, 0) })
+  }
+  return out.slice(-limit)
+}
 
 /** Loads and remembers TradingView libraries (importsOf → /api/pine-lib). */
 export class PineLibs {
@@ -109,6 +160,7 @@ export class PineRunner {
   private maxMs: number
   private maxRuns: number
   private klines?: PineRunnerOpts['klines']
+  private fetchFn: FetchFn
   private log: (...a: unknown[]) => void
   private runs = new Map<string, Promise<RunOutcome>>()
   /** Runs started this pass (cache hits are free). */
@@ -120,7 +172,46 @@ export class PineRunner {
     this.maxMs = o.maxMs ?? PINE_MAX_MS
     this.maxRuns = o.maxRuns ?? PINE_MAX_RUNS
     this.klines = o.klines
+    this.fetchFn = o.fetchFn ?? fetch
     this.log = o.log ?? (() => {})
+  }
+
+  /**
+   * Bars for one request.security() need, by what the symbol is: a Binance
+   * market through klines (gold's perpetual included), a Yahoo instrument
+   * (TVC:DXY, SP:SPX, FX pairs, stocks), a FRED series (ECONOMICS:USGDP) or
+   * a CoinGecko global (CRYPTOCAP:BTC.D — one bar, the current value, dated
+   * on the last chart bar). Empty when nothing can be had: the run then
+   * reports a clean "could not be loaded" error instead of throwing.
+   */
+  async securityBars(sym: string, tf: string, limit: number, chartTf: string, lastT: number): Promise<Candle[]> {
+    const itf = appTf(tf) || chartTf
+    try {
+      const m = marketOf(sym)
+      if (m && this.klines) {
+        const bars = await this.klines(m, itf, limit)
+        if (bars?.length) return bars
+      }
+      if (isInstrument(sym)) {
+        const inst = instrumentOf(sym)
+        return inst ? await yahooKlines(this.fetchFn, inst.yahoo, itf, limit) : []
+      }
+      if (/^(ECONOMICS|FRED):/.test(sym)) {
+        return await fetchEconomicBars(sym, async (url) => {
+          const r = await this.fetchFn(url, { signal: AbortSignal.timeout(15_000) })
+          if (!r.ok) throw new Error('FRED HTTP ' + r.status)
+          return r.text()
+        })
+      }
+      if (/^CRYPTOCAP:/.test(sym)) {
+        const r = await this.fetchFn(COINGECKO_GLOBAL, { signal: AbortSignal.timeout(15_000) })
+        const v = cryptocapValue(sym, (await r.json()) as CoinGeckoGlobal)
+        return Number.isFinite(v) ? [{ t: lastT, o: v, h: v, l: v, c: v, v: 0 }] : []
+      }
+    } catch (e) {
+      this.log('[push] request.security data for', sym, tf, 'failed:', e instanceof Error ? e.message : String(e))
+    }
+    return []
   }
 
   reset(): void {
@@ -166,20 +257,24 @@ export class PineRunner {
     const security: Record<string, PineBar[]> = {}
     const t0 = Date.now()
     try {
+      // Keys fetched once already: a window that came back empty is not retried, the rule says why.
+      const tried = new Set<string>()
       for (let round = 0; ; round++) {
         const result = runPine(script, bars, inputs, { ...opts, security })
-        const needs = result.securityNeeds?.filter((x) => !(x.key in security)) ?? []
-        if (!needs.length || round >= SECURITY_ROUNDS || !this.klines) {
-          if (needs.length) return { error: 'request.security() for ' + needs.map((x) => x.symbol + ' ' + x.tf).join(', ') + ' could not be loaded' }
+        const missing = result.securityNeeds ?? []
+        const needs = missing.filter((x) => !tried.has(x.key))
+        if (missing.length > needs.length || (needs.length && round >= SECURITY_ROUNDS))
+          return { error: 'request.security() for ' + missing.map((x) => x.symbol + ' ' + x.tf).join(', ') + ' could not be loaded' }
+        if (!needs.length) {
           const ms = Date.now() - t0
           this.ms += ms
           return { result, ms }
         }
         // request.security(): fetch what it asked for and run again with it.
         for (const x of needs) {
-          const m = marketOf(normSymbol(x.symbol))
-          const bars2 = m ? await this.klines(m, appTf(x.tf) || tf, Math.min(1000, n)) : null
-          security[x.key] = (bars2 || []).map((k) => ({ t: k.t, o: k.o, h: k.h, l: k.l, c: k.c, v: k.v }))
+          tried.add(x.key)
+          const bars2 = await this.securityBars(x.symbol, x.tf, Math.min(1000, bars.length), tf, bars[bars.length - 1]?.t ?? Date.now())
+          security[x.key] = bars2.map((k) => ({ t: k.t, o: k.o, h: k.h, l: k.l, c: k.c, v: k.v }))
         }
       }
     } catch (e) {

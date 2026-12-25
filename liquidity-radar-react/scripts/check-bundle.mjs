@@ -79,7 +79,12 @@ const BUDGETS = [
   // as store- above (matrix.*, timestamp, plot arguments, logs): 38 KB gz measured.
   // 40 → 43 (2026-12-24, feature/pine-strategy-parity): the strategy broker
   // (see store- above), +3 KB gz on its own.
-  { match: /pine\.worker/, kb: 43 },
+  // 43 → 47 (2026-12-25, feature/pine-request-data): the request.* data
+  // universe — the TradingView→app symbol alias table (constants/instruments),
+  // the FRED field table (pine/economic), ticker.* derived bars through the
+  // chart's own Renko / Line Break / Kagi / P&F builders, and the lower-TF
+  // intrabar grouping: 46 KB gz measured.
+  { match: /pine\.worker/, kb: 47 },
   // The owner's TradingView ports (twelve Pine sources, ~41 KB gz; the Candle
   // King toolkit alone is ~14 KB since its 2026-12-13 update): fetched only
   // when the Pine panel's example list mounts, never on first load.
