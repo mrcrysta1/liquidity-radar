@@ -3,7 +3,7 @@
 // Save, the built-in examples, "My scripts", and beside the editor the Pine
 // Logs and the saved script's version history. Adapted from the Pro
 // terminal's IndicatorMenu editor tab.
-import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { PINE_EXAMPLES, PINE_TEMPLATE } from '../../features/charts/pine/examples'
 import type { PineExample } from '../../features/charts/pine/examples'
 import {
@@ -26,6 +26,9 @@ import { exportPine, importPine, openInNewChart, shareText } from '../../feature
 import { getPineLogs, onPineLog } from '../../features/charts/pine/logs'
 import { mainIndicatorStore } from '../../features/charts/indicators/store'
 import type { IndicatorStore } from '../../features/charts/indicators/store'
+// The examples are found through the indicator dialog's index (same ranking,
+// same aliases) — a filter box beside the Examples select.
+import { buildIndex, highlight, search } from '../../features/charts/indicators/search'
 import { getDraft, setDraft } from '../../features/charts/pine/draft'
 import { revealLegend } from '../../features/charts/legendState'
 import { openStrategyTester } from './mountStrategyTester'
@@ -144,6 +147,17 @@ export function PinePanel({ store = mainIndicatorStore }: { store?: IndicatorSto
   const [, force] = useState(0)
   const editor = useRef<CodeEditorHandle>(null)
   const fileRef = useRef<HTMLInputElement>(null)
+  // Examples filter: the dialog's index over the example list, ranked; the top six show under the bar.
+  const [exQuery, setExQuery] = useState('')
+  const exIndex = useMemo(() => buildIndex({ examples }), [examples])
+  const exHits = exQuery.trim() ? search(exIndex, exQuery).filter((h) => h.item.kind === 'example').slice(0, 6) : []
+  const loadExample = (id: string) => {
+    const ex = examples.find((x) => x.id === id)
+    if (ex) {
+      load(ex.script, ex.name, {})
+      setExQuery('')
+    }
+  }
 
   useEffect(() => subscribeSavedScripts(() => force((n) => n + 1)), [])
   useEffect(() => subscribePine(() => force((n) => n + 1)), [])
@@ -304,14 +318,22 @@ export function PinePanel({ store = mainIndicatorStore }: { store?: IndicatorSto
           placeholder="Script name"
           aria-label="Script name"
         />
+        <input
+          className="ind-search pine-exq"
+          type="search"
+          value={exQuery}
+          placeholder="Find example"
+          aria-label="Find an example"
+          onChange={(e) => setExQuery(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && exHits[0]) loadExample(exHits[0].item.key.slice(3))
+          }}
+        />
         <select
           className="pine-examples"
           value=""
           aria-label="Load an example"
-          onChange={(e) => {
-            const ex = examples.find((x) => x.id === e.target.value)
-            if (ex) load(ex.script, ex.name, {})
-          }}
+          onChange={(e) => loadExample(e.target.value)}
         >
           <option value="">Examples…</option>
           {groupExamples(examples).map(([label, list]) => (
@@ -332,6 +354,30 @@ export function PinePanel({ store = mainIndicatorStore }: { store?: IndicatorSto
           New
         </button>
       </div>
+      {exQuery.trim() ? (
+        <div className="pine-exlist" role="list">
+          {!exHits.length && <div className="ind-empty">No example matches "{exQuery.trim()}".</div>}
+          {exHits.map((h) => (
+            <button
+              key={h.item.key}
+              type="button"
+              role="listitem"
+              className="ind-add"
+              title={'Open ' + h.item.name + ' in the editor'}
+              onClick={() => loadExample(h.item.key.slice(3))}
+            >
+              <span className="ind-dot ind-dot-pine" />
+              <span className="ind-add-txt">
+                <span className="ind-add-name">
+                  {highlight(h.item.name, h.ranges).map((p, k) => (p.hit ? <mark key={k}>{p.text}</mark> : p.text))}
+                </span>
+                <span className="ind-add-desc">{h.item.desc}</span>
+              </span>
+              <span className="ind-add-kind">{h.item.group}</span>
+            </button>
+          ))}
+        </div>
+      ) : null}
 
       <div className="pine-tabs" role="tablist" aria-label="Pine editor views">
         {(
