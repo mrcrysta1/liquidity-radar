@@ -91,7 +91,7 @@ const DrawingPropsBar = lazyPart(() => import('./chart/DrawingPropsBar').then((m
 import { DrawingContextMenu } from './chart/DrawingContextMenu'
 import { Footer } from './footer/Footer'
 import { DashHead } from './DashHead'
-import { Sidebar } from './Sidebar'
+import { NavToggle, Sidebar } from './Sidebar'
 // The Market and News bodies (tables the engine fills, the wire) are built
 // the first time their tab opens — see components/market/MarketTab and
 // components/news/NewsTab for how the engine's writes land once they exist.
@@ -177,6 +177,7 @@ export function Shell() {
       <Sidebar />
       <a className="skip-link" href="#main">Skip to content</a>
       <header className="top">
+        <NavToggle />
         <div className="top-inner">
           <div className="logo"><LogoMark size={36} animated /><span className="logo-text"><b>LIQUIDITY</b>&nbsp;<span>RADAR</span></span></div>
           <div className="top-actions">

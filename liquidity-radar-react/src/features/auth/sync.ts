@@ -11,7 +11,7 @@ import { setStorageWriteHook } from '../../services/storage'
 /** Everything a user would call "my settings". Caches and market data stay local. */
 export const SYNC_KEYS = [
   // look
-  'lr-theme', 'lr-palette-v3', 'lr-navCollapsed',
+  'lr-theme', 'lr-palette-v3', 'lr-navCollapsed', 'lr-nav',
   // chart
   'lr-chartIndicators', 'lr-chartPrefs', 'lr-chartLayout', 'lr-chartMagnet', 'lr-tf', 'lr-tfFavs', 'lr-tfGroups',
   'lr-tfCustom', 'lr-chartTz', 'lr-rangeBars', 'lr-renkoBox', 'lr-reversalCharts', 'lr-crosshairSync',

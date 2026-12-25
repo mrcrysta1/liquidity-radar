@@ -5,13 +5,18 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-// The chart card hop between tabs needs the chart modules; not under test here.
-vi.mock('../features/charts/chartHost', () => ({ placeChartForTab: vi.fn() }))
+// The chart card hop between tabs (and the re-measure after the rail moves)
+// needs the chart modules; not under test here.
+vi.mock('../features/charts/chartHost', () => ({
+  placeChartForTab: vi.fn(),
+  resizeHostedChart: vi.fn(),
+}))
 
 import { getActiveTab, switchTab } from '../features/actions/userActions'
-import { placeChartForTab } from '../features/charts/chartHost'
+import { placeChartForTab, resizeHostedChart } from '../features/charts/chartHost'
+import { getNavMode, setNavMode } from '../features/nav/navState'
 import { state } from '../services/store'
-import { Sidebar } from './Sidebar'
+import { NavToggle, Sidebar } from './Sidebar'
 
 const TABS = [
   'home',
@@ -53,6 +58,7 @@ describe('Sidebar', () => {
   })
   afterEach(() => {
     act(() => switchTab('home'))
+    act(() => setNavMode('open'))
   })
 
   it('renders every section as a rail button with data-tab, grouped with labels', () => {
@@ -138,6 +144,55 @@ describe('Sidebar', () => {
     localStorage.setItem('lr-navCollapsed', '1')
     render(<Sidebar />)
     expect(document.body).toHaveClass('nav-collapsed')
+    expect(getNavMode()).toBe('rail')
+    expect(screen.getByRole('button', { name: 'Expand navigation' })).toBeInTheDocument()
+  })
+
+  it('starts hidden from the new key and the hamburger brings the rail back', () => {
+    localStorage.setItem('lr-nav', 'hidden')
+    render(
+      <>
+        <NavToggle />
+        <Sidebar />
+      </>,
+    )
+    expect(document.body).toHaveClass('nav-hidden')
+    expect(rail()).toHaveAttribute('id', 'sidenav')
+    const ham = screen.getByRole('button', { name: 'Show navigation' })
+    expect(ham).toHaveAttribute('aria-expanded', 'false')
+    expect(ham).toHaveAttribute('aria-controls', 'sidenav')
+    fireEvent.click(ham)
+    expect(document.body).not.toHaveClass('nav-hidden')
+    expect(getNavMode()).toBe('open')
+    expect(localStorage.getItem('lr-nav')).toBe('open')
+    expect(screen.getByRole('button', { name: 'Hide navigation' })).toHaveAttribute('aria-expanded', 'true')
+  })
+
+  it('hiding keeps the open / rail choice and re-measures the chart once settled', () => {
+    vi.useFakeTimers()
+    render(
+      <>
+        <NavToggle />
+        <Sidebar />
+      </>,
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Collapse navigation' }))
+    expect(document.body).toHaveClass('nav-collapsed')
+    fireEvent.click(screen.getByRole('button', { name: 'Hide navigation' }))
+    expect(document.body).toHaveClass('nav-hidden')
+    expect(document.body).not.toHaveClass('nav-collapsed')
+    expect(localStorage.getItem('lr-nav')).toBe('hidden')
+    // The old flag still says "rail", so that is what comes back.
+    expect(localStorage.getItem('lr-navCollapsed')).toBe('1')
+    fireEvent.click(screen.getByRole('button', { name: 'Show navigation' }))
+    expect(getNavMode()).toBe('rail')
+    expect(document.body).toHaveClass('nav-collapsed')
+    vi.mocked(resizeHostedChart).mockClear()
+    act(() => {
+      vi.advanceTimersByTime(300)
+    })
+    // One settled resize for the last move, not one per frame of it.
+    expect(resizeHostedChart).toHaveBeenCalledTimes(1)
   })
 
   it('More opens the sheet; a sheet item navigates and closes it', () => {
