@@ -21,11 +21,15 @@ import { SORTS, ago, agreement, compareSignals, isStale, planState, riskFields, 
 import type { PlanState, Regime, SortKey } from '../../features/signals/board'
 import { neuralVerdict } from '../../features/signals/neuralSignal'
 import type { NeuralRead } from '../../features/signals/neuralSignal'
+// Names and the on/off setting only (meta.ts): the strategies' maths stays in
+// the scanner's lazy chunk.
+import { COMPOSITE_ID, STRATEGY_META } from '../../features/signals/strategies/meta'
+import type { StrategyHit } from '../../features/signals/strategies/index'
 import './SignalsBoard.css'
 import { useTick } from '../useTick'
 import { CoinBadge } from '../common/CoinBadge'
 import { Empty } from '../common/State'
-import { SignalTrust } from './SignalTrust'
+import { SignalTrust, StrategyRecords } from './SignalTrust'
 import { TileSkeleton } from '../home/Skeleton'
 
 type Candle = { t: number; o: number; h: number; l: number; c: number; v: number }
@@ -49,8 +53,13 @@ type Sig = {
   /** The in-browser direction model's read, and what it added to the score. */
   neural?: NeuralRead | null
   neuralAdj?: number
+  /** The strategies that fired on this market (loudest first) and the winning one. */
+  strategies?: StrategyHit[]
+  best?: StrategyHit | null
 }
 type Quick = 'all' | 'long' | 'short' | 'scalp' | 'swing' | 'high'
+/** Strategy filter: every market, or those a given strategy (the composite included) is calling. */
+type Strat = 'all' | string
 type Venue = 'all' | 'crypto' | 'macro'
 
 const w = window as unknown as {
@@ -110,8 +119,13 @@ function leadTf(s: Sig): string {
 const agrees = (s: Sig, tf: string) =>
   s.master.type !== 'WAIT' && s.master.breakdown.some((b) => b.tf === tf && b.type === s.master.type)
 
-function matches(s: Sig, q: Quick, tf: string, venue: Venue, text: string): boolean {
+/** The strategy hit a card shows: the filtered-on strategy's own call, else the winning one. */
+const shownHit = (s: Sig, strat: Strat): StrategyHit | null =>
+  strat === 'all' || strat === COMPOSITE_ID ? (s.best ?? null) : (s.strategies?.find((h) => h.id === strat) ?? null)
+
+function matches(s: Sig, q: Quick, tf: string, venue: Venue, text: string, strat: Strat = 'all'): boolean {
   const t = s.master.type
+  if (strat === COMPOSITE_ID ? t === 'WAIT' : strat !== 'all' && !s.strategies?.some((h) => h.id === strat)) return false
   if (q === 'long' && t !== 'BUY') return false
   if (q === 'short' && t !== 'SELL') return false
   if (q === 'scalp' && !agrees(s, '1h')) return false
@@ -269,8 +283,54 @@ function MiniCandles({ candles, side, last }: { candles: Candle[]; side: Side; l
   )
 }
 
-function SignalCard({ s, now }: { s: Sig; now: number }) {
+/**
+ * The strategy cell: the winning strategy (or the one filtered on), its
+ * direction, timeframe and score, with its reasons on hover (title) and on
+ * tap (expands to every strategy that fired), and its plan as levels.
+ */
+function StrategyCell({ s, hit }: { s: Sig; hit: StrategyHit | null }) {
+  const [open, setOpen] = useState(false)
+  const all = s.strategies ?? []
+  if (!hit) {
+    return <p className="sg-strat sg-strat-none">Strategies: {s.strategies ? 'none firing' : 'running…'}</p>
+  }
+  const more = all.filter((h) => h.id !== hit.id)
+  const p = hit.plan
+  const list = open ? [hit, ...more] : []
+  return (
+    <div className="sg-strat" aria-label="Strategy">
+      <button type="button" className="sg-strat-name" title={hit.reasons.join('\n')} aria-expanded={open}
+        onClick={() => setOpen((o) => !o)}>
+        <span className={'sg-strat-dir ' + (hit.dir === 'long' ? 'up' : 'dn')}>{hit.dir === 'long' ? '▲' : '▼'}</span>
+        <b>{hit.name}</b>
+        <i>{hit.tf} · {hit.score}</i>
+        {more.length > 0 && <em title={more.map((h) => `${h.name} (${h.dir}, ${h.score})`).join('\n')}>+{more.length}</em>}
+      </button>
+      {list.length > 0 && (
+        <ul className="sg-strat-why">
+          {list.map((h) => (
+            <li key={h.id}>
+              <b className={h.dir === 'long' ? 'up' : 'dn'}>{h.name} · {h.dir} {h.score} · {h.tf}</b>
+              {h.reasons.map((r, i) => <span key={i}>{r}</span>)}
+            </li>
+          ))}
+        </ul>
+      )}
+      {p && (
+        <dl className="sg-lv sg-plan" aria-label="Strategy plan">
+          <div><dt>Entry</dt><dd>{lv(p.entry)}</dd></div>
+          <div><dt>Stop</dt><dd className="dn">{lv(p.stop)}</dd></div>
+          <div><dt>Target</dt><dd className="up">{lv(p.target)}</dd></div>
+          <div><dt>R:R</dt><dd>1:{p.rr.toFixed(1)}</dd></div>
+        </dl>
+      )}
+    </div>
+  )
+}
+
+function SignalCard({ s, now, strat }: { s: Sig; now: number; strat: Strat }) {
   const side = s.master.type
+  const hit = shownHit(s, strat)
   const tf = leadTf(s)
   const ts = s.tfScores.find((x) => x?.tf === tf) ?? s.tfScores.find((x) => x?.candles?.length)
   const { last, pct } = livePx(s)
@@ -361,7 +421,8 @@ function SignalCard({ s, now }: { s: Sig; now: number }) {
           {s.neuralAdj ? <b className={s.neuralAdj > 0 ? 'up' : 'dn'}>{s.neuralAdj > 0 ? '+' : ''}{s.neuralAdj} to score</b> : <i>{neuralVerdict(s.neural)}</i>}
         </p>
       )}
-      {side !== 'WAIT' && <SignalTrust sym={s.sym} tier={s.conv?.tier} />}
+      <StrategyCell s={s} hit={hit} />
+      {(side !== 'WAIT' || hit) && <SignalTrust sym={s.sym} tier={side !== 'WAIT' ? s.conv?.tier : undefined} strategy={hit} />}
       <div className="sg-foot">
         <ul className="sg-why">
           {reasons.length ? reasons.map((r, i) => (
@@ -458,10 +519,23 @@ export function SignalsBoard() {
   const [text, setText] = useState('')
   const [tip, setTip] = useState(0)
   const [sort, setSort] = useState<SortKey>('rank')
+  const [strat, setStrat] = useState<Strat>('all')
   const list = sigs()
-  const shown = list.filter((s) => matches(s, quick, tf, venue, text.trim())).sort(compareSignals(sort))
+  const shown = list.filter((s) => matches(s, quick, tf, venue, text.trim(), strat)).sort(compareSignals(sort))
   const counts: Record<Quick, number> = { all: 0, long: 0, short: 0, scalp: 0, swing: 0, high: 0 }
-  QUICK.forEach(([q]) => { counts[q] = list.filter((s) => matches(s, q, 'all', 'all', '')).length })
+  QUICK.forEach(([q]) => { counts[q] = list.filter((s) => matches(s, q, 'all', 'all', '', strat)).length })
+  // How many markets each strategy is calling right now (the composite: every non-WAIT card).
+  const stratCount = (id: Strat) => list.filter((s) => matches(s, 'all', 'all', 'all', '', id)).length
+  const stratChips = (
+    <div className="sg-chips sg-strats" role="group" aria-label="Strategy filters">
+      <button type="button" className={strat === 'all' ? 'on' : ''} onClick={() => setStrat('all')}>All strategies</button>
+      {STRATEGY_META.map((m) => (
+        <button key={m.id} type="button" className={strat === m.id ? 'on' : ''} onClick={() => setStrat(m.id)} title={m.group}>
+          {m.name}{list.length > 0 && <i>{stratCount(m.id)}</i>}
+        </button>
+      ))}
+    </div>
+  )
   const chips = (cls: string) => (
     <div className={cls} role="group" aria-label="Quick filters">
       {QUICK.map(([q, l]) => (
@@ -477,7 +551,7 @@ export function SignalsBoard() {
     w.analyzeSigCoin?.(text.trim())
   }
   const reset = () => {
-    setQuick('all'); setTf('all'); setVenue('all'); setText(''); setDraft({ tf: 'all', venue: 'all' })
+    setQuick('all'); setTf('all'); setVenue('all'); setText(''); setStrat('all'); setDraft({ tf: 'all', venue: 'all' })
     document.getElementById('sgGrid')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
   }
   return (
@@ -502,6 +576,7 @@ export function SignalsBoard() {
             <Ico d={FUNNEL} size={16} />
           </button>
         </div>
+        {stratChips}
         <div className="sg-grid" id="sgGrid">
           {!list.length && (
             // The same caption the Dashboard's signals tile shows, so the
@@ -513,7 +588,7 @@ export function SignalsBoard() {
             </div>
           )}
           {!list.length && Array.from({ length: 6 }, (_, i) => <div key={i} className="sg-card sg-skel" />)}
-          {shown.map((s) => <SignalCard key={s.sym} s={s} now={now} />)}
+          {shown.map((s) => <SignalCard key={s.sym} s={s} now={now} strat={strat} />)}
           {list.length > 0 && !shown.length && (
             <Empty className="sg-empty">
               No signals match these filters.
@@ -553,6 +628,7 @@ export function SignalsBoard() {
             <Ico d={FUNNEL} size={15} /> Apply Filters
           </button>
         </section>
+        <StrategyRecords />
         <Sentiment list={list} />
         <TopSymbols list={list} onAll={reset} />
       </aside>
