@@ -3,9 +3,16 @@
 //   https://fred.stlouisfed.org/graph/fredgraph.csv?id=UNRATE
 // TradingView spells these ECONOMICS:USGDP; the table below maps the common
 // TradingView field names onto FRED series ids for the countries FRED covers
-// well. Values are dated by their observation period (a quarter's GDP sits
-// on the quarter's first day), then forward-filled onto chart bars by the
-// request.security alignment with lookahead on (./security alignSecurity).
+// well. FRED dates each value by its observation period (a quarter's GDP
+// sits on the quarter's first day, March's CPI on March 1) although it is
+// published weeks or months later, so aligning by that date would let a
+// chart bar read a figure nobody had yet. The runtime therefore applies a
+// one-period release lag (lagEconomicBars): an observation becomes visible
+// from the NEXT observation's date, the last one from its own date plus the
+// series' period (the median gap between observations). The re-dated bars
+// are then forward-filled onto chart bars (./security alignSecurity) so a
+// value shows from the first chart bar that opens on or after its release
+// date and never earlier.
 //
 // Pure apart from the fetch it is handed: the engine tests run it under Node
 // with a fake fetch, the page passes the /api/fetch proxy (securityFeed), the
@@ -130,6 +137,31 @@ export function parseFredCsv(text: string): SecBar[] {
   }
   out.sort((a, b) => a.t - b.t)
   return out
+}
+
+const DAY_MS = 86_400_000
+/**
+ * The series' period — the median gap between observations (a month for
+ * CPI, a quarter for GDP, a day for yields); a day when there is one value.
+ */
+export function economicPeriodMs(bars: ReadonlyArray<{ t: number }>): number {
+  if (bars.length < 2) return DAY_MS
+  const gaps: number[] = []
+  for (let i = 1; i < bars.length; i++) gaps.push(bars[i].t - bars[i - 1].t)
+  gaps.sort((a, b) => a - b)
+  return gaps[gaps.length >> 1] || DAY_MS
+}
+
+/**
+ * One-period release lag (see the header): each observation is re-dated to
+ * the next observation's date — the earliest the series is known to have
+ * moved on — and the last one to its own date plus the series' period.
+ * Values are untouched; the input is not.
+ */
+export function lagEconomicBars<B extends { t: number }>(bars: B[]): B[] {
+  if (!bars.length) return bars
+  const period = economicPeriodMs(bars)
+  return bars.map((b, i) => ({ ...b, t: i + 1 < bars.length ? bars[i + 1].t : b.t + period }))
 }
 
 /** The bars for an ECONOMICS:/FRED: symbol through `fetchText` (throws on an unknown series or a failed fetch). */

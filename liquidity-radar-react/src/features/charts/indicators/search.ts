@@ -240,6 +240,14 @@ export const DESCRIPTIONS: Record<string, string> = {
 
 export const EXAMPLES_GROUP = 'Pine examples'
 export const MINE_GROUP = 'My scripts'
+/**
+ * The Community label for the TradingView ports. The Pine editor's example
+ * list files them under the sections they came from ("TradingView ·
+ * Favourites", "TradingView · My scripts"); in this dialog those words are
+ * its own Favourites and My scripts tabs, so the ports get one plain label.
+ */
+export const TV_GROUP = 'TradingView ports'
+const communityGroup = (g: string | undefined): string => (!g || /^TradingView\b/i.test(g) ? TV_GROUP : g)
 
 /** `indicator(...)`/`strategy(...)` overlay flag, read without running the script. */
 export function pineIsOverlay(script: string): boolean {
@@ -321,7 +329,7 @@ export interface IndexSources {
 export function buildIndex(src: IndexSources = {}): SearchItem[] {
   const out = INDICATORS.map(builtinItem)
   for (const x of src.examples || []) out.push(pineItem('example', x.id, x.name, x.script, x.group || EXAMPLES_GROUP))
-  for (const x of src.tv || []) out.push(pineItem('tv', x.id, x.name, x.script, x.group || 'TradingView'))
+  for (const x of src.tv || []) out.push(pineItem('tv', x.id, x.name, x.script, communityGroup(x.group)))
   for (const s of src.mine || []) out.push(pineItem('mine', s.id, s.name, s.script, MINE_GROUP))
   return out
 }

@@ -12,6 +12,8 @@
 // yahooSearch() queries Yahoo's own symbol directory, so a search for
 // "Palantir" or "Rheinmetall" resolves even though neither is listed here.
 
+import { COINS } from './market.ts'
+
 export type AssetClass = 'metal' | 'energy' | 'forex' | 'index' | 'stock'
 
 export interface Instrument {
@@ -330,6 +332,22 @@ function resolveUncached(s: string): TvResolved | null {
   // Crypto: perpetual suffixes drop (BTCUSDT.P, BTCUSDTPERP), a USD quote is Binance's USDT pair.
   let pair = bare.replace(/\.P$/, '').replace(/PERP$/, '')
   if (!/^[A-Z0-9]{2,20}$/.test(pair)) return null
-  if (/USD$/.test(pair) && !/USDT$/.test(pair)) pair += 'T'
+  if (/USD$/.test(pair) && !/USDT$/.test(pair) && !quotedInUsdStable(pair)) pair += 'T'
   return { sym: pair, source: 'binance', prefix: 'BINANCE' }
+}
+
+/** USD-pegged quotes that themselves end in "USD" — Binance pairs of their own (BTCFDUSD, BTCTUSD, BTCBUSD). */
+const USD_STABLE_QUOTE = /(FDUSD|BUSD|TUSD|PYUSD)$/
+/**
+ * Whether a …USD pair is really quoted in one of those stablecoins, so it
+ * must not grow a T (BTCBUSD → BTCBUSDT was a pair that does not exist).
+ * The two readings collide — DOTUSD is DOT/USD, not DO/TUSD; BNBUSD is
+ * BNB/USD, not BN/BUSD — so a coin the app lists as a base keeps the plain
+ * USD reading, and the stablecoin reading needs a listed base of its own.
+ */
+function quotedInUsdStable(pair: string): boolean {
+  const m = USD_STABLE_QUOTE.exec(pair)
+  if (!m) return false
+  if (pair.slice(0, -3) in COINS) return false
+  return pair.slice(0, -m[1].length) in COINS
 }

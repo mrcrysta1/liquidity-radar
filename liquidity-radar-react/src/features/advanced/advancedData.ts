@@ -47,6 +47,11 @@ const baseOf = (sym: string): string => sym.replace(/USDT$/i, '')
 // data standing in for it.
 const current = (): string => state.symbol
 
+/** The coin whose last deep-book fetch failed (network, empty answer); cleared by a success or a coin change. */
+let deepObFailedFor: string | null = null
+/** The current coin's deep order book could not be loaded — the Home Liquidity tile shows an error with a retry. */
+export const deepObFailed = (): boolean => deepObFailedFor === state.symbol
+
 export async function fetchDeepOB(): Promise<void> {
   // A ratio / spread has no book of its own.
   if (isSynthetic(state.symbol)) {
@@ -77,10 +82,12 @@ export async function fetchDeepOB(): Promise<void> {
         bids: d.bids.map((b) => ({ price: +b[0], size: +b[1] })),
         asks: d.asks.map((a) => ({ price: +a[0], size: +a[1] })),
       }
+      deepObFailedFor = null
     },
-    (e) => {
+    (e, sym) => {
       console.warn('deepOB', e)
       state.deepOb = null
+      deepObFailedFor = sym
     },
   )
 }

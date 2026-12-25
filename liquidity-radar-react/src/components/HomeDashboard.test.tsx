@@ -27,19 +27,32 @@ const home = {
     activeCoins: number
   },
   fg: [] as Array<{ t: number; v: number }>,
+  fgToday: null as null | { value: string; value_classification?: string },
+  fgFailed: false,
   series: new Map<string, Array<[number, number]>>(),
   refreshGlobal: vi.fn(() => Promise.resolve()),
   refreshFgHistory: vi.fn(() => Promise.resolve()),
+  retryFgHistory: vi.fn(() => Promise.resolve()),
   refreshSeries: vi.fn((_sym: string, _r: string) => Promise.resolve()),
 }
 vi.mock('../features/home/homeData', () => ({
   RANGES: ['1D', '1W', '1M', '3M', '1Y'],
   getGlobal: () => home.global,
   getFgHistory: () => home.fg,
+  getFgToday: () => home.fgToday,
+  fgHistoryFailed: () => home.fgFailed,
   getSeries: (sym: string, r: string) => home.series.get(sym + '|' + r) ?? [],
   refreshGlobal: () => home.refreshGlobal(),
   refreshFgHistory: () => home.refreshFgHistory(),
+  retryFgHistory: () => home.retryFgHistory(),
   refreshSeries: (sym: string, r: string) => home.refreshSeries(sym, r),
+}))
+
+// The deep order book is loaded by features/advanced; the tile only reads its failure flag and retries through it.
+const book = { failed: false, fetch: vi.fn(() => Promise.resolve()) }
+vi.mock('../features/advanced/advancedData', () => ({
+  deepObFailed: () => book.failed,
+  fetchDeepOB: () => book.fetch(),
 }))
 
 // The Pro snapshot tile has its own test (home/ProSnapshotTile.test.tsx);
@@ -161,7 +174,12 @@ describe('HomeDashboard', () => {
     news.phase = 'loading'
     home.global = null
     home.fg = []
+    home.fgToday = null
+    home.fgFailed = false
+    home.retryFgHistory.mockClear()
     home.series.clear()
+    book.failed = false
+    book.fetch.mockClear()
     w.switchTab = vi.fn()
     w.setSymbol = vi.fn()
     pro.open.mockClear()
@@ -318,6 +336,46 @@ describe('HomeDashboard', () => {
     expect(t.querySelector('.dt-meter i')).toHaveStyle({ width: score + '%' })
     expect(within(t).getByText(/bps$/)).toBeInTheDocument()
     expect(within(t).getByText(/^\$/)).toBeInTheDocument()
+  })
+
+  it('liquidity tile: a failed deep-book fetch says so and retries through the loader', async () => {
+    book.failed = true
+    render(<HomeDashboard />)
+    const t = tile('Liquidity')
+    expect(within(t).getByRole('alert')).toHaveTextContent('Order book unavailable.')
+    expect(t.querySelector('.skeleton, [aria-busy="true"]')).toBeNull()
+    await act(async () => {
+      fireEvent.click(within(t).getByRole('button', { name: 'Retry' }))
+    })
+    expect(book.fetch).toHaveBeenCalledTimes(1)
+  })
+
+  it('liquidity tile: a failure for another coin is not this coin’s (the skeleton stays)', () => {
+    book.failed = false
+    render(<HomeDashboard />)
+    expect(within(tile('Liquidity')).queryByRole('alert')).toBeNull()
+  })
+
+  it('sentiment tile: a failed index fetch says so and retries at once, skipping the back-off', async () => {
+    home.fgFailed = true
+    render(<HomeDashboard />)
+    const t = tile('Sentiment')
+    expect(within(t).getByRole('alert')).toHaveTextContent('Sentiment index unavailable.')
+    await act(async () => {
+      fireEvent.click(within(t).getByRole('button', { name: 'Retry' }))
+    })
+    expect(home.retryFgHistory).toHaveBeenCalledTimes(1)
+  })
+
+  it('sentiment tile: today’s row of the shared history download stands in until the header’s own fetch lands', () => {
+    state.fg = null
+    home.fgToday = { value: '28', value_classification: 'Fear' }
+    home.fg = Array.from({ length: 30 }, (_, i) => ({ t: NOW - i * 86_400_000, v: 40 + i }))
+    render(<HomeDashboard />)
+    const t = tile('Sentiment')
+    expect(t.querySelector('.dt-score b')).toHaveTextContent('28')
+    expect(within(t).getByText('Fear')).toHaveClass('dn')
+    expect(within(t).queryByRole('alert')).toBeNull()
   })
 
   it('sentiment tile: today’s reading and its classification, with the 30-day history', () => {

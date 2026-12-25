@@ -317,7 +317,9 @@ html.radar-fs #chart{height:100% !important}
   padding:4px 9px;border-radius:6px;cursor:pointer;transition:.15s;transition-property:var(--tr-visual);
 }
 .tf-btn:hover,.sig-mode-tab:hover,.set-tabs button:hover,.ci-tabs button:hover,.an-tfs button:hover,.an-secs button:hover,.nn-seg button:hover,.nn-tfs button:hover,.pro-tab:hover,#tab-news .seg button:hover{color:var(--txt);background:var(--border2)}
-.tf-btn.active,.sig-mode-tab.active,.pro-tab.active,.set-tabs button.on,.ci-tabs button.on,.an-tfs button.on,.an-secs button.on,.nn-seg button.on,.nn-tfs button.on,#tab-news .seg button.on{background:var(--primary);color:#fff;font-weight:700}
+/* The active segment's label reads on the solid accent: white was 2.6:1 on
+   the orange; --on-primary is set per palette and theme (features/theme). */
+.tf-btn.active,.sig-mode-tab.active,.pro-tab.active,.set-tabs button.on,.ci-tabs button.on,.an-tfs button.on,.an-secs button.on,.nn-seg button.on,.nn-tfs button.on,#tab-news .seg button.on{background:var(--primary);color:var(--on-primary,#fff);font-weight:700}
 /* Page-level tabs read a size up, in the UI face. */
 .sig-mode-tab,.set-tabs button,.pro-tab{font-family:inherit;font-size:var(--text-sm);font-weight:700;padding:7px 14px}
 
@@ -1976,7 +1978,10 @@ html.radar-fs #radarChartCard #fsBtn::before{
 .news-item:hover{background:rgb(var(--pRGB)/.06)}
 .news-item-body{flex:1;min-width:0}
 .ni-meta{display:flex;gap:9px;align-items:center;font-family:var(--mono);font-size:var(--text-xs);color:var(--dim);margin-bottom:5px;flex-wrap:wrap}
-.ni-src-badge{font-size:var(--text-xs);font-weight:700;padding:2px 8px;border-radius:6px;letter-spacing:.06em;color:#fff}
+/* The source colour comes inline (news/newsFeed background-color); a half-black
+   wash over it keeps the white label at 4.5:1+ on the bright feeds too (plain
+   white on The Block's amber was 2.2:1, on AMBCrypto's cyan 1.8:1). */
+.ni-src-badge{font-size:var(--text-xs);font-weight:700;padding:2px 8px;border-radius:6px;letter-spacing:.06em;color:#fff;background-image:linear-gradient(rgb(0 0 0/.5),rgb(0 0 0/.5))}
 .ni-time{color:var(--dim)}
 .ni-title{font-size:13.5px;font-weight:600;line-height:1.4;color:var(--txt)}
 .news-thumb{width:74px;height:52px;border-radius:8px;object-fit:cover;flex-shrink:0;background:var(--card2);border:1px solid var(--border);display:block}
@@ -2208,8 +2213,11 @@ footer{border-top:1px solid var(--border);margin-top:26px;padding:18px 14px;colo
   border-radius:8px;padding:9px 11px;font-size:12.5px;font-family:var(--mono);outline:none;box-sizing:border-box;
 }
 .pf-input:focus{border-color:var(--purple)}
+/* z 1250: above the docked Strategy Tester (1210, which hid the lower part of
+   the Alerts modal) and the chart's phone menus (1200); under context menus
+   and the account overlay (1300) and toasts (1400). */
 .modal-overlay{
-  position:fixed;inset:0;background:rgba(2,6,16,.68);backdrop-filter:blur(3px);z-index:100;
+  position:fixed;inset:0;background:rgba(2,6,16,.68);backdrop-filter:blur(3px);z-index:1250;
   display:none;align-items:center;justify-content:center;padding:20px;
 }
 .modal-overlay.open{display:flex}
@@ -2832,6 +2840,13 @@ header.top,.container{margin-left:var(--nav-w);transition:margin-left .22s cubic
    right column's controls). Get it out of the way while the page is actually
    moving; it comes back as soon as scrolling settles. */
 .ai-dock-root.scrolled-away{opacity:.16;pointer-events:none;transform:translateY(8px)}
+/* At rest over a link or button (at 1366×800 the dashboard's last tile row
+   puts its "Pro Desk" link right under it) the launcher lifts one slot up;
+   when that spot is taken as well it parks translucent and lets clicks
+   through until the page moves on (the T shortcut still opens the dock).
+   See components/chat/AiAssistant. */
+.ai-dock-root.lifted:not(.open){transform:translateY(-64px)}
+.ai-dock-root.parked:not(.open){opacity:.3;pointer-events:none}
 
 /* Narrow phones cannot hold three comfortable columns. */
 @media(max-width:360px){
@@ -6468,3 +6483,20 @@ html.cs-hide-inda .legend .leg-a,html.cs-hide-inda #chartWrap .pane-legend .leg-
 .shot-menu .pane-text kbd{font-family:var(--tv-font,inherit);font-size:var(--text-2xs);opacity:.65;margin-left:4px}
 #radarChartCard .tvb .shot-wrap>.shot-btn>.tvb-tip{left:auto;right:0;transform:translateY(-3px)}
 #radarChartCard .tvb .shot-wrap>.shot-btn:hover>.tvb-tip,#radarChartCard .tvb .shot-wrap>.shot-btn:focus-visible>.tvb-tip{transform:none}
+
+/* Phone tap targets: dashboard tile links, Pro Desk tabs, Neural segments and
+   the timeframe buttons measured 24-34px tall at 360px wide; 40px is the floor
+   whatever the pointer (the coarse-pointer blocks above only cover touch
+   screens). Last in the file on purpose: the 900px block's .tf-btn{32px} and
+   the coarse block's .nn-seg button{34px} would otherwise win on source order.
+   The chart card's own toolbar (#radarChartCard .tvb) keeps its 32px row. */
+@media(max-width:480px){
+  .dt-cta,.pro-tab,.nn-seg button,.tf-btn{min-height:40px}
+  .tf-btn,.tf-more,.nn-seg button{min-width:40px}
+  /* Strategy Tester: four tabs do not fit beside the title at 360px and sat
+     behind an invisible horizontal scroll (scrollbar-width:none); the strip
+     takes a row of its own under the title and wraps. */
+  .st-head{flex-wrap:wrap;row-gap:4px}
+  .st-tabs{flex:1 0 100%;order:9;margin-left:0;flex-wrap:wrap;overflow:visible}
+  .st-tabs button{min-height:36px}
+}

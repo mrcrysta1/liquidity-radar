@@ -164,6 +164,11 @@ export const securityKey = (symbol: string, tf: string) => normSymbol(symbol) + 
  *   in (the live, still-forming value — what TradingView shows in realtime).
  * - lookahead on: the requested bar the chart bar opens in.
  * - gaps on: a value only on the chart bar where it first appears.
+ *
+ * Economic series (request.economic) arrive here already re-dated to their
+ * release (./economic lagEconomicBars, one period after the date FRED
+ * prints) and take the lookahead branch: "the observation released on or
+ * before this bar's open", so no unreleased figure is reachable.
  */
 export function alignSecurity(
   chart: Array<{ t: number }>,

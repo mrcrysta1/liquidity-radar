@@ -18,6 +18,10 @@ import {
   subscribeDock,
   toggleDock,
 } from '../../features/chat'
+import { subscribeActiveTab } from '../../features/actions/userActions'
+
+/** How far the launcher lifts off a control beneath it (index.css .ai-dock-root.lifted). */
+const LIFT_PX = 64
 
 const CHIPS: Array<{ q: string; label: string }> = [
   { q: 'Which coins look strongest right now?', label: '🔥 Strongest coins' },
@@ -122,6 +126,60 @@ export function AiAssistant() {
     }
   }, [])
 
+  // At rest, the button may sit on a control: at 1366×800 the dashboard's
+  // last tile row puts its "Pro Desk" link exactly under it. Once the page
+  // is still, look at what lies beneath the launcher: a link or button means
+  // it lifts one slot up (index.css .lifted); when that spot is taken as well
+  // it parks translucent and lets clicks through (.parked — the T shortcut
+  // still opens the dock). Re-checked when scrolling settles, on resize, on a
+  // tab change and when the page's height changes (tiles filling in).
+  const [dodge, setDodge] = useState<'' | 'lifted' | 'parked'>('')
+  useEffect(() => {
+    if (open || scrolling) return
+    const root = rootRef.current
+    const fab = fabRef.current
+    if (!root || !fab) return
+    const CONTROL = 'a[href],button,[role="button"],[role="link"],input,select,textarea,summary'
+    const covers = (b: DOMRect, dy: number): boolean => {
+      const pts: Array<[number, number]> = [
+        [b.left + 5, b.top + 5 + dy],
+        [b.right - 5, b.top + 5 + dy],
+        [b.left + 5, b.bottom - 5 + dy],
+        [b.right - 5, b.bottom - 5 + dy],
+        [(b.left + b.right) / 2, (b.top + b.bottom) / 2 + dy],
+      ]
+      return pts.some(
+        ([x, y]) =>
+          y >= 0 &&
+          document.elementsFromPoint(x, y).some((el) => !root.contains(el) && !el.closest('.tabbar') && el.closest(CONTROL)),
+      )
+    }
+    const check = () => {
+      const b = fab.getBoundingClientRect()
+      if (!b.width) return
+      // Measure from the resting spot, whatever the button is doing now.
+      const rest = root.classList.contains('lifted') ? DOMRect.fromRect({ x: b.x, y: b.y + LIFT_PX, width: b.width, height: b.height }) : b
+      setDodge(!covers(rest, 0) ? '' : !covers(rest, -LIFT_PX) ? 'lifted' : 'parked')
+    }
+    let t = 0
+    const soon = (ms: number) => {
+      clearTimeout(t)
+      t = window.setTimeout(check, ms)
+    }
+    soon(0)
+    const onResize = () => soon(200)
+    window.addEventListener('resize', onResize)
+    const offTab = subscribeActiveTab(() => soon(400))
+    const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(() => soon(250)) : null
+    ro?.observe(document.body)
+    return () => {
+      clearTimeout(t)
+      window.removeEventListener('resize', onResize)
+      offTab()
+      ro?.disconnect()
+    }
+  }, [open, scrolling])
+
   useEffect(() => {
     if (!open) return
     // A hidden log has no scroll height, so the position it held while closed
@@ -149,7 +207,7 @@ export function AiAssistant() {
 
   return (
     <div
-      className={'ai-dock-root' + (open ? ' open' : '') + (scrolling && !open ? ' scrolled-away' : '')}
+      className={'ai-dock-root' + (open ? ' open' : '') + (scrolling && !open ? ' scrolled-away' : '') + (dodge && !open && !scrolling ? ' ' + dodge : '')}
       ref={rootRef}
     >
       <div className="ai-dock" id="aiDock" role="complementary" aria-label="Radar AI Assistant" hidden={!open}>

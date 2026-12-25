@@ -22,7 +22,8 @@ import { AreaChart, PairBars } from './home/charts'
 import { HomeIcon } from './home/icons'
 import type { HomeIconId } from './home/icons'
 import { Empty as EmptyState, ErrorState } from './common/State'
-import { getFgHistory, getSeries, refreshFgHistory, refreshSeries } from '../features/home/homeData'
+import { fgHistoryFailed, getFgHistory, getFgToday, getSeries, refreshFgHistory, refreshSeries, retryFgHistory } from '../features/home/homeData'
+import { deepObFailed, fetchDeepOB } from '../features/advanced/advancedData'
 import { openProSection } from '../features/home/openPro'
 import { CoinBadge } from './common/CoinBadge'
 import { TileSkeleton } from './home/Skeleton'
@@ -255,6 +256,7 @@ function SignalsTile() {
 }
 
 function LiquidityTile() {
+  const [, force] = useState(0)
   const deep = state.deepOb as {
     bids: Array<{ price: number; size: number }>
     asks: Array<{ price: number; size: number }>
@@ -263,6 +265,14 @@ function LiquidityTile() {
   const m = deep && deep.bids.length ? bookMetrics(deep.bids, deep.asks) : null
   if (!m && (isSynthetic(state.symbol) || (isInstrument(state.symbol) && !binancePerpOf(state.symbol))))
     return <Empty>No order book on Binance for {baseOf(state.symbol)}.</Empty>
+  // The loader (features/advanced fetchDeepOB) failed for this coin: say so
+  // and offer to ask again rather than sit on the skeleton.
+  if (!m && deepObFailed())
+    return (
+      <ErrorState className="dt-empty" retry={() => void fetchDeepOB().then(() => force((n) => n + 1))}>
+        Order book unavailable.
+      </ErrorState>
+    )
   if (!m) return <TileSkeleton shape="score">Waiting for the deep order book…</TileSkeleton>
   const sc = liquidityScore(m, tk?.qvol)
   return (
@@ -368,8 +378,17 @@ function LiquidationsTile({ now }: { now: number }) {
 }
 
 function SentimentTile() {
-  const fg = state.fg as { value?: string | number; value_classification?: string } | null
+  const [, force] = useState(0)
+  // Today's reading: the header's (marketData.fetchFG), or the newest row of
+  // the dashboard's own history download when that landed first.
+  const fg = (state.fg as { value?: string | number; value_classification?: string } | null) ?? getFgToday()
   const hist = getFgHistory()
+  if ((!fg || fg.value == null) && fgHistoryFailed())
+    return (
+      <ErrorState className="dt-empty" retry={() => void retryFgHistory().then(() => force((n) => n + 1))}>
+        Sentiment index unavailable.
+      </ErrorState>
+    )
   if (!fg || fg.value == null)
     return (
       <TileSkeleton shape="score" rows={1}>

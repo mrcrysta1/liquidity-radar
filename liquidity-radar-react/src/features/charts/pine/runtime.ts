@@ -24,7 +24,7 @@ import type { DrawKind, PineDrawingsOut } from './drawings.ts'
 import { alignSecurity, deriveTicker, groupIntrabars, intrabarRange, normSymbol, normTf, parseTicker, securityKey, stripTag, tagKey, tagTicker, tfMs } from './security.ts'
 import type { SecBars } from './security.ts'
 import { INSTRUMENTS, isFiat, resolveTvSymbol } from '../../../constants/instruments.ts'
-import { economicFields, economicSeries, economicSymbol } from './economic.ts'
+import { economicFields, economicSeries, economicSymbol, lagEconomicBars } from './economic.ts'
 import { withAlpha as withAlphaCss } from '../../../utils/colorAlpha.ts'
 import type { PineLog } from './logs.ts'
 
@@ -223,6 +223,12 @@ export interface RunOptions {
    * candles handed in are already that style's bars (the page derives them).
    */
   chartStyle?: string
+  /**
+   * The indicator instance this run belongs to (indicator.ts inst.uid). Two
+   * copies of the same script on one chart keep separate varip values and
+   * bar-seen marks (barstate.isnew) only when each names its own uid.
+   */
+  uid?: string
 }
 
 type Val =
@@ -1097,10 +1103,12 @@ export function runPine(
   const varGlobals = new Set<string>()
   /** Global `varip` names: on the last bar they resume from the previous run (see varipStore). */
   const varipGlobals = new Set<string>()
-  // One store slot per script + chart; the source is hashed, not kept.
+  // One store slot per script instance + chart; the source is hashed, not
+  // kept. The instance uid keeps two copies of one script apart (without it
+  // the second copy's run would find the bar already seen and never isnew).
   const varipKey = (() => {
     let h = 0
-    const s = source + '|' + (opts.ticker ?? '') + '|' + (opts.period ?? '')
+    const s = source + '|' + (opts.ticker ?? '') + '|' + (opts.period ?? '') + '|' + (opts.uid ?? '')
     for (let i = 0; i < s.length; i++) h = (Math.imul(h, 31) + s.charCodeAt(i)) | 0
     return String(h)
   })()
@@ -3654,8 +3662,9 @@ export function runPine(
       if (!cap) ctx.captures.set(site, (cap = []))
       cap[bar] = v
       // A lower-tf request is an array on the chart; inside its own run the
-      // script sees na, so array.* on the result does not meet a scalar.
-      return q.mode === 'ltf' ? NA : v
+      // script sees an empty array, so array.* on the result does not meet a
+      // scalar (and array.size() is 0 rather than an error).
+      return q.mode === 'ltf' ? new PineArray([]) : v
     }
     if (q.mode === 'ltf' && chartTf && tfMs(tf) >= tfMs(chartTf)) {
       if (q.ignoreTf) return NA
@@ -3671,15 +3680,21 @@ export function runPine(
       const base: SecBars | undefined = own ? candles : opts.security?.[baseKey]
       if (!own) secKeys.add(baseKey)
       if (!base || !base.length) {
+        // A lower-tf request is an array on TradingView even where it has no
+        // intrabars; na here made array.size(arr) throw and the script die.
+        const none = q.mode === 'ltf' ? new PineArray([]) : NA
         if (base?.failed) {
           warnOnce(`${e.f}: ${q.rawSym} ${tf} could not be loaded (${base.failed})`)
-          return NA
+          return none
         }
         secNeeds.set(baseKey, { key: baseKey, symbol: sym, tf })
-        return NA
+        return none
       }
       if (resolved.source === 'cryptocap') warnOnce(`${q.rawSym}: current value only (CoinGecko global), history is na`)
-      const bars = parsed.tag ? deriveTicker(parsed.tag, base) : base
+      // FRED dates a value by the period it describes, not by its release:
+      // re-date each observation to when it could first have been known
+      // (one period later, ./economic lagEconomicBars) before aligning.
+      const bars = parsed.tag ? deriveTicker(parsed.tag, base) : resolved.source === 'economic' ? lagEconomicBars(base) : base
       const captures = new Map<string, unknown[]>()
       if (q.mode !== 'value' && bars.length)
         runPine(source, bars, inputOverrides, {
@@ -3698,13 +3713,18 @@ export function runPine(
       run.groups ??= groupIntrabars(candles, run.bars)
       const [from, to] = intrabarRange(run.groups, bar)
       if (to <= from) {
-        warnOnce(`request.security_lower_tf: ${q.tfText} bars cover the newest chart bars only; older bars return na`)
-        return NA
+        warnOnce(`request.security_lower_tf: ${q.tfText} bars cover the newest chart bars only; older bars get an empty array`)
+        return new PineArray([])
       }
       const cap = run.captures.get(site)
       return new PineArray(Array.from({ length: to - from }, (_, k) => (cap?.[from + k] as Val) ?? NA))
     }
-    // Economic series are dated by period and apply from that day on (forward fill).
+    // Economic series are already dated by release (lagEconomicBars above)
+    // and apply from that day on: the alignment picks the newest observation
+    // released on or before the chart bar's open, so no future value is
+    // reachable even though it runs in alignSecurity's "lookahead" branch
+    // (the no-lookahead branch would show a still-unreleased value on the
+    // live bar and shift monthly data by a whole bar on monthly charts).
     const lookahead = q.lookahead || resolved.source === 'economic'
     const ak = (lookahead ? 1 : 0) + (q.gaps ? 2 : 0)
     let al = run.align.get(ak)
@@ -3745,7 +3765,7 @@ export function runPine(
       ignoreTf: ltf ? flag(arg(5, 'ignore_invalid_timeframe')) : false,
     })
   }
-  /** request.economic(country_code, field, gaps, ignore_invalid_symbol): a FRED series (./economic), forward-filled. */
+  /** request.economic(country_code, field, gaps, ignore_invalid_symbol): a FRED series (./economic), lagged one period and forward-filled. */
   function economic(e: Extract<Expr, { k: 'call' }>): Val {
     const arg = (i: number, nm: string): Val => {
       const x = e.args[i] ?? e.named[nm]
@@ -3764,7 +3784,7 @@ export function runPine(
         e.col,
       )
     }
-    return securityValue(e, { rawSym: economicSymbol(country, field), tf: 'D', tfText: 'D', gaps, lookahead: true, mode: 'value', ignoreSym: false, ignoreTf: false })
+    return securityValue(e, { rawSym: economicSymbol(country, field), tf: 'D', tfText: 'D', gaps, lookahead: false, mode: 'value', ignoreSym: false, ignoreTf: false })
   }
   /** request.currency_rate(from, to, ignore_invalid_currency): Yahoo's FROMTO=X daily rate. */
   function currencyRate(e: Extract<Expr, { k: 'call' }>): Val {
