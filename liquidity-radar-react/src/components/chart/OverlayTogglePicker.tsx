@@ -68,6 +68,18 @@ import {
 } from '../../features/charts/overlayToggles'
 import { DeltaPaneSettings } from './DeltaPaneSettings'
 import { resetPaneLayout } from '../../features/charts/chartRender'
+// Economic events (feature/chart-econ-share): the switch is a chart setting
+// (chartSettings().econEvents, also in the gear's Canvas section); the
+// calendar fetch, the strip and its card load only once it is on.
+import { chartSettings, setChartSetting, subscribeChartSettings } from '../../features/charts/chartSettings'
+const loadEconEvents = () => import('./EconEventsLayer')
+const EconEventsSettings = lazy(() => loadEconEvents().then((m) => ({ default: m.EconEventsSettings })))
+const bootEconEvents = (): void => {
+  if (chartSettings().econEvents)
+    void import('./mountEconEventsLayer').then((m) => m.mountEconEventsLayer()).catch(() => {})
+}
+bootEconEvents()
+subscribeChartSettings(bootEconEvents)
 // The volume profile's and session breaks' settings show only under a row
 // that is on, so they load then (VolumeProfilePanel), not with the first screen.
 const loadVpPanel = () => import('./VolumeProfilePanel')
@@ -147,6 +159,15 @@ const PANES: Pane[] = [
     group: 'On the chart',
     get: () => getSessionBreaks().on,
     set: (on) => setSessionBreaks({ on }),
+  },
+  {
+    id: 'econ',
+    glyph: '⚑',
+    name: 'Economic events',
+    hint: 'Calendar releases flagged under the candles',
+    group: 'On the chart',
+    get: () => chartSettings().econEvents,
+    set: (on) => setChartSetting('econEvents', on),
   },
   {
     id: 'walls',
@@ -257,6 +278,7 @@ export function OverlayTogglePicker() {
   useEffect(() => onLiqSettingsChange(() => force((n) => n + 1)), [])
   useEffect(() => onProLevelsSettingsChange(() => force((n) => n + 1)), [])
   useEffect(() => onJournalTradesSettingsChange(() => force((n) => n + 1)), [])
+  useEffect(() => subscribeChartSettings(() => force((n) => n + 1)), [])
 
   useDismiss(open, () => setOpen(false), { inside: [wrapRef] })
 
@@ -311,6 +333,7 @@ export function OverlayTogglePicker() {
                     </button>
                     {p.id === 'vp' && on && <Suspense fallback={null}><VolumeProfileSettings /></Suspense>}
                     {p.id === 'sess' && on && <Suspense fallback={null}><SessionBreakSettings /></Suspense>}
+                    {p.id === 'econ' && on && <Suspense fallback={null}><EconEventsSettings /></Suspense>}
                     {p.id === 'walls' && on && <WallsPanel />}
                     {p.id === 'liqs' && on && <LiqPanel />}
                     {p.id === 'liqlv' && on && <Suspense fallback={null}><LiqLevelsPanel /></Suspense>}

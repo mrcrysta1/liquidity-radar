@@ -41,6 +41,9 @@ import {
   toggleFavourite,
 } from '../../features/charts/indicators/templates'
 import { PINE_TYPE, pineStatus, subscribePine } from '../../features/charts/pine/indicator'
+// Starred Pine scripts (PinePanel's stars) join the catalogue's Favourites;
+// scripts.ts is light — the Pine entry module above is already imported here.
+import { favouriteScripts, subscribeSavedScripts } from '../../features/charts/pine/scripts'
 import type { PineInput } from '../../features/charts/pine/runtime'
 import { editPineInstance } from '../../features/charts/pine/draft'
 import { onIndicatorSettingsRequest } from '../../features/charts/indicators/settingsRequest'
@@ -569,6 +572,7 @@ export function IndicatorPicker({
   useEffect(() => store.subscribe(() => force((n) => n + 1)), [store])
   useEffect(() => subscribePine(() => force((n) => n + 1)), [])
   useEffect(() => subscribeTemplates(() => force((n) => n + 1)), [])
+  useEffect(() => subscribeSavedScripts(() => force((n) => n + 1)), [])
   // The chart legend's gear (main chart only): open on that indicator's
   // settings, Inputs tab, and bring its row into view.
   useEffect(() => {
@@ -929,10 +933,29 @@ export function IndicatorPicker({
                     (group === 'Favourites' ? favs.indexOf(d.id) !== -1 : d.group === group) &&
                     matches(d.name),
                 )
-                if (!list.length) return null
+                // Starred Pine scripts (the Pine tab's stars) sit in Favourites too.
+                const pineFavs = group === 'Favourites' ? favouriteScripts().filter((s) => matches(s.name)) : []
+                if (!list.length && !pineFavs.length) return null
                 return (
                   <div key={group}>
                     <div className="ind-group-lbl">{group}</div>
+                    {pineFavs.map((s) => (
+                      <div className="ind-add-row" key={'pine:' + s.id}>
+                        <button
+                          type="button"
+                          className="ind-add"
+                          disabled={full}
+                          title={full ? 'Limit reached' : 'Add ' + s.name}
+                          onClick={() => {
+                            if (store.addPineIndicator(s.script, s.name) && store === mainIndicatorStore) revealLegend()
+                          }}
+                        >
+                          <span className="ind-dot ind-dot-pine" />
+                          <span className="ind-add-name">{s.name}</span>
+                          <span className="ind-add-kind">Pine</span>
+                        </button>
+                      </div>
+                    ))}
                     {list.map((d) => {
                       const fav = favs.indexOf(d.id) !== -1
                       return (

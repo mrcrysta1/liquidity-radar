@@ -79,3 +79,19 @@ describe('chartUrlFor', () => {
     expect(chartUrlFor('', '15m')).toBe('/')
   })
 })
+
+describe('?style= (share links)', () => {
+  it('writes a known chart style and reads it back; an unknown one is left off', () => {
+    expect(chartUrlFor('BTCUSDT', '15m', known, 'heikin')).toBe('/c/BTC?tf=15m&style=heikin')
+    expect(chartUrlFor('BTCUSDT', '', known, 'line')).toBe('/c/BTC?style=line')
+    expect(chartUrlFor('BTCUSDT', '15m', known, 'wavy')).toBe('/c/BTC?tf=15m')
+    expect(parseChartUrl('/c/BTC', '?tf=15m&style=heikin', known)).toEqual({ symbol: 'BTCUSDT', tf: '15m', style: 'heikin' })
+    expect(parseChartUrl('/c/BTC', '?style=HEIKIN', known)).toEqual({ symbol: 'BTCUSDT', style: 'heikin' })
+    expect(parseChartUrl('/c/BTC', '?style=wavy', known)).toEqual({ symbol: 'BTCUSDT' })
+  })
+  it('is ignored by a resolver that knows no styles (older callers)', () => {
+    const k = { symbolOf: (s: string) => (s.toLowerCase() === 'x' ? 'XUSDT' : null), isTf: (t: string) => t === '1h' }
+    expect(parseChartUrl('/c/x', '?tf=1h&style=heikin', k)).toEqual({ symbol: 'XUSDT', tf: '1h' })
+    expect(chartUrlFor('XUSDT', '1h', k, 'heikin')).toBe('/c/X?tf=1h')
+  })
+})

@@ -11,12 +11,15 @@ import { COINS } from '../../constants/market'
 import { isInstrument } from '../../constants/instruments'
 import { isTf } from '../../services/timeframe'
 import { baseOf } from '../../utils/coins'
+import { CHART_STYLES } from './chartStyle'
 
 export interface ChartRoute {
   /** The app symbol (BTCUSDT, XAUUSD…); absent when the slug is not a known coin. */
   symbol?: string
   /** A catalogue interval id; absent when `tf` is missing or unknown. */
   tf?: string
+  /** A chart style id (candle, heikin…) from ?style=; absent when missing or unknown. */
+  style?: string
 }
 
 /** What the parser resolves against — injected so the parser stays pure. */
@@ -25,6 +28,8 @@ export interface ChartUrlKnown {
   symbolOf(slug: string): string | null
   /** True for an interval id the app can chart. */
   isTf(id: string): boolean
+  /** True for a chart style id (chartStyle CHART_STYLES); a parser without it ignores ?style=. */
+  isStyle?(id: string): boolean
 }
 
 /** The app's catalogue: COINS by base or full pair, and the Yahoo instruments. */
@@ -38,6 +43,7 @@ export const appKnown: ChartUrlKnown = {
     return null
   },
   isTf,
+  isStyle: (id) => CHART_STYLES.some((s) => s.id === id),
 }
 
 // /c/BTC, /c/BTC/, /chart/eth; anything after the slug is ignored.
@@ -77,17 +83,23 @@ export function parseChartUrl(pathname: string, search: string, known: ChartUrlK
     if (known.isTf(raw)) out.tf = raw
     else if (known.isTf(raw.toLowerCase())) out.tf = raw.toLowerCase()
   }
+  // Share links carry the chart style too (the camera menu's "Copy link").
+  const style = (q.get('style') || '').trim().toLowerCase()
+  if (style && known.isStyle?.(style)) out.style = style
   return out
 }
 
 /**
- * The shareable address of a chart: /c/BTC?tf=15m. A coin outside the
- * catalogue has no address the parser could read back, so it gets the home
- * path — the address bar then shows nothing that would open the wrong chart.
+ * The shareable address of a chart: /c/BTC?tf=15m, plus &style=heikin when
+ * a known style is given. A coin outside the catalogue has no address the
+ * parser could read back, so it gets the home path — the address bar then
+ * shows nothing that would open the wrong chart.
  */
-export function chartUrlFor(symbol: string, tf: string, known: ChartUrlKnown = appKnown): string {
+export function chartUrlFor(symbol: string, tf: string, known: ChartUrlKnown = appKnown, style?: string): string {
   const base = symbol ? baseOf(symbol) : ''
   if (!base || known.symbolOf(base) !== symbol) return '/'
-  const url = '/c/' + encodeURIComponent(base)
-  return tf && known.isTf(tf) ? url + '?tf=' + encodeURIComponent(tf) : url
+  const q: string[] = []
+  if (tf && known.isTf(tf)) q.push('tf=' + encodeURIComponent(tf))
+  if (style && known.isStyle?.(style)) q.push('style=' + encodeURIComponent(style))
+  return '/c/' + encodeURIComponent(base) + (q.length ? '?' + q.join('&') : '')
 }

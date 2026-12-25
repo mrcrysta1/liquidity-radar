@@ -92,6 +92,11 @@ const BUDGETS = [
   // parts, plot display / precision / format, Pine plotchar text and the
   // full shape set — 18.6 KB gz measured once the branches met.
   { match: /^render-/, kb: 20 },
+  // The Pine editor tab (components/chart/PinePanel + pine/scripts), opened
+  // on demand. It sat on the 16 KB default; the script favourites (star per
+  // row, starred-first order) took it to 16.2 KB gz (2026-12-25,
+  // feature/chart-econ-share).
+  { match: /^PinePanel-/, kb: 18 },
   // Everything else (largest: NeuralDashboard 13, engine app 12).
   { match: /.*/, kb: 16 },
 ]
