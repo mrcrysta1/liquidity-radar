@@ -9,6 +9,7 @@ import {
   setVersionNote,
   versionsOf,
 } from './versions'
+import { charDiff, withIntraLine } from './intraDiff'
 
 beforeEach(() => {
   // the module keeps its own copy: empty it through the API
@@ -71,5 +72,56 @@ describe('line diff', () => {
     const rows = lineDiff(a, b)
     expect(rows.filter((r) => r.kind !== '=').length).toBe(2)
     expect(performance.now() - t0).toBeLessThan(300)
+  })
+})
+
+describe('intra-line diff', () => {
+  it('splits two lines into same / changed runs', () => {
+    expect(charDiff('len = input.int(14)', 'len = input.int(20)')).toEqual([
+      { kind: '=', text: 'len = input.int(' },
+      { kind: '-', text: '14' },
+      { kind: '+', text: '20' },
+      { kind: '=', text: ')' },
+    ])
+    expect(charDiff('abc', 'abc')).toEqual([{ kind: '=', text: 'abc' }])
+    expect(charDiff('', 'x')).toEqual([{ kind: '+', text: 'x' }])
+    expect(charDiff('plot(close)', 'plot(close, color = color.red)')).toEqual([
+      { kind: '=', text: 'plot(close' },
+      { kind: '+', text: ', color = color.red' },
+      { kind: '=', text: ')' },
+    ])
+  })
+  it('marks the changed characters of paired removed / added lines', () => {
+    const rows = withIntraLine(lineDiff('a\nlen = 14\nc', 'a\nlen = 20\nc'))
+    expect(rows[1].parts).toEqual([
+      { text: 'len = ', hl: false },
+      { text: '14', hl: true },
+    ])
+    expect(rows[2].parts).toEqual([
+      { text: 'len = ', hl: false },
+      { text: '20', hl: true },
+    ])
+    expect(rows[0].parts).toBeUndefined()
+  })
+  it('pairs runs in order and leaves rewrites and unpaired lines plain', () => {
+    const rows = withIntraLine(lineDiff('x = 1\ny = 2\nz = 3', 'x = 10\nsomething else entirely\nw = 9\nz = 3'))
+    const changed = rows.filter((r) => r.kind !== '=')
+    const row = (text: string) => changed.find((r) => r.text === text)!
+    // x = 1 ↔ x = 10 pair (only the "0" is new); y = 2 ↔ "something else entirely" shares too little; w = 9 is unpaired
+    expect(row('x = 1').parts).toEqual([{ text: 'x = 1', hl: false }])
+    expect(row('x = 10').parts).toEqual([
+      { text: 'x = 1', hl: false },
+      { text: '0', hl: true },
+    ])
+    expect(row('y = 2').parts).toBeUndefined()
+    expect(row('w = 9').parts).toBeUndefined()
+  })
+  it('stays cheap on very long lines', () => {
+    const a = 'x'.repeat(5000) + 'a'
+    const b = 'x'.repeat(5000) + 'b' + 'y'.repeat(5000)
+    const t0 = performance.now()
+    const d = charDiff(a, b)
+    expect(d[0]).toEqual({ kind: '=', text: 'x'.repeat(5000) })
+    expect(performance.now() - t0).toBeLessThan(100)
   })
 })

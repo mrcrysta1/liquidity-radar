@@ -30,6 +30,9 @@ function cached(path: string): string | undefined {
   return undefined
 }
 
+/** A library's source when it is already on the page (memory or localStorage); never fetches. */
+export const librarySource = (path: string): string | undefined => cached(path)
+
 /** Called once every library a script needed has arrived (or failed). */
 export function onLibrariesLoaded(fn: () => void): () => void {
   listeners.push(fn)

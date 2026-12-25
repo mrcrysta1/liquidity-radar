@@ -1,13 +1,18 @@
 // Autocomplete for the Pine editor: what word is being typed, which names
 // match it and in what order. Pure functions; the candidate list comes from
-// ../builtinsList (loaded on demand) plus the script's own names.
+// ../builtinsList (loaded on demand) plus the script's own names, the
+// members of its imported libraries ("alias.") and the fields / methods of
+// its user-defined types ("obj.").
 import { PINE_KEYWORDS, PINE_TYPES, PINE_VARS, PINE_BUILTINS, BUILTIN_DOCS } from '../builtinsList.ts'
+import { exportsOf, importAliases } from '../link.ts'
+import type { LibraryExport } from '../link.ts'
+import { librarySource } from '../libraries.ts'
 
 export interface CompletionItem {
   name: string
   /** One-line signature / description when known. */
   doc?: string
-  /** Declared in the script being edited. */
+  /** Declared in the script being edited (or one of its libraries). */
   user?: boolean
 }
 
@@ -75,6 +80,105 @@ export function userNames(src: string): string[] {
   return [...out]
 }
 
+// ---- imported libraries: "alias." members ----
+/** A library version never changes: its exports are worked out once per path. */
+const libCache = new Map<string, { src: string; exports: LibraryExport[] }>()
+
+function libraryExports(path: string, src: string): LibraryExport[] {
+  const hit = libCache.get(path)
+  if (hit && hit.src === src) return hit.exports
+  const exports = exportsOf(src)
+  libCache.set(path, { src, exports })
+  return exports
+}
+
+/** "alias.name(params) — doc" for a library member, the way the popup shows it. */
+function libraryDoc(alias: string, e: LibraryExport): string {
+  const head =
+    e.kind === 'type'
+      ? `${alias}.${e.name}.new(…) — type`
+      : e.kind === 'enum'
+        ? `${alias}.${e.name} — enum`
+        : `${alias}.${e.name}(${e.params})${e.kind === 'method' ? ' — method' : ''}`
+  return e.doc ? `${head} — ${e.doc}` : head
+}
+
+/**
+ * Completion items for every `alias.member` of the libraries `src` imports
+ * whose source is at hand (`getSource`; the page's cache by default). A
+ * library still downloading adds nothing until the next keystroke.
+ */
+export function libraryItems(src: string, getSource: (path: string) => string | undefined = librarySource): CompletionItem[] {
+  const out: CompletionItem[] = []
+  for (const { alias, path } of importAliases(src)) {
+    const lib = getSource(path)
+    if (lib == null) continue
+    for (const e of libraryExports(path, lib)) out.push({ name: alias + '.' + e.name, doc: libraryDoc(alias, e), user: true })
+  }
+  return out
+}
+
+// ---- user-defined types: "obj." fields and methods ----
+interface UserType {
+  fields: Array<{ type: string; name: string }>
+  methods: Array<{ name: string; params: string }>
+}
+
+/** `type Name` blocks (their indented `type name [= default]` lines) and `method m(Name this, …)` declarations. */
+export function userTypes(src: string): Map<string, UserType> {
+  const types = new Map<string, UserType>()
+  const lines = src.split('\n')
+  for (let i = 0; i < lines.length; i++) {
+    const m = /^(?:export\s+)?type\s+([A-Za-z_]\w*)\s*$/.exec(lines[i])
+    if (!m) continue
+    const t: UserType = { fields: [], methods: [] }
+    for (let k = i + 1; k < lines.length; k++) {
+      const l = lines[k]
+      if (!l.trim()) continue
+      if (!/^[ \t]/.test(l)) break
+      const f = /^[ \t]+(?:(?:const|simple|series)\s+)?([A-Za-z_][\w.]*(?:<[^>]*>|\[\])?)\s+([A-Za-z_]\w*)/.exec(l)
+      if (f) t.fields.push({ type: f[1], name: f[2] })
+    }
+    types.set(m[1], t)
+  }
+  const METHOD = /^[ \t]*(?:export\s+)?method\s+([A-Za-z_]\w*)\s*\(\s*(?:(?:const|simple|series)\s+)?([A-Za-z_]\w*)\s+\w+\s*,?\s*([^)\n]*)\)/gm
+  for (const m of src.matchAll(METHOD)) {
+    const t = types.get(m[2])
+    if (t) t.methods.push({ name: m[1], params: m[3].trim() })
+  }
+  return types
+}
+
+/** Variables declared with a user type: `Name x = …`, `var Name x = …`, `x = Name.new(…)`. */
+function typedVars(src: string, types: Map<string, UserType>): Map<string, string> {
+  const out = new Map<string, string>()
+  const DECL = /^[ \t]*(?:(?:var|varip)\s+)?([A-Za-z_]\w*)\s+([A-Za-z_]\w*)\s*=(?!=|>)/gm
+  const NEW = /^[ \t]*(?:(?:var|varip)\s+)?(?:[A-Za-z_]\w*\s+)?([A-Za-z_]\w*)\s*:?=\s*([A-Za-z_]\w*)\.new\b/gm
+  for (const m of src.matchAll(DECL)) if (types.has(m[1])) out.set(m[2], m[1])
+  for (const m of src.matchAll(NEW)) if (types.has(m[2])) out.set(m[1], m[2])
+  return out
+}
+
+/**
+ * Completion items for the script's own types: `Name.new(fields)` and, for
+ * each variable of such a type, `obj.field` and `obj.method(…)`.
+ */
+export function typeItems(src: string): CompletionItem[] {
+  const types = userTypes(src)
+  if (!types.size) return []
+  const out: CompletionItem[] = []
+  for (const [name, t] of types) {
+    const sig = t.fields.map((f) => f.name).join(', ')
+    out.push({ name: name + '.new', doc: `${name}.new(${sig}) → ${name}`, user: true })
+  }
+  for (const [v, tn] of typedVars(src, types)) {
+    const t = types.get(tn)!
+    for (const f of t.fields) out.push({ name: v + '.' + f.name, doc: `${f.type} ${f.name} — field of ${tn}`, user: true })
+    for (const m of t.methods) out.push({ name: v + '.' + m.name, doc: `${v}.${m.name}(${m.params}) — method of ${tn}`, user: true })
+  }
+  return out
+}
+
 const ALL: CompletionItem[] = [
   ...PINE_KEYWORDS,
   ...PINE_TYPES,
@@ -106,17 +210,20 @@ export function matchScore(word: string, name: string): number {
 }
 
 /**
- * Ranked matches for `word`: script names first on equal score, then the
- * best score, then the shortest, then alphabetical. At most `limit`.
+ * Ranked matches for `word`: script names (bare names, or items carrying a
+ * doc) first on equal score, then the best score, then the shortest, then
+ * alphabetical. At most `limit`.
  */
-export function complete(word: string, user: string[] = [], limit = 12): CompletionItem[] {
+export function complete(word: string, user: Array<string | CompletionItem> = [], limit = 12): CompletionItem[] {
   const seen = new Set<string>()
   const scored: Array<{ it: CompletionItem; score: number }> = []
-  for (const n of user) {
-    const s = matchScore(word, n)
+  for (const u of user) {
+    const it: CompletionItem = typeof u === 'string' ? { name: u, user: true } : { ...u, user: true }
+    if (seen.has(it.name)) continue
+    const s = matchScore(word, it.name)
     if (s > 0) {
-      scored.push({ it: { name: n, user: true }, score: s + 5 })
-      seen.add(n)
+      scored.push({ it, score: s + 5 })
+      seen.add(it.name)
     }
   }
   for (const it of ALL) {
@@ -134,7 +241,6 @@ export function complete(word: string, user: string[] = [], limit = 12): Complet
 /** The text to insert for a pick: functions get "(" when the next char is not one. */
 export function insertion(item: CompletionItem, nextChar: string): string {
   const fnLike =
-    !item.user &&
     item.doc != null &&
     item.doc.startsWith(item.name + '(') &&
     !/^(if|for|while|switch|var|varip|import|export|type|enum|method)$/.test(item.name)

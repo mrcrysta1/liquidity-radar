@@ -3,7 +3,7 @@
 // Save, the built-in examples, "My scripts", and beside the editor the Pine
 // Logs and the saved script's version history. Adapted from the Pro
 // terminal's IndicatorMenu editor tab.
-import { useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { PINE_EXAMPLES, PINE_TEMPLATE } from '../../features/charts/pine/examples'
 import type { PineExample } from '../../features/charts/pine/examples'
 import {
@@ -31,7 +31,8 @@ import { openStrategyTester } from './mountStrategyTester'
 import { CodeEditor } from './pine-editor/CodeEditor'
 import type { CodeEditorHandle, Problem } from './pine-editor/CodeEditor'
 import { PineLogs } from './pine-editor/PineLogs'
-import { VersionHistory } from './pine-editor/VersionHistory'
+// The History tab (diff view) is opened rarely: its own chunk keeps this one under budget.
+const VersionHistory = lazy(() => import('./pine-editor/VersionHistory').then((m) => ({ default: m.VersionHistory })))
 
 interface Msg {
   kind: 'ok' | 'err'
@@ -375,14 +376,16 @@ export function PinePanel({ store = mainIndicatorStore }: { store?: IndicatorSto
       ) : tab === 'logs' ? (
         <PineLogs script={title()} />
       ) : (
-        <VersionHistory
-          savedId={savedId && saved.some((s) => s.id === savedId) ? savedId : undefined}
-          current={code}
-          onRestore={(script) => {
-            load(script, name, { savedId, uid })
-            setMsg({ kind: 'ok', text: 'Restored the version into the editor — Save keeps it.' })
-          }}
-        />
+        <Suspense fallback={null}>
+          <VersionHistory
+            savedId={savedId && saved.some((s) => s.id === savedId) ? savedId : undefined}
+            current={code}
+            onRestore={(script) => {
+              load(script, name, { savedId, uid })
+              setMsg({ kind: 'ok', text: 'Restored the version into the editor — Save keeps it.' })
+            }}
+          />
+        </Suspense>
       )}
 
       <div className="pine-actions">
@@ -439,6 +442,17 @@ export function PinePanel({ store = mainIndicatorStore }: { store?: IndicatorSto
         <button type="button" className="pine-btn sm" onClick={() => void newChart()}>
           Open in new chart
         </button>
+        <button
+          type="button"
+          className="pine-btn sm"
+          title="4-space indentation, no trailing spaces (Shift+Alt+F)"
+          onClick={() => {
+            setTab('editor')
+            requestAnimationFrame(() => editor.current?.format())
+          }}
+        >
+          Format document
+        </button>
       </div>
 
       {msg ? (
@@ -466,7 +480,7 @@ export function PinePanel({ store = mainIndicatorStore }: { store?: IndicatorSto
           label/line/box/table, request.security (other intervals and Binance symbols, no lookahead),
           var, :=, x[n], if/switch (also as expressions), for/for…in/while, break/continue, functions,
           type + .new, methods, tuples, array.*, ta.*, math.*, color.*, str.*. Editor: Ctrl+Space
-          completes, Ctrl+/ comments, Ctrl+F finds, Ctrl+Enter adds / updates.
+          completes, Ctrl+/ comments, Ctrl+F finds, Shift+Alt+F formats, Ctrl+Enter adds / updates.
         </div>
       )}
 

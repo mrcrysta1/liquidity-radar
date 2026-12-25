@@ -174,6 +174,7 @@ export type {
   PineBoxOut,
   PineTableOut,
   PineTableCell,
+  PinePolylineOut,
 } from './drawings.ts'
 export type { StrategyReport, StrategyTrade, StrategySummary } from './strategy.ts'
 export interface RunOptions {
@@ -559,6 +560,10 @@ const CONSTS: Record<string, Val> = {
   'text.wrap_none': 'none',
   'font.family_default': 'default',
   'font.family_monospace': 'monospace',
+  // text_formatting flags; `text.format_bold + text.format_italic` concatenates.
+  'text.format_none': '',
+  'text.format_bold': 'bold',
+  'text.format_italic': 'italic',
   'format.mintick': 'mintick',
   'strategy.long': 'long',
   'strategy.short': 'short',
@@ -1161,7 +1166,12 @@ export function runPine(
   }
   const inputTitle = (titleArg: Val, key: string): string =>
     titleArg == null || isNa(titleArg) || String(titleArg).trim() === '' ? key : String(titleArg).trim()
-  /** str.tostring's formats: "#.##" / "0.00" patterns, format.mintick / percent / volume. */
+  /**
+   * str.tostring's formats: Java DecimalFormat-style patterns — "#.##" (optional
+   * places), "0.00" (zero-padded), "#,###.##" (grouping), "#%" (×100), literal
+   * prefix/suffix text and a "pos;neg" pair such as "#.##;(#.##)" — plus
+   * format.mintick / percent / volume / integer.
+   */
   const fmtNum = (v: number, f?: string): string => {
     if (!isFinite(v)) return 'NaN'
     const decs = (s: string) => (s.includes('.') ? s.split('.')[1].length : 0)
@@ -1173,15 +1183,36 @@ export function runPine(
       const [d, s] = a >= 1e9 ? [1e9, 'B'] : a >= 1e6 ? [1e6, 'M'] : a >= 1e3 ? [1e3, 'K'] : [1, '']
       return String(Math.round((v / d) * 1000) / 1000) + s
     }
-    const m = f ? /^[#0,]*(?:\.([#0]+))?(%?)$/.exec(f) : null
-    if (m) {
-      const fr = m[1] || ''
-      const x = m[2] ? v * 100 : v
-      let s = x.toFixed(fr.length)
+    if (f && f.includes(';')) {
+      // "positive;negative": the negative half formats |v| with its own literals ("(#.##)").
+      const semi = f.indexOf(';')
+      return fmtNum(v < 0 ? -v : v, v < 0 ? f.slice(semi + 1) : f.slice(0, semi))
+    }
+    const m = f ? /^([^#0,.]*)([#0,]*)(?:\.([#0]+))?(%?)([^#0,.]*)$/.exec(f) : null
+    if (m && (m[2] || m[3])) {
+      const [, prefix, int, frac = '', pct, suffix] = m
+      const x = pct ? v * 100 : v
+      let s = Math.abs(x).toFixed(frac.length)
       // '#' places are optional: their trailing zeros go.
-      const opt = fr.length - fr.replace(/#+$/, '').length
+      const opt = frac.length - frac.replace(/#+$/, '').length
       for (let k = 0; k < opt && /\.\d*0$/.test(s); k++) s = s.slice(0, -1)
-      return s.replace(/\.$/, '') + m[2]
+      const parts = s.replace(/\.$/, '').split('.')
+      let ip = parts[0]
+      const fp = parts[1]
+      // '0' places in the integer part pad with zeros (TradingView keeps the "0" of "0.5" either way).
+      const minInt = (int.match(/0/g) || []).length
+      ip = ip.padStart(minInt, '0')
+      // Grouping: the size is the run of places after the last ','.
+      const comma = int.lastIndexOf(',')
+      if (comma !== -1) {
+        const size = Math.max(1, int.length - comma - 1)
+        const re = new RegExp(`\\B(?=(\\d{${size}})+(?!\\d))`, 'g')
+        ip = ip.replace(re, ',')
+      }
+      const body = ip + (fp ? '.' + fp : '')
+      // a value that rounds to zero prints without a sign
+      const neg = x < 0 && /[1-9]/.test(body)
+      return prefix + (neg ? '-' : '') + body + pct + suffix
     }
     return String(Math.round(v * 1e4) / 1e4)
   }
@@ -1255,8 +1286,9 @@ export function runPine(
       if (typeof v !== 'number') return v instanceof PineEnum ? v.title : String(v ?? '')
       if (kind !== 'number' && !s) return fmtNum(v)
       if (s === 'integer') return String(Math.round(v))
-      if (s === 'percent') return fmtNum(v, '#%')
-      if (s === 'currency') return v.toFixed(2)
+      // Java's percent / currency styles group thousands; currency has no symbol here.
+      if (s === 'percent') return fmtNum(v, '#,##0%')
+      if (s === 'currency') return fmtNum(v, '#,##0.00')
       return fmtNum(v, s || undefined)
     })
 

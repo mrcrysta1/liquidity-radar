@@ -1,6 +1,7 @@
 // Draws what a Pine script draws besides its plots: bgcolor (full-height
-// bar backgrounds), label / line / box objects, and tables (an HTML layer
-// in a corner of the script's pane). barcolor goes to ./barColors.
+// bar backgrounds), label / line / box / polyline / linefill objects, and
+// tables (an HTML layer in a corner of the script's pane, merged cells as
+// colspan/rowspan). barcolor goes to ./barColors.
 //
 // Each script gets one series primitive, attached to one of its own series
 // (indicators/render hands it over), so everything lands in the script's
@@ -12,11 +13,47 @@ import type { CandleFlat } from '../../../services/market'
 import { timeToLogical } from '../drawings/timeMap'
 import { setPineBarColors } from './barColors'
 import { pineDrawState } from './indicator'
-import type { PineDrawingsOut, PineLabelOut, PineResult, PineTableOut } from './runtime'
+import { catmullRom } from './drawings'
+import type { PineDrawingsOut, PineLabelOut, PinePolylineOut, PineResult, PineTableOut } from './runtime'
 
 type Any = any
 
 const FONT = '-apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, Ubuntu, sans-serif'
+const MONO_FALLBACK = 'ui-monospace, Menlo, Consolas, monospace'
+let monoFont: string | null = null
+/** font.family_monospace: the app's --mono stack (canvas fonts cannot use var()). */
+function monoStack(): string {
+  if (monoFont == null) {
+    let v = ''
+    try {
+      v = getComputedStyle(document.documentElement).getPropertyValue('--mono').trim()
+    } catch {
+      /* no DOM */
+    }
+    monoFont = v || MONO_FALLBACK
+  }
+  return monoFont
+}
+/** A canvas font string for a drawing's size, family and text.format_* flags. */
+function fontOf(px: number, family: string, formatting: string): string {
+  const style = (formatting.includes('italic') ? 'italic ' : '') + (formatting.includes('bold') ? 'bold ' : '')
+  return `${style}${px}px ${family === 'monospace' ? monoStack() : FONT}`
+}
+/** Word-wrap `text` to `width` px with the current ctx font (explicit newlines kept). */
+function wrapText(ctx: CanvasRenderingContext2D, text: string, width: number): string[] {
+  const out: string[] = []
+  for (const para of text.split('\n')) {
+    let line = ''
+    for (const word of para.split(/(?<=\s)/)) {
+      if (line && ctx.measureText(line + word).width > width) {
+        out.push(line.trimEnd())
+        line = word
+      } else line += word
+    }
+    out.push(line.trimEnd())
+  }
+  return out
+}
 const SIZE_PX: Record<string, number> = { tiny: 9, small: 11, normal: 12, auto: 12, large: 15, huge: 20 }
 const sizePx = (s: string) => SIZE_PX[s] ?? 12
 
@@ -158,6 +195,7 @@ class PineDrawPrimitive {
       ctx.save()
       for (const lf of d.linefills ?? []) this.drawLinefill(ctx, lf, W, H)
       for (const b of d.boxes) this.drawBox(ctx, b, W)
+      for (const p of d.polylines ?? []) this.drawPolyline(ctx, p, W)
       for (const l of d.lines) this.drawLine(ctx, l, W, H)
       for (const l of d.labels) this.drawLabel(ctx, l, W)
       ctx.restore()
@@ -184,6 +222,37 @@ class PineDrawPrimitive {
     ctx.lineTo(same ? b[0] : b[2], same ? b[1] : b[3])
     ctx.closePath()
     ctx.fill()
+  }
+
+  /** polyline.new: segments or a Catmull-Rom curve through the points, filled when fill_color is set. */
+  private drawPolyline(ctx: CanvasRenderingContext2D, p: PinePolylineOut, W: number): void {
+    const px: Array<{ x: number; y: number }> = []
+    for (const q of p.pts) {
+      const x = this.x(q.t)
+      const y = this.y(q.y)
+      if (x != null && y != null) px.push({ x, y })
+    }
+    if (px.length < 2) return
+    // Nothing on screen: skip the spline work.
+    if (px.every((q) => q.x < -50) || px.every((q) => q.x > W + 50)) return
+    const path = p.curved ? catmullRom(px, 8, p.closed) : p.closed ? [...px, px[0]] : px
+    ctx.beginPath()
+    ctx.moveTo(path[0].x, path[0].y)
+    for (let i = 1; i < path.length; i++) ctx.lineTo(path[i].x, path[i].y)
+    if (p.closed) ctx.closePath()
+    if (p.fill && p.closed) {
+      ctx.fillStyle = p.fill
+      ctx.fill()
+    }
+    if (p.color) {
+      const w = Math.max(1, Math.min(10, p.width))
+      ctx.strokeStyle = p.color
+      ctx.lineWidth = w
+      ctx.lineJoin = 'round'
+      dash(ctx, p.style, w)
+      ctx.stroke()
+      ctx.setLineDash([])
+    }
   }
 
   private drawLine(ctx: CanvasRenderingContext2D, l: PineDrawingsOut['lines'][number], W: number, H: number): void {
@@ -267,11 +336,12 @@ class PineDrawPrimitive {
       ctx.beginPath()
       ctx.rect(x1, top, x2 - x1, h)
       ctx.clip()
-      ctx.font = `${px}px ${FONT}`
+      ctx.font = fontOf(px, b.font, b.formatting)
       ctx.fillStyle = b.text_color
-      const lines = b.text.split('\n')
-      const lh = px * 1.25
       const pad = 4
+      // text.wrap_auto: break at spaces to fit the box width.
+      const lines = b.text_wrap === 'auto' ? wrapText(ctx, b.text, Math.max(8, x2 - x1 - pad * 2)) : b.text.split('\n')
+      const lh = px * 1.25
       ctx.textAlign = b.text_halign === 'left' ? 'left' : b.text_halign === 'right' ? 'right' : 'center'
       ctx.textBaseline = 'middle'
       const tx = b.text_halign === 'left' ? x1 + pad : b.text_halign === 'right' ? x2 - pad : (x1 + x2) / 2
@@ -288,7 +358,7 @@ class PineDrawPrimitive {
     const y = this.y(l.y)
     if (x == null || y == null || x < -300 || x > W + 300) return
     const px = sizePx(l.size)
-    ctx.font = `${px}px ${FONT}`
+    ctx.font = fontOf(px, l.font, l.formatting)
     const lines = l.text ? l.text.split('\n') : []
     const lh = Math.round(px * 1.25)
     const tw = lines.reduce((m, s) => Math.max(m, ctx.measureText(s).width), 0)
@@ -440,13 +510,20 @@ function tableHtml(t: PineTableOut): HTMLTableElement {
   t.cells.forEach((row) => {
     const tr = document.createElement('tr')
     row.forEach((c) => {
+      // table.merge_cells: the first cell spans the range, the covered ones take no <td>.
+      if (c?.covered) return
       const td = document.createElement('td')
       if (border) td.style.border = border
       if (c) {
+        if (c.colspan && c.colspan > 1) td.colSpan = c.colspan
+        if (c.rowspan && c.rowspan > 1) td.rowSpan = c.rowspan
         td.textContent = c.text
         if (c.bgcolor) td.style.background = c.bgcolor
         if (c.text_color) td.style.color = c.text_color
         td.style.fontSize = sizePx(c.text_size) + 'px'
+        if (c.font === 'monospace') td.style.fontFamily = `var(--mono, ${MONO_FALLBACK})`
+        if (c.formatting.includes('bold')) td.style.fontWeight = '700'
+        if (c.formatting.includes('italic')) td.style.fontStyle = 'italic'
         td.style.textAlign = c.text_halign === 'left' || c.text_halign === 'right' ? c.text_halign : 'center'
         td.style.verticalAlign = c.text_valign === 'top' || c.text_valign === 'bottom' ? c.text_valign : 'middle'
         if (c.tooltip) td.title = c.tooltip
@@ -570,6 +647,7 @@ export function createPineDrawings(opts: { barColors?: boolean } = {}) {
           ...dr.labels.map((l) => l.y),
           ...dr.lines.flatMap((l) => [l.y1, l.y2]),
           ...dr.boxes.flatMap((b) => [b.top, b.bottom]),
+          ...(dr.polylines ?? []).flatMap((p) => p.pts.map((q) => q.y)),
         ].filter((v) => isFinite(v))
         if (ys.length) range = { min: Math.min(...ys), max: Math.max(...ys) }
       }

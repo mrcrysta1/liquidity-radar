@@ -33,6 +33,8 @@ export interface CodeEditorHandle {
   jumpTo(line: number): void
   focus(): void
   openFind(): void
+  /** Format document: 4-space indentation, no trailing spaces (Shift+Alt+F). */
+  format(): void
 }
 
 interface Props {
@@ -143,7 +145,10 @@ export function CodeEditor({ value, onChange, problems, onRun, ref }: Props) {
       if (ta.selectionEnd !== cursor || document.activeElement !== ta) return setPopup(null)
       const ctx = m.completionContext(ta.value, cursor)
       if (!ctx) return setPopup(null)
-      const items = m.complete(ctx.word, m.userNames(ta.value))
+      // Script names, plus "alias." library members and "obj." type fields once a dot is typed.
+      const own: Array<string | CompletionItem> = m.userNames(ta.value)
+      if (ctx.word.includes('.')) own.push(...m.libraryItems(ta.value), ...m.typeItems(ta.value))
+      const items = m.complete(ctx.word, own)
       if (!items.length) return setPopup(null)
       const line = lineOf(ta.value, cursor)
       const col = cursor - lineStart(ta.value, cursor) - ctx.word.length
@@ -184,10 +189,24 @@ export function CodeEditor({ value, onChange, problems, onRun, ref }: Props) {
       findRef.current?.select()
     })
   }
+  const format = () => {
+    // the formatter is its own small chunk, fetched on first use
+    void import('../../../features/charts/pine/editor/format').then(({ formatDocument }) => {
+      const ta = taRef.current
+      if (!ta) return
+      const next = formatDocument(ta.value)
+      if (next === ta.value) return
+      // keep the caret on the same line
+      const line = lineOf(ta.value, ta.selectionStart)
+      const pos = offsetOfLine(next, line)
+      apply({ value: next, start: pos, end: pos })
+    })
+  }
   useImperativeHandle(ref, () => ({
     jumpTo,
     focus: () => taRef.current?.focus(),
     openFind,
+    format,
   }))
   const select = (at: number, len: number) => {
     const ta = taRef.current
@@ -242,6 +261,11 @@ export function CodeEditor({ value, onChange, problems, onRun, ref }: Props) {
     if (mod && e.key === '/') {
       e.preventDefault()
       apply(toggleComment(v, a, b))
+      return
+    }
+    if (e.shiftKey && e.altKey && (e.key === 'F' || e.key === 'f')) {
+      e.preventDefault()
+      format()
       return
     }
     if (mod && e.key === ' ') {

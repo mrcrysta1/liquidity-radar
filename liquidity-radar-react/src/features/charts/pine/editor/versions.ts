@@ -129,12 +129,19 @@ export function deleteVersions(id: string): void {
 }
 
 // ---- diff ----
+export interface DiffPart {
+  text: string
+  /** This run differs from the paired line. */
+  hl: boolean
+}
 export interface DiffLine {
   kind: '=' | '+' | '-'
   text: string
   /** 1-based line numbers in the old / new text (where the line exists). */
   a?: number
   b?: number
+  /** Set by ./intraDiff withIntraLine: the text split into same / changed runs against its paired line. */
+  parts?: DiffPart[]
 }
 
 /**

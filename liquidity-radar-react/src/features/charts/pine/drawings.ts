@@ -36,6 +36,10 @@ interface LabelObj {
   size: string
   textalign: string
   tooltip: string
+  /** font.family_default | font.family_monospace. */
+  font: string
+  /** text.format_bold / text.format_italic, joined ('' = none). */
+  formatting: string
 }
 interface LineObj {
   x1: number
@@ -64,6 +68,10 @@ interface BoxObj {
   text_size: string
   text_halign: string
   text_valign: string
+  /** text.wrap_none | text.wrap_auto (wrap to the box width). */
+  text_wrap: string
+  font: string
+  formatting: string
 }
 export interface PineTableCell {
   text: string
@@ -73,13 +81,22 @@ export interface PineTableCell {
   text_halign: string
   text_valign: string
   tooltip: string
+  font: string
+  formatting: string
+  /** table.merge_cells: this cell spans more than one column / row … */
+  colspan?: number
+  rowspan?: number
+  /** … and this one is covered by a span (the renderer skips it). */
+  covered?: true
 }
-/** polyline.new(points, …): drawn as its segments (curves and fills are not). */
+/** polyline.new(points, curved, closed, …): a Catmull-Rom curve or segments, optionally filled. */
 interface PolyObj {
   pts: Array<{ x: number; y: number }>
   xloc: XLoc
   closed: boolean
+  curved: boolean
   color: string
+  fill: string
   style: string
   width: number
 }
@@ -99,6 +116,8 @@ interface TableObj {
   border_color: string
   border_width: number
   cells: Map<string, PineTableCell>
+  /** table.merge_cells ranges (inclusive, in table coordinates). */
+  merges: Array<{ c0: number; r0: number; c1: number; r1: number }>
 }
 
 // ---- what a run hands the renderer (times in ms) ----
@@ -113,6 +132,8 @@ export interface PineLabelOut {
   size: string
   textalign: string
   tooltip: string
+  font: string
+  formatting: string
 }
 export interface PineLineOut {
   t1: number
@@ -139,6 +160,9 @@ export interface PineBoxOut {
   text_size: string
   text_halign: string
   text_valign: string
+  text_wrap: string
+  font: string
+  formatting: string
 }
 export interface PineTableOut {
   position: string
@@ -157,12 +181,65 @@ export interface PineLinefillOut {
   b: PineLineOut
   color: string
 }
+export interface PinePolylineOut {
+  pts: Array<{ t: number; y: number }>
+  closed: boolean
+  curved: boolean
+  color: string
+  /** '' = no fill. */
+  fill: string
+  style: string
+  width: number
+}
 export interface PineDrawingsOut {
   labels: PineLabelOut[]
   lines: PineLineOut[]
   boxes: PineBoxOut[]
   tables: PineTableOut[]
   linefills?: PineLinefillOut[]
+  polylines?: PinePolylineOut[]
+}
+
+/**
+ * A uniform Catmull-Rom spline through `pts`, as polyline.new(curved = true)
+ * draws, `steps` samples per segment. An open curve has (n-1)·steps+1 points
+ * and passes through every control point at a multiple of `steps`; a closed
+ * one wraps around with n·steps+1 points, the last equal to the first. Fewer
+ * than three points come back as they are.
+ */
+export function catmullRom<P extends { x: number; y: number }>(
+  pts: P[],
+  steps = 8,
+  closed = false,
+): Array<{ x: number; y: number }> {
+  const n = pts.length
+  if (n < 3) return closed && n === 2 ? [pts[0], pts[1], pts[0]] : pts.slice()
+  const at = (i: number) => (closed ? pts[((i % n) + n) % n] : pts[Math.max(0, Math.min(n - 1, i))])
+  const out: Array<{ x: number; y: number }> = []
+  const segs = closed ? n : n - 1
+  for (let s = 0; s < segs; s++) {
+    const p0 = at(s - 1)
+    const p1 = at(s)
+    const p2 = at(s + 1)
+    const p3 = at(s + 2)
+    for (let k = 0; k < steps; k++) {
+      const t = k / steps
+      const t2 = t * t
+      const t3 = t2 * t
+      // the four Catmull-Rom basis weights
+      const w0 = -t3 + 2 * t2 - t
+      const w1 = 3 * t3 - 5 * t2 + 2
+      const w2 = -3 * t3 + 4 * t2 + t
+      const w3 = t3 - t2
+      out.push({
+        x: 0.5 * (w0 * p0.x + w1 * p1.x + w2 * p2.x + w3 * p3.x),
+        y: 0.5 * (w0 * p0.y + w1 * p1.y + w2 * p2.y + w3 * p3.y),
+      })
+    }
+  }
+  const end = closed ? pts[0] : pts[n - 1]
+  out.push({ x: end.x, y: end.y })
+  return out
 }
 
 /** How the runtime reads a call's arguments: positional index, then name. */
@@ -199,7 +276,8 @@ const LABEL_SET: Record<string, Array<keyof LabelObj>> = {
   set_tooltip: ['tooltip'],
   set_xloc: ['x', 'xloc'],
   set_yloc: ['yloc'],
-  set_text_font_family: [],
+  set_text_font_family: ['font'],
+  set_text_formatting: ['formatting'],
 }
 const LINE_SET: Record<string, Array<keyof LineObj>> = {
   set_x1: ['x1'],
@@ -231,8 +309,9 @@ const BOX_SET: Record<string, Array<keyof BoxObj>> = {
   set_text_size: ['text_size'],
   set_text_halign: ['text_halign'],
   set_text_valign: ['text_valign'],
-  set_text_wrap: [],
-  set_text_font_family: [],
+  set_text_wrap: ['text_wrap'],
+  set_text_font_family: ['font'],
+  set_text_formatting: ['formatting'],
 }
 const TABLE_SET: Record<string, Array<keyof TableObj>> = {
   set_position: ['position'],
@@ -250,6 +329,8 @@ const CELL_SET: Record<string, keyof PineTableCell> = {
   cell_set_text_halign: 'text_halign',
   cell_set_text_valign: 'text_valign',
   cell_set_tooltip: 'tooltip',
+  cell_set_text_font_family: 'font',
+  cell_set_text_formatting: 'formatting',
 }
 
 const isColorField = (k: string) => /color$/.test(k)
@@ -321,11 +402,14 @@ export function createDrawings(h: Helpers) {
     if (kind === 'polyline') {
       if (fn === 'new') {
         const pts = a(0, 'points')
+        const fill = a(5, 'fill_color')
         return add('polyline', polys, {
           pts: Array.isArray(pts) ? (pts as Array<{ x: number; y: number }>) : [],
+          curved: a(1, 'curved') === true || a(1, 'curved') === 1,
           closed: a(2, 'closed') === true || a(2, 'closed') === 1,
           xloc: xlocOf(a(3, 'xloc')),
           color: a(4, 'line_color') === undefined ? '#2962ff' : h.color(a(4, 'line_color')),
+          fill: fill === undefined ? '' : h.color(fill),
           style: str(a(6, 'line_style'), 'solid'),
           width: Math.max(1, h.num(a(7, 'line_width')) || 1),
         })
@@ -352,6 +436,8 @@ export function createDrawings(h: Helpers) {
           size: str(a(8, 'size'), 'normal'),
           textalign: str(a(9, 'textalign'), 'center'),
           tooltip: str(a(10, 'tooltip')),
+          font: str(a(11, 'text_font_family'), 'default'),
+          formatting: str(a(12, 'text_formatting')),
         })
       }
       if (kind === 'line')
@@ -383,6 +469,9 @@ export function createDrawings(h: Helpers) {
           text_color: a(12, 'text_color') === undefined ? '#000000' : h.color(a(12, 'text_color')),
           text_halign: str(a(13, 'text_halign'), 'center'),
           text_valign: str(a(14, 'text_valign'), 'center'),
+          text_wrap: str(a(15, 'text_wrap'), 'none'),
+          font: str(a(16, 'text_font_family'), 'default'),
+          formatting: str(a(17, 'text_formatting')),
         })
       return add('table', tables, {
         position: str(a(0, 'position'), 'top_right'),
@@ -394,6 +483,7 @@ export function createDrawings(h: Helpers) {
         border_color: h.color(a(6, 'border_color')),
         border_width: h.num(a(7, 'border_width')) || 0,
         cells: new Map(),
+        merges: [],
       })
     }
     const ref = a(0, 'id')
@@ -404,7 +494,10 @@ export function createDrawings(h: Helpers) {
     if (fn === 'copy') {
       const o = obj<object>(ref, kind)
       if (!o) return NaN
-      const c = kind === 'table' ? { ...o, cells: new Map((o as TableObj).cells) } : { ...o }
+      const c =
+        kind === 'table'
+          ? { ...o, cells: new Map((o as TableObj).cells), merges: (o as TableObj).merges.slice() }
+          : { ...o }
       return add(kind, mapOf(kind) as Map<number, object>, c)
     }
     if (kind === 'table') return tableCall(fn, ref, a)
@@ -483,6 +576,8 @@ export function createDrawings(h: Helpers) {
         text_size: str(a(9, 'text_size'), 'normal'),
         bgcolor: h.color(a(10, 'bgcolor')),
         tooltip: str(a(11, 'tooltip')),
+        font: str(a(12, 'text_font_family'), 'default'),
+        formatting: str(a(13, 'text_formatting')),
       })
       return null
     }
@@ -506,7 +601,20 @@ export function createDrawings(h: Helpers) {
       for (let c = c0; c <= c1; c++) for (let r = r0; r <= r1; r++) t.cells.delete(c + ',' + r)
       return null
     }
-    if (fn === 'merge_cells') return null
+    if (fn === 'merge_cells') {
+      if (!t) return null
+      const c0 = Math.floor(h.num(a(1, 'start_column')))
+      const r0 = Math.floor(h.num(a(2, 'start_row')))
+      const c1 = Math.floor(h.num(a(3, 'end_column')))
+      const r1 = Math.floor(h.num(a(4, 'end_row')))
+      if (!(c0 >= 0 && r0 >= 0 && c1 >= c0 && r1 >= r0 && c1 < t.columns && r1 < t.rows))
+        h.fail(`table.merge_cells: range (${c0}, ${r0})–(${c1}, ${r1}) is not inside the ${t.columns}×${t.rows} table`)
+      // As on TradingView, merged ranges may not overlap.
+      for (const m of t.merges)
+        if (c0 <= m.c1 && c1 >= m.c0 && r0 <= m.r1 && r1 >= m.r0) h.fail('table.merge_cells: the ranges overlap')
+      if (c0 !== c1 || r0 !== r1) t.merges.push({ c0, r0, c1, r1 })
+      return null
+    }
     const fields = TABLE_SET[fn]
     if (fields) {
       if (!t) return null
@@ -574,6 +682,8 @@ export function createDrawings(h: Helpers) {
         size: l.size,
         textalign: l.textalign,
         tooltip: l.tooltip,
+        font: l.font,
+        formatting: l.formatting,
       })
     }
     for (const [id, l] of lines) {
@@ -592,22 +702,18 @@ export function createDrawings(h: Helpers) {
       lineOut.set(id, lo)
     }
     for (const pl of polys.values()) {
-      const pts = pl.closed && pl.pts.length > 2 ? [...pl.pts, pl.pts[0]] : pl.pts
-      for (let i = 1; i < pts.length; i++) {
-        const p = pts[i - 1]
-        const q = pts[i]
-        if (!ok(p.x, p.y, q.x, q.y)) continue
-        out.lines.push({
-          t1: timeOf(p.x, pl.xloc),
-          y1: p.y,
-          t2: timeOf(q.x, pl.xloc),
-          y2: q.y,
-          extend: 'none',
-          color: pl.color,
-          style: pl.style,
-          width: pl.width,
-        })
-      }
+      // Points with a na coordinate drop out, as on TradingView.
+      const pts = pl.pts.filter((p) => ok(p.x, p.y)).map((p) => ({ t: timeOf(p.x, pl.xloc), y: p.y }))
+      if (pts.length < 2) continue
+      ;(out.polylines ??= []).push({
+        pts,
+        closed: pl.closed,
+        curved: pl.curved,
+        color: pl.color,
+        fill: pl.fill,
+        style: pl.style,
+        width: pl.width,
+      })
     }
     for (const fl of fills.values()) {
       const la = lineOut.get(fl.line1)
@@ -631,6 +737,9 @@ export function createDrawings(h: Helpers) {
         text_size: b.text_size,
         text_halign: b.text_halign,
         text_valign: b.text_valign,
+        text_wrap: b.text_wrap,
+        font: b.font,
+        formatting: b.formatting,
       })
     }
     for (const t of tables.values()) {
@@ -639,6 +748,26 @@ export function createDrawings(h: Helpers) {
         const row: Array<PineTableCell | null> = []
         for (let c = 0; c < t.columns; c++) row.push(t.cells.get(c + ',' + r) ?? null)
         cells.push(row)
+      }
+      // Merged ranges: the first cell carries the span (an unset one becomes
+      // an empty cell), the rest are covered — which also keeps their rows
+      // and columns in the layout below.
+      for (const m of t.merges) {
+        const head: PineTableCell = cells[m.r0][m.c0] ?? {
+          text: '',
+          bgcolor: '',
+          text_color: '',
+          text_size: 'normal',
+          text_halign: 'center',
+          text_valign: 'center',
+          tooltip: '',
+          font: 'default',
+          formatting: '',
+        }
+        cells[m.r0][m.c0] = { ...head, colspan: m.c1 - m.c0 + 1, rowspan: m.r1 - m.r0 + 1 }
+        for (let r = m.r0; r <= m.r1; r++)
+          for (let c = m.c0; c <= m.c1; c++)
+            if (r !== m.r0 || c !== m.c0) cells[r][c] = { ...(cells[r][c] ?? head), covered: true }
       }
       // Rows and columns no cell was ever set in take no room, as on
       // TradingView (a script that skips its "no data" rows leaves gaps in
