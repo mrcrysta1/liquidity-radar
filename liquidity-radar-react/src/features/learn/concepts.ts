@@ -322,7 +322,7 @@ export const CONCEPTS: LearnSection = {
         { tip: 'The app streams all Binance USD-M forced orders live; a burst on your coin is a warning that moves may be exaggerated.' },
         { warn: 'Exchanges may throttle or batch liquidation reports, so the feed is a lower bound, not the full total. It also covers one exchange only.' },
       ],
-      inApp: 'Radar → Live Liquidations; Dashboard → Liquidations tile; Analysis → stats row',
+      inApp: 'Radar → Live Liquidations; Dashboard → Liquidations tile; Pro Desk → Liquidation Map',
       tags: ['liquidation', 'cascade', 'forced order', 'margin call', 'squeeze', 'rekt'],
     },
     {

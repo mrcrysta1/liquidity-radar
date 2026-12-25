@@ -16,8 +16,8 @@ export const START: LearnSection = {
       body: [
         {
           list: [
-            '**Dashboard**: a snapshot of everything: price, top signals, liquidity, movers, venues, liquidations, sentiment, headlines.',
-            '**Radar**: one market in depth: price, funding, open interest, long/short ratio, the live chart, key levels and quick stats.',
+            '**Dashboard**: a snapshot of everything: price, top signals, liquidity, movers, liquidations, sentiment, headlines, a Pro Desk snapshot.',
+            '**Radar**: one market in depth: price, the live chart, the direction model, multi-timeframe confluence, cross-exchange prices and live liquidations.',
             '**Charts**: the full charting workspace: 40+ indicators, drawing tools, chart types (footprint, TPO, range bars), multi-chart layouts, replay.',
             '**Signals**: the scanner across 19 markets and three timeframes, with trade plans and a graded win rate.',
             '**Analysis**: the liquidation heatmap, volume profile, order flow, liquidation levels and Fibonacci zones.',
