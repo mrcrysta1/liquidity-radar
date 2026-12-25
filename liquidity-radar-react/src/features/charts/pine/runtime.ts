@@ -21,7 +21,10 @@ import { createBroker, DEFAULT_STRATEGY, STRATEGY_VARS, TRADE_FIELDS } from './s
 import type { Broker, StrategyConfig, StrategyReport, TradeField } from './strategy.ts'
 import { createDrawings, DrawRef, NOT_DRAWING } from './drawings.ts'
 import type { DrawKind, PineDrawingsOut } from './drawings.ts'
-import { alignSecurity, normSymbol, normTf, securityKey, tfMs } from './security.ts'
+import { alignSecurity, deriveTicker, groupIntrabars, intrabarRange, normSymbol, normTf, parseTicker, securityKey, stripTag, tagKey, tagTicker, tfMs } from './security.ts'
+import type { SecBars } from './security.ts'
+import { INSTRUMENTS, isFiat, resolveTvSymbol } from '../../../constants/instruments.ts'
+import { economicFields, economicSeries, economicSymbol } from './economic.ts'
 import { withAlpha as withAlphaCss } from '../../../utils/colorAlpha.ts'
 import type { PineLog } from './logs.ts'
 
@@ -1015,7 +1018,7 @@ export function runPine(
   // request.security(): bars by key, their inner runs, what is missing.
   const secNeeds = new Map<string, { key: string; symbol: string; tf: string }>()
   const secKeys = new Set<string>()
-  const secRuns = new Map<string, { bars: PineBar[]; captures: Map<string, unknown[]>; align: Map<number, Int32Array> }>()
+  const secRuns = new Map<string, { bars: PineBar[]; captures: Map<string, unknown[]>; align: Map<number, Int32Array>; groups?: Int32Array }>()
   const globals = new Map<string, Val[]>()
   const varInit = new Set<string>()
   /** Global `var` names (the ones carry() moves to the next bar). */
@@ -3426,70 +3429,242 @@ export function runPine(
     return num(l) === num(r)
   }
 
-  // ---------- request.security ----------
+  // ---------- request.* / ticker.* ----------
   const chartTf = normTf(opts.period ?? '') ?? ''
-  function security(e: Extract<Expr, { k: 'call' }>): Val {
+  const chartSymId = normSymbol(opts.ticker ?? '')
+  const warnOnce = (w: string) => {
+    if (!res.warnings.includes(w)) res.warnings.push(w)
+  }
+  /** sec: request.security; ltf: request.security_lower_tf (an array per bar); value: the requested bars' close (economic, currency_rate). */
+  type SecMode = 'sec' | 'ltf' | 'value'
+  interface SecReq {
+    rawSym: string
+    tf: string | null
+    tfText: string
+    ex?: Expr
+    gaps: boolean
+    lookahead: boolean
+    mode: SecMode
+    ignoreSym: boolean
+    ignoreTf: boolean
+  }
+  const instrumentNames = () => {
+    const names = Object.keys(INSTRUMENTS)
+    return names.slice(0, 14).join(', ') + (names.length > 14 ? ', …' : '')
+  }
+  /**
+   * The value of a request at this bar: resolves the symbol (TradingView
+   * spellings, ticker.* tags), asks the page for the base bars it lacks,
+   * runs the script over the requested bars once per key and aligns.
+   */
+  function securityValue(e: Extract<Expr, { k: 'call' }>, q: SecReq): Val {
+    const parsed = parseTicker(q.rawSym)
+    // A TradingView spread ("ECONOMICS:CNM2 * FX_IDC:CNYUSD"): no source here, say so once.
+    if (/\s[*/+-]\s/.test(parsed.base)) {
+      if (!opts.securityCtx) warnOnce(`${e.f}: spread symbols ('${parsed.base}') are not supported`)
+      return NA
+    }
+    // No symbol at all (a run without a chart ticker): the chart's own bars.
+    const resolved = parsed.base.trim() ? resolveTvSymbol(parsed.base) : { sym: chartSymId, source: 'binance' as const, prefix: '' }
+    if (!resolved) {
+      if (q.ignoreSym) return NA
+      throw new PineError(
+        `${e.f}: symbol '${q.rawSym}' not available (sources: Binance crypto pairs, Yahoo instruments: ${instrumentNames()}, CRYPTOCAP:BTC.D/TOTAL, ECONOMICS:<country><field>)`,
+        e.line,
+        e.col,
+      )
+    }
+    const sym = resolved.sym
+    const tf = q.tf
+    if (tf == null) {
+      if (!opts.securityCtx) warnOnce(`${e.f}: timeframe '${q.tfText}' not supported`)
+      return NA
+    }
+    const site = `${scopePath}${loopIter}/${e.id}`
+    const baseKey = sym + '|' + tf
+    const key = (parsed.tag ? tagKey(parsed.tag) + ':' : '') + baseKey
+    const ctx = opts.securityCtx
+    if (ctx) {
+      // Inside a request's own run: capture the expression for its key; a
+      // nested request for anything else is na.
+      if (key !== ctx.key || !q.ex) return NA
+      const v = evalExpr(q.ex)
+      let cap = ctx.captures.get(site)
+      if (!cap) ctx.captures.set(site, (cap = []))
+      cap[bar] = v
+      // A lower-tf request is an array on the chart; inside its own run the
+      // script sees na, so array.* on the result does not meet a scalar.
+      return q.mode === 'ltf' ? NA : v
+    }
+    if (q.mode === 'ltf' && chartTf && tfMs(tf) >= tfMs(chartTf)) {
+      if (q.ignoreTf) return NA
+      throw new PineError(`request.security_lower_tf: timeframe '${q.tfText}' is not lower than the chart's`, e.line, e.col)
+    }
+    const own = sym === chartSymId && (tf === chartTf || !chartTf)
+    // The chart's own symbol and interval: just the expression.
+    if (own && !parsed.tag && q.mode === 'sec') return evalExpr(q.ex!)
+    let run = secRuns.get(key)
+    if (!run) {
+      // A tag (Heikin Ashi, Renko…) is derived from the base bars, so the
+      // feed is asked for the plain symbol/interval and every tag shares it.
+      const base: SecBars | undefined = own ? candles : opts.security?.[baseKey]
+      if (!own) secKeys.add(baseKey)
+      if (!base || !base.length) {
+        if (base?.failed) {
+          warnOnce(`${e.f}: ${q.rawSym} ${tf} could not be loaded (${base.failed})`)
+          return NA
+        }
+        secNeeds.set(baseKey, { key: baseKey, symbol: sym, tf })
+        return NA
+      }
+      if (resolved.source === 'cryptocap') warnOnce(`${q.rawSym}: current value only (CoinGecko global), history is na`)
+      const bars = parsed.tag ? deriveTicker(parsed.tag, base) : base
+      const captures = new Map<string, unknown[]>()
+      if (q.mode !== 'value' && bars.length)
+        runPine(source, bars, inputOverrides, {
+          ...opts,
+          ticker: sym,
+          period: tf,
+          security: undefined,
+          securityCtx: { key, captures },
+          maxMs: Math.max(200, deadline - Date.now()),
+        })
+      run = { bars, captures, align: new Map() }
+      secRuns.set(key, run)
+    }
+    if (q.mode === 'ltf') {
+      // The expression on every intrabar of this chart bar, as an array.
+      run.groups ??= groupIntrabars(candles, run.bars)
+      const [from, to] = intrabarRange(run.groups, bar)
+      if (to <= from) {
+        warnOnce(`request.security_lower_tf: ${q.tfText} bars cover the newest chart bars only; older bars return na`)
+        return NA
+      }
+      const cap = run.captures.get(site)
+      return new PineArray(Array.from({ length: to - from }, (_, k) => (cap?.[from + k] as Val) ?? NA))
+    }
+    // Economic series are dated by period and apply from that day on (forward fill).
+    const lookahead = q.lookahead || resolved.source === 'economic'
+    const ak = (lookahead ? 1 : 0) + (q.gaps ? 2 : 0)
+    let al = run.align.get(ak)
+    if (!al) {
+      al = alignSecurity(candles, run.bars, tfMs(tf), lookahead, q.gaps)
+      run.align.set(ak, al)
+    }
+    const j = al[bar]
+    if (j < 0) return NA
+    if (q.mode === 'value') return run.bars[j].c
+    return (run.captures.get(site)?.[j] as Val) ?? NA
+  }
+  /**
+   * request.security(symbol, timeframe, expression, gaps, lookahead, ignore_invalid_symbol)
+   * request.security_lower_tf(symbol, timeframe, expression, ignore_invalid_symbol, currency, ignore_invalid_timeframe)
+   */
+  function security(e: Extract<Expr, { k: 'call' }>, mode: 'sec' | 'ltf'): Val {
     const arg = (i: number, nm: string): Expr | undefined => e.args[i] ?? e.named[nm]
     const ex = arg(2, 'expression')
-    if (!ex) throw new PineError('request.security needs an expression', e.line, e.col)
+    if (!ex) throw new PineError(`${e.f} needs an expression`, e.line, e.col)
     const symE = arg(0, 'symbol')
     const tfE = arg(1, 'timeframe')
     const symV = symE ? evalExpr(symE) : ''
     const tfV = tfE ? evalExpr(tfE) : ''
     const flag = (x: Expr | undefined) => (x ? truthy(evalExpr(x)) : false)
-    const gaps = flag(arg(3, 'gaps'))
-    const lookahead = flag(arg(4, 'lookahead'))
-    const sym = normSymbol(isNa(symV) || !symV ? (opts.ticker ?? '') : String(symV))
+    const rawSym = isNa(symV) || !symV ? (opts.ticker ?? '') : String(symV)
     const tf = isNa(tfV) || tfV === '' ? chartTf : normTf(String(tfV))
-    const site = `${scopePath}${loopIter}/${e.id}`
-    const ctx = opts.securityCtx
-    if (ctx) {
-      // Inside a request's own run: capture the expression for its key; a
-      // nested request for anything else is na.
-      if (tf == null || securityKey(sym, tf) !== ctx.key) return NA
-      const v = evalExpr(ex)
-      let cap = ctx.captures.get(site)
-      if (!cap) ctx.captures.set(site, (cap = []))
-      cap[bar] = v
-      return v
+    const ltf = mode === 'ltf'
+    return securityValue(e, {
+      rawSym,
+      tf,
+      tfText: String(tfV),
+      ex,
+      gaps: ltf ? false : flag(arg(3, 'gaps')),
+      lookahead: ltf ? false : flag(arg(4, 'lookahead')),
+      mode,
+      ignoreSym: flag(arg(ltf ? 3 : 5, 'ignore_invalid_symbol')),
+      ignoreTf: ltf ? flag(arg(5, 'ignore_invalid_timeframe')) : false,
+    })
+  }
+  /** request.economic(country_code, field, gaps, ignore_invalid_symbol): a FRED series (./economic), forward-filled. */
+  function economic(e: Extract<Expr, { k: 'call' }>): Val {
+    const arg = (i: number, nm: string): Val => {
+      const x = e.args[i] ?? e.named[nm]
+      return x ? evalExpr(x) : NA
     }
-    if (tf == null) {
-      const w = `request.security: timeframe '${String(tfV)}' not supported`
-      if (!res.warnings.includes(w)) res.warnings.push(w)
-      return NA
+    const country = String(arg(0, 'country_code') ?? '').toUpperCase()
+    const field = String(arg(1, 'field') ?? '').toUpperCase()
+    const gaps = truthy(arg(2, 'gaps'))
+    if (!economicSeries(country, field)) {
+      if (truthy(arg(3, 'ignore_invalid_symbol'))) return NA
+      const known = economicFields(country)
+      throw new PineError(
+        `request.economic: no data for ${country}/${field}` +
+          (known.length ? ` (FRED series here for ${country}: ${known.join(', ')})` : ' (countries with FRED series here: US, EU, GB, JP)'),
+        e.line,
+        e.col,
+      )
     }
-    // The chart's own symbol and interval: just the expression.
-    if (sym === normSymbol(opts.ticker ?? '') && (tf === chartTf || !chartTf)) return evalExpr(ex)
-    const key = securityKey(sym, tf)
-    secKeys.add(key)
-    let run = secRuns.get(key)
-    if (!run) {
-      const bars = opts.security?.[key]
-      if (!bars || !bars.length) {
-        secNeeds.set(key, { key, symbol: sym, tf })
-        return NA
+    return securityValue(e, { rawSym: economicSymbol(country, field), tf: 'D', tfText: 'D', gaps, lookahead: true, mode: 'value', ignoreSym: false, ignoreTf: false })
+  }
+  /** request.currency_rate(from, to, ignore_invalid_currency): Yahoo's FROMTO=X daily rate. */
+  function currencyRate(e: Extract<Expr, { k: 'call' }>): Val {
+    const arg = (i: number, nm: string): Val => {
+      const x = e.args[i] ?? e.named[nm]
+      return x ? evalExpr(x) : NA
+    }
+    const from = String(arg(0, 'from') ?? '').toUpperCase()
+    const to = String(arg(1, 'to') ?? '').toUpperCase()
+    if (from && from === to) return 1
+    if (!isFiat(from) || !isFiat(to)) {
+      if (truthy(arg(2, 'ignore_invalid_currency'))) return NA
+      throw new PineError(`request.currency_rate: unknown currency pair ${from}/${to}`, e.line, e.col)
+    }
+    return securityValue(e, { rawSym: 'FX_IDC:' + from + to, tf: 'D', tfText: 'D', gaps: false, lookahead: false, mode: 'value', ignoreSym: false, ignoreTf: false })
+  }
+  /** request.financial / dividends / splits / earnings / quandl / seed: no free source. */
+  function unavailable(e: Extract<Expr, { k: 'call' }>): Val {
+    warnOnce(`${e.f}: not available without TradingView data`)
+    return NA
+  }
+  /**
+   * ticker.*: tickerid strings. new/inherit/modify/standard build plain ids
+   * (sessions and adjustments are not modelled: 24x7 markets); the chart-type
+   * ones return a tagged id ("@ha:BINANCE:BTCUSDT") that request.security
+   * turns into derived bars.
+   */
+  function tickerFn(e: Extract<Expr, { k: 'call' }>, f: string): Val {
+    const s = (i: number, nm: string, def = ''): string => {
+      const x = e.args[i] ?? e.named[nm]
+      const v = x ? evalExpr(x) : NA
+      return isNa(v) ? def : String(v)
+    }
+    switch (f.slice(7)) {
+      case 'new': {
+        const prefix = s(0, 'prefix')
+        const t = s(1, 'ticker')
+        return prefix ? prefix + ':' + t : t
       }
-      const captures = new Map<string, unknown[]>()
-      runPine(source, bars, inputOverrides, {
-        ...opts,
-        ticker: sym,
-        period: tf,
-        security: undefined,
-        securityCtx: { key, captures },
-        maxMs: Math.max(200, deadline - Date.now()),
-      })
-      run = { bars, captures, align: new Map() }
-      secRuns.set(key, run)
+      case 'inherit': {
+        const from = stripTag(s(0, 'from_tickerid'))
+        const t = s(1, 'symbol')
+        const colon = from.indexOf(':')
+        return colon > 0 ? from.slice(0, colon) + ':' + t : t
+      }
+      case 'modify':
+        return s(0, 'tickerid')
+      case 'standard':
+        return stripTag(s(0, 'tickerid'))
+      case 'heikinashi':
+        return tagTicker('ha', s(0, 'symbol'))
+      case 'renko':
+        return tagTicker('renko', s(0, 'symbol'), [s(1, 'style', 'ATR'), s(2, 'param', '14')])
+      case 'linebreak':
+        return tagTicker('lb', s(0, 'symbol'), [s(1, 'number_of_lines', '3')])
+      case 'kagi':
+        return tagTicker('kagi', s(0, 'symbol'), [s(1, 'reversal', '')])
+      case 'pointfigure':
+        return tagTicker('pnf', s(0, 'symbol'), [s(1, 'source', 'hl'), s(2, 'style', 'ATR'), s(3, 'param', '14'), s(4, 'reversal', '3')])
     }
-    const ak = (lookahead ? 1 : 0) + (gaps ? 2 : 0)
-    let al = run.align.get(ak)
-    if (!al) {
-      al = alignSecurity(candles, run.bars, tfMs(tf), lookahead, gaps)
-      run.align.set(ak, al)
-    }
-    const j = al[bar]
-    if (j < 0) return NA
-    return (run.captures.get(site)?.[j] as Val) ?? NA
+    throw new PineError(`Unsupported function '${f}'`, e.line, e.col)
   }
 
   /** `Type.new(…)`: fields by position or name, else their declared defaults. */
@@ -3607,7 +3782,12 @@ export function runPine(
           }
           return builtinMethod(e, m, rv, undefined, undefined, rt)
         }
-        if (e.f === 'request.security' || e.f === 'security') return security(e)
+        if (e.f === 'request.security' || e.f === 'security') return security(e, 'sec')
+        if (e.f === 'request.security_lower_tf') return security(e, 'ltf')
+        if (e.f === 'request.economic') return economic(e)
+        if (e.f === 'request.currency_rate') return currencyRate(e)
+        if (e.f.startsWith('request.')) return unavailable(e)
+        if (e.f.startsWith('ticker.')) return tickerFn(e, e.f)
         const uf = fns.get(e.f)
         if (uf) {
           const argv = e.args.map(evalExpr)

@@ -16,6 +16,7 @@ const ALLOW = new Set([
   'www.binance.com', 'announcements.bybit.com', 'www.okx.com',
   'query1.finance.yahoo.com', 'query2.finance.yahoo.com', // Yahoo Finance: metals, energy, FX, indices, equities
   'forex-data-feed.swissquote.com', // Swissquote public quotes: backup spot gold (services/spotGold)
+  'fred.stlouisfed.org', // FRED fredgraph.csv: Pine request.economic() series (pine/economic)
 ]);
 
 const TIMEOUT_MS = 8_000;

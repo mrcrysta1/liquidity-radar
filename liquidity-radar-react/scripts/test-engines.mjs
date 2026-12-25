@@ -7308,6 +7308,113 @@ plot(request.security("ETHUSDT", "60", ta.sma(close, 2)), "eth")`
   near('pine2: expression evaluated on the requested bars', e[7], (htf[0].c + htf[1].c) / 2, 1e-9)
   eq('pine2: no value before the requested series has one', e[3], null)
 
+  // ---- request.* data universe: TradingView spellings, ticker.* tags, lower TF, economic ----
+  {
+    const I = await import(src('constants/instruments.ts'))
+    const E = await import(src('features/charts/pine/economic.ts'))
+    const HA = await import(src('features/charts/series/heikinAshi.ts'))
+    const throws = (fn) => { try { fn(); return null } catch (err) { return err } }
+    eq('reqdata: TradingView spellings resolve to app symbols',
+      ['BINANCE:BTCUSDT', 'BTCUSDT.P', 'BTCUSDTPERP', 'BYBIT:BTCUSD', 'COINBASE:BTCUSD', 'BTCUSD', 'OANDA:XAUUSD', 'TVC:GOLD', 'FX:XAUUSD', 'TVC:DXY', 'SP:SPX', 'SPX500USD', 'TVC:SPX', 'NASDAQ:NDX', 'TVC:NDQ', 'FX_IDC:EURUSD', 'OANDA:EURGBP', 'NASDAQ:PLTR', 'CRYPTOCAP:BTC.D', 'ECONOMICS:USGDP', 'ethusdt'].map(S.normSymbol),
+      ['BTCUSDT', 'BTCUSDT', 'BTCUSDT', 'BTCUSDT', 'BTCUSDT', 'BTCUSDT', 'XAUUSD', 'XAUUSD', 'XAUUSD', 'DXY', 'SPX500', 'SPX500', 'SPX500', 'NAS100', 'NAS100', 'EURUSD', 'EURGBP', 'PLTR', 'CRYPTOCAP:BTC.D', 'ECONOMICS:USGDP', 'ETHUSDT'])
+    eq('reqdata: sources behind the spellings', ['BYBIT:ETHUSD', 'TVC:DXY', 'OANDA:EURGBP', 'CRYPTOCAP:TOTAL', 'ECONOMICS:USGDP'].map((x) => I.resolveTvSymbol(x).source), ['binance', 'yahoo', 'yahoo', 'cryptocap', 'economic'])
+    eq('reqdata: an FX pair / a listed stock is registered as a Yahoo instrument on the way through', [I.instrumentOf('EURGBP')?.yahoo, I.instrumentOf('PLTR')?.yahoo, I.instrumentOf('US10Y')?.yahoo ?? (I.resolveTvSymbol('TVC:US10Y'), I.instrumentOf('US10Y')?.yahoo)], ['EURGBP=X', 'PLTR', '^TNX'])
+    eq('reqdata: unknown spellings resolve to nothing', ['TVC:NOPE', 'CRYPTOCAP:', 'NASDAQ:', 'FOO:BAR BAZ'].map((x) => I.resolveTvSymbol(x)), [null, null, null, null])
+    // ticker.* tags round-trip and never change the fetched key.
+    const tagged = S.tagTicker('renko', 'BINANCE:BTCUSDT', ['ATR', '14'])
+    eq('reqdata: renko tag spelling', tagged, '@renko:BINANCE:BTCUSDT:ATR:14')
+    eq('reqdata: tag round-trip', S.parseTicker(tagged), { tag: { kind: 'renko', params: ['ATR', '14'] }, base: 'BINANCE:BTCUSDT' })
+    eq('reqdata: pnf tag keeps its four parameters', S.parseTicker(S.tagTicker('pnf', 'ETHUSDT', ['hl', 'Traditional', '5', '3'])).tag.params, ['hl', 'Traditional', '5', '3'])
+    eq('reqdata: a tagged symbol keys the plain bars', [S.securityKey(tagged, '60'), S.normSymbol(S.tagTicker('ha', 'BYBIT:ETHUSD'))], ['BTCUSDT|60', 'ETHUSDT'])
+    const haExpected = HA.heikinAshi(c)
+    const haDerived = S.deriveTicker({ kind: 'ha', params: [] }, c)
+    ok('reqdata: deriveTicker(ha) is the chart\'s Heikin Ashi builder', haDerived.every((b, i) => Math.abs(b.c - haExpected[i].c) < 1e-12 && Math.abs(b.o - haExpected[i].o) < 1e-12))
+    ok('reqdata: deriveTicker(renko/lb/kagi/pnf) build bars from the base candles', ['renko', 'lb', 'kagi', 'pnf'].every((kind) => S.deriveTicker(S.parseTicker(S.tagTicker(kind, 'X', ['ATR', '14', '3', '3'])).tag, c).length > 0))
+    const rt = runPine(`indicator("t")
+ha = request.security(ticker.heikinashi(syminfo.tickerid), timeframe.period, close)
+plot(ha, "ha")
+plot(ticker.new("BINANCE", "BTCUSDT") == "BINANCE:BTCUSDT" ? 1 : 0, "new")
+plot(ticker.standard(ticker.heikinashi("BINANCE:BTCUSDT")) == "BINANCE:BTCUSDT" ? 1 : 0, "std")
+plot(ticker.inherit("BYBIT:ETHUSDT", "SOLUSDT") == "BYBIT:SOLUSDT" ? 1 : 0, "inh")
+plot(ticker.modify(ticker.renko("ETHUSDT", "Traditional", 5), "0930-1600") == "@renko:ETHUSDT:Traditional:5" ? 1 : 0, "mod")
+plot(request.security("ETHUSDT", "60", close), "e1")
+plot(request.security("BYBIT:ETHUSD", "60", open), "e2")
+plot(request.security(ticker.heikinashi("ETHUSDT"), "60", close), "e3")`, c, {}, opt)
+    eq('reqdata: three spellings of one market ask for one base window', rt.securityNeeds.map((x) => x.key), ['ETHUSDT|60'])
+    eq('reqdata: the chart\'s own Heikin Ashi needs no fetch and matches the HA builder', [rt.securityNeeds.length, Math.abs(lastV(rt.plots[0]) - haExpected[c.length - 1].c) < 1e-9], [1, true])
+    eq('reqdata: ticker.new / standard / inherit / modify strings', [1, 2, 3, 4].map((i) => lastV(rt.plots[i])), [1, 1, 1, 1])
+    const rt2 = runPine('indicator("t")\nplot(request.security(ticker.heikinashi("ETHUSDT"), "60", close), "e3")\nplot(request.security("ETHUSDT", "60", close), "e1")', c, {}, { ...opt, security: { 'ETHUSDT|60': htf } })
+    const htfHa = HA.heikinAshi(htf)
+    // 120 × 15m chart bars end inside hourly bar 29 (the forming one is what the last chart bar sees).
+    eq('reqdata: a tagged request derives from the given base bars', [rt2.securityNeeds, lastV(rt2.plots[0]), lastV(rt2.plots[1])], [undefined, htfHa[29].c, htf[29].c])
+    // Failed feed: an empty list carrying the reason turns into a warning, not an endless wait.
+    const failed = S.failedBars('HTTP 404')
+    const rf = runPine('indicator("f")\nplot(request.security("ETHUSDT", "60", close))', c, {}, { ...opt, security: { 'ETHUSDT|60': failed } })
+    eq('reqdata: a failed fetch warns once and is not requested again', [rf.securityNeeds, rf.warnings.filter((w) => /could not be loaded \(HTTP 404\)/.test(w)).length], [undefined, 1])
+    // Unknown symbols are an error, not a silent na; ignore_invalid_symbol keeps na.
+    const eu = throws(() => runPine('indicator("u")\nplot(request.security("TVC:NOPE", "60", close))', c, {}, opt))
+    ok('reqdata: an unknown symbol is a clear error', eu && /symbol 'TVC:NOPE' not available \(sources: Binance/.test(eu.message), eu && eu.message)
+    const ri = runPine('indicator("u")\nplot(request.security("TVC:NOPE", "60", close, ignore_invalid_symbol = true))', c, {}, opt)
+    eq('reqdata: ignore_invalid_symbol keeps na', [ri.securityNeeds, lastV(ri.plots[0])], [undefined, null])
+    // request.financial & co: na with one warning.
+    const rfin = runPine('indicator("fin")\nplot(request.financial("NASDAQ:AAPL", "TOTAL_REVENUE", "FQ"))\nplot(request.dividends("NASDAQ:AAPL"))\nplot(request.earnings("NASDAQ:AAPL", "actual"))', c, {}, opt)
+    eq('reqdata: financial/dividends/earnings are na with one warning each', [rfin.plots.every((p) => p.values.every((v) => v == null)), rfin.warnings.filter((w) => /not available without TradingView data/.test(w)).length], [true, 3])
+    // request.security_lower_tf: intrabars grouped per chart bar; na where the window does not reach.
+    const intra = mk(180, 300_000, c[60].t)
+    const grp = S.groupIntrabars(c, intra)
+    eq('reqdata: intrabar bounds — none before the window, three 5m bars per 15m bar after', [S.intrabarRange(grp, 0), S.intrabarRange(grp, 59), S.intrabarRange(grp, 60), S.intrabarRange(grp, 119)], [[0, 0], [0, 0], [0, 3], [177, 180]])
+    const rl = runPine(`indicator("ltf")
+a = request.security_lower_tf(syminfo.tickerid, "5", close)
+n = -1
+first = 0.0
+s = 0.0
+if not na(a)
+    n := array.size(a)
+    first := array.get(a, 0)
+    s := array.sum(a)
+plot(n, "n")
+plot(first, "first")
+plot(s, "sum")`, c, {}, { ...opt, security: { 'BTCUSDT|5': intra } })
+    eq('reqdata: lower-tf arrays have one value per intrabar, na before the window', [rl.plots[0].values[0], rl.plots[0].values[59], rl.plots[0].values[60], lastV(rl.plots[0])], [-1, -1, 3, 3])
+    near('reqdata: the array holds the expression on each intrabar', lastV(rl.plots[1]), intra[177].c, 1e-9)
+    near('reqdata: array.sum over the three intrabars', lastV(rl.plots[2]), intra[177].c + intra[178].c + intra[179].c, 1e-9)
+    ok('reqdata: one warning about the window', rl.warnings.filter((w) => /cover the newest chart bars only/.test(w)).length === 1)
+    const rlNeed = runPine('indicator("ltf")\na = request.security_lower_tf("ETHUSDT", "1", close)\nplot(na(a) ? -1 : 1)', c, {}, opt)
+    eq('reqdata: lower-tf bars are requested like any other window', rlNeed.securityNeeds.map((x) => x.key), ['ETHUSDT|1'])
+    const el = throws(() => runPine('indicator("ltf")\na = request.security_lower_tf(syminfo.tickerid, "60", close)\nplot(1)', c, {}, opt))
+    ok('reqdata: a timeframe that is not lower is an error', el && /not lower than the chart/.test(el.message), el && el.message)
+    const rlIgn = runPine('indicator("ltf")\na = request.security_lower_tf(syminfo.tickerid, "60", close, ignore_invalid_timeframe = true)\nplot(na(a) ? 1 : 0)', c, {}, opt)
+    eq('reqdata: ignore_invalid_timeframe keeps na', lastV(rlIgn.plots[0]), 1)
+    // request.economic: FRED mapping, CSV parsing and forward-filled alignment.
+    eq('reqdata: TradingView fields map to FRED ids', [E.economicSeries('US', 'GDP').id, E.economicSeries('us', 'ur').id, E.economicSeries('US', 'IR').id, E.economicSeries('EU', 'IR').id, E.economicSeries('UK', 'CPI').id, E.economicSeries('US', 'NOPE')], ['GDP', 'UNRATE', 'FEDFUNDS', 'ECBDFR', 'GBRCPIALLMINMEI', null])
+    eq('reqdata: ECONOMICS symbols round-trip', [E.economicSymbol('US', 'UR'), E.parseEconomicSymbol('ECONOMICS:USUR').series.id, E.parseEconomicSymbol('FRED:DGS10').series.id, E.parseEconomicSymbol('ECONOMICS:ZZNOPE')], ['ECONOMICS:USUR', 'UNRATE', 'DGS10', null])
+    const csv = 'DATE,UNRATE\n2025-01-01,4.1\n2025-01-03,.\n2025-01-05,4.2\n'
+    const econBars = E.parseFredCsv(csv)
+    eq('reqdata: fredgraph.csv parses to dated bars, missing observations skipped', econBars.map((b) => [b.t, b.c]), [[Date.UTC(2025, 0, 1), 4.1], [Date.UTC(2025, 0, 5), 4.2]])
+    let seenUrl = ''
+    const fetched = await E.fetchEconomicBars('ECONOMICS:USUR', async (url) => { seenUrl = url; return csv })
+    eq('reqdata: the fetch goes to the keyless FRED CSV endpoint', [seenUrl, fetched.length], ['https://fred.stlouisfed.org/graph/fredgraph.csv?id=UNRATE', 2])
+    const daily = mk(10, 86_400_000, Date.UTC(2025, 0, 1))
+    const dOpt = { ticker: 'BTCUSDT', period: 'D' }
+    const re0 = runPine('indicator("e")\nplot(request.economic("US", "UR"))', daily, {}, dOpt)
+    eq('reqdata: economic data is requested as a daily ECONOMICS window', re0.securityNeeds.map((x) => x.key), ['ECONOMICS:USUR|D'])
+    const re = runPine('indicator("e")\nplot(request.economic("US", "UR"), "ff")\nplot(request.economic("US", "UR", gaps = true), "gaps")', daily, {}, { ...dOpt, security: { 'ECONOMICS:USUR|D': econBars } })
+    eq('reqdata: observations forward-fill from their date', re.plots[0].values, [4.1, 4.1, 4.1, 4.1, 4.2, 4.2, 4.2, 4.2, 4.2, 4.2])
+    eq('reqdata: gaps=true keeps only the bar an observation lands on', re.plots[1].values, [4.1, null, null, null, 4.2, null, null, null, null, null])
+    const ee = throws(() => runPine('indicator("e")\nplot(request.economic("US", "NOPE"))', daily, {}, dOpt))
+    ok('reqdata: an unmapped field is a clear error listing what FRED has', ee && /no data for US\/NOPE \(FRED series here for US: GDP/.test(ee.message), ee && ee.message)
+    eq('reqdata: ignore_invalid_symbol on economic keeps na', lastV(runPine('indicator("e")\nplot(request.economic("US", "NOPE", ignore_invalid_symbol = true))', daily, {}, dOpt).plots[0]), null)
+    // request.currency_rate: same currency 1, else a daily Yahoo FX window.
+    const rc = runPine('indicator("c")\nplot(request.currency_rate("EUR", "EUR"), "same")\nplot(request.currency_rate("EUR", "USD"), "eurusd")\nplot(request.currency_rate("XYZ", "USD", true), "bad")', daily, {}, dOpt)
+    eq('reqdata: currency_rate', [lastV(rc.plots[0]), rc.securityNeeds.map((x) => x.key), lastV(rc.plots[2])], [1, ['EURUSD|D'], null])
+    // CRYPTOCAP: CoinGecko's global figures, current value only.
+    eq('reqdata: CoinGecko global → CRYPTOCAP values', ['TOTAL', 'TOTAL2', 'TOTAL3', 'BTC.D', 'USDT.D'].map((k) => Math.round(S.cryptocapValue('CRYPTOCAP:' + k, { data: { total_market_cap: { usd: 1000 }, market_cap_percentage: { btc: 60, eth: 10, usdt: 5 } } }) * 1e6) / 1e6), [1000, 400, 300, 60, 5])
+    eq('reqdata: an unknown CRYPTOCAP field still resolves (it fails at fetch time with a warning)', I.resolveTvSymbol('CRYPTOCAP:STABLE.C')?.source, 'cryptocap')
+    const capBar = [{ t: daily[daily.length - 1].t, o: 60, h: 60, l: 60, c: 60, v: 0 }]
+    const rcap = runPine('indicator("d")\nplot(request.security("CRYPTOCAP:BTC.D", "D", close))', daily, {}, { ...dOpt, security: { 'CRYPTOCAP:BTC.D|D': capBar } })
+    eq('reqdata: dominance shows on the last bar only, with one warning', [lastV(rcap.plots[0]), rcap.plots[0].values[8], rcap.warnings.filter((w) => /current value only/.test(w)).length], [60, null, 1])
+  }
+
   // ---- page side: a script that only draws gets a carrier series ----
   const def = PI.pineLive({ uid: 'r4pi-bg', type: 'pine', script: 'indicator("bg", overlay=true)\nbgcolor(color.red)' }, c)
   eq('pine2: draw-only script has an invisible carrier output', def.outputs.map((o) => o.key + ':' + o.kind), ['draw:signal'])
