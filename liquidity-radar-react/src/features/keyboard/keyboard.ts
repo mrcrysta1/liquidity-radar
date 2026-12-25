@@ -9,6 +9,7 @@ import { resetChartView, scaleNavSnapshot, scrollChart, setInvert, toggleScaleMo
 import { $, openModal, showToast } from '../../utils/dom'
 import { switchTab } from '../actions/userActions'
 import { toggleDock } from '../chat/dock'
+import { toggleNavHidden } from '../nav/navState'
 import { redoDrawing, setDrawTool, undoDrawing } from '../charts/drawTools'
 import { isReplayOn, step as stepReplay } from '../charts/replay'
 import { saveCurrentLayout } from '../charts/savedLayouts'
@@ -97,6 +98,7 @@ const SHORTCUTS: Array<[string, Array<[string, string]>]> = [
       ['N', 'News'],
       ['T', 'Radar AI'],
       ['/', 'Search'],
+      ['\\', 'Hide / show navigation'],
       ['?', 'This list'],
     ],
   ],
@@ -374,6 +376,14 @@ export function initKeyboard(): void {
     if (e.key === '?') {
       e.preventDefault()
       showShortcuts()
+      return
+    }
+    // Backslash hides / shows the navigation rail (the header's hamburger).
+    // A phone has the bottom bar instead, so the key is left alone there.
+    if (e.key === '\\') {
+      if (!window.matchMedia('(min-width:901px)').matches) return
+      e.preventDefault()
+      toggleNavHidden()
       return
     }
     if (e.key === 'f' || e.key === 'F') {

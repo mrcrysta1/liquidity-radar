@@ -2,7 +2,19 @@
 // fair value gaps and their mitigation, and the box-to-series slots.
 import { describe, expect, it } from 'vitest'
 import type { CandleFlat } from '../../../services/market'
-import { SESSIONS, boxSlots, fairValueGaps, intraday, latestZones, sessionBoxes, sessionSeries, structure } from './smc'
+import {
+  SESSIONS,
+  boxSlots,
+  eqSeries,
+  equalLevels,
+  fairValueGaps,
+  intraday,
+  latestZones,
+  premiumDiscount,
+  sessionBoxes,
+  sessionSeries,
+  structure,
+} from './smc'
 import { defaultParams, indicatorDef } from './registry'
 
 const H = 3_600_000
@@ -175,5 +187,48 @@ describe('slots', () => {
     // A widening sine makes new highs and new lows: breaks both ways.
     expect(out.bosU.some((v) => v != null)).toBe(true)
     expect(out.bosD.some((v) => v != null)).toBe(true)
+    // Equal levels on by default, premium / discount off: the zone series stay empty.
+    expect(out.eqh).toHaveLength(c.length)
+    expect(out.pdT.every((v) => v == null)).toBe(true)
+    const on = def.compute([], c, { ...defaultParams(def), pd: 1 })
+    expect(on.pdE.some((v) => v != null)).toBe(true)
+  })
+})
+
+describe('equal highs / lows and premium / discount', () => {
+  it('two swing highs within tolerance make a level, swept by a wick that closes back', () => {
+    // Swing highs (2 bars either side) at bars 3 and 8, 0.02 % apart; bar 12
+    // trades through 105.02 and closes below it.
+    const c = hourly(16, { 3: 4, 8: 4.02 })
+    c[12] = { ...c[12], h: 106, c: 104 }
+    const lv = equalLevels(c, 2, 0.1)
+    expect(lv).toEqual([{ a: 3, b: 8, level: 105.02, high: true, swept: 12 }])
+    const s = eqSeries(c.length, lv)
+    expect(s.hi[2]).toBeNull()
+    expect(s.hi.slice(3, 13).every((v) => v === 105.02)).toBe(true)
+    expect(s.hi[13]).toBeNull()
+    expect(s.sweepHi[12]).toBe(105.02)
+    expect(s.lo.every((v) => v == null)).toBe(true)
+    // Wider apart than the tolerance: no level.
+    expect(equalLevels(hourly(16, { 3: 4, 8: 5 }), 2, 0.1)).toEqual([])
+  })
+
+  it('equal lows mirror, and an unswept level runs to the last bar', () => {
+    const c = hourly(14, { 3: -4, 8: -4 })
+    const lv = equalLevels(c, 2, 0.1)
+    expect(lv).toEqual([{ a: 3, b: 8, level: 95, high: false, swept: null }])
+    const s = eqSeries(c.length, lv)
+    expect(s.lo[13]).toBe(95)
+    expect(s.sweepLo.every((v) => v == null)).toBe(true)
+  })
+
+  it('premium / discount: the newest confirmed swing high and low, from the bar both exist', () => {
+    const c = hourly(12, { 3: 4 })
+    c[6] = { ...c[6], l: 95 }
+    const pd = premiumDiscount(c, 2)
+    // The low at bar 6 confirms at bar 8.
+    expect(pd.top[7]).toBeNull()
+    expect([pd.top[8], pd.eq[8], pd.bot[8]]).toEqual([105, 100, 95])
+    expect([pd.top[11], pd.bot[11]]).toEqual([105, 95])
   })
 })

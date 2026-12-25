@@ -5,11 +5,13 @@
 // the same map. Moving navigation into a sidebar is a layout change, not a
 // behaviour change — nothing downstream needs to know.
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { storageGetRaw, storageSetRaw } from '../services/storage'
 import { LogoMark } from './Logo'
+import { MenuIcon } from './icons'
 import { getActiveTab, subscribeActiveTab, switchTab } from '../features/actions/userActions'
+import { initNav, toggleNavHidden, toggleNavRail, useNavMode } from '../features/nav/navState'
 import { trapFocus } from '../utils/dom'
 import { prefetchTab } from './tabPrefetch'
+import './Sidebar.css'
 
 // Hovering or focusing a nav item is intent: a tab that asked for it
 // (WhenTab `prefetch`) starts downloading its code before the click.
@@ -182,13 +184,30 @@ const QUICK: TabId[] = ['home', 'radar', 'multichart', 'signals']
 /** Everything else lives in the "More" sheet that rises from that bar. */
 const REST = NAV.filter((n) => !QUICK.includes(n.id))
 
-const KEY = 'lr-navCollapsed'
-
 /** How far the sheet must be pulled down before letting go dismisses it. */
 const DISMISS_PX = 90
 
+/** The header's hamburger (tablet and up): hides the rail, or brings it back. */
+export function NavToggle() {
+  const hidden = useNavMode() === 'hidden'
+  return (
+    <button
+      type="button"
+      className="theme-btn icon-btn nav-toggle"
+      aria-label={hidden ? 'Show navigation' : 'Hide navigation'}
+      aria-expanded={!hidden}
+      aria-controls="sidenav"
+      title={(hidden ? 'Show' : 'Hide') + ' navigation (\\)'}
+      onClick={toggleNavHidden}
+    >
+      <MenuIcon />
+    </button>
+  )
+}
+
 export function Sidebar() {
-  const [collapsed, setCollapsed] = useState(() => storageGetRaw(KEY) === '1')
+  const mode = useNavMode()
+  const collapsed = mode === 'rail'
   const [sheet, setSheet] = useState(false)
   const [activeTab, setActiveTab] = useState(getActiveTab)
   // How far the finger has dragged the sheet down, in px. 0 = resting.
@@ -212,11 +231,11 @@ export function Sidebar() {
   useEffect(() => subscribeActiveTab(setActiveTab), [])
 
   // The rail is a plain element in the shell, so the body carries the state the
-  // layout keys off.
+  // layout keys off (features/nav/navState).
   useEffect(() => {
-    document.body.classList.toggle('nav-collapsed', collapsed)
-    return () => document.body.classList.remove('nav-collapsed')
-  }, [collapsed])
+    initNav()
+    return () => document.body.classList.remove('nav-collapsed', 'nav-hidden')
+  }, [])
 
   // The sheet covers the page, so freeze what is behind it while it is up.
   useEffect(() => {
@@ -237,13 +256,6 @@ export function Sidebar() {
       release?.()
     }
   }, [sheet, closeSheet])
-
-  const toggle = () => {
-    setCollapsed((c) => {
-      storageSetRaw(KEY, c ? '0' : '1')
-      return !c
-    })
-  }
 
   const go = (id: TabId) => {
     switchTab(id)
@@ -373,8 +385,9 @@ export function Sidebar() {
         </div>
       </div>
 
-      {/* Tablet and up: the persistent rail. Hidden entirely on a phone. */}
-      <aside className="sidenav" aria-label="Sections">
+      {/* Tablet and up: the persistent rail (the header's hamburger slides it
+          away). Hidden entirely on a phone. */}
+      <aside className="sidenav" id="sidenav" aria-label="Sections">
         <div className="sidenav-top">
           <span className="sidenav-mark" aria-hidden="true">
             <LogoMark size={38} animated />
@@ -386,7 +399,7 @@ export function Sidebar() {
           <button
             type="button"
             className="sidenav-collapse"
-            onClick={toggle}
+            onClick={toggleNavRail}
             aria-label={collapsed ? 'Expand navigation' : 'Collapse navigation'}
             title={collapsed ? 'Expand' : 'Collapse'}
           >

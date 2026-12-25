@@ -23,3 +23,31 @@
   .sg-bar-row .sg-search{min-width:0;flex:1 1 0}
   .sg-bar-row .sg-search input{min-width:0;width:100%}
 }
+
+/* ---- strategies (features/signals/strategies): filter chips, the card's
+   strategy cell with its plan, and the side column's record table ---------- */
+.sg-strats{flex:none;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;padding-bottom:2px}
+.sg-strats::-webkit-scrollbar{display:none}
+.sg-strats button{flex-shrink:0;padding:6px 11px;font-size:11.5px}
+.sg-strat{display:flex;flex-direction:column;gap:6px;margin:0;min-width:0}
+.sg-strat-none{font-size:var(--text-xs,11px);color:var(--dim)}
+.sg-strat-name{display:flex;align-items:center;gap:6px;width:100%;min-width:0;padding:6px 8px;border-radius:8px;border:1px solid var(--hair-2);background:var(--sunk-2);color:var(--txt);font:inherit;font-size:12px;text-align:left;cursor:pointer}
+.sg-strat-name:hover,.sg-strat-name[aria-expanded="true"]{border-color:rgb(var(--gRGB)/.5)}
+.sg-strat-name b{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:700}
+.sg-strat-name i,.sg-strat-name em{font-style:normal;font-family:var(--mono);font-size:var(--text-xs,11px);color:var(--muted);white-space:nowrap}
+.sg-strat-name em{padding:0 5px;border-radius:999px;border:1px solid var(--hair-2)}
+.sg-strat-dir.up{color:var(--green)}
+.sg-strat-dir.dn{color:var(--red)}
+.sg-strat-why{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px;font-size:var(--text-xs,11px);color:var(--muted);line-height:1.4}
+.sg-strat-why li{display:flex;flex-direction:column;gap:2px;padding:6px 8px;border-radius:8px;background:var(--sunk-2);border:1px solid var(--hair-2);overflow-wrap:anywhere}
+.sg-strat-why b{color:var(--txt)}
+.sg-strat-why b.up{color:var(--green)}
+.sg-strat-why b.dn{color:var(--red)}
+.sg-srec table{width:100%;border-collapse:collapse;font-size:var(--text-xs,11px)}
+.sg-srec th,.sg-srec td{padding:4px 2px;text-align:left;border-bottom:1px solid var(--hair-2);color:var(--txt);vertical-align:middle}
+.sg-srec thead th{color:var(--muted);font-weight:600}
+.sg-srec tbody th{font-weight:600;overflow-wrap:anywhere}
+.sg-srec td:last-child{font-family:var(--mono);color:var(--muted);white-space:nowrap;text-align:right}
+.sg-srec tr.off th,.sg-srec tr.off td{color:var(--dim);text-decoration:line-through}
+.sg-srec tr.off td:first-child{text-decoration:none}
+.sg-srec input{margin:0;accent-color:var(--green);cursor:pointer}

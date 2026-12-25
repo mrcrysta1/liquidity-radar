@@ -26,6 +26,34 @@ Entry format:
 
 ---
 
+## 2026-12-25 — UI round part A: collapsible sidebar, TradingView indicators, signal strategies
+- Asked (dictated): keep the sidebar but make it collapse with a hamburger so
+  the chart and pages go full width; simplest dashboard, remove duplicates,
+  better design; more signal strategies; every common TradingView indicator
+  live with TradingView-style search; Pine library imports must never fail;
+  "merge it to production when done".
+- Done in part A (3 Fable agents, branch feature/ui-round3a):
+  - Navigation: hamburger in the header (desktop) with open / 56px rail /
+    hidden modes (features/nav/navState.ts, key lr-nav, legacy lr-navCollapsed
+    kept, synced), backslash shortcut, chart host re-fits after the slide
+    (780 → 956 → 1012 px wide at 1366), taller chart when hidden.
+  - Indicators: 36 TradingView built-ins added (A/D, BoP, Chaikin Osc,
+    Chande Kroll, Connors RSI, DEMA/TEMA/ALMA, EoM, EFI, Envelopes, McGinley,
+    Median, Net Volume, PPO, PVT, RVI, SMI, SMI Ergodic, Volume Osc, Alligator,
+    Fractals, Woodies CCI, Chop Zone, Klinger, Technical Ratings, TPO
+    (simplified), Auto Pitchfork, Open Interest (Binance/Bybit), Up/Down
+    Volume, BB Trend, Trend Strength, Vix Fix, Liquidity sweeps, Candlestick
+    patterns) + MA Ribbon types, anchored VWAP anchors, CVD/Delta as
+    indicators, periodic/auto VP params, SMC EQH/EQL + premium/discount.
+    Worker: 20 existing indicators 43 ms / 5000 bars (no regression).
+  - Signals: strategies framework with 12 strategies (EMA ribbon pullback,
+    Donchian, Supertrend+ADX, BB squeeze, VWAP reclaim, OI+funding
+    divergence, liquidation sweep, CVD divergence, Ichimoku TK, MACD turn,
+    RSI divergence, OB+FVG), Strategy chips/column/plan cells, per-strategy
+    hit-rate in Signal Trust, on/off setting.
+- Part B (dashboard dedupe, design pass, indicator search, Pine library
+  corpus) follows in its own PR.
+- Checks: see the PR (lint, tsc, engines, vitest, build, bundle, smoke, sweep).
 ## 2026-12-25 — TradingView parity round 2 (request.* data, bar model, alerts, drawings, econ events)
 - Asked: "keep working" after round 1; "merge it to production when done".
 - Done (5 Fable agents, branch feature/tv-parity-3):

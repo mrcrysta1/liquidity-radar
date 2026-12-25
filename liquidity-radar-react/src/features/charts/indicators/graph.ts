@@ -11,6 +11,7 @@
 import type { CandleFlat } from '../../../services/market'
 import type { Series } from './math'
 import type { IndicatorDef, SourceKey } from './registry'
+import type { ExtData } from './mathExtra'
 import { mapAligned } from './mtf.ts'
 
 /**
@@ -110,6 +111,8 @@ export function computeAll<I extends GraphInstance>(
   baseSource: (key: SourceKey, c: CandleFlat[]) => number[],
   /** A higher timeframe to compute an instance on, or null for the chart's. */
   frameOf?: (inst: I, def: IndicatorDef) => Frame | null,
+  /** External series (open interest…) for defs that declare `ext`. */
+  ext?: ExtData,
 ): Array<Computed<I>> {
   const byUid = new Map<string, I>()
   items.forEach((i) => byUid.set(i.uid, i))
@@ -145,7 +148,7 @@ export function computeAll<I extends GraphInstance>(
       if (def.placement === 'overlay' && key === 'volume') host = inst.uid
       const frame = frameOf ? frameOf(inst, def) : null
       if (frame && frame.candles.length) {
-        const raw = def.compute(baseSource(key, frame.candles), frame.candles, p)
+        const raw = def.compute(baseSource(key, frame.candles), frame.candles, p, ext)
         // Markers (and the codes naming them) once per higher-timeframe bar.
         const once = new Set<string>()
         def.outputs.forEach((o) => {
@@ -156,7 +159,7 @@ export function computeAll<I extends GraphInstance>(
         for (const k in raw) outputs[k] = mapAligned(raw[k], frame.idx, once.has(k))
         return { inst, def, outputs, host }
       }
-      return { inst, def, outputs: def.compute(baseSource(key, candles), candles, p), host }
+      return { inst, def, outputs: def.compute(baseSource(key, candles), candles, p, ext), host }
     }
     const dep = get(ref.uid)
     const series = dep?.outputs[ref.key]
@@ -171,7 +174,7 @@ export function computeAll<I extends GraphInstance>(
     // pad back so indices keep lining up with candles.
     let f = src.findIndex((v) => Number.isFinite(v))
     if (f < 0) f = src.length
-    const raw = def.compute(src.slice(f), candles.slice(f), p)
+    const raw = def.compute(src.slice(f), candles.slice(f), p, ext)
     const outputs: Record<string, Series> = {}
     for (const k in raw) {
       const pad: Series = Array(f).fill(null)

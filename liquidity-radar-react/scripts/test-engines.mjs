@@ -3621,7 +3621,8 @@ plot(str.format_time(t, "EEE d MMMM h:mm a") == "Tue 5 March 2:07 PM" ? 1 : 0)`)
 // ---- signal scanner: per-timeframe scoring ------------------------------------------
 {
   const { scoreTimeframe, closedOnly } = await import(src('features/signals/scoring.ts'))
-  const { macdSeries, calcRSI, forecastFrom } = await import(src('utils/indicators.ts'))
+  const { macdSeries, forecastFrom } = await import(src('utils/indicators.ts'))
+  const { rsiDivergence } = await import(src('features/signals/strategies/rsiDiv.ts'))
   const W = { rsi: 25, macdCross: 30, macdTrend: 10, ema: 12, bb: 18, vol: 5, diverge: 20 }
   let seed = 11
   const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647
@@ -3646,14 +3647,13 @@ plot(str.format_time(t, "EEE d MMMM h:mm a") == "Tue 5 March 2:07 PM" ? 1 : 0)`)
     if (crossed) crossFired++
     const sum = Object.values(r.parts).reduce((a, b) => a + b, 0)
     if (r.score !== Math.max(-100, Math.min(100, sum))) sumOk = false
+    // Divergence is read off confirmed price pivots (strategies/rsiDiv.ts): the
+    // term appears exactly when the detector reports one, with its sign.
+    const div = rsiDivergence(win, { left: 5, right: 2, within: 3 })
     if (r.parts.diverge !== undefined) {
       divFired++
-      const last = closes.at(-1), before = closes.slice(-11, -1)
-      const rT = calcRSI(closes.slice(0, -10)), rN = calcRSI(closes)
-      const bear = last > Math.max(...before) && rN < rT - 5
-      const bull = last < Math.min(...before) && rN > rT + 5
-      if (!(bear && r.parts.diverge < 0) && !(bull && r.parts.diverge > 0)) divOk = false
-    }
+      if (!div || (div.kind === 'bearish' ? !(r.parts.diverge < 0) : !(r.parts.diverge > 0))) divOk = false
+    } else if (div) divOk = false
   }
   ok('scoring: RSI 55-70 adds to BUY, 30-45 to SELL (signs match the labels)', rsiOk)
   ok('scoring: "MACD cross" fires exactly when the histogram changes sign', crossOk && crossFired > 0, crossFired)
@@ -7300,7 +7300,9 @@ alertcondition(close > 12, "Up", "close above 12")`, k)
   ;['vprofile', 'autotrend', 'lrc', 'elder', 'massindex', 'coppock', 'dpo', 'supertrend', 'ichimoku', 'keltner', 'donchian', 'vortex', 'aroon', 'uo', 'cmf', 'trix', 'hv'].forEach((id) =>
     ok('catalogue: ' + id, !!R.indicatorDef(id)))
   const vpDef = R.indicatorDef('vprofile')
-  eq('vprofile: label names the range mode', R.instanceLabel(vpDef, { ...R.defaultParams(vpDef), mode: 1 }), 'Volume Profile Session/200/48/70/30')
+  // Periodic / auto-anchor modes added their period and anchor choices to the label.
+  eq('vprofile: label names the range mode', R.instanceLabel(vpDef, { ...R.defaultParams(vpDef), mode: 1 }), 'Volume Profile Session/200/Day/Highest high/48/70/30')
+  eq('vprofile: periodic and auto-anchor modes', R.VP_RANGE_MODES.slice(3), ['Periodic', 'Auto anchor'])
   eq('vprofile: no value outputs', R.valueOutputs(vpDef).length, 0)
   ok('vprofile / trendlines take no timeframe', !R.takesMtf(vpDef) && !R.takesMtf(R.indicatorDef('autotrend')) && R.takesMtf(R.indicatorDef('rsi')))
 
