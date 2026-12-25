@@ -1,0 +1,269 @@
+[
+  {
+    "path": "HeWhoMustNotBeNamed/arrayutils/17",
+    "id": "PUB;9525ebaabadb4a1b8abcac0cdd9b73f3",
+    "version": 17,
+    "sha256": "320cd3bb625d6fda7d0bf322cc14f7ed14b6d1d9bae53185d2bd19c42f9852e4",
+    "captured": "2026-12-25",
+    "file": "HeWhoMustNotBeNamed__arrayutils__17.pine",
+    "imports": []
+  },
+  {
+    "path": "HeWhoMustNotBeNamed/DrawingTypes/2",
+    "id": "PUB;39fd555068f34957a51d0cb212c730b8",
+    "version": 2,
+    "sha256": "d75215aa193434d5f42de3220c6ab40a83e755fd3e3263c57a84f579cd085422",
+    "captured": "2026-12-25",
+    "file": "HeWhoMustNotBeNamed__DrawingTypes__2.pine",
+    "imports": []
+  },
+  {
+    "path": "jdehorty/KernelFunctions/2",
+    "id": "PUB;29ad3e11fa7447d3bb82247b5e09288c",
+    "version": 2,
+    "sha256": "789b9405059a1ef3d306b18fe78b948344334559bcd56881b8f86caa31c90fce",
+    "captured": "2026-12-25",
+    "file": "jdehorty__KernelFunctions__2.pine",
+    "imports": []
+  },
+  {
+    "path": "jdehorty/MLExtensions/3",
+    "id": "PUB;d36c00024ee14427b1dd150b623962f9",
+    "version": 3,
+    "sha256": "3efbde96fe630606af723fe1074f29209c0ad350910c91dc473c3224b573568f",
+    "captured": "2026-12-25",
+    "file": "jdehorty__MLExtensions__3.pine",
+    "imports": []
+  },
+  {
+    "path": "loxx/loxxexpandedsourcetypes/4",
+    "id": "PUB;6288454aa78f44c0877d68e16de10498",
+    "version": 4,
+    "sha256": "9d742e0c2253184e11d170008c8052089a419fb740fb7322a976e7c4edc0c833",
+    "captured": "2026-12-25",
+    "file": "loxx__loxxexpandedsourcetypes__4.pine",
+    "imports": []
+  },
+  {
+    "path": "PineCoders/ConditionalAverages/2",
+    "id": "PUB;5e512dd2455a4831a311881d02c43df7",
+    "version": 2,
+    "sha256": "eb06e5d70b8c153285b9548d07762e2a4c7c821139d0c3d6183ea2122bf2c56f",
+    "captured": "2026-12-25",
+    "file": "PineCoders__ConditionalAverages__2.pine",
+    "imports": []
+  },
+  {
+    "path": "PineCoders/Strings/2",
+    "id": "PUB;5cce471e678a4f0bb80bc0e86dc68b6f",
+    "version": 2,
+    "sha256": "36164f658f4cd784080d7176b07dcc11b2b00ed34b0fb6353575425aee459eef",
+    "captured": "2026-12-25",
+    "file": "PineCoders__Strings__2.pine",
+    "imports": []
+  },
+  {
+    "path": "PineCoders/Time/5",
+    "id": "PUB;8d1a7398dfe74e90b61565306a76cb60",
+    "version": 5,
+    "sha256": "ba61764e752b031d058b26e5ce875182e5a826d0baa0fd026e07501937e3d7c3",
+    "captured": "2026-12-25",
+    "file": "PineCoders__Time__5.pine",
+    "imports": []
+  },
+  {
+    "path": "PineCoders/VisibleChart/5",
+    "id": "PUB;34a6449880c84004b8d0026d2369b6e0",
+    "version": 5,
+    "sha256": "3bc461f0f06364bd1c5098970b4457cbbccefcd8fd6b54ebf3f2bd3b76d32566",
+    "captured": "2026-12-25",
+    "file": "PineCoders__VisibleChart__5.pine",
+    "imports": []
+  },
+  {
+    "path": "RicardoSantos/ArrayExtension/3",
+    "id": "PUB;0dc05593105a42a79e55f5cb1fb41c88",
+    "version": 3,
+    "sha256": "560cf5c5e2b58eb87cb04b806cfbf8f2c894f8deee8ef30e366a52318698e151",
+    "captured": "2026-12-25",
+    "file": "RicardoSantos__ArrayExtension__3.pine",
+    "imports": [
+      "RicardoSantos/ArrayGenerate/1",
+      "RicardoSantos/DebugConsole/1"
+    ]
+  },
+  {
+    "path": "RicardoSantos/ArrayGenerate/1",
+    "id": "PUB;4454955a71cb483181a82147c8e6623e",
+    "version": 1,
+    "sha256": "8bcbb02c1289ee1ca699f8fa91349f84418a015fa97eb41299181092a6ba9955",
+    "captured": "2026-12-25",
+    "file": "RicardoSantos__ArrayGenerate__1.pine",
+    "imports": [
+      "RicardoSantos/MathConstants/1"
+    ]
+  },
+  {
+    "path": "RicardoSantos/DebugConsole/1",
+    "id": "PUB;50d00008dfb14d0a846ac837250acd2b",
+    "version": 1,
+    "sha256": "62064880545e5a9677e4f9b49ade88465a01166fb73aaa2d9f5f56240877603f",
+    "captured": "2026-12-25",
+    "file": "RicardoSantos__DebugConsole__1.pine",
+    "imports": []
+  },
+  {
+    "path": "RicardoSantos/MathConstants/1",
+    "id": "PUB;cbec429c6d3e42d39f710cd4fac65e2a",
+    "version": 1,
+    "sha256": "ae6679d076b23a817469433fc248455df3fe8f6d09dd60cef8c005f61a2b6b92",
+    "captured": "2026-12-25",
+    "file": "RicardoSantos__MathConstants__1.pine",
+    "imports": []
+  },
+  {
+    "path": "RicardoSantos/MathOperator/2",
+    "id": "PUB;ba39ad85f3a946489e2dff9b990bd55c",
+    "version": 2,
+    "sha256": "21b77f374b6e0b5545b2eade57366b58af5be56aea4acf1d5329daba43afef2f",
+    "captured": "2026-12-25",
+    "file": "RicardoSantos__MathOperator__2.pine",
+    "imports": []
+  },
+  {
+    "path": "TradingView/Color/2",
+    "id": "PUB;1e355c7d1c7848e49447d2a6b1174ef2",
+    "version": 2,
+    "sha256": "07b71b6eef63846f46a204642165f207cdb7aa35868e7694de0677f9ef05d2b4",
+    "captured": "2026-12-25",
+    "file": "TradingView__Color__2.pine",
+    "imports": []
+  },
+  {
+    "path": "TradingView/RelativeValue/3",
+    "id": "PUB;6833441ada4d4ec3b4d4d90904e5e21a",
+    "version": 3,
+    "sha256": "44d71612a7596a11258e244e500c0ce56b563eceac2f07973b16b5dec4c7480d",
+    "captured": "2026-12-25",
+    "file": "TradingView__RelativeValue__3.pine",
+    "imports": []
+  },
+  {
+    "path": "TradingView/RelativeValue/4",
+    "id": "PUB;6833441ada4d4ec3b4d4d90904e5e21a",
+    "version": 4,
+    "sha256": "fb9f1399c60dd7343054650e7a82855b93284935f354b079a7fdd7bca5526ecb",
+    "captured": "2026-12-25",
+    "file": "TradingView__RelativeValue__4.pine",
+    "imports": []
+  },
+  {
+    "path": "TradingView/RiskMetrics/3",
+    "id": "PUB;92c559802790439b8e74c397f2dd8f21",
+    "version": 3,
+    "sha256": "7660aef7b6ca3bbacaf1f7aeb47427fc623a4f10bd7a2baa55dda74a83a5161b",
+    "captured": "2026-12-25",
+    "file": "TradingView__RiskMetrics__3.pine",
+    "imports": []
+  },
+  {
+    "path": "TradingView/Strategy/5",
+    "id": "PUB;14081e4de550466186e1659ef249640e",
+    "version": 5,
+    "sha256": "154b01e55cdbf7d6714f764d13a7e58afe36592f5619a6d1ba3fb5df9972c37c",
+    "captured": "2026-12-25",
+    "file": "TradingView__Strategy__5.pine",
+    "imports": []
+  },
+  {
+    "path": "TradingView/ta/14",
+    "id": "PUB;77c0f0012daa4ff09d68b6f3bed95a7f",
+    "version": 14,
+    "sha256": "6f92f49c988fe037403611d988c8e8ca84bbe8fde74bde2fa52ffdc4abae5180",
+    "captured": "2026-12-25",
+    "file": "TradingView__ta__14.pine",
+    "imports": [
+      "TradingView/RelativeValue/3"
+    ]
+  },
+  {
+    "path": "TradingView/ZigZag/9",
+    "id": "PUB;e875556fa20d4308ac8f0b31b27ca7e8",
+    "version": 9,
+    "sha256": "21f16843d632bc0642a959e6e703780596e7f0ca2ce70f8f9e739d5f6f7c0d92",
+    "captured": "2026-12-25",
+    "file": "TradingView__ZigZag__9.pine",
+    "imports": []
+  },
+  {
+    "path": "Trendoscope/arrays/2",
+    "id": "PUB;8d9b343887b44b359ca8972dad35e203",
+    "version": 2,
+    "sha256": "5f26dd79d73d33f292f12eeb5d930f32ad3e4a94a5fe9ffb94deaf2f4ca266a5",
+    "captured": "2026-12-25",
+    "file": "Trendoscope__arrays__2.pine",
+    "imports": []
+  },
+  {
+    "path": "Trendoscope/enhanced_ta/14",
+    "id": "PUB;0e6b524f9192460c81190cbc8791338f",
+    "version": 14,
+    "sha256": "3b3fbe01d4cda98f67ae893a33557d9e483bd13b8c4c0ba0163e26b8b9aa4dfd",
+    "captured": "2026-12-25",
+    "file": "Trendoscope__enhanced_ta__14.pine",
+    "imports": [
+      "HeWhoMustNotBeNamed/arrayutils/17"
+    ]
+  },
+  {
+    "path": "Trendoscope/utils/6",
+    "id": "PUB;332dbef0434f4ff89b1da98f3bde60c2",
+    "version": 6,
+    "sha256": "971180e5990c90c219d0d78ed64cf6a1bac3a3efb44a98d53bc2eb9bfdd02b6a",
+    "captured": "2026-12-25",
+    "file": "Trendoscope__utils__6.pine",
+    "imports": []
+  },
+  {
+    "path": "Trendoscope/Zigzag/11",
+    "id": "PUB;070e1be7fb7a4272b6dbb357501f5219",
+    "version": 11,
+    "sha256": "5d98f96fa97e824b76aa01691da15c6a3038cae056a99ecf1e07ae5aa0b090da",
+    "captured": "2026-12-25",
+    "file": "Trendoscope__Zigzag__11.pine",
+    "imports": [
+      "Trendoscope/arrays/2"
+    ]
+  },
+  {
+    "path": "Trendoscope/ZigzagLite/4",
+    "id": "PUB;3339fbf8a7a049929a2af70291d74ab4",
+    "version": 4,
+    "sha256": "c923b07a8cdb33fd507c5a588817c99a2b57bdbb525014b9a45c4494838a8748",
+    "captured": "2026-12-25",
+    "file": "Trendoscope__ZigzagLite__4.pine",
+    "imports": [
+      "Trendoscope/arrays/2"
+    ]
+  },
+  {
+    "path": "Trendoscope/ZigzagTypes/5",
+    "id": "PUB;7ce215ec5e094f7190fef94bd75023f9",
+    "version": 5,
+    "sha256": "3d0ed6e0318bac4a53793359bc8d747194edc7bbaeca0bb39e9a64aaa269cac7",
+    "captured": "2026-12-25",
+    "file": "Trendoscope__ZigzagTypes__5.pine",
+    "imports": [
+      "HeWhoMustNotBeNamed/DrawingTypes/2"
+    ]
+  },
+  {
+    "path": "ZenAndTheArtOfTrading/ZenLibrary/12",
+    "id": "PUB;0beb08a7ac434f999f7a173e6d80e862",
+    "version": 12,
+    "sha256": "80ada8daa30592c6226f7b2e0b1728ad450ceb3f8e09726a68107bdfcdb0e7a5",
+    "captured": "2026-12-25",
+    "file": "ZenAndTheArtOfTrading__ZenLibrary__12.pine",
+    "imports": []
+  }
+]

@@ -330,8 +330,39 @@ interface FnRef {
   body: Stmt[]
   /** Every declaration sharing this name, this one included (overloads). */
   alts?: FnRef[]
+  /** The library prefix (`Author/Lib/N::`) a linked method comes from; '' for the script's own. */
+  mod?: string
 }
 const NA = NaN
+/** Pine's parameter names for array.* functions, by position (named arguments map onto them). */
+const ARRAY_PARAMS: Record<string, string[]> = {
+  push: ['id', 'value'],
+  unshift: ['id', 'value'],
+  get: ['id', 'index'],
+  set: ['id', 'index', 'value'],
+  insert: ['id', 'index', 'value'],
+  remove: ['id', 'index'],
+  includes: ['id', 'value'],
+  indexof: ['id', 'value'],
+  lastindexof: ['id', 'value'],
+  slice: ['id', 'index_from', 'index_to'],
+  sort: ['id', 'order'],
+  sort_indices: ['id', 'order'],
+  fill: ['id', 'value', 'index_from', 'index_to'],
+  join: ['id', 'separator'],
+  concat: ['id1', 'id2'],
+  covariance: ['id1', 'id2', 'biased'],
+  binary_search: ['id', 'val'],
+  binary_search_leftmost: ['id', 'val'],
+  binary_search_rightmost: ['id', 'val'],
+  min: ['id', 'nth'],
+  max: ['id', 'nth'],
+  percentile_linear_interpolation: ['id', 'percentage'],
+  percentile_nearest_rank: ['id', 'percentage'],
+  percentrank: ['id', 'index'],
+  stdev: ['id', 'biased'],
+  variance: ['id', 'biased'],
+}
 /**
  * True when `t` (ms, UTC) is inside a Pine session string: "0930-1600",
  * "0930-1200,1300-1600", "2200-0400" (overnight), "0930-1600:23456" (days,
@@ -840,6 +871,10 @@ const OTHER_FNS = [
   'fixnan',
   'color.new',
   'color.rgb',
+  'color.r',
+  'color.g',
+  'color.b',
+  'color.t',
   'color.from_gradient',
   'str.tostring',
   'str.format',
@@ -1009,7 +1044,6 @@ export function runPine(
   inputOverrides: Record<string, InputValue> = {},
   opts: RunOptions = {},
 ): PineResult {
-  const prog = linkProgram(parse(source), opts.libraries)
   const n = candles.length
   const res: PineResult = {
     title: 'Pine script',
@@ -1021,6 +1055,11 @@ export function runPine(
     inputs: [],
     warnings: [],
   }
+  // Library advice (an alias shadowing a built-in namespace, two versions of
+  // one library) lands in the warnings strip; it never stops the run.
+  const prog = linkProgram(parse(source), opts.libraries, (w) => {
+    if (!res.warnings.includes(w)) res.warnings.push(w)
+  })
   const plotsByKey = new Map<string, PinePlot & { offset: number }>()
   const candlesByKey = new Map<string, PineCandlePlot>()
   const hlineKeys = new Map<string, number>()
@@ -1474,7 +1513,12 @@ export function runPine(
       if (back) return NA
       return taVar(name)
     }
-    if (broker && STRATEGY_VARS.includes(name)) return broker.get(name, back) ?? NA
+    if (STRATEGY_VARS.includes(name)) {
+      if (broker) return broker.get(name, back) ?? NA
+      // No strategy() in this run (a library such as TradingView/Strategy
+      // reads these in default arguments): flat position, nothing traded.
+      return /\.position_(avg_price|entry_name)$/.test(name) ? NA : 0
+    }
     const known = [
       ...(localScope ? localScope.keys() : []),
       ...globals.keys(),
@@ -2183,6 +2227,20 @@ export function runPine(
   ): Val {
     const fail = (msg: string): never => {
       throw new PineError(msg, node.line, node.col)
+    }
+    // `array.push(id = a, value = x)`: named arguments fill their positions
+    // (libraries by RicardoSantos and others name every argument).
+    let copied = false
+    for (const k in named) {
+      // `id` is the array itself for every array.* function.
+      const i = k === 'id' ? 0 : (ARRAY_PARAMS[fn]?.indexOf(k) ?? -1)
+      if (i >= 0 && args[i] === undefined) {
+        if (!copied) {
+          args = args.slice()
+          copied = true
+        }
+        args[i] = named[k]
+      }
     }
     if (fn === 'from') return new PineArray(args.slice())
     if (fn.startsWith('new')) {
@@ -3321,8 +3379,17 @@ export function runPine(
       const c = String(a(0, 'color'))
       return withAlpha(normColor(c), 1 - an(1, 'transp', 0) / 100)
     }
-    if (f === 'color.rgb')
-      return `rgba(${an(0)},${an(1)},${an(2)},${(1 - an(3, 'transp', 0) / 100).toFixed(2)})`
+    if (f === 'color.rgb') {
+      // Components are floats in Pine (colour-space maths produces 127.6): rounded and clamped like TradingView.
+      const ch = (i: number, nm: string) => Math.max(0, Math.min(255, Math.round(an(i, nm, 0)))) || 0
+      return `rgba(${ch(0, 'red')},${ch(1, 'green')},${ch(2, 'blue')},${(1 - Math.max(0, Math.min(100, an(3, 'transp', 0))) / 100).toFixed(2)})`
+    }
+    // color.r / g / b / t: the components of a colour (TradingView/Color reads them).
+    if (f === 'color.r' || f === 'color.g' || f === 'color.b' || f === 'color.t') {
+      const parts = isColor(a(0, 'color')) ? rgbaOf(String(a(0, 'color'))) : null
+      if (!parts) return NA
+      return f === 'color.r' ? parts[0] : f === 'color.g' ? parts[1] : f === 'color.b' ? parts[2] : Math.round((1 - parts[3]) * 100)
+    }
     if (f === 'color.from_gradient') {
       return gradientColor(an(0), an(1), an(2), String(a(3)), String(a(4)))
     }
@@ -3380,7 +3447,9 @@ export function runPine(
         }
         case 'str.match': {
           try {
-            return new RegExp(String(a(1, 'regex', ''))).exec(sv)?.[0] ?? ''
+            // Pine regexes are Java's: `\A` / `\z` / `\Z` anchors become JS `^` / `$`.
+            const re = String(a(1, 'regex', '')).replace(/\\A/g, '^').replace(/\\[zZ]/g, '$')
+            return new RegExp(re).exec(sv)?.[0] ?? ''
           } catch {
             return ''
           }
@@ -3868,7 +3937,7 @@ export function runPine(
           const um = fns.get(m)
           if (um) {
             const argv = [rv, ...e.args.map(evalExpr)]
-            const fn = pickFn(um, argv, e.named, true, rt)
+            const fn = pickFn(um, argv, e.named, true, rt, e.mods)
             if (fn) return callUser(fn, e, argv, true)
             return builtinMethod(e, m, rv, argv.slice(1), undefined, rt)
           }
@@ -3911,11 +3980,21 @@ export function runPine(
             const um = fns.get(m)
             if (um) {
               const argv = [recv, ...e.args.map(evalExpr)]
-              const fn = pickFn(um, argv, e.named, true, rt)
+              const fn = pickFn(um, argv, e.named, true, rt, e.mods)
               if (fn) return callUser(fn, e, argv, true)
               return builtinMethod(e, m, recv, argv.slice(1), f, rt)
             }
             return builtinMethod(e, m, recv, undefined, f, rt)
+          }
+          // `close.multiply(2)`: a user method on a built-in series value
+          // (RicardoSantos/MathOperator declares methods on floats).
+          if (od0 < 0 && SERIES_NAMES.includes(owner)) {
+            const um = fns.get(m)
+            if (um && (um.alts ?? [um]).some((c) => c.method)) {
+              const argv = [lookup(owner, 0, e.line, e.col), ...e.args.map(evalExpr)]
+              const fn = pickFn(um, argv, e.named, true, undefined, e.mods)
+              if (fn) return callUser(fn, e, argv, true)
+            }
           }
         }
         return invoke(e, f, recv)
@@ -4019,16 +4098,26 @@ export function runPine(
     named: Record<string, Expr>,
     method: boolean,
     recvType?: string,
+    mods?: string[],
   ): FnRef | null {
-    const alts = fn.alts ?? [fn]
+    let alts = fn.alts ?? [fn]
+    // A linked program: a method call sees its own module's methods and its
+    // imports' (./link sets `mods`), so two libraries' same-named methods
+    // never mix; on a tie the call site's own module wins.
+    if (method && mods && alts.length > 1) {
+      const visible = alts.filter((c) => mods.includes(c.mod ?? ''))
+      if (visible.length) alts = visible
+    }
     const recv = args[0]
     const builtinRecv = recv instanceof PineArray || recv instanceof PineMap || recv instanceof DrawRef
     // One declaration and nothing to tell apart: the old lenient call.
-    if (alts.length === 1 && !recvType && (!method || (fn.method && !builtinRecv))) return fn
+    if (alts.length === 1 && !recvType && (!method || (alts[0].method && !builtinRecv))) return alts[0]
     let best: FnRef | null = null
     let bestScore = -1
+    let bestPref = Infinity
     for (const c of alts) {
       if (method && !c.method) continue
+      const pref = mods ? mods.indexOf(c.mod ?? '') : 0
       if (args.length > c.params.length) continue
       let score = 0
       for (const k in named) if (!c.params.includes(k)) score = -1
@@ -4040,9 +4129,10 @@ export function runPine(
         const t = typeScore(args[i], c.types?.[i])
         score = t < 0 ? -1 : score + t
       }
-      if (score > bestScore) {
+      if (score > bestScore || (score === bestScore && score >= 0 && pref < bestPref)) {
         best = c
         bestScore = score
+        bestPref = pref
       }
     }
     return best
@@ -4183,12 +4273,21 @@ export function runPine(
         }
         fnOf.set(s, ref)
         // Same name again: an overload (libraries declare `push` per element type).
-        const prev = fns.get(s.name)
-        if (prev) {
-          const alts = prev.alts ?? [prev]
-          alts.push(ref)
-          for (const r of alts) r.alts = alts
-        } else fns.set(s.name, ref)
+        const register = (name: string, r: FnRef) => {
+          const prev = fns.get(name)
+          if (prev) {
+            const alts = prev.alts ?? [prev]
+            alts.push(r)
+            for (const x of alts) x.alts = alts
+          } else fns.set(name, r)
+        }
+        // A linked library method (`Acme/base/2::push`) is callable by its
+        // full name (`alias.push(arr, x)`) and, for `arr.push(x)`, by its
+        // short name: pickFn tells same-named methods apart by their module.
+        const sep = s.name.indexOf('::')
+        ref.mod = sep >= 0 ? s.name.slice(0, sep + 2) : ''
+        register(s.name, ref)
+        if (s.method && sep >= 0) register(s.name.slice(sep + 2), { ...ref, alts: undefined })
         return NA
       }
       case 'enum':
@@ -4217,8 +4316,15 @@ export function runPine(
       }
       case 'forin': {
         const coll = evalExpr(s.coll)
+        // A matrix iterates its rows (each as an array), as in Pine.
         const items =
-          coll instanceof PineArray ? coll.items.slice() : Array.isArray(coll) ? coll.slice() : null
+          coll instanceof PineArray
+            ? coll.items.slice()
+            : coll instanceof PineMatrix
+              ? coll.rows.map((r) => new PineArray(r, coll.elem))
+              : Array.isArray(coll)
+                ? coll.slice()
+                : null
         if (!items) {
           if (isNa(coll)) return NA
           throw new PineError('for … in needs an array', s.line)
@@ -4243,6 +4349,8 @@ export function runPine(
       case 'expr':
         return evalExpr(s.e)
       case 'assign': {
+        // A declaration is worth its value: `float result = …` as a
+        // function's (or an if branch's) last line returns it, as in Pine.
         const m = localScope ?? globals
         if (s.mode === 'var' || s.mode === 'varip') {
           const key = `${localScope ? scopePath : ''}:${s.name}`
@@ -4252,9 +4360,11 @@ export function runPine(
               varGlobals.add(s.name)
               if (s.mode === 'varip') varipGlobals.add(s.name)
             }
-            store(m, s.name, evalExpr(s.e))
+            const v = evalExpr(s.e)
+            store(m, s.name, v)
+            return v
           }
-          return NA
+          return lookup(s.name, 0, s.line)
         }
         const fdot = s.name.indexOf('.')
         if (fdot > 0 && isVar(s.name.slice(0, fdot))) {
@@ -4265,8 +4375,9 @@ export function runPine(
           const o = lookup(path.join('.'), 0, s.line)
           if (!(o instanceof PineObj)) throw new PineError(`Cannot set field '${fld}' of ${isNa(o) ? 'an na object' : "'" + path.join('.') + "'"}`, s.line)
           if (!(fld in o.f)) throw new PineError(`Type '${o.type}' has no field '${fld}'`, s.line)
-          o.f[fld] = evalExpr(s.e)
-          return NA
+          const fv = evalExpr(s.e)
+          o.f[fld] = fv
+          return fv
         }
         if (s.mode === 'reassign') {
           const target = localScope?.has(s.name) ? localScope : globals
@@ -4274,10 +4385,11 @@ export function runPine(
             throw new PineError(`Cannot use ':=' on undeclared variable '${s.name}'`, s.line)
           const v = evalExpr(s.e)
           store(target, s.name, v)
-          return NA
+          return v
         }
-        store(m, s.name, evalExpr(s.e))
-        return NA
+        const v = evalExpr(s.e)
+        store(m, s.name, v)
+        return v
       }
       case 'tassign': {
         const key = `${localScope ? scopePath : ''}:${s.names.join(',')}`
@@ -4290,7 +4402,7 @@ export function runPine(
         const v = evalExpr(s.e)
         const m = localScope ?? globals
         s.names.forEach((nm, i) => store(m, nm, Array.isArray(v) ? v[i] : NA))
-        return NA
+        return v
       }
       case 'if': {
         let ret: Val = NA

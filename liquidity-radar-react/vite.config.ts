@@ -107,9 +107,41 @@ const vendorGroups = [
   { name: 'tfjs', test: nm('@tensorflow|long|seedrandom'), priority: 10 },
 ]
 
+/**
+ * `/api/pine-lib` in `vite dev`: the Pine editor's `import Author/Lib/N`
+ * lines are fetched from this route, which only exists as a Vercel function
+ * in production. This middleware answers it locally with the function's own
+ * loadLibrary() (api/pine-lib.mjs), so library scripts compile in dev too.
+ * Build output is untouched (apply: 'serve').
+ */
+function pineLibDev(): Plugin {
+  return {
+    name: 'pine-lib-dev',
+    apply: 'serve',
+    configureServer(server) {
+      server.middlewares.use('/api/pine-lib', (req, res) => {
+        void (async () => {
+          const path = new URL(req.url ?? '/', 'http://localhost').searchParams.get('path') ?? ''
+          const mod = (await import(/* @vite-ignore */ new URL('./api/pine-lib.mjs', import.meta.url).href)) as {
+            loadLibrary: (p: string) => Promise<{ status: number; body: unknown }>
+          }
+          const out = await mod.loadLibrary(path)
+          res.statusCode = out.status
+          res.setHeader('content-type', 'application/json; charset=utf-8')
+          res.end(JSON.stringify(out.body))
+        })().catch((e: unknown) => {
+          res.statusCode = 502
+          res.setHeader('content-type', 'application/json; charset=utf-8')
+          res.end(JSON.stringify({ error: 'dev pine-lib proxy failed: ' + (e instanceof Error ? e.message : String(e)), retry: true }))
+        })
+      })
+    },
+  }
+}
+
 // https://vite.dev/config/
 export default defineConfig(({ mode }) => ({
-  plugins: [react(), preloadEngine(), preloadFonts(), dnsPrefetchAuth(mode)],
+  plugins: [react(), preloadEngine(), preloadFonts(), dnsPrefetchAuth(mode), pineLibDev()],
   build: {
     rolldownOptions: {
       output: {

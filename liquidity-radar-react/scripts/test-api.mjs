@@ -943,13 +943,76 @@ ok(!feed.allowedUrl('https://api.allorigins.win/raw?url=x'), 'api allow: allorig
   const body = JSON.parse(r.body || '{}')
   ok(r.statusCode === 200 && body.source === 'library("utils")\nexport f() => 1', 'pine-lib: source returned, CRLF normalised')
   ok(/s-maxage=86400/.test(r.headers['cache-control'] || ''), 'pine-lib: a library version is cached at the edge')
+  ok(body.id === 'PUB;new' && body.version === 6, 'pine-lib: the body names the publication id and resolved version')
+  // The author's list is cached: another of Acme's libraries asks TradingView for no list page.
+  mockFetch({
+    'https://pine-facade.tradingview.com/pine-facade/get/PUB%3Bold/1': json({ source: 'library("utils")', scriptAccess: 'open_no_auth' }),
+  })
+  let out = await pl.loadLibrary('Acme/utils/1')
+  ok(out.status === 200 && calls.every((c) => !c.href.startsWith(list.slice(0, 40))), 'pine-lib: author list cached between lookups (no list request)')
+  // A version newer than anything published: the 404 names the newest one and the exact fix.
+  mockFetch({})
+  out = await pl.loadLibrary('Acme/utils/9')
+  ok(out.status === 404 && /newest published: 6/.test(out.body.error) && /change the import line to Acme\/utils\/6/.test(out.body.error) && out.body.newest === 6, 'pine-lib: unknown version → 404 naming the newest version and the fix: ' + out.body.error)
+  pl.clearListCache()
   mockFetch({
     'https://www.tradingview.com/api/v1/scripts/?script_type=libraries&by=Acme&page=1': json({ results: [{ ...rows[1], name: 'secret' }], next: null }),
     'https://pine-facade.tradingview.com/pine-facade/get/PUB%3Bnew/6': json({ detail: 'no' }, 401),
   })
   r = mockRes()
   await pl.default({ ...same, query: { path: 'Acme/secret/6' } }, r)
-  ok(r.statusCode === 403 && /closed-source/.test(JSON.parse(r.body).error), 'pine-lib: protected library reported as closed-source')
+  ok(r.statusCode === 403 && /closed-source \(protected\)/.test(JSON.parse(r.body).error) && /open-source/.test(JSON.parse(r.body).error), 'pine-lib: protected library reported as closed-source with what to do')
+  // Unknown author + name: 404 that says what to check.
+  pl.clearListCache()
+  mockFetch({
+    'https://www.tradingview.com/api/v1/scripts/?script_type=libraries&by=Nobody&page=1': json({ results: [], next: null }),
+    'https://www.tradingview.com/pubscripts-suggest-json/?search=thing': json({ results: [] }),
+  })
+  out = await pl.loadLibrary('Nobody/thing/1')
+  ok(out.status === 404 && /check the author and library name/.test(out.body.error) && !out.body.retry, 'pine-lib: not found → 404 with what to check')
+  // A renamed author: the old name owns nothing, exactly one library of that name exists → it is served, renamedTo set.
+  pl.clearListCache()
+  mockFetch({
+    'https://www.tradingview.com/api/v1/scripts/?script_type=libraries&by=OldName&page=1': json({ results: [], next: null }),
+    'https://www.tradingview.com/pubscripts-suggest-json/?search=DrawingTypes': json({
+      results: [{ scriptIdPart: 'PUB;abc', scriptName: 'DrawingTypes', version: '2', extra: { kind: 'library' }, author: { username: 'NewName' } }],
+    }),
+    'https://pine-facade.tradingview.com/pine-facade/get/PUB%3Babc/2': json({ source: 'library("DrawingTypes")', scriptAccess: 'open_no_auth' }),
+  })
+  out = await pl.loadLibrary('OldName/DrawingTypes/2')
+  ok(out.status === 200 && out.body.renamedTo === 'NewName' && out.body.path === 'OldName/DrawingTypes/2', 'pine-lib: a renamed author still resolves (renamedTo in the body)')
+  // Two authors with a library of that name: a typo must not fetch a stranger's code.
+  pl.clearListCache()
+  mockFetch({
+    'https://www.tradingview.com/api/v1/scripts/?script_type=libraries&by=Typo&page=1': json({ results: [], next: null }),
+    'https://www.tradingview.com/pubscripts-suggest-json/?search=utils': json({
+      results: [
+        { scriptIdPart: 'PUB;a1', scriptName: 'utils', version: '1', extra: { kind: 'library' }, author: { username: 'One' } },
+        { scriptIdPart: 'PUB;b2', scriptName: 'utils', version: '3', extra: { kind: 'library' }, author: { username: 'Two' } },
+      ],
+    }),
+  })
+  out = await pl.loadLibrary('Typo/utils/1')
+  ok(out.status === 404, 'pine-lib: ambiguous rename candidates are refused')
+  // TradingView slow: a per-request timeout is a retryable 502 with advice.
+  pl.clearListCache()
+  mockFetch({ 'https://www.tradingview.com/api/v1/scripts/?script_type=libraries&by=Slow&page=1': Object.assign(new Error('timed out'), { name: 'TimeoutError' }) })
+  out = await pl.loadLibrary('Slow/lib/1')
+  ok(out.status === 502 && out.body.retry === true && /did not answer in time/.test(out.body.error), 'pine-lib: timeout → retryable 502')
+  // A time budget already spent is reported the same way (no request is even started).
+  out = await pl.loadLibrary('Slow/lib/1', { budgetMs: 0 })
+  ok(out.status === 502 && out.body.retry === true, 'pine-lib: exhausted budget → retryable 502')
+  // TradingView rate-limiting the list → 503 + retry.
+  pl.clearListCache()
+  mockFetch({
+    'https://www.tradingview.com/api/v1/scripts/?script_type=libraries&by=Busy&page=1': json({ detail: 'slow down' }, 429),
+    'https://www.tradingview.com/pubscripts-suggest-json/?search=lib': json({ results: [] }),
+  })
+  out = await pl.loadLibrary('Busy/lib/1')
+  ok(out.status === 503 && out.body.retry === true, 'pine-lib: TradingView 429 → 503 with retry')
+  r = mockRes()
+  await pl.default({ ...same, query: { path: 'a b/c/1' } }, r)
+  ok(r.statusCode === 400 && /Author\/Library\/Version/.test(JSON.parse(r.body).error), 'pine-lib: bad path explains the shape')
 }
 
 globalThis.fetch = realFetch

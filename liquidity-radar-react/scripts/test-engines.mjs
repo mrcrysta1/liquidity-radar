@@ -2950,6 +2950,105 @@ plot(theme.colors())`,
   })()
   eq('pine lib: a missing library is a LibraryMissingError naming it', [miss?.name, miss?.paths], ['LibraryMissingError', ['Acme/geo/1']])
 
+  // ---- robustness round: the failure modes real libraries exposed ----
+  // Authors may start with a digit (0xjc/…): the import line, importsOf and the linker all take it.
+  const digitLibs = { '0xjc/tools/3': 'library("tools")\nexport twice(float x) => x * 2\n' }
+  eq('pine lib: digit-leading author parses', parse('import 0xjc/tools/3 as t')[0].path, '0xjc/tools/3')
+  eq('pine lib: digit-leading author in importsOf', L.importsOf('import 0xjc/tools/3 as t\nimport 7up/x/1'), ['0xjc/tools/3', '7up/x/1'])
+  eq(
+    'pine lib: digit-leading author links and runs',
+    lastOf(runPine('indicator("d")\nimport 0xjc/tools/3 as t\nplot(t.twice(close))', c, {}, { libraries: digitLibs })),
+    c[c.length - 1].c * 2,
+  )
+  // Two libraries exporting the same method on the same built-in type: each
+  // library's own code gets its own, the script gets the best fit (its first import on a tie).
+  const twoLibs = {
+    'A/arr/1': 'library("arr")\nexport method push(array<float> a, float v, int max) =>\n    a.push(v)\n    a\nexport viaA(array<float> a) =>\n    a.push(1.0, 3)\n    a.size() * 100\n',
+    'B/arr/1': 'library("arr")\nexport method push(array<float> a, float v, int max) =>\n    a.push(v * 10)\n    a.unshift(-1)\n    a\nexport viaB(array<float> a) =>\n    a.push(1.0, 3)\n    a.size() * 1000\n',
+  }
+  const rm = runPine(
+    `indicator("m")
+import A/arr/1 as a
+import B/arr/1 as b
+x = array.new<float>()
+y = array.new<float>()
+z = array.new<float>()
+plot(a.viaA(x))
+plot(b.viaB(y))
+plot(z.push(2.0, 5).size())
+plot(b.push(array.new<float>(), 2.0, 5).size())`,
+    c,
+    {},
+    { libraries: twoLibs },
+  )
+  eq('pine lib: same-named methods: library A calls its own push', lastOf(rm, 0), 100)
+  eq('pine lib: same-named methods: library B calls its own push (adds two)', lastOf(rm, 1), 2000)
+  eq('pine lib: same-named methods: the script gets its first import on a tie', lastOf(rm, 2), 1)
+  eq('pine lib: alias.method(x) calls that library’s method as a function', lastOf(rm, 3), 2)
+  // An alias spelt like a built-in namespace: the library wins only for names it exports, with a warning.
+  const taLib = { 'TV/ta/7': 'library("ta")\nexport special(float x) => x + 1\n' }
+  const rta = runPine('indicator("ta")\nimport TV/ta/7 as ta\nplot(ta.special(1))\nplot(ta.sma(close, 1))', c, {}, { libraries: taLib })
+  eq('pine lib: alias shadowing a built-in namespace: library export + built-in both resolve', [lastOf(rta, 0), lastOf(rta, 1)], [2, c[c.length - 1].c])
+  ok('pine lib: alias shadowing a built-in namespace warns', rta.warnings.some((w) => /alias 'ta'.*built-in namespace/.test(w)), rta.warnings)
+  // One module importing two versions of the same library is an error; two versions through nested imports is a warning.
+  const twoVer = { 'Acme/base/2': libs['Acme/base/2'], 'Acme/base/3': libs['Acme/base/2'], 'Acme/geo/1': libs['Acme/geo/1'] }
+  const tv = (() => {
+    try {
+      runPine('indicator("v")\nimport Acme/base/2 as b2\nimport Acme/base/3 as b3\nplot(close)', c, {}, { libraries: twoVer })
+    } catch (e) {
+      return e.message
+    }
+  })()
+  ok('pine lib: two versions of one library in one script is a clear error', /Acme\/base is imported twice, as version 2 \(line 2\) and version 3/.test(tv), tv)
+  const rv = runPine('indicator("v")\nimport Acme/base/3 as b3\nimport Acme/geo/1 as g\nplot(g.make(1.0, 4.0).len())', c, {}, { libraries: twoVer })
+  ok('pine lib: two versions through a nested import warn but run', lastOf(rv) === 3 && rv.warnings.some((w) => /Acme\/base is used in two versions: 3 \(your script\) and 2 \(library Acme\/geo\/1\)/.test(w)), rv.warnings)
+  // A library's example code (plots, inputs, tables) does not run for the importer; the globals its functions read do.
+  const exampleLib = {
+    'Ex/demo/1': `library("demo")
+float FACTOR = 2.5
+string label = "demo"
+export scaled(float x) => x * FACTOR
+lengthInput = input.int(14, "Example length")
+plot(scaled(close), "example")
+if barstate.islast
+    label.new(bar_index, close, label)
+`,
+  }
+  const rex = runPine('indicator("e")\nimport Ex/demo/1 as d\nplot(d.scaled(2))', c, {}, { libraries: exampleLib })
+  eq('pine lib: an imported library’s example plots/inputs/drawings are dropped, its constants kept', [rex.plots.length, rex.inputs.length, lastOf(rex), rex.shapes.length], [1, 0, 5, 0])
+  // A function name used as a namespace is left alone (`display(show) => …` then `display.data_window`).
+  const nsLib = { 'Ns/d/1': 'library("d")\nexport display(bool show) => show ? display.all : display.none\n' }
+  eq('pine lib: a library function named like a namespace', lastOf(runPine('indicator("n")\nimport Ns/d/1 as d\nplot(d.display(true) == display.all ? 1 : 0)', c, {}, { libraries: nsLib })), 1)
+  // Syntax the corpus taught the parser: `0.`, wrapped strings, comma-separated statements, `%=`, `[a, b] = …` after a switch block.
+  const rsyn = runPine(
+    `indicator("s")
+f(x) =>
+    float acc = 0.
+    acc := x / 365.
+    int k = 7, k %= 4
+    s = "two words
+         joined"
+    [acc * 365, k, str.length(s)]
+g(t) =>
+    v = switch t
+        1 => 10
+        => 20
+    [a, b] = [v, v * 2]
+    a + b
+[p, q, r] = f(close)
+plot(p)
+plot(q)
+plot(r)
+plot(g(1))
+last(x) =>
+    float result = x * 3
+plot(last(2))`,
+    c,
+  )
+  eq('pine parse: 0. / 365. / %= / comma statements / wrapped string / tuple after switch / declaration as return value', [lastOf(rsyn, 0), lastOf(rsyn, 1), lastOf(rsyn, 2), lastOf(rsyn, 3), lastOf(rsyn, 4)], [c[c.length - 1].c, 3, 16, 30, 6])
+  const rarr = runPine('indicator("a")\na = array.new<float>()\narray.push(id = a, value = 5.0)\narray.push(a, value = 7.0)\nplot(array.get(id = a, index = 1))\nplot(array.size(id = a))\ncl = color.rgb(10.6, 20.2, 30, 25)\nplot(color.r(cl))\nplot(color.t(cl))\nplot(str.length(str.match("abc", "c\\\\z")))\nm = matrix.new<float>(2, 2, 1.0)\nn = 0\nfor [i, row] in m\n    n += row.size()\nplot(n)', c)
+  eq('pine run: named array args, color.r/t with rounded color.rgb, Java \\\\z anchor, for-in over a matrix', [lastOf(rarr, 0), lastOf(rarr, 1), lastOf(rarr, 2), lastOf(rarr, 3), lastOf(rarr, 4), lastOf(rarr, 5)], [7, 2, 11, 25, 1, 4])
+
   // chart.point drawings and polyline.
   const rd = runPine(
     `indicator("pts", overlay = true)
@@ -2977,6 +3076,95 @@ plot(a * 10 + b)`,
     c,
   )
   eq('pine lib: repeated empty input titles stay separate', [lastOf(ri), ri.inputs.length], [12, 2])
+}
+
+// ------------------------------------------------- pine: real-library corpus
+// scripts/fixtures/pine-libs/ holds real open-source TradingView libraries
+// (captured by scripts/refresh-pine-libs.mjs; see docs/PINE-LIBRARIES.md).
+// Every one must parse, link behind a one-line consumer, and run a small
+// consumer that exercises an export or two over 300 synthetic bars without
+// throwing and with finite plotted values. Fixtures absent → skipped loudly.
+{
+  const { readFileSync, readdirSync, existsSync } = await import('node:fs')
+  const { runPine } = await import(src('features/charts/pine/runtime.ts'))
+  const { parse } = await import(src('features/charts/pine/parser.ts'))
+  const L = await import(src('features/charts/pine/link.ts'))
+  const DIR = resolve(__dirname, 'fixtures', 'pine-libs')
+  const INDEX = resolve(DIR, 'index.json')
+  if (!existsSync(INDEX)) {
+    console.log('\n  SKIP  pine lib corpus: no fixtures in scripts/fixtures/pine-libs (run node scripts/refresh-pine-libs.mjs)\n')
+  } else {
+    const index = JSON.parse(readFileSync(INDEX, 'utf8'))
+    const libs = {}
+    for (const e of index) libs[e.path] = readFileSync(resolve(DIR, e.file), 'utf8')
+    eq('pine corpus: every .pine fixture is listed in index.json', readdirSync(DIR).filter((f) => f.endsWith('.pine')).sort(), index.map((e) => e.file).sort())
+    ok('pine corpus: at least 15 libraries captured', index.length >= 15, index.length)
+    const c = Array.from({ length: 300 }, (_, i) => {
+      const o = 100 + Math.sin(i / 7) * 10 + i * 0.05
+      const cl = o + Math.cos(i / 3) * 2
+      return { t: 1_700_000_000_000 + i * 900_000, o, h: Math.max(o, cl) + 1, l: Math.min(o, cl) - 1, c: cl, v: 100 + (i % 7) * 10 }
+    })
+    /** Per-library consumer bodies (the import line is `import <path> as lib`); every plot must end finite. */
+    const CONSUMERS = {
+      'TradingView/ta/14': 'plot(lib.ao())\nplot(lib.dema(close, 10))\n[st, dir] = lib.supertrend(3, 10)\nplot(st)',
+      'TradingView/ZigZag/9': 'var zz = lib.newInstance()\nzz.update()\nplot(zz.pivots.size())\nplot(zz.sumVol)',
+      'TradingView/Strategy/5': 'plot(lib.percentToCurrency(close, 2))\nplot(lib.priceToTicks(close))\nplot(lib.ticksToCurrency(10))',
+      'TradingView/Color/2': 'a = lib.gradientPalette(color.red, color.blue, 3, 1.0, "RGB")\nplot(color.r(a.get(1)))\nplot(str.length(lib.getHexString(color.red)))',
+      'TradingView/RelativeValue/4': 'plot(lib.calcCumulativeSeries(volume, bar_index % 10 == 0))',
+      'TradingView/RelativeValue/3': 'plot(lib.calcCumulativeSeries(volume, bar_index % 10 == 0))',
+      'TradingView/RiskMetrics/3': 'r = lib.getPeriodicReturns(nz(ta.change(close) / close[1] * 100), 100)\nplot(r.size())',
+      'PineCoders/VisibleChart/5': 'plot(lib.barIsVisible() ? 1 : 0)\nplot(lib.bars())\nplot(nz(lib.avg(close)))',
+      'PineCoders/Time/5': 'plot(lib.timeFrom(1, "days") - time)\nplot(lib.secondsSince(close > open, barstate.isnew))',
+      'PineCoders/Strings/2': 'plot(str.length(lib.leftOf("a,b,c", ",")))\nplot(str.length(lib.rightOf("a,b,c", ",", 1)))',
+      'PineCoders/ConditionalAverages/2': 'plot(lib.avgWhen(close, close > open))\nplot(nz(lib.avgWhenLast(close, close > open, 5)))',
+      'Trendoscope/utils/6': 'plot(str.length(lib.timer(time - 60000, time)))\nlbl = lib.getConsolidatedLabel(array.from(true, false), array.from("a", "b"))\nplot(str.length(lbl))',
+      'Trendoscope/ZigzagLite/4': 'var zz = lib.Zigzag.new(5, 20, 0)\nzz.calculate()\nplot(zz.zigzagPivots.size())\nplot(zz.length)',
+      'Trendoscope/ZigzagTypes/5': 'p = lib.Pivot.new(dr.Point.new(close, bar_index, time), 1)\nplot(p.point.price)\nplot(p.dir)',
+      'Trendoscope/enhanced_ta/14': 'plot(lib.ma(close, "ema", 10))\n[o, ob, os] = lib.oscillator("rsi", 14)\nplot(o)',
+      'Trendoscope/arrays/2': 'var a = array.new<float>()\na.push(close, 10)\nplot(a.size())\nplot(a.isEmpty() ? 0 : 1)',
+      'Trendoscope/Zigzag/11': 'var zz = lib.Zigzag.new(5, 20, 0)\nzz.calculate()\nplot(zz.zigzagPivots.size())',
+      'jdehorty/MLExtensions/3': 'plot(lib.n_rsi(close, 14, 1))\nplot(lib.tanh(close / 100))\nplot(lib.normalize(close, 90, 130))',
+      'jdehorty/KernelFunctions/2': 'plot(lib.rationalQuadratic(close, 8, 8., 25))\nplot(lib.gaussian(close, 16, 25))',
+      'loxx/loxxexpandedsourcetypes/4': 'plot(lib.rclose())\nplot(lib.haclose(close))\nplot(lib.rtypical())',
+      'RicardoSantos/MathOperator/2': 'plot(lib.add(close, 1.0))\nplot(close.multiply(2.0))',
+      'RicardoSantos/ArrayExtension/3': 'var a = array.from(3.0, 1.0, 2.0)\n[idx, sorted] = lib.sort_indices(a)\nplot(idx.get(0))\nplot(sorted.get(0))',
+      'RicardoSantos/ArrayGenerate/1': 'plot(lib.sequence_int(0, 5).size())\nplot(lib.sequence_float(0, 1, 0.25).size())',
+      'RicardoSantos/MathConstants/1': 'plot(lib.Pi())\nplot(lib.GoldenRatio())',
+      'RicardoSantos/DebugConsole/1': 'var [tbl, cons] = lib.init(5)\nlib.queue(cons, "line " + str.tostring(bar_index))\nplot(cons.size())',
+      'ZenAndTheArtOfTrading/ZenLibrary/12': 'plot(lib.truncate(close, 2))\nplot(lib.getPctChange(close, close[10], 10))\nplot(lib.bullFib(low, high))',
+      'HeWhoMustNotBeNamed/arrayutils/17': 'var a = array.new<float>()\nlib.push(a, close, 5)\nplot(a.size())\nplot(lib.sma(a))',
+      'HeWhoMustNotBeNamed/DrawingTypes/2': 'p = lib.Point.new(close, bar_index, time)\nplot(p.price)\nplot(p.bar)',
+    }
+    const fails = []
+    let n = 0
+    for (const e of index) {
+      let step = 'parse'
+      try {
+        parse(libs[e.path])
+        step = 'link'
+        const one = `indicator("c")\nimport ${e.path} as lib\nplot(close)`
+        L.linkProgram(parse(one), libs)
+        step = 'consume'
+        const body = CONSUMERS[e.path]
+        if (!body) {
+          fails.push(e.path + ': no consumer snippet in test-engines.mjs')
+          continue
+        }
+        // Nested imports a consumer may lean on (ZigzagTypes builds on DrawingTypes' Point).
+        const extra = e.path === 'Trendoscope/ZigzagTypes/5' ? 'import HeWhoMustNotBeNamed/DrawingTypes/2 as dr\n' : ''
+        const r = runPine(`//@version=5\nindicator("c")\n${extra}import ${e.path} as lib\n${body}`, c, {}, { libraries: libs, maxMs: 20_000 })
+        if (!r.plots.length) fails.push(e.path + ': consumer plotted nothing')
+        for (const p of r.plots) {
+          const last = p.values[p.values.length - 1]
+          if (!Number.isFinite(last)) fails.push(`${e.path}: plot '${p.title}' ends na`)
+        }
+        n++
+      } catch (err) {
+        fails.push(`${e.path} [${step}] ${err && err.message ? err.message : err}`)
+      }
+    }
+    ok('pine corpus: every library parses, links and runs its consumer (' + n + '/' + index.length + ')', fails.length === 0, fails)
+  }
 }
 
 // ------------------------------------------------- pine: language parity
