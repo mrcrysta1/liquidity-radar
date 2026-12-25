@@ -2694,6 +2694,137 @@ if barstate.islast
   )
 }
 
+// ------------------------------------------------- pine: drawings round 2 + str formats
+// table.merge_cells spans, polyline curved/filled, text font family / wrap /
+// formatting setters, chart.point setters, and str.tostring / str.format
+// number patterns (grouping, zero padding, negative sub-pattern, currency).
+{
+  const { runPine } = await import(src('features/charts/pine/runtime.ts'))
+  const { catmullRom } = await import(src('features/charts/pine/drawings.ts'))
+  const c = Array.from({ length: 120 }, (_, i) => {
+    const o = 100 + Math.sin(i / 7) * 10
+    const cl = o + Math.cos(i / 3) * 2
+    return { t: 1_700_000_000_000 + i * 900_000, o, h: Math.max(o, cl) + 1, l: Math.min(o, cl) - 1, c: cl, v: 100 }
+  })
+  const run = (s) => runPine('//@version=5\n' + s, c, {}, { period: '15' })
+  const lastOf = (r, i = 0) => r.plots[i].values[r.plots[i].values.length - 1]
+  const throws = (fn) => {
+    try {
+      fn()
+      return null
+    } catch (e) {
+      return e
+    }
+  }
+
+  // merge_cells: a header spanning three columns above two data rows, plus a 2-row span.
+  const rt = run(`indicator("t")
+var t = table.new(position.top_right, 3, 3)
+if barstate.islast
+    table.cell(t, 0, 0, "Header", text_formatting = text.format_bold, text_font_family = font.family_monospace)
+    table.merge_cells(t, 0, 0, 2, 0)
+    table.cell(t, 0, 1, "a")
+    table.cell(t, 1, 1, "b")
+    table.cell(t, 2, 1, "c")
+    table.cell(t, 0, 2, "d", text_formatting = text.format_bold + text.format_italic)
+    table.merge_cells(t, 1, 1, 2, 2)
+plot(close)`)
+  const tb = rt.drawings.tables[0]
+  eq('pine draw2: merged header spans the three columns', [tb.rows, tb.columns, tb.cells[0][0].colspan, tb.cells[0][0].rowspan, tb.cells[0][0].text], [3, 3, 3, 1, 'Header'])
+  eq('pine draw2: covered cells are marked, not rendered', [tb.cells[0][1].covered, tb.cells[0][2].covered, tb.cells[1][2].covered, tb.cells[2][1].covered, tb.cells[2][2].covered], [true, true, true, true, true])
+  eq('pine draw2: a 2×2 span keeps its own text and size', [tb.cells[1][1].text, tb.cells[1][1].colspan, tb.cells[1][1].rowspan, tb.cells[1][0].covered, tb.cells[1][0].text], ['b', 2, 2, undefined, 'a'])
+  eq('pine draw2: cell font family and formatting flags', [tb.cells[0][0].font, tb.cells[0][0].formatting, tb.cells[2][0].formatting], ['monospace', 'bold', 'bolditalic'])
+  eq('pine draw2: merge ranges may not overlap', /overlap/.test(throws(() => run('indicator("o")\nvar t = table.new(position.top_right, 3, 3)\ntable.merge_cells(t, 0, 0, 1, 0)\ntable.merge_cells(t, 1, 0, 2, 0)'))?.message || ''), true)
+  // A span over rows no cell was set in still keeps those rows (rowspan needs them).
+  const rt2 = run('indicator("t2")\nvar t = table.new(position.top_right, 2, 3)\nif barstate.islast\n    table.cell(t, 0, 0, "x")\n    table.merge_cells(t, 0, 0, 0, 2)\n    table.cell(t, 1, 0, "y")\nplot(1)')
+  eq('pine draw2: rowspan keeps otherwise-empty rows', [rt2.drawings.tables[0].rows, rt2.drawings.tables[0].cells[0][0].rowspan], [3, 3])
+
+  // polyline: curved, closed and filled — the runtime hands the renderer the points.
+  const rp = run(`indicator("p", overlay = true)
+if barstate.islast
+    pts = array.new<chart.point>()
+    array.push(pts, chart.point.from_index(bar_index - 30, low))
+    array.push(pts, chart.point.from_index(bar_index - 20, high + 5))
+    array.push(pts, chart.point.from_index(bar_index - 10, low - 2))
+    array.push(pts, chart.point.from_index(bar_index, high))
+    polyline.new(pts, curved = true, closed = true, line_color = color.red, fill_color = color.new(color.red, 80), line_width = 2)
+    polyline.new(pts, false, false, xloc.bar_index, color.blue)
+plot(close)`)
+  const pl = rp.drawings.polylines
+  eq('pine draw2: polylines carry curved / closed / fill', [pl.length, pl[0].curved, pl[0].closed, pl[0].fill !== '', pl[0].pts.length, pl[0].width, pl[1].curved, pl[1].closed, pl[1].fill], [2, true, true, true, 4, 2, false, false, ''])
+  eq('pine draw2: polyline points are times over the bars', pl[0].pts.map((p) => p.t), [c[89].t, c[99].t, c[109].t, c[119].t])
+  eq('pine draw2: no stray line segments, no warnings', [rp.drawings.lines.length, rp.warnings], [0, []])
+  const sq = [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 10 }, { x: 0, y: 10 }]
+  const open = catmullRom(sq, 8, false)
+  const closed = catmullRom(sq, 8, true)
+  eq('pine draw2: open curve has (n-1)·steps+1 points through the controls', [open.length, open[0], open[8], open[16], open[24]], [25, sq[0], sq[1], sq[2], sq[3]])
+  eq('pine draw2: closed curve wraps around and ends where it starts', [closed.length, closed[32], closed[24]], [33, sq[0], sq[3]])
+  ok('pine draw2: the curve bulges between control points', open[4].y < 0 && open[4].x > 0 && open[4].x < 10, open[4])
+  eq('pine draw2: two points are not curved', catmullRom(sq.slice(0, 2), 8, false), sq.slice(0, 2))
+
+  // label / box text setters, chart.point setters, box corners, linefill colour.
+  const rl = run(`indicator("l", overlay = true)
+var label lb = na
+var box bx = na
+var line ln = na
+var linefill lf = na
+if barstate.isfirst
+    lb := label.new(bar_index, close, "hi", text_font_family = font.family_monospace)
+    bx := box.new(bar_index, high, bar_index + 5, low, text = "a long sentence that wraps")
+    ln := line.new(bar_index, close, bar_index + 1, close)
+    l2 = line.new(bar_index, close, bar_index + 1, close + 1)
+    lf := linefill.new(ln, l2, color.red)
+if barstate.islast
+    label.set_text_formatting(lb, text.format_italic)
+    label.set_textalign(lb, text.align_left)
+    box.set_text_wrap(bx, text.wrap_auto)
+    box.set_text_font_family(bx, font.family_monospace)
+    box.set_text_formatting(bx, text.format_bold)
+    box.set_lefttop(bx, bar_index - 10, high + 1)
+    box.set_rightbottom(bx, bar_index, low - 1)
+    line.set_first_point(ln, chart.point.from_index(bar_index - 5, 50))
+    line.set_second_point(ln, chart.point.from_index(bar_index, 60))
+    linefill.set_color(lf, color.rgb(0, 0, 255))
+plot(close)`)
+  const d = rl.drawings
+  eq('pine draw2: label font / formatting / align setters', [d.labels[0].font, d.labels[0].formatting, d.labels[0].textalign], ['monospace', 'italic', 'left'])
+  eq('pine draw2: box wrap / font / formatting setters', [d.boxes[0].text_wrap, d.boxes[0].font, d.boxes[0].formatting], ['auto', 'monospace', 'bold'])
+  eq('pine draw2: box.set_lefttop / set_rightbottom move the corners', [d.boxes[0].t1, d.boxes[0].t2, d.boxes[0].top > d.boxes[0].bottom], [c[109].t, c[119].t, true])
+  eq('pine draw2: line.set_first_point / set_second_point', [d.lines[0].t1, d.lines[0].y1, d.lines[0].t2, d.lines[0].y2], [c[114].t, 50, c[119].t, 60])
+  eq('pine draw2: linefill.set_color updates the fill', [d.linefills.length, /0, ?0, ?255|#0000ff/i.test(d.linefills[0].color)], [1, true])
+  eq('pine draw2: no warnings for the new setters', rl.warnings, [])
+
+  // str.tostring / str.format number patterns.
+  const rs = run(`indicator("s")
+s1 = str.tostring(1234567.891, "#,###.##")
+s2 = str.tostring(5, "0.00")
+s3 = str.tostring(7.5, "00.0")
+s4 = str.tostring(-3.14159, "#.##;(#.##)")
+s5 = str.tostring(3.14159, "#.##;(#.##)")
+s6 = str.tostring(0.256, "#.#%")
+s7 = str.format("{0,number,currency}|{1,number,percent}", 1234.5, 0.256)
+s8 = str.tostring(-1234.5, "#,##0.0")
+s9 = str.tostring(-0.001, "#.##")
+s10 = str.tostring(0.5, "#.##")
+s11 = str.tostring(1234, "#,###")
+s12 = str.tostring(12.3456, format.percent)
+s13 = str.tostring(42, "$#.00")
+plot(s1 == "1,234,567.89" ? 1 : 0)
+plot(s2 == "5.00" and s3 == "07.5" ? 1 : 0)
+plot(s4 == "(3.14)" and s5 == "3.14" ? 1 : 0)
+plot(s6 == "25.6%" ? 1 : 0)
+plot(s7 == "1,234.50|26%" ? 1 : 0)
+plot(s8 == "-1,234.5" and s9 == "0" and s10 == "0.5" ? 1 : 0)
+plot(s11 == "1,234" and s12 == "12.35%" and s13 == "$42.00" ? 1 : 0)`)
+  eq('pine fmt: "#,###.##" groups thousands', lastOf(rs, 0), 1)
+  eq('pine fmt: "0.00" / "00.0" zero-pad', lastOf(rs, 1), 1)
+  eq('pine fmt: "#.##;(#.##)" negative sub-pattern', lastOf(rs, 2), 1)
+  eq('pine fmt: "#.#%" scales by 100', lastOf(rs, 3), 1)
+  eq('pine fmt: str.format currency / percent styles', lastOf(rs, 4), 1)
+  eq('pine fmt: grouping keeps the sign; a rounded zero has none', lastOf(rs, 5), 1)
+  eq('pine fmt: integer grouping, format.percent, literal prefix', lastOf(rs, 6), 1)
+}
+
 // ------------------------------------------------- pine: TradingView libraries
 // `import Author/Library/N as alias`: library sources come from the page
 // (stubbed here), are linked in front of the script, and their functions,
@@ -2830,10 +2961,11 @@ if barstate.islast
     polyline.new(array.from(a, z, chart.point.from_index(bar_index - 5, close)), line_color = color.blue)`,
     c,
   )
+  // the polyline is its own drawing (3 points), not flattened into line segments
   eq(
-    'pine lib: chart.point line/label and polyline segments',
-    [rd.drawings?.lines.length, rd.drawings?.labels.length, rd.drawings?.labels[0].text, rd.warnings],
-    [3, 1, 'Z', []],
+    'pine lib: chart.point line/label and polyline points',
+    [rd.drawings?.lines.length, rd.drawings?.polylines?.[0].pts.length, rd.drawings?.labels.length, rd.drawings?.labels[0].text, rd.warnings],
+    [1, 3, 1, 'Z', []],
   )
 
   // Inline inputs titled '' each keep their own value.
@@ -5958,6 +6090,7 @@ plot(str.format_time(t, "EEE d MMMM h:mm a") == "Tue 5 March 2:07 PM" ? 1 : 0)`)
 // ---- round 3: alerts — conditions (AND), drawings, Pine, frequency, webhook ----
 {
   const C = await import(src('features/alerts/conditions.ts'))
+  const X = await import(src('features/alerts/condExtras.ts'))
   const R = await import(src('features/alerts/rules.ts'))
   const k = (t, c, extra = {}) => ({ t, o: c, h: c, l: c, c, v: 1, ...extra })
   const bars = [k(0, 10), k(1, 11), k(2, 13)]
@@ -5973,11 +6106,11 @@ plot(str.format_time(t, "EEE d MMMM h:mm a") == "Tue 5 March 2:07 PM" ? 1 : 0)`)
   eq('cond line: extended both ways', C.linePriceAt({ ...seg, span: 'extended' }, -1), 8)
   eq('cond line: level', C.linePriceAt({ t1: 0, p1: 5, t2: 0, p2: 5, span: 'level' }, 99), 5)
   // Drawings: chart seconds become candle ms; a parallel channel gives both sides.
-  const ch = C.drawingLines({ type: 'parallel', points: [{ time: 0, price: 10 }, { time: 2, price: 14 }, { time: 1, price: 15 }] })
+  const ch = X.drawingLines({ type: 'parallel', points: [{ time: 0, price: 10 }, { time: 2, price: 14 }, { time: 1, price: 15 }] })
   eq('cond drawing: channel has two sides', ch.map((x) => x.label), ['Channel bottom', 'Channel top'])
   eq('cond drawing: channel top offset by the third point', C.linePriceAt(ch[1].line, 1000), 15)
-  eq('cond drawing: hline is a level everywhere', C.drawingLines({ type: 'hline', points: [{ time: 50, price: 7 }] })[0].line.span, 'level')
-  eq('cond drawing: vline offers nothing', C.drawingLines({ type: 'vline', points: [{ time: 1, price: 1 }] }).length, 0)
+  eq('cond drawing: hline is a level everywhere', X.drawingLines({ type: 'hline', points: [{ time: 50, price: 7 }] })[0].line.span, 'level')
+  eq('cond drawing: vline offers nothing', X.drawingLines({ type: 'vline', points: [{ time: 1, price: 1 }] }).length, 0)
   // Operators.
   eq('cond: crossing up a value', C.evalCond({ a: close, op: 'cross_up', b: val(12) }, ctx(), 2), true)
   eq('cond: no cross on the first bar', C.evalCond({ a: close, op: 'cross', b: val(5) }, ctx(), 0), false)
@@ -6035,6 +6168,27 @@ plot(str.format_time(t, "EEE d MMMM h:mm a") == "Tue 5 March 2:07 PM" ? 1 : 0)`)
   eq('watchlist technical: only matching symbols', wt.matched, ['A'])
   // Message templates and webhook URLs.
   eq('template: placeholders filled, unknown kept', C.fillTemplate('{{ticker}} {{ close }} {{interval}} {{nope}}', { ticker: 'BTCUSDT', close: '1.5', interval: '1h' }), 'BTCUSDT 1.5 1h {{nope}}')
+  // TradingView's dotted / plot placeholders (templateVars builds them; the worker uses the same two functions).
+  const tv = C.templateVars({ ticker: 'ETHUSDT', exchange: 'BINANCE', interval: '1h', now: 0, bar: k(0, 10, { v: 3 }), plots: [{ title: 'Fast MA', value: 12.5 }], fill: { bar: 0, t: 0, action: 'buy', contracts: 2, price: 10, id: 'L', comment: '', alertMessage: '', positionSize: 2, marketPosition: 'long', prevMarketPosition: 'flat', kind: 'entry' } })
+  eq('template: dotted and plot placeholders', C.fillTemplate('{{syminfo.basecurrency}} {{plot_0}} {{plot("fast ma")}} {{volume}} {{strategy.order.action}} {{strategy.market_position}}', tv), 'ETH 12.5 12.5 3 buy long')
+  // Pine alert() calls on the last two bars, with freq=, and a strategy's alert_message= on its fills.
+  const { runPine: rp } = await import(src('features/charts/pine/runtime.ts'))
+  const abars = Array.from({ length: 10 }, (_, i) => k(i * 60000, 10 + (i % 2), { o: 10, h: 12, l: 9 }))
+  const ar = rp('indicator("a")\nif close > open\n    alert("up", alert.freq_once_per_bar_close)\nplot(close)', abars, {}, { ticker: 'X', period: '1' })
+  eq('pine alert(): calls of the last two bars recorded with freq', (ar.alerts || []).map((x) => [x.bar, x.freq]), [[9, 'once_per_bar_close']])
+  eq('pine alert(): the log pane still gets the live bar only', ar.logs.filter((l) => l.level === 'alert').length, 1)
+  const sr = rp('strategy("s")\nif bar_index == 2\n    strategy.entry("L", strategy.long, alert_message="in")\nif bar_index == 5\n    strategy.close("L", alert_message="out")', abars, {}, { ticker: 'X', period: '1' })
+  eq('strategy: alert_message kept on the trade', [sr.strategy.trades[0].entryAlertMessage, sr.strategy.trades[0].exitAlertMessage], ['in', 'out'])
+  const fills = X.strategyFills(sr.strategy.trades)
+  eq('strategy fills: entry then exit, position carried', fills.map((f) => [f.bar, f.action, f.marketPosition, f.alertMessage]), [[3, 'buy', 'long', 'in'], [6, 'sell', 'flat', 'out']])
+  eq('cond drawing: fib levels, rectangle edges, range, pitchfork median', [
+    X.drawingLines({ type: 'fibretr', points: [{ time: 0, price: 0 }, { time: 1, price: 100 }] }).length,
+    X.drawingLines({ type: 'rect', points: [{ time: 0, price: 1 }, { time: 1, price: 2 }] }).map((x) => x.label),
+    X.drawingLines({ type: 'pricerange', points: [{ time: 0, price: 1 }, { time: 1, price: 2 }] }).length,
+    C.linePriceAt(X.drawingLines({ type: 'pitchfork', points: [{ time: 0, price: 0 }, { time: 2, price: 20 }, { time: 4, price: 0 }] })[0].line, 6000),
+  ], [7, ['Rectangle top', 'Rectangle bottom'], 2, 20])
+  const sf = R.stepRule({ ...base, cooldownMin: 0 }, true, 1000, ['f1'])
+  eq('strategy fill rule: first look remembers, a new fill key fires, a known one does not', [sf.fire, R.stepRule(sf.next, true, 2000, ['f1', 'f2']).fire, R.stepRule(sf.next, true, 2000, ['f1']).fire], [false, true, false])
   eq('webhook url: https host ok', C.validWebhookUrl(' https://hooks.example.com/x '), 'https://hooks.example.com/x')
   eq('webhook url: http, IP, localhost, credentials refused', ['http://a.com', 'https://10.0.0.1/x', 'https://localhost/x', 'https://u:p@a.com'].map(C.validWebhookUrl), [null, null, null, null])
   const W = await import(pathToFileURL(resolve(__dirname, '..', 'api', 'alert-webhook.mjs')).href)
@@ -6042,6 +6196,9 @@ plot(str.format_time(t, "EEE d MMMM h:mm a") == "Tue 5 March 2:07 PM" ? 1 : 0)`)
   eq('relay: public addresses', ['8.8.8.8', '1.1.1.1', '2606:4700::1111'].some(W.isPrivateAddress), false)
   eq('relay: target checks', ['https://a.example.com/h', 'https://a.example.com:8443/h', 'https://1.2.3.4/h', 'https://x.internal/h'].map((u) => !!W.webhookTarget(u)), [true, false, false, false])
   eq('relay: JSON messages go out as JSON', [W.messageType('{"a":1}'), W.messageType('BTC up')], ['application/json', 'text/plain; charset=utf-8'])
+  eq('relay: a placeholder payload rides along as JSON; a JSON message is sent as written; junk values dropped',
+    [W.outgoing('BTC up', { ticker: 'BTCUSDT', 'strategy.order.action': 'buy', bad: { x: 1 } }), W.outgoing('{"a":1}', { ticker: 'X' }), W.outgoing('plain', undefined)],
+    [{ body: '{"message":"BTC up","ticker":"BTCUSDT","strategy.order.action":"buy"}', type: 'application/json' }, { body: '{"a":1}', type: 'application/json' }, { body: 'plain', type: 'text/plain; charset=utf-8' }])
 }
 
 // ---- r3-indicators: zigzag, auto fib, patterns, new indicators, style, templates ----
@@ -6550,7 +6707,87 @@ if bar_index == 0
     strategy.entry("L", strategy.long, qty=10)
 plot(close)`, [flat(0, 10), flat(1, 10), flat(2, 8), flat(3, 9)]).strategy
   eq('strategy: no margin call while equity covers the margin', mg.summary.marginCalls, 0)
-  eq('strategy: margin call closes the position at the bar close', [tr(mgR), mgR.summary.marginCalls], [[['L', 'Margin call', 10, 10, 8, -20, false]], 1])
+  // TradingView's stepwise rule: close 8 → equity 30, margin 40, available −10,
+  // loss −20, cover trunc(20 / 8) = 2 → 4 × 2 = 8 contracts close; 2 stay open.
+  eq('strategy: margin call closes 4× the shortfall at the bar close', [tr(mgR), mgR.summary.marginCalls], [[['L', 'Margin call', 8, 10, 8, -16, false], ['L', null, 2, 10, null, -2, true]], 1])
+  eq('strategy: equity after the partial margin call', mgR.equity, [50, 50, 30, 32])
+  const mgAllR = runPine(`strategy("m", initial_capital=50, margin_long=50)
+if bar_index == 0
+    strategy.entry("L", strategy.long, qty=10)
+plot(close)`, [flat(0, 10), flat(1, 10), flat(2, 5)]).strategy
+  eq('strategy: margin call takes the whole position when 4× the cover exceeds it', tr(mgAllR), [['L', 'Margin call', 10, 10, 5, -50, false]])
+  const mgStep = runPine(`strategy("m", initial_capital=50, margin_long=50)
+if bar_index == 0
+    strategy.entry("L", strategy.long, qty=10)
+plot(close)`, [flat(0, 10), flat(1, 10), flat(2, 9.95)]).strategy
+  eq('strategy: a margin call closes at least one contract', [mgStep.trades[0].qty, mgStep.trades[1].qty], [1, 9])
+  // margin_liquidation_price: long (avg·q − cash) / (q(1 − r)) = (100 − 80) / 5 = 4; short (cash + avg·q) / (q(1 + r)) = 180 / 15 = 12.
+  const liqBars = [flat(0, 10), flat(1, 10), flat(2, 10)]
+  const liqL = runPine(`strategy("m", initial_capital=80, margin_long=50)
+if bar_index == 0
+    strategy.entry("L", strategy.long, qty=10)
+plot(strategy.margin_liquidation_price)
+plot(strategy.opentrades.capital_held)
+plot(strategy.closedtrades.first_index)`, liqBars)
+  eq('strategy: margin_liquidation_price for a long, na before the position', liqL.plots[0].values, [null, 4, 4])
+  eq('strategy: opentrades.capital_held is the margin share of the entry value; closedtrades.first_index 0', [liqL.plots[1].values, liqL.plots[2].values], [[0, 50, 50], [0, 0, 0]])
+  const liqS = runPine(`strategy("m", initial_capital=80, margin_short=50)
+if bar_index == 0
+    strategy.entry("S", strategy.short, qty=10)
+plot(strategy.margin_liquidation_price)`, liqBars)
+  eq('strategy: margin_liquidation_price for a short', lastOf(liqS.plots[0].values), 12)
+  // Capital 200 covers the 100 % margin of 10 × 10, so the position stays whole.
+  const liq100 = runPine(`strategy("m", initial_capital=200, margin_long=100)
+if bar_index == 0
+    strategy.entry("L", strategy.long, qty=10)
+plot(strategy.margin_liquidation_price)
+plot(strategy.opentrades.capital_held)`, liqBars)
+  eq('strategy: margin_liquidation_price is na at 100 % margin; capital_held the full entry value', [lastOf(liq100.plots[0].values), lastOf(liq100.plots[1].values)], [null, 100])
+
+  // Live bar: orders on the forming bar wait for its close unless calc_on_every_tick.
+  const onLast = (head, opts) => strat(`if bar_index == last_bar_index
+    strategy.entry("L", strategy.long)`, steps, ', process_orders_on_close=true' + head, opts).trades.length
+  eq('strategy: an entry on the forming bar is held until the bar closes', [onLast('', {}), onLast('', { forming: true }), onLast(', calc_on_every_tick=true', { forming: true })], [1, 0, 1])
+  const every = (opts) => strat(`strategy.entry("L", strategy.long)
+if bar_index == last_bar_index
+    strategy.close("L")`, steps, ', process_orders_on_close=true', opts)
+  eq('strategy: entry every bar — the close on the forming bar waits, earlier bars fill', [tr(every({})), tr(every({ forming: true }))], [[['L', 'L', 1, 10, 13, 3, false]], [['L', null, 1, 10, null, 3, true]]])
+  const heldPrev = strat(`if bar_index == 2
+    strategy.entry("L", strategy.long)`, steps, '', { forming: true }).trades
+  eq('strategy: an order from the bar before still fills at the forming bar open', [heldPrev[0].entryBar, heldPrev[0].entryPrice], [3, 13])
+
+  // chart.is_*: from the chart style; a strategy on derived bars is warned.
+  const RT = await import(src('features/charts/pine/runtime.ts'))
+  const isStyle = (style) => {
+    const r = runPine('indicator("s")\nplot(chart.is_standard ? 1 : 0)\nplot(chart.is_heikinashi ? 1 : 0)\nplot(chart.is_renko ? 1 : 0)\nplot(chart.is_kagi ? 1 : 0)\nplot(chart.is_linebreak ? 1 : 0)\nplot(chart.is_pnf ? 1 : 0)\nplot(chart.is_range ? 1 : 0)', steps, {}, style ? { chartStyle: style } : {})
+    return r.plots.map((p) => lastOf(p.values))
+  }
+  eq('pine chart.is_*: standard by default and for hollow/line styles', [isStyle(''), isStyle('hollow'), isStyle('line')], [[1, 0, 0, 0, 0, 0, 0], [1, 0, 0, 0, 0, 0, 0], [1, 0, 0, 0, 0, 0, 0]])
+  eq('pine chart.is_*: heikin / renko / kagi / linebreak / pnf / range', [isStyle('heikin'), isStyle('renko'), isStyle('kagi'), isStyle('linebreak'), isStyle('pnf'), isStyle('range')], [[0, 1, 0, 0, 0, 0, 0], [0, 0, 1, 0, 0, 0, 0], [0, 0, 0, 1, 0, 0, 0], [0, 0, 0, 0, 1, 0, 0], [0, 0, 0, 0, 0, 1, 0], [0, 0, 0, 0, 0, 0, 1]])
+  const haStrat = runPine('strategy("h")\nplot(close)', steps, {}, { chartStyle: 'heikin' })
+  const stdStrat = runPine('strategy("h")\nplot(close)', steps, {}, { chartStyle: 'candle' })
+  eq('pine chart.is_*: a strategy on derived bars gets one warning, none on candles', [haStrat.warnings.length, /^Strategy on heikin bars/.test(haStrat.warnings[0]), stdStrat.warnings], [1, true, []])
+
+  // barstate.*: the forming last bar, the realtime start, isnew across tick re-runs.
+  RT.resetVarip()
+  const bsSrc = 'indicator("b")\nplot(barstate.isconfirmed ? 1 : 0)\nplot(barstate.isrealtime ? 1 : 0)\nplot(barstate.ishistory ? 1 : 0)\nplot(barstate.isnew ? 1 : 0)\nplot(barstate.islastconfirmedhistory ? 1 : 0)\nplot(barstate.islast ? 1 : 0)'
+  const bs = (bars, opts) => runPine(bsSrc, bars, {}, { ticker: 'X', period: '1', ...opts }).plots.map((p) => p.values)
+  const bs1 = bs(steps, {})
+  eq('pine barstate: closed last bar — confirmed everywhere, realtime/history split at the last bar', bs1, [[1, 1, 1, 1], [0, 0, 0, 1], [1, 1, 1, 0], [1, 1, 1, 1], [0, 0, 0, 1], [0, 0, 0, 1]])
+  const bs2 = bs(steps, { forming: true })
+  eq('pine barstate: forming last bar — not confirmed, not new on the re-run, islastconfirmedhistory one back', bs2, [[1, 1, 1, 0], [0, 0, 0, 1], [1, 1, 1, 0], [1, 1, 1, 0], [0, 0, 1, 0], [0, 0, 0, 1]])
+  const bs3 = bs(steps, { forming: true, liveFirstBar: 2 })
+  eq('pine barstate: realtime from liveFirstBar, history before it', [bs3[1], bs3[2]], [[0, 0, 1, 1], [1, 1, 0, 0]])
+  const bs4 = bs(steps.concat([flat(4, 14)]), { forming: true, liveFirstBar: 2 })
+  eq('pine barstate: a new last bar is new again; the bar before it is now confirmed', [bs4[3], bs4[0], bs4[4]], [[1, 1, 1, 1, 1], [1, 1, 1, 1, 0], [0, 0, 0, 1, 0]])
+  eq('pine barstate: another chart has its own bar-seen mark', bs(steps, { forming: true, ticker: 'Y' })[3], [1, 1, 1, 1])
+  RT.resetVarip()
+  eq('pine barstate: resetVarip forgets the bar-seen mark', bs(steps, { forming: true })[3], [1, 1, 1, 1])
+  eq('pine barstate: a security sub-run does not mark the bar', bs(steps, { forming: true, securityCtx: { key: 'k', captures: new Map() } })[3], [1, 1, 1, 1])
+
+  // indicator.ts live-edge helpers.
+  eq('pine live: liveFirstIndex by time', [P.liveFirstIndex([{ t: 0 }, { t: 1 }, { t: 2 }], 1), P.liveFirstIndex([{ t: 0 }, { t: 1 }, { t: 2 }], 5), P.liveFirstIndex([{ t: 0 }, { t: 1 }, { t: 2 }], 0), P.liveFirstIndex([], 0)], [1, 2, 0, -1])
+  eq('pine live: isForming while the close time is ahead of the clock', [P.isForming(100, 50, 140), P.isForming(100, 50, 150), P.isForming(100, 0, 0)], [true, false, false])
 
   // Summary extras and the trade list rows.
   eq('strategy: summary max run-up and contracts held', [px.summary.maxRunup, px.summary.maxContractsHeld], [12, 4])
@@ -7309,6 +7546,113 @@ plot(request.security("ETHUSDT", "60", ta.sma(close, 2)), "eth")`
   const e = r2.plots[2].values
   near('pine2: expression evaluated on the requested bars', e[7], (htf[0].c + htf[1].c) / 2, 1e-9)
   eq('pine2: no value before the requested series has one', e[3], null)
+
+  // ---- request.* data universe: TradingView spellings, ticker.* tags, lower TF, economic ----
+  {
+    const I = await import(src('constants/instruments.ts'))
+    const E = await import(src('features/charts/pine/economic.ts'))
+    const HA = await import(src('features/charts/series/heikinAshi.ts'))
+    const throws = (fn) => { try { fn(); return null } catch (err) { return err } }
+    eq('reqdata: TradingView spellings resolve to app symbols',
+      ['BINANCE:BTCUSDT', 'BTCUSDT.P', 'BTCUSDTPERP', 'BYBIT:BTCUSD', 'COINBASE:BTCUSD', 'BTCUSD', 'OANDA:XAUUSD', 'TVC:GOLD', 'FX:XAUUSD', 'TVC:DXY', 'SP:SPX', 'SPX500USD', 'TVC:SPX', 'NASDAQ:NDX', 'TVC:NDQ', 'FX_IDC:EURUSD', 'OANDA:EURGBP', 'NASDAQ:PLTR', 'CRYPTOCAP:BTC.D', 'ECONOMICS:USGDP', 'ethusdt'].map(S.normSymbol),
+      ['BTCUSDT', 'BTCUSDT', 'BTCUSDT', 'BTCUSDT', 'BTCUSDT', 'BTCUSDT', 'XAUUSD', 'XAUUSD', 'XAUUSD', 'DXY', 'SPX500', 'SPX500', 'SPX500', 'NAS100', 'NAS100', 'EURUSD', 'EURGBP', 'PLTR', 'CRYPTOCAP:BTC.D', 'ECONOMICS:USGDP', 'ETHUSDT'])
+    eq('reqdata: sources behind the spellings', ['BYBIT:ETHUSD', 'TVC:DXY', 'OANDA:EURGBP', 'CRYPTOCAP:TOTAL', 'ECONOMICS:USGDP'].map((x) => I.resolveTvSymbol(x).source), ['binance', 'yahoo', 'yahoo', 'cryptocap', 'economic'])
+    eq('reqdata: an FX pair / a listed stock is registered as a Yahoo instrument on the way through', [I.instrumentOf('EURGBP')?.yahoo, I.instrumentOf('PLTR')?.yahoo, I.instrumentOf('US10Y')?.yahoo ?? (I.resolveTvSymbol('TVC:US10Y'), I.instrumentOf('US10Y')?.yahoo)], ['EURGBP=X', 'PLTR', '^TNX'])
+    eq('reqdata: unknown spellings resolve to nothing', ['TVC:NOPE', 'CRYPTOCAP:', 'NASDAQ:', 'FOO:BAR BAZ'].map((x) => I.resolveTvSymbol(x)), [null, null, null, null])
+    // ticker.* tags round-trip and never change the fetched key.
+    const tagged = S.tagTicker('renko', 'BINANCE:BTCUSDT', ['ATR', '14'])
+    eq('reqdata: renko tag spelling', tagged, '@renko:BINANCE:BTCUSDT:ATR:14')
+    eq('reqdata: tag round-trip', S.parseTicker(tagged), { tag: { kind: 'renko', params: ['ATR', '14'] }, base: 'BINANCE:BTCUSDT' })
+    eq('reqdata: pnf tag keeps its four parameters', S.parseTicker(S.tagTicker('pnf', 'ETHUSDT', ['hl', 'Traditional', '5', '3'])).tag.params, ['hl', 'Traditional', '5', '3'])
+    eq('reqdata: a tagged symbol keys the plain bars', [S.securityKey(tagged, '60'), S.normSymbol(S.tagTicker('ha', 'BYBIT:ETHUSD'))], ['BTCUSDT|60', 'ETHUSDT'])
+    const haExpected = HA.heikinAshi(c)
+    const haDerived = S.deriveTicker({ kind: 'ha', params: [] }, c)
+    ok('reqdata: deriveTicker(ha) is the chart\'s Heikin Ashi builder', haDerived.every((b, i) => Math.abs(b.c - haExpected[i].c) < 1e-12 && Math.abs(b.o - haExpected[i].o) < 1e-12))
+    ok('reqdata: deriveTicker(renko/lb/kagi/pnf) build bars from the base candles', ['renko', 'lb', 'kagi', 'pnf'].every((kind) => S.deriveTicker(S.parseTicker(S.tagTicker(kind, 'X', ['ATR', '14', '3', '3'])).tag, c).length > 0))
+    const rt = runPine(`indicator("t")
+ha = request.security(ticker.heikinashi(syminfo.tickerid), timeframe.period, close)
+plot(ha, "ha")
+plot(ticker.new("BINANCE", "BTCUSDT") == "BINANCE:BTCUSDT" ? 1 : 0, "new")
+plot(ticker.standard(ticker.heikinashi("BINANCE:BTCUSDT")) == "BINANCE:BTCUSDT" ? 1 : 0, "std")
+plot(ticker.inherit("BYBIT:ETHUSDT", "SOLUSDT") == "BYBIT:SOLUSDT" ? 1 : 0, "inh")
+plot(ticker.modify(ticker.renko("ETHUSDT", "Traditional", 5), "0930-1600") == "@renko:ETHUSDT:Traditional:5" ? 1 : 0, "mod")
+plot(request.security("ETHUSDT", "60", close), "e1")
+plot(request.security("BYBIT:ETHUSD", "60", open), "e2")
+plot(request.security(ticker.heikinashi("ETHUSDT"), "60", close), "e3")`, c, {}, opt)
+    eq('reqdata: three spellings of one market ask for one base window', rt.securityNeeds.map((x) => x.key), ['ETHUSDT|60'])
+    eq('reqdata: the chart\'s own Heikin Ashi needs no fetch and matches the HA builder', [rt.securityNeeds.length, Math.abs(lastV(rt.plots[0]) - haExpected[c.length - 1].c) < 1e-9], [1, true])
+    eq('reqdata: ticker.new / standard / inherit / modify strings', [1, 2, 3, 4].map((i) => lastV(rt.plots[i])), [1, 1, 1, 1])
+    const rt2 = runPine('indicator("t")\nplot(request.security(ticker.heikinashi("ETHUSDT"), "60", close), "e3")\nplot(request.security("ETHUSDT", "60", close), "e1")', c, {}, { ...opt, security: { 'ETHUSDT|60': htf } })
+    const htfHa = HA.heikinAshi(htf)
+    // 120 × 15m chart bars end inside hourly bar 29 (the forming one is what the last chart bar sees).
+    eq('reqdata: a tagged request derives from the given base bars', [rt2.securityNeeds, lastV(rt2.plots[0]), lastV(rt2.plots[1])], [undefined, htfHa[29].c, htf[29].c])
+    // Failed feed: an empty list carrying the reason turns into a warning, not an endless wait.
+    const failed = S.failedBars('HTTP 404')
+    const rf = runPine('indicator("f")\nplot(request.security("ETHUSDT", "60", close))', c, {}, { ...opt, security: { 'ETHUSDT|60': failed } })
+    eq('reqdata: a failed fetch warns once and is not requested again', [rf.securityNeeds, rf.warnings.filter((w) => /could not be loaded \(HTTP 404\)/.test(w)).length], [undefined, 1])
+    // Unknown symbols are an error, not a silent na; ignore_invalid_symbol keeps na.
+    const eu = throws(() => runPine('indicator("u")\nplot(request.security("TVC:NOPE", "60", close))', c, {}, opt))
+    ok('reqdata: an unknown symbol is a clear error', eu && /symbol 'TVC:NOPE' not available \(sources: Binance/.test(eu.message), eu && eu.message)
+    const ri = runPine('indicator("u")\nplot(request.security("TVC:NOPE", "60", close, ignore_invalid_symbol = true))', c, {}, opt)
+    eq('reqdata: ignore_invalid_symbol keeps na', [ri.securityNeeds, lastV(ri.plots[0])], [undefined, null])
+    // request.financial & co: na with one warning.
+    const rfin = runPine('indicator("fin")\nplot(request.financial("NASDAQ:AAPL", "TOTAL_REVENUE", "FQ"))\nplot(request.dividends("NASDAQ:AAPL"))\nplot(request.earnings("NASDAQ:AAPL", "actual"))', c, {}, opt)
+    eq('reqdata: financial/dividends/earnings are na with one warning each', [rfin.plots.every((p) => p.values.every((v) => v == null)), rfin.warnings.filter((w) => /not available without TradingView data/.test(w)).length], [true, 3])
+    // request.security_lower_tf: intrabars grouped per chart bar; na where the window does not reach.
+    const intra = mk(180, 300_000, c[60].t)
+    const grp = S.groupIntrabars(c, intra)
+    eq('reqdata: intrabar bounds — none before the window, three 5m bars per 15m bar after', [S.intrabarRange(grp, 0), S.intrabarRange(grp, 59), S.intrabarRange(grp, 60), S.intrabarRange(grp, 119)], [[0, 0], [0, 0], [0, 3], [177, 180]])
+    const rl = runPine(`indicator("ltf")
+a = request.security_lower_tf(syminfo.tickerid, "5", close)
+n = -1
+first = 0.0
+s = 0.0
+if not na(a)
+    n := array.size(a)
+    first := array.get(a, 0)
+    s := array.sum(a)
+plot(n, "n")
+plot(first, "first")
+plot(s, "sum")`, c, {}, { ...opt, security: { 'BTCUSDT|5': intra } })
+    eq('reqdata: lower-tf arrays have one value per intrabar, na before the window', [rl.plots[0].values[0], rl.plots[0].values[59], rl.plots[0].values[60], lastV(rl.plots[0])], [-1, -1, 3, 3])
+    near('reqdata: the array holds the expression on each intrabar', lastV(rl.plots[1]), intra[177].c, 1e-9)
+    near('reqdata: array.sum over the three intrabars', lastV(rl.plots[2]), intra[177].c + intra[178].c + intra[179].c, 1e-9)
+    ok('reqdata: one warning about the window', rl.warnings.filter((w) => /cover the newest chart bars only/.test(w)).length === 1)
+    const rlNeed = runPine('indicator("ltf")\na = request.security_lower_tf("ETHUSDT", "1", close)\nplot(na(a) ? -1 : 1)', c, {}, opt)
+    eq('reqdata: lower-tf bars are requested like any other window', rlNeed.securityNeeds.map((x) => x.key), ['ETHUSDT|1'])
+    const el = throws(() => runPine('indicator("ltf")\na = request.security_lower_tf(syminfo.tickerid, "60", close)\nplot(1)', c, {}, opt))
+    ok('reqdata: a timeframe that is not lower is an error', el && /not lower than the chart/.test(el.message), el && el.message)
+    const rlIgn = runPine('indicator("ltf")\na = request.security_lower_tf(syminfo.tickerid, "60", close, ignore_invalid_timeframe = true)\nplot(na(a) ? 1 : 0)', c, {}, opt)
+    eq('reqdata: ignore_invalid_timeframe keeps na', lastV(rlIgn.plots[0]), 1)
+    // request.economic: FRED mapping, CSV parsing and forward-filled alignment.
+    eq('reqdata: TradingView fields map to FRED ids', [E.economicSeries('US', 'GDP').id, E.economicSeries('us', 'ur').id, E.economicSeries('US', 'IR').id, E.economicSeries('EU', 'IR').id, E.economicSeries('UK', 'CPI').id, E.economicSeries('US', 'NOPE')], ['GDP', 'UNRATE', 'FEDFUNDS', 'ECBDFR', 'GBRCPIALLMINMEI', null])
+    eq('reqdata: ECONOMICS symbols round-trip', [E.economicSymbol('US', 'UR'), E.parseEconomicSymbol('ECONOMICS:USUR').series.id, E.parseEconomicSymbol('FRED:DGS10').series.id, E.parseEconomicSymbol('ECONOMICS:ZZNOPE')], ['ECONOMICS:USUR', 'UNRATE', 'DGS10', null])
+    const csv = 'DATE,UNRATE\n2025-01-01,4.1\n2025-01-03,.\n2025-01-05,4.2\n'
+    const econBars = E.parseFredCsv(csv)
+    eq('reqdata: fredgraph.csv parses to dated bars, missing observations skipped', econBars.map((b) => [b.t, b.c]), [[Date.UTC(2025, 0, 1), 4.1], [Date.UTC(2025, 0, 5), 4.2]])
+    let seenUrl = ''
+    const fetched = await E.fetchEconomicBars('ECONOMICS:USUR', async (url) => { seenUrl = url; return csv })
+    eq('reqdata: the fetch goes to the keyless FRED CSV endpoint', [seenUrl, fetched.length], ['https://fred.stlouisfed.org/graph/fredgraph.csv?id=UNRATE', 2])
+    const daily = mk(10, 86_400_000, Date.UTC(2025, 0, 1))
+    const dOpt = { ticker: 'BTCUSDT', period: 'D' }
+    const re0 = runPine('indicator("e")\nplot(request.economic("US", "UR"))', daily, {}, dOpt)
+    eq('reqdata: economic data is requested as a daily ECONOMICS window', re0.securityNeeds.map((x) => x.key), ['ECONOMICS:USUR|D'])
+    const re = runPine('indicator("e")\nplot(request.economic("US", "UR"), "ff")\nplot(request.economic("US", "UR", gaps = true), "gaps")', daily, {}, { ...dOpt, security: { 'ECONOMICS:USUR|D': econBars } })
+    eq('reqdata: observations forward-fill from their date', re.plots[0].values, [4.1, 4.1, 4.1, 4.1, 4.2, 4.2, 4.2, 4.2, 4.2, 4.2])
+    eq('reqdata: gaps=true keeps only the bar an observation lands on', re.plots[1].values, [4.1, null, null, null, 4.2, null, null, null, null, null])
+    const ee = throws(() => runPine('indicator("e")\nplot(request.economic("US", "NOPE"))', daily, {}, dOpt))
+    ok('reqdata: an unmapped field is a clear error listing what FRED has', ee && /no data for US\/NOPE \(FRED series here for US: GDP/.test(ee.message), ee && ee.message)
+    eq('reqdata: ignore_invalid_symbol on economic keeps na', lastV(runPine('indicator("e")\nplot(request.economic("US", "NOPE", ignore_invalid_symbol = true))', daily, {}, dOpt).plots[0]), null)
+    // request.currency_rate: same currency 1, else a daily Yahoo FX window.
+    const rc = runPine('indicator("c")\nplot(request.currency_rate("EUR", "EUR"), "same")\nplot(request.currency_rate("EUR", "USD"), "eurusd")\nplot(request.currency_rate("XYZ", "USD", true), "bad")', daily, {}, dOpt)
+    eq('reqdata: currency_rate', [lastV(rc.plots[0]), rc.securityNeeds.map((x) => x.key), lastV(rc.plots[2])], [1, ['EURUSD|D'], null])
+    // CRYPTOCAP: CoinGecko's global figures, current value only.
+    eq('reqdata: CoinGecko global → CRYPTOCAP values', ['TOTAL', 'TOTAL2', 'TOTAL3', 'BTC.D', 'USDT.D'].map((k) => Math.round(S.cryptocapValue('CRYPTOCAP:' + k, { data: { total_market_cap: { usd: 1000 }, market_cap_percentage: { btc: 60, eth: 10, usdt: 5 } } }) * 1e6) / 1e6), [1000, 400, 300, 60, 5])
+    eq('reqdata: an unknown CRYPTOCAP field still resolves (it fails at fetch time with a warning)', I.resolveTvSymbol('CRYPTOCAP:STABLE.C')?.source, 'cryptocap')
+    const capBar = [{ t: daily[daily.length - 1].t, o: 60, h: 60, l: 60, c: 60, v: 0 }]
+    const rcap = runPine('indicator("d")\nplot(request.security("CRYPTOCAP:BTC.D", "D", close))', daily, {}, { ...dOpt, security: { 'CRYPTOCAP:BTC.D|D': capBar } })
+    eq('reqdata: dominance shows on the last bar only, with one warning', [lastV(rcap.plots[0]), rcap.plots[0].values[8], rcap.warnings.filter((w) => /current value only/.test(w)).length], [60, null, 1])
+  }
 
   // ---- page side: a script that only draws gets a carrier series ----
   const def = PI.pineLive({ uid: 'r4pi-bg', type: 'pine', script: 'indicator("bg", overlay=true)\nbgcolor(color.red)' }, c)

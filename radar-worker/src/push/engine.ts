@@ -11,7 +11,10 @@
 //   technical  rsi_above/below, ema_cross_up/down, macd_cross_up/down,
 //              close_above/below_sma, move_up/down_pct, tsc_long/short/any
 //   cond       TradingView-style conditions: indicator outputs, drawings'
-//              lines and Pine alertcondition()s (./pine builds the series)
+//              lines, Pine alertcondition()s, a script's alert() calls and a
+//              strategy's order fills (./pine builds the series); fills already
+//              reported are remembered in last_matched (sql/017), as watchlist
+//              symbols are — no further column is needed
 //   deriv      funding, open-interest change, long/short ratio (./deriv)
 //   watchlist  any_pct_24h_above/below, count_above_pct, any_technical over
 //              the user's synced favourites (./watch expands them)
@@ -38,12 +41,17 @@ import type { AlertRule } from '../../../liquidity-radar-react/src/features/aler
 import {
   condLookback,
   condText,
+  condUidsOf,
   evalConds,
   fillTemplate,
+  hasPineAlertCond,
   isExpired,
   judgedBar,
+  pineAlertsAt,
+  templateVars,
 } from '../../../liquidity-radar-react/src/features/alerts/conditions.ts'
-import type { CondCtx } from '../../../liquidity-radar-react/src/features/alerts/conditions.ts'
+import type { Bar, CondCtx, StrategyFill, TemplateInput } from '../../../liquidity-radar-react/src/features/alerts/conditions.ts'
+import { fillKeysFor, newFills, plotValuesAt } from '../../../liquidity-radar-react/src/features/alerts/condExtras.ts'
 import { derivText, evalDeriv } from '../../../liquidity-radar-react/src/features/alerts/derivRules.ts'
 import type { DerivData } from '../../../liquidity-radar-react/src/features/alerts/derivRules.ts'
 import { binancePerpOf, isInstrument } from '../../../liquidity-radar-react/src/constants/instruments.ts'
@@ -151,9 +159,9 @@ export function rulesFromSettings(raw: unknown): AlertRule[] {
 /** The candle interval key a technical rule needs, e.g. "BTCUSDT|spot|15m". */
 export const candleKey = (m: Market, tf: string) => m.symbol + '|' + m.market + '|' + tf
 
-/** Conditions rules read a Pine alertcondition(): judged on the last closed bar, always. */
+/** Conditions rules read a Pine alertcondition(), alert() call or strategy fill: judged on the last closed bar, always. */
 export const hasPineCond = (r: AlertRule): boolean =>
-  !!r.conds?.some((c) => [c.a, c.b, c.c].some((o) => o?.t === 'pine'))
+  !!r.conds?.some((c) => [c.a, c.b, c.c].some((o) => o?.t === 'pine')) || hasPineAlertCond(r.conds)
 
 /**
  * Everything a rule may be judged on this pass. A missing field means "not
@@ -220,6 +228,12 @@ export function judge(rule: AlertRule, data: JudgeData, prev: AlertState | null,
   let matched: string[] | undefined
   /** A Pine alertcondition()'s own message, used when the rule has none. */
   let pineMessage: string | undefined
+  /** Conditions rules: the judged bar, its plot values and the strategy's new fills (placeholders, default text). */
+  let bar: Bar | undefined
+  let plots: TemplateInput['plots']
+  let fills: StrategyFill[] = []
+  /** The script's alert() message(s) on the judged bar. */
+  let pineText = ''
   const sym = rule.sym || ''
   if (rule.kind === 'price') {
     const q = data.quote
@@ -264,9 +278,18 @@ export function judge(rule: AlertRule, data: JudgeData, prev: AlertState | null,
     const i = judgedBar(c.length, freqOf(rule) === 'close' || !!rule.onClose || hasPineCond(rule))
     hit = evalConds(conds, cd.ctx, i)
     barT = c[i]?.t
+    bar = c[i]
     price = c[c.length - 1].c
     pineMessage = cd.pineMessage
     detail = sym + ' ' + (rule.tf || '15m') + ' close $' + pfmt(price)
+    // Strategy fills: the keys of the fills seen are the "matched" set (stepRule: a new key is the edge).
+    matched = fillKeysFor(cd.ctx, conds, i)
+    if (matched) fills = newFills(cd.ctx, conds, i, prev?.last_matched ?? rule.lastMatched)
+    pineText = condUidsOf(conds, 'pine_alert')
+      .flatMap((u) => pineAlertsAt(cd.ctx, u, i).map((a) => a.message))
+      .filter(Boolean)
+      .join(' · ')
+    plots = plotValuesAt(cd.ctx, conds, i)
   } else if (rule.kind === 'deriv') {
     const dd = data.deriv
     if (!dd) return null
@@ -338,16 +361,23 @@ export function judge(rule: AlertRule, data: JudgeData, prev: AlertState | null,
   if (!st.fire) return { fire: false, title: '', body: '', state: base }
 
   const ticker = rule.sym || (matched && matched.length ? matched.join(',') : 'WATCHLIST')
-  const vars = {
+  // The newest fill speaks for a strategy alert; its alert_message= is the default text.
+  const fill = fills[fills.length - 1]
+  const vars = templateVars({
     ticker,
+    exchange: rule.sym && marketOf(rule.sym) ? 'BINANCE' : '',
     close: price != null ? (rule.kind === 'deriv' ? String(+price.toFixed(4)) : pfmt(price)) : undefined,
     interval: rule.tf || '',
-    time: iso(now),
-  }
+    now,
+    bar,
+    plots,
+    fill,
+  })
+  const script = pineText || fill?.alertMessage || pineMessage
   const body = rule.message
     ? fillTemplate(rule.message, vars)
-    : pineMessage
-      ? fillTemplate(pineMessage, vars)
+    : script
+      ? fillTemplate(script, vars)
       : title
         ? detail
         : (rule.kind === 'cond'

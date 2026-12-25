@@ -1,23 +1,26 @@
 // Vercel serverless relay for alert webhooks: POST /api/alert-webhook
-// { url, message } → POSTs `message` to the user's https URL, as TradingView
-// does (JSON content type when the message parses as JSON, plain text
-// otherwise).
+// { url, message, payload? } → POSTs `message` to the user's https URL, as
+// TradingView does (JSON content type when the message parses as JSON, plain
+// text otherwise). `payload` — the placeholders' values of a Pine / strategy
+// alert ({{strategy.order.action}}, {{plot_0}}, …) — goes out as JSON
+// `{ message, ...payload }` when the message is not JSON itself; a message
+// the user wrote as JSON is sent exactly as written.
 //
 // Why a relay: the browser cannot POST to arbitrary hosts (most webhook
 // receivers send no CORS headers), and a public relay must not become a way
 // into private networks, so the target is checked here — https only, no IP
 // literals, no credentials, and the host must resolve to public addresses.
 //
-// Alerts are evaluated in the browser (features/alerts), so a webhook only
-// fires while the app is open somewhere; there is no server-side alert engine.
+// Webhooks fire from the browser (features/alerts) only: the background
+// evaluator (radar-worker) sends pushes, not webhooks.
 import { lookup } from 'node:dns/promises'
 import { isIP } from 'node:net'
 import { clientIp, createRateLimiter, requestAllowed } from './chat.mjs'
 import { appCors } from './_cors.mjs'
 
 const TIMEOUT_MS = 5_000
-/** Request body cap (the message is capped at 500 chars client-side). */
-const MAX_BODY = 4 * 1024
+/** Request body cap (the message is capped at 500 chars client-side; a placeholder payload adds a few hundred). */
+const MAX_BODY = 8 * 1024
 const MAX_MESSAGE = 2000
 const MAX_URL = 500
 // A few alerts can fire together; a loop of them should not hammer anyone.
@@ -74,6 +77,26 @@ export function messageType(msg) {
   }
 }
 
+/** Longest placeholder payload relayed (keys and values are short strings). */
+const MAX_PAYLOAD = 2000
+
+/**
+ * What goes out: the message as written — or, with a placeholder payload and
+ * a message that is not JSON itself, a JSON object carrying both. Payload
+ * values are strings; anything else, or an oversized payload, is dropped.
+ */
+export function outgoing(message, payload) {
+  const type = messageType(message)
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload) || type === 'application/json') return { body: message, type }
+  const clean = {}
+  for (const [k, v] of Object.entries(payload)) {
+    if (typeof k === 'string' && k.length <= 60 && (typeof v === 'string' || typeof v === 'number')) clean[k] = String(v).slice(0, 200)
+  }
+  const body = JSON.stringify({ message, ...clean })
+  if (body.length > MAX_PAYLOAD + MAX_MESSAGE) return { body: message, type }
+  return { body, type: 'application/json' }
+}
+
 async function readBody(req) {
   if (req.body != null && typeof req.body === 'object' && !Buffer.isBuffer(req.body)) return req.body
   const raw = typeof req.body === 'string' || Buffer.isBuffer(req.body) ? String(req.body) : ''
@@ -115,11 +138,12 @@ export default async function handler(req, res) {
   } catch {
     return res.status(400).json({ error: 'Webhook host does not resolve' })
   }
+  const out = outgoing(message, body?.payload)
   try {
     const r = await fetch(u, {
       method: 'POST',
-      headers: { 'content-type': messageType(message), 'user-agent': 'LiquidityRadar-Alerts/1.0' },
-      body: message,
+      headers: { 'content-type': out.type, 'user-agent': 'LiquidityRadar-Alerts/1.0' },
+      body: out.body,
       redirect: 'manual',
       signal: AbortSignal.timeout(TIMEOUT_MS),
     })

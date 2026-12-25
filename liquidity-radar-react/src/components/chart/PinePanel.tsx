@@ -3,7 +3,7 @@
 // Save, the built-in examples, "My scripts", and beside the editor the Pine
 // Logs and the saved script's version history. Adapted from the Pro
 // terminal's IndicatorMenu editor tab.
-import { useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { PINE_EXAMPLES, PINE_TEMPLATE } from '../../features/charts/pine/examples'
 import type { PineExample } from '../../features/charts/pine/examples'
 import {
@@ -19,6 +19,7 @@ import {
   savedScripts,
   savedScriptsFull,
   subscribeSavedScripts,
+  toggleScriptFav,
 } from '../../features/charts/pine/scripts'
 import { deleteVersions, pushVersion } from '../../features/charts/pine/editor/versions'
 import { exportPine, importPine, openInNewChart, shareText } from '../../features/charts/pine/editor/files'
@@ -31,7 +32,8 @@ import { openStrategyTester } from './mountStrategyTester'
 import { CodeEditor } from './pine-editor/CodeEditor'
 import type { CodeEditorHandle, Problem } from './pine-editor/CodeEditor'
 import { PineLogs } from './pine-editor/PineLogs'
-import { VersionHistory } from './pine-editor/VersionHistory'
+// The History tab (diff view) is opened rarely: its own chunk keeps this one under budget.
+const VersionHistory = lazy(() => import('./pine-editor/VersionHistory').then((m) => ({ default: m.VersionHistory })))
 
 interface Msg {
   kind: 'ok' | 'err'
@@ -51,6 +53,21 @@ function groupExamples(list: PineExample[]): Array<[string, PineExample[]]> {
     else out.set(k, [x])
   }
   return [...out.entries()]
+}
+
+/** The favourite star, as drawn in the indicator catalogue (IndicatorPicker). */
+function Star({ on }: { on: boolean }) {
+  return (
+    <svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true">
+      <path
+        d="m12 3.2 2.7 5.6 6.1.8-4.5 4.2 1.1 6.1L12 17l-5.4 2.9 1.1-6.1-4.5-4.2 6.1-.8Z"
+        fill={on ? 'currentColor' : 'none'}
+        stroke="currentColor"
+        strokeWidth="1.6"
+        strokeLinejoin="round"
+      />
+    </svg>
+  )
 }
 
 /** "Line 12, col 4: msg" → a problem on that line. */
@@ -375,14 +392,16 @@ export function PinePanel({ store = mainIndicatorStore }: { store?: IndicatorSto
       ) : tab === 'logs' ? (
         <PineLogs script={title()} />
       ) : (
-        <VersionHistory
-          savedId={savedId && saved.some((s) => s.id === savedId) ? savedId : undefined}
-          current={code}
-          onRestore={(script) => {
-            load(script, name, { savedId, uid })
-            setMsg({ kind: 'ok', text: 'Restored the version into the editor — Save keeps it.' })
-          }}
-        />
+        <Suspense fallback={null}>
+          <VersionHistory
+            savedId={savedId && saved.some((s) => s.id === savedId) ? savedId : undefined}
+            current={code}
+            onRestore={(script) => {
+              load(script, name, { savedId, uid })
+              setMsg({ kind: 'ok', text: 'Restored the version into the editor — Save keeps it.' })
+            }}
+          />
+        </Suspense>
       )}
 
       <div className="pine-actions">
@@ -439,6 +458,17 @@ export function PinePanel({ store = mainIndicatorStore }: { store?: IndicatorSto
         <button type="button" className="pine-btn sm" onClick={() => void newChart()}>
           Open in new chart
         </button>
+        <button
+          type="button"
+          className="pine-btn sm"
+          title="4-space indentation, no trailing spaces (Shift+Alt+F)"
+          onClick={() => {
+            setTab('editor')
+            requestAnimationFrame(() => editor.current?.format())
+          }}
+        >
+          Format document
+        </button>
       </div>
 
       {msg ? (
@@ -466,7 +496,7 @@ export function PinePanel({ store = mainIndicatorStore }: { store?: IndicatorSto
           label/line/box/table, request.security (other intervals and Binance symbols, no lookahead),
           var, :=, x[n], if/switch (also as expressions), for/for…in/while, break/continue, functions,
           type + .new, methods, tuples, array.*, ta.*, math.*, color.*, str.*. Editor: Ctrl+Space
-          completes, Ctrl+/ comments, Ctrl+F finds, Ctrl+Enter adds / updates.
+          completes, Ctrl+/ comments, Ctrl+F finds, Shift+Alt+F formats, Ctrl+Enter adds / updates.
         </div>
       )}
 
@@ -481,6 +511,17 @@ export function PinePanel({ store = mainIndicatorStore }: { store?: IndicatorSto
         {saved.map((s) => (
           <div className={'ind-item' + (s.id === savedId ? ' pine-cur' : '')} key={s.id}>
             <div className="ind-item-row">
+              {/* Starred scripts list first and show in the Indicators tab's Favourites. */}
+              <button
+                type="button"
+                className={'ind-icon ind-fav pine-fav' + (s.fav ? ' on' : '')}
+                aria-pressed={s.fav}
+                title={s.fav ? 'Remove from favourites' : 'Add to favourites'}
+                aria-label={(s.fav ? 'Unstar ' : 'Star ') + s.name}
+                onClick={() => toggleScriptFav(s.id)}
+              >
+                <Star on={s.fav} />
+              </button>
               <span className="ind-item-name" title={s.name}>
                 {s.name}
               </span>

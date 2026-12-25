@@ -31,6 +31,74 @@ export function importsOf(src: string): string[] {
   return out
 }
 
+/** `import A/B/N [as alias]` lines with the alias each one binds (the library name by default). */
+export function importAliases(src: string): Array<{ alias: string; path: string }> {
+  const out: Array<{ alias: string; path: string }> = []
+  const re = /^[ \t]*import[ \t]+([A-Za-z_]\w*)\/([A-Za-z_]\w*)\/(\d+)(?:[ \t]+as[ \t]+([A-Za-z_]\w*))?/gm
+  for (const m of src.matchAll(re)) out.push({ alias: m[4] || m[2], path: m[1] + '/' + m[2] + '/' + m[3] })
+  return out
+}
+
+/** One thing a library exports, for the editor's autocomplete. */
+export interface LibraryExport {
+  name: string
+  kind: 'function' | 'method' | 'type' | 'enum'
+  /** The parameter list as written, whitespace collapsed ('' for a type/enum). */
+  params: string
+  /** The `// @function` / `// @type` description above it, when there is one. */
+  doc?: string
+}
+
+/**
+ * What a library source exports: `export f(…) =>`, `export method m(…) =>`,
+ * `export type T`, `export enum E`. A cheap regex pass over the text (no
+ * parse), so it also works on a half-typed or slightly broken library.
+ */
+export function exportsOf(src: string): LibraryExport[] {
+  const out: LibraryExport[] = []
+  const seen = new Set<string>()
+  const lines = src.split('\n')
+  /** The annotation (`// @function …`, `// @type …`) in the comment block right above `i`. */
+  const docAbove = (i: number): string | undefined => {
+    for (let k = i - 1; k >= 0 && k >= i - 12; k--) {
+      const t = lines[k].trim()
+      if (!t.startsWith('//')) break
+      const m = /^\/\/\s*@(?:function|type|enum|method)\s+(.+)$/.exec(t)
+      if (m) return m[1].trim().slice(0, 110)
+    }
+    return undefined
+  }
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]
+    if (!/^export\b/.test(line)) continue
+    const te = /^export\s+(?:type|enum)\s+([A-Za-z_]\w*)/.exec(line)
+    if (te) {
+      const kind = /^export\s+type/.test(line) ? 'type' : 'enum'
+      if (!seen.has(te[1])) {
+        seen.add(te[1])
+        out.push({ name: te[1], kind, params: '', doc: docAbove(i) })
+      }
+      continue
+    }
+    const fn = /^export\s+(method\s+)?([A-Za-z_]\w*)\s*\(/.exec(line)
+    if (!fn) continue
+    // the parameter list may run over several lines: read up to its `=>`
+    let text = line
+    for (let k = i + 1; k < lines.length && k < i + 40 && !/\)\s*=>/.test(text); k++) text += ' ' + lines[k]
+    const close = text.indexOf(')', fn[0].length)
+    if (close === -1) continue
+    const params = text
+      .slice(fn[0].length, close)
+      .replace(/\s+/g, ' ')
+      .trim()
+    const name = fn[2]
+    if (seen.has(name)) continue
+    seen.add(name)
+    out.push({ name, kind: fn[1] ? 'method' : 'function', params, doc: docAbove(i) })
+  }
+  return out
+}
+
 /** Thrown when an imported library's source is not at hand yet. */
 export class LibraryMissingError extends PineError {
   paths: string[]

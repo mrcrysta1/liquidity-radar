@@ -54,6 +54,35 @@ Entry format:
 - Part B (dashboard dedupe, design pass, indicator search, Pine library
   corpus) follows in its own PR.
 - Checks: see the PR (lint, tsc, engines, vitest, build, bundle, smoke, sweep).
+## 2026-12-25 — TradingView parity round 2 (request.* data, bar model, alerts, drawings, econ events)
+- Asked: "keep working" after round 1; "merge it to production when done".
+- Done (5 Fable agents, branch feature/tv-parity-3):
+  - request.*: TradingView symbol spellings (BINANCE:/BYBIT:/OANDA:/TVC:/SP:/
+    CRYPTOCAP:) resolve to app ids (Binance, Yahoo instruments, CoinGecko
+    global for BTC.D/TOTAL current value), ticker.new/modify/standard/
+    heikinashi/renko/linebreak/kagi/pointfigure, request.security_lower_tf
+    (intrabar arrays, feed-cap warning), request.economic via FRED (US 35
+    fields, EU/GB/JP 6), request.currency_rate via Yahoo; financial/
+    dividends/splits/earnings/quandl/seed = na + one warning. Worker
+    resolves the same symbols for alerts.
+  - Bar model: barstate.isconfirmed/isnew/isrealtime/ishistory/
+    islastconfirmedhistory correct on forming bars; chart.is_* from the
+    chart style and Pine receives derived bars on HA/renko/linebreak/kagi/
+    pnf; strategy orders on the forming bar wait for confirmation unless
+    calc_on_every_tick; TradingView stepwise margin calls +
+    strategy.margin_liquidation_price.
+  - Alerts: pine_alert (alert() with freq mapping) and strategy_fill rule
+    kinds, placeholders {{plot_N}} {{plot("x")}} {{strategy.order.*}}
+    {{exchange}}…, drawing alerts for fib/rectangle/price range/pitchfork,
+    worker judges the new kinds (no new SQL).
+  - Drawings/editor: table.merge_cells, curved/filled polylines, text
+    font/wrap/formatting, str.tostring patterns (#,###.##, zero-padded,
+    negative), autocomplete for imported library members and UDT fields,
+    intra-line version diff, Format document.
+  - Chart: economic events layer (ForexFactory feed, impact/currency
+    filters, hover card), Pine script favourites, Copy image / Copy link,
+    export watermark.
+- Checks: see the PR.
 
 ## 2026-12-24/25 — TradingView-Premium parity round 1 (chart + Pine)
 - Asked: "same to same TradingView Premium features in our price-action

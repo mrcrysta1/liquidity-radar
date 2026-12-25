@@ -8,6 +8,9 @@
 // No DOM, storage, network or clock: the runtime (./condRuntime) resolves the
 // series over candles and passes them in, so scripts/test-engines.mjs runs
 // this file directly under Node. Imports carry their extension for that.
+// Drawings' lines, Pine-run extracts (alert() calls, strategy fills, plot
+// values) and the fill-key / judged-bar helpers live in ./condExtras, which
+// only the modal and the cond-rule judging load.
 
 /** TradingView caps a multi-condition alert at five. */
 export const MAX_CONDS = 5
@@ -39,6 +42,10 @@ export type Operand =
   | { t: 'line'; line: LineGeom; label?: string }
   /** A Pine script's alertcondition(), by index with its title as a check. */
   | { t: 'pine'; uid: string; idx: number; title: string }
+  /** TradingView's "Any alert() function call" of a Pine script (op 'true'). */
+  | { t: 'pine_alert'; uid: string; label?: string }
+  /** A strategy's order fills (entry / exit / close), op 'true'. */
+  | { t: 'strategy_fill'; uid: string; label?: string }
 
 export type CondOp =
   | 'cross'
@@ -107,15 +114,53 @@ export interface Bar {
   v: number
 }
 
+/** alert(freq=) as the runtime records it (alert.freq_once_per_bar is the default). */
+export type PineAlertFreq = 'once_per_bar' | 'once_per_bar_close' | 'all'
+/** One alert() call a script made on a bar (pine/runtime PineResult.alerts). */
+export interface PineAlertCall {
+  bar: number
+  message: string
+  freq: PineAlertFreq
+}
+/** One order fill of a strategy, with the state TradingView's placeholders report. */
+export interface StrategyFill {
+  bar: number
+  t: number
+  /** Order side: an entry long / exit of a short is a buy. */
+  action: 'buy' | 'sell'
+  contracts: number
+  price: number
+  /** The order id: the entry id for an entry, the exit / close id for an exit. */
+  id: string
+  comment: string
+  alertMessage: string
+  /** Position (signed contracts) after and before this fill. */
+  positionSize: number
+  marketPosition: 'long' | 'short' | 'flat'
+  prevMarketPosition: 'long' | 'short' | 'flat'
+  /** 'entry' opened (part of) a trade, 'exit' closed (part of) one. */
+  kind: 'entry' | 'exit'
+}
+/** A plot's values, for the {{plot_N}} / {{plot("Title")}} placeholders. */
+export interface PlotSeries {
+  title: string
+  values: ReadonlyArray<number | null | undefined>
+}
+
 /**
  * Everything a condition can read, over one candle array. `outputs` is keyed
  * `uid.key` (indicator outputs computed over these candles); `pine` is keyed
- * by Pine instance uid, the alertconditions' per-bar values.
+ * by Pine instance uid, the alertconditions' per-bar values. `alerts`,
+ * `fills` and `plots` (also by Pine uid) feed the pine_alert / strategy_fill
+ * operands and the message placeholders; absent when no condition needs them.
  */
 export interface CondCtx {
   candles: Bar[]
   outputs: Record<string, ReadonlyArray<number | null | undefined>>
   pine: Record<string, Array<{ title: string; values: ReadonlyArray<boolean | null | undefined> }>>
+  alerts?: Record<string, PineAlertCall[]>
+  fills?: Record<string, StrategyFill[]>
+  plots?: Record<string, PlotSeries[]>
 }
 
 const fin = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
@@ -176,7 +221,120 @@ export function operandAt(op: Operand | undefined, ctx: CondCtx, i: number): num
       const v = pineConditionOf(op, ctx)?.[i]
       return v == null ? null : v ? 1 : 0
     }
+    case 'pine_alert':
+      return ctx.alerts?.[op.uid] ? (pineAlertsAt(ctx, op.uid, i).length ? 1 : 0) : null
+    case 'strategy_fill':
+      return ctx.fills?.[op.uid] ? (fillsNear(ctx, op.uid, i).length ? 1 : 0) : null
   }
+}
+
+/**
+ * The alert() calls of a script on bar `i` that count there: a call with
+ * alert.freq_once_per_bar_close is only honoured on a closed bar (the forming
+ * bar — the last candle — may still take it back), the others on any bar.
+ */
+export function pineAlertsAt(ctx: CondCtx, uid: string, i: number): PineAlertCall[] {
+  const forming = i === ctx.candles.length - 1
+  return (ctx.alerts?.[uid] ?? []).filter((c) => c.bar === i && !(forming && c.freq === 'once_per_bar_close'))
+}
+
+/**
+ * The strategy's fills a rule judged on bar `i` sees: that bar's and the one
+ * before (the alert engine checks every ~20 s on candles that refresh up to a
+ * minute apart, so a fill whose bar closed between two checks is still seen
+ * once). Keys are unique per fill, so a fill already reported never counts
+ * again (rules.ts stepRule, lastMatched).
+ */
+export function fillsNear(ctx: CondCtx, uid: string, i: number): StrategyFill[] {
+  return (ctx.fills?.[uid] ?? []).filter((f) => f.bar === i || f.bar === i - 1)
+}
+
+/** The uids the conditions read through operands of one type. */
+export function condUidsOf(conds: Cond[], t: 'pine' | 'pine_alert' | 'strategy_fill' | 'out'): string[] {
+  const s = new Set<string>()
+  conds.forEach((c) =>
+    [c.a, c.b, c.c].forEach((o) => {
+      if (o && o.t === t) s.add(o.uid)
+    }),
+  )
+  return [...s]
+}
+
+// ---------------------------------------------------------------- placeholders
+
+/** Quote currencies a Binance-style pair may end in, longest first. */
+const QUOTES = ['FDUSD', 'USDT', 'USDC', 'BUSD', 'TUSD', 'USD', 'EUR', 'TRY', 'BTC', 'ETH', 'BNB', 'DAI']
+/** 'BTCUSDT' → ['BTC', 'USDT']; a symbol with no known quote keeps it all as the base. */
+export function splitSymbol(sym: string): [string, string] {
+  const s = (sym || '').toUpperCase()
+  for (const q of QUOTES) if (s.length > q.length && s.endsWith(q)) return [s.slice(0, -q.length), q]
+  return [s, '']
+}
+
+export interface TemplateInput {
+  ticker: string
+  /** Where the market trades (BINANCE for the Binance feeds); empty when unknown. */
+  exchange?: string
+  interval?: string
+  /** {{close}} as the rule reports it (already formatted). */
+  close?: string | number
+  /** The judged bar, for {{open}} {{high}} {{low}} {{volume}} and {{time}}. */
+  bar?: Bar
+  /** Wall clock, ms: {{timenow}}. */
+  now: number
+  /** Plot values on the judged bar, in script order: {{plot_0}}…, {{plot("Title")}}. */
+  plots?: Array<{ title: string; value: number | null | undefined }>
+  /** The fill a strategy alert reports: {{strategy.order.*}}, {{strategy.position_size}}, … */
+  fill?: StrategyFill
+}
+
+const pnum = (v: number) => (Number.isFinite(v) ? String(+v.toFixed(8)) : '')
+/** `plot("My Title")` → the key placeholders are looked up by. */
+const plotKey = (title: string) => 'plot("' + title.trim().toLowerCase() + '")'
+
+/**
+ * The values an alert's message placeholders take, keyed as written (lower
+ * case). {{time}} stays the firing time, as it has been; TradingView's
+ * {{timenow}} is the same clock, {{time}} there being the bar's open time.
+ */
+export function templateVars(o: TemplateInput): Record<string, string> {
+  const [base, quote] = splitSymbol(o.ticker)
+  const v: Record<string, string> = {
+    ticker: o.ticker,
+    exchange: o.exchange ?? '',
+    interval: o.interval ?? '',
+    time: new Date(o.now).toISOString(),
+    timenow: new Date(o.now).toISOString(),
+    'syminfo.ticker': o.ticker,
+    'syminfo.basecurrency': base,
+    'syminfo.currency': quote,
+  }
+  if (o.close != null && o.close !== '') v.close = String(o.close)
+  if (o.bar) {
+    v.open = pnum(o.bar.o)
+    v.high = pnum(o.bar.h)
+    v.low = pnum(o.bar.l)
+    v.volume = pnum(o.bar.v)
+    if (v.close == null) v.close = pnum(o.bar.c)
+  }
+  o.plots?.forEach((p, i) => {
+    const s = p.value == null || !Number.isFinite(p.value) ? '' : pnum(p.value)
+    v['plot_' + i] = s
+    if (p.title) v[plotKey(p.title)] = s
+  })
+  const f = o.fill
+  if (f) {
+    v['strategy.order.action'] = f.action
+    v['strategy.order.contracts'] = pnum(f.contracts)
+    v['strategy.order.price'] = pnum(f.price)
+    v['strategy.order.id'] = f.id
+    v['strategy.order.comment'] = f.comment
+    v['strategy.order.alert_message'] = f.alertMessage
+    v['strategy.position_size'] = pnum(f.positionSize)
+    v['strategy.market_position'] = f.marketPosition
+    v['strategy.prev_market_position'] = f.prevMarketPosition
+  }
+  return v
 }
 
 /**
@@ -305,6 +463,9 @@ function normOperand(x: unknown): Operand | null {
       return typeof x.uid === 'string' && x.uid && fin(x.idx) && typeof x.title === 'string'
         ? { t: 'pine', uid: x.uid, idx: Math.max(0, Math.round(x.idx)), title: x.title.slice(0, 120) }
         : null
+    case 'pine_alert':
+    case 'strategy_fill':
+      return typeof x.uid === 'string' && x.uid ? { t: x.t, uid: x.uid, label: label(x.label) } : null
     default:
       return null
   }
@@ -341,11 +502,15 @@ export function condUids(conds: Cond[]): string[] {
   const s = new Set<string>()
   conds.forEach((c) =>
     [c.a, c.b, c.c].forEach((o) => {
-      if (o && (o.t === 'out' || o.t === 'pine')) s.add(o.uid)
+      if (o && (o.t === 'out' || o.t === 'pine' || o.t === 'pine_alert' || o.t === 'strategy_fill')) s.add(o.uid)
     }),
   )
   return [...s]
 }
+
+/** Whether the conditions read a script's alert() calls or a strategy's fills. */
+export const hasPineAlertCond = (conds: Cond[] | undefined): boolean =>
+  !!conds?.some((c) => [c.a, c.b, c.c].some((o) => o?.t === 'pine_alert' || o?.t === 'strategy_fill'))
 
 /** The look-back the conditions need beyond the judged bar. */
 export function condLookback(conds: Cond[]): number {
@@ -369,6 +534,10 @@ export function operandLabel(o: Operand | undefined): string {
       return o.label || 'Line'
     case 'pine':
       return o.title || 'Pine condition'
+    case 'pine_alert':
+      return (o.label ? o.label + ': ' : '') + 'any alert() call'
+    case 'strategy_fill':
+      return (o.label ? o.label + ': ' : '') + 'order fill'
   }
 }
 
@@ -382,87 +551,20 @@ export function condText(c: Cond): string {
   return operandLabel(c.a) + ' ' + OP_LABEL[c.op].toLowerCase() + ' ' + rhs
 }
 
-// ---------------------------------------------------------------- drawings
-
-/** The drawing as alerts see it (the chart's own shape, see drawings/geometry). */
-export interface DrawingLike {
-  type: string
-  points: Array<{ time: number; price: number }>
-}
-
-/**
- * The lines a drawing offers to an alert, named for the picker: one for a
- * trend line / ray / extended line / level, two for a channel. Drawings are
- * anchored in chart time (seconds); lines come out in candle time (ms).
- * The chart interpolates between bars in bar-index space, which is the same
- * as time space for a 24/7 market — on markets with session gaps the line an
- * alert follows can sit slightly off the drawn one between distant anchors.
- *
- * A parallel channel's width is the third point's offset from the base line
- * at that time, in price — what the chart draws on a linear scale.
- */
-export function drawingLines(d: DrawingLike): Array<{ label: string; line: LineGeom }> {
-  const p = (d.points || []).map((x) => ({ time: x.time * 1000, price: x.price }))
-  const ok = (i: number) => p[i] && fin(p[i].time) && fin(p[i].price)
-  if (!ok(0)) return []
-  const A = p[0]
-  const two = (span: LineGeom['span']): LineGeom | null =>
-    ok(1) ? { t1: A.time, p1: A.price, t2: p[1].time, p2: p[1].price, span } : null
-  const out: Array<{ label: string; line: LineGeom }> = []
-  const push = (lbl: string, g: LineGeom | null) => {
-    if (g) out.push({ label: lbl, line: g })
-  }
-  switch (d.type) {
-    case 'trend':
-    case 'arrow':
-    case 'infoline':
-      push('Trend line', two('segment'))
-      break
-    case 'ray':
-      push('Ray', two('ray'))
-      break
-    case 'extended':
-      push('Extended line', two('extended'))
-      break
-    case 'hline':
-      push('Horizontal line', { t1: 0, p1: A.price, t2: 0, p2: A.price, span: 'level' })
-      break
-    case 'hray':
-      push('Horizontal ray', { t1: A.time, p1: A.price, t2: A.time, p2: A.price, span: 'level' })
-      break
-    case 'parallel': {
-      const base = two('segment')
-      if (!base || !ok(2)) break
-      const at = linePriceAt({ ...base, span: 'extended' }, p[2].time)
-      if (at == null) break
-      const dy = p[2].price - at
-      const hi = dy >= 0
-      push('Channel ' + (hi ? 'bottom' : 'top'), base)
-      push('Channel ' + (hi ? 'top' : 'bottom'), { ...base, p1: base.p1 + dy, p2: base.p2 + dy })
-      break
-    }
-    case 'flatchannel': {
-      if (!ok(1)) break
-      const top = Math.max(A.price, p[1].price)
-      const bot = Math.min(A.price, p[1].price)
-      push('Channel top', { t1: 0, p1: top, t2: 0, p2: top, span: 'level' })
-      push('Channel bottom', { t1: 0, p1: bot, t2: 0, p2: bot, span: 'level' })
-      break
-    }
-  }
-  return out
-}
-
 // ---------------------------------------------------------------- shared rule extras
 
 /**
- * A custom alert message: {{ticker}}, {{close}}, {{interval}}, {{time}} (and
- * {{open}}/{{high}}/{{low}}/{{volume}} when known) as on TradingView.
+ * A custom alert message: {{ticker}}, {{close}}, {{interval}}, {{time}},
+ * {{open}}/{{high}}/{{low}}/{{volume}}, {{exchange}}, {{timenow}},
+ * {{syminfo.basecurrency}}, {{plot_0}}, {{plot("Title")}},
+ * {{strategy.order.action}} … as on TradingView (templateVars builds them).
  * Placeholders without a value stay as written, so a typo is visible.
  */
 export function fillTemplate(tpl: string, vars: Record<string, string | number | undefined>): string {
-  return tpl.replace(/\{\{\s*(\w+)\s*\}\}/g, (m, k: string) => {
-    const v = vars[k.toLowerCase()]
+  return tpl.replace(/\{\{\s*([\w.]+(?:\(\s*"[^"]*"\s*\))?)\s*\}\}/g, (m, k: string) => {
+    const pt = /^plot\(\s*"([^"]*)"\s*\)$/.exec(k)
+    const key = pt ? plotKey(pt[1]) : k.toLowerCase()
+    const v = vars[key]
     return v == null || v === '' ? m : String(v)
   })
 }

@@ -266,6 +266,10 @@ test('the app\'s "judged on the server" mirror agrees with engine.serverJudges',
     { sym: undefined },
     { kind: 'watchlist', sym: undefined, condition: 'any_pct_24h_above' },
     { kind: 'cond', condition: 'cond' as AlertRule['condition'] },
+    // Pine alert() calls and strategy fills are conditions operands: server-judged on Binance markets, like the rest.
+    { kind: 'cond', condition: 'conditions', conds: [{ a: { t: 'pine_alert', uid: 'p1' }, op: 'true' }] },
+    { kind: 'cond', condition: 'conditions', conds: [{ a: { t: 'strategy_fill', uid: 'p1' }, op: 'true' }] },
+    { kind: 'cond', condition: 'conditions', sym: 'AAPL', conds: [{ a: { t: 'strategy_fill', uid: 'p1' }, op: 'true' }] },
     { kind: 'deriv', condition: 'funding_above' as AlertRule['condition'] },
     { sym: 'ETHUSDT', kind: 'technical' },
   ]

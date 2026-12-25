@@ -28,13 +28,31 @@
 //    filled contracts, `none` leaves them.
 //  - close_entries_rule: FIFO (the default) closes the oldest trades of the
 //    position first whichever entry an exit names; ANY closes the named one.
-//  - Margin (margin_long / margin_short, % of position value): when the
-//    equity at a bar's close cannot cover it, the whole position is closed
-//    at that close ("Margin call") — simpler than TradingView's stepwise
-//    liquidation, but it fires on the same bar.
+//  - Margin (margin_long / margin_short, % of position value) follows
+//    TradingView's stepwise margin call, judged at each bar's close:
+//      MVS             = |position| × close
+//      Margin          = MVS × margin% / 100
+//      Available funds = Equity − Margin        (Equity = capital + net + open P&L)
+//    When Available funds < 0 the emulator liquidates
+//      Loss            = Available funds / (margin% / 100)
+//      Cover for loss  = TRUNCATE(|Loss| / close)   (to the position's step)
+//      Margin call     = Cover for loss × 4 contracts, capped at the position
+//    — "four times what is required to cover the loss, to prevent constant
+//    margin calls on the following bars" (TradingView, Strategies → Margin).
+//    The step is one contract for a whole-number position, else 1e-8, and a
+//    call always closes at least one step. Oldest trades close first (FIFO);
+//    each call counts once in "Margin calls". strategy.margin_liquidation_price
+//    is the close at which Available funds reach zero for the open position:
+//      long  p = (avg × q − cash) / (q × (1 − r))    (na at 100 % margin)
+//      short p = (cash + avg × q) / (q × (1 + r))     r = margin% / 100,
+//    cash = capital + net profit, q = |position|.
 //  - Risk rules (strategy.risk.*): see applyRisk; they act at bar closes.
-//  - calc_on_every_tick / calc_on_order_fills are accepted: bars are the
-//    only ticks here, and the script runs once per bar.
+//    Intraday rules count days by the bars' UTC dates.
+//  - Live bar: with calc_on_every_tick=false (the default) strategy.* order
+//    calls on the forming last bar are ignored, as TradingView places them
+//    only when the bar closes — a tick re-run of that bar cannot fill twice.
+//    calc_on_every_tick=true places them on every run; calc_on_order_fills
+//    is accepted (bars are the only fill points here).
 //  - Run-up / drawdown of a trade use its entry and exit prices and the
 //    high/low of every bar from entry to exit inclusive.
 //
@@ -60,8 +78,9 @@ export interface StrategyConfig {
   marginLong: number
   marginShort: number
   closeEntriesRule: 'FIFO' | 'ANY'
-  /** Accepted for parity; bars are the only ticks, the script runs once per bar. */
+  /** false: order calls on the forming last bar wait for its close (see createBroker's `live`). */
   calcOnEveryTick: boolean
+  /** Accepted for parity; bars are the only fill points here. */
   calcOnOrderFills: boolean
   /** Risk-free rate, % per year (Sharpe / Sortino). */
   riskFreeRate: number
@@ -93,12 +112,15 @@ export interface StrategyTrade {
   entryTime: number
   entryPrice: number
   entryComment?: string
+  /** alert_message= of the entry / exit order, for strategy alerts (features/alerts). */
+  entryAlertMessage?: string
   /** Order id that closed it (exit id, close id, or the reversing entry). */
   exitId?: string
   exitBar?: number
   exitTime?: number
   exitPrice?: number
   exitComment?: string
+  exitAlertMessage?: string
   /** Net of commission. Open trades: marked at the last close. */
   profit: number
   profitPct: number
@@ -163,6 +185,8 @@ export interface OrderSpec {
   comment?: string
   oca?: string
   ocaType?: OcaType
+  /** alert_message=: what a strategy alert says when this order fills. */
+  alertMessage?: string
 }
 export interface ExitSpec {
   id: string
@@ -183,6 +207,10 @@ export interface ExitSpec {
   commentProfit?: string
   commentLoss?: string
   commentTrailing?: string
+  alertMessage?: string
+  alertProfit?: string
+  alertLoss?: string
+  alertTrailing?: string
 }
 export type RiskRule =
   | { kind: 'allow_entry_in'; dir: 'long' | 'short' | 'all' }
@@ -204,6 +232,7 @@ interface Order {
   comment?: string
   oca?: string
   ocaType?: OcaType
+  alertMessage?: string
 }
 interface Trade {
   entryId: string
@@ -215,6 +244,7 @@ interface Trade {
   pos: number
   commission: number
   comment?: string
+  alertMessage?: string
   /** Best / worst price since entry (trailing stop, run-up, drawdown). */
   best: number
   worst: number
@@ -309,8 +339,8 @@ export interface Broker {
   entry(o: OrderSpec): void
   order(o: OrderSpec): void
   exit(spec: ExitSpec): void
-  close(id: string, comment?: string, qty?: number, qtyPct?: number, immediately?: boolean): void
-  closeAll(comment?: string, immediately?: boolean): void
+  close(id: string, comment?: string, qty?: number, qtyPct?: number, immediately?: boolean, alertMessage?: string): void
+  closeAll(comment?: string, immediately?: boolean, alertMessage?: string): void
   cancel(id: string): void
   cancelAll(): void
   risk(rule: RiskRule): void
@@ -357,11 +387,23 @@ export const STRATEGY_VARS = [
   'strategy.avg_losing_trade_percent',
   'strategy.account_currency',
   'strategy.margin_liquidation_price',
+  'strategy.closedtrades.first_index',
+  'strategy.opentrades.capital_held',
 ]
 
-export function createBroker(cfg: StrategyConfig, bars: BrokerBar[]): Broker {
+/** What the run knows about the live edge (indicator.ts runOpts). */
+export interface BrokerLive {
+  /** The last bar is still forming: its order calls wait for the close unless calc_on_every_tick. */
+  forming: boolean
+}
+
+export function createBroker(cfg: StrategyConfig, bars: BrokerBar[], live?: BrokerLive): Broker {
   const tick = cfg.mintick > 0 ? cfg.mintick : 0.01
   const maxEntries = Math.max(1, Math.floor(cfg.pyramiding) || 0)
+  // TradingView semantics: without calc_on_every_tick the script's orders on
+  // the forming bar are placed at its close — so this tick re-run ignores them.
+  const holdLast = !!live?.forming && !cfg.calcOnEveryTick
+  const held = () => holdLast && cur === bars.length - 1
   let pending: Order[] = []
   const exits = new Map<string, ExitState>()
   let open: Trade[] = []
@@ -430,7 +472,7 @@ export function createBroker(cfg: StrategyConfig, bars: BrokerBar[]): Broker {
   }
 
   /** Close `qty` of one trade at `price` (the FIFO redirect is in closeTrade). */
-  function closePart(t: Trade, qty: number, price: number, bar: number, exitId: string, comment?: string) {
+  function closePart(t: Trade, qty: number, price: number, bar: number, exitId: string, comment?: string, alertMessage?: string) {
     qty = Math.min(qty, t.qty)
     if (qty <= EPS) return
     const share = qty / t.qty
@@ -448,11 +490,13 @@ export function createBroker(cfg: StrategyConfig, bars: BrokerBar[]): Broker {
       entryTime: bars[t.bar].t,
       entryPrice: t.price,
       entryComment: t.comment,
+      entryAlertMessage: t.alertMessage,
       exitId,
       exitBar: bar,
       exitTime: bars[bar].t,
       exitPrice: price,
       exitComment: comment,
+      exitAlertMessage: alertMessage,
       profit,
       profitPct: (profit / (t.price * qty)) * 100,
       commission: entryFee + exitFee,
@@ -468,14 +512,14 @@ export function createBroker(cfg: StrategyConfig, bars: BrokerBar[]): Broker {
    * Close `qty` contracts because of `target`: under FIFO the oldest trades
    * on that side go first (the exit's levels still come from the target).
    */
-  function closeTrade(target: Trade, qty: number, price: number, bar: number, exitId: string, comment?: string) {
-    if (cfg.closeEntriesRule !== 'FIFO') return closePart(target, qty, price, bar, exitId, comment)
+  function closeTrade(target: Trade, qty: number, price: number, bar: number, exitId: string, comment?: string, alertMessage?: string) {
+    if (cfg.closeEntriesRule !== 'FIFO') return closePart(target, qty, price, bar, exitId, comment, alertMessage)
     const same = open.filter((t) => t.side === target.side).sort((a, b) => a.seq - b.seq)
     let left = Math.min(qty, target.qty)
     for (const t of same) {
       if (left <= EPS) break
       const q = Math.min(left, t.qty)
-      closePart(t, q, price, bar, exitId, comment)
+      closePart(t, q, price, bar, exitId, comment, alertMessage)
       left -= q
     }
   }
@@ -491,6 +535,7 @@ export function createBroker(cfg: StrategyConfig, bars: BrokerBar[]): Broker {
       pos,
       commission: f,
       comment: o.comment,
+      alertMessage: o.alertMessage,
       best: price,
       worst: price,
       trailOn: false,
@@ -538,7 +583,7 @@ export function createBroker(cfg: StrategyConfig, bars: BrokerBar[]): Broker {
       for (const t of hit) {
         if (left <= EPS) break
         const q = Math.min(left, t.qty)
-        closeTrade(t, q, price, bar, o.kind === 'close_all' ? 'Close all' : o.id, o.comment)
+        closeTrade(t, q, price, bar, o.kind === 'close_all' ? 'Close all' : o.id, o.comment, o.alertMessage)
         left -= q
       }
       return
@@ -549,12 +594,12 @@ export function createBroker(cfg: StrategyConfig, bars: BrokerBar[]): Broker {
       if (allow !== 'all' && (o.side > 0 ? 'long' : 'short') !== allow) {
         // Not allowed to open this way: it only closes an opposite position.
         if (pos0 !== 0 && Math.sign(pos0) !== o.side)
-          for (const t of open.slice()) closePart(t, t.qty, price, bar, o.id, o.comment)
+          for (const t of open.slice()) closePart(t, t.qty, price, bar, o.id, o.comment, o.alertMessage)
         return
       }
       if (pos0 !== 0 && Math.sign(pos0) !== o.side) {
         // Reversal: the opposite position is closed by this entry, then it opens.
-        for (const t of open.slice()) closePart(t, t.qty, price, bar, o.id, o.comment)
+        for (const t of open.slice()) closePart(t, t.qty, price, bar, o.id, o.comment, o.alertMessage)
       } else if (open.filter((t) => t.side === o.side).length >= maxEntries) return
       const q = capQty(o.side, o.qty)
       if (q > EPS) openTrade(o, q, price, bar, pos)
@@ -568,7 +613,7 @@ export function createBroker(cfg: StrategyConfig, bars: BrokerBar[]): Broker {
       if (q <= EPS) break
       if (t.side === o.side) continue
       const take = Math.min(q, t.qty)
-      closePart(t, take, price, bar, o.id, o.comment)
+      closePart(t, take, price, bar, o.id, o.comment, o.alertMessage)
       q -= take
     }
     q = capQty(o.side, q)
@@ -612,10 +657,10 @@ export function createBroker(cfg: StrategyConfig, bars: BrokerBar[]): Broker {
     if (x.qty != null) return Math.min(x.qty, t.qty)
     return t.qty
   }
-  function runExit(x: ExitState, t: Trade, price: number, bar: number, comment: string | undefined) {
+  function runExit(x: ExitState, t: Trade, price: number, bar: number, comment: string | undefined, alertMessage?: string) {
     const q = exitQty(x.spec, t)
     x.done.add(t)
-    closeTrade(t, q, price, bar, x.spec.id, comment)
+    closeTrade(t, q, price, bar, x.spec.id, comment, alertMessage)
     if (x.spec.oca) {
       for (const o of pending.slice()) if (o.oca === x.spec.oca) pending = pending.filter((p) => p !== o)
     }
@@ -681,11 +726,12 @@ export function createBroker(cfg: StrategyConfig, bars: BrokerBar[]): Broker {
                 slip(p, !long),
                 i,
                 (lv.trailing ? x.spec.commentTrailing : x.spec.commentLoss) ?? x.spec.comment,
+                (lv.trailing ? x.spec.alertTrailing : x.spec.alertLoss) ?? x.spec.alertMessage,
               ),
             )
           if (lv.limit != null)
             offer(reach(pts, lv.limit, long, start), (p) =>
-              runExit(x, t, p, i, x.spec.commentProfit ?? x.spec.comment),
+              runExit(x, t, p, i, x.spec.commentProfit ?? x.spec.comment, x.spec.alertProfit ?? x.spec.alertMessage),
             )
         }
       }
@@ -743,8 +789,26 @@ export function createBroker(cfg: StrategyConfig, bars: BrokerBar[]): Broker {
       'strategy.avg_losing_trade': -avg(losses, (t) => t.profit),
       'strategy.avg_losing_trade_percent': -avg(losses, (t) => t.profitPct),
       'strategy.account_currency': cfg.currency,
-      'strategy.margin_liquidation_price': NaN,
+      'strategy.margin_liquidation_price': liquidationPrice(pos),
+      // The trade list is never trimmed here (TradingView keeps the newest 9000).
+      'strategy.closedtrades.first_index': 0,
+      // Capital the open trades tie up: their entry value, or the margin share of it.
+      'strategy.opentrades.capital_held': open.reduce((s, t) => {
+        const m = t.side > 0 ? cfg.marginLong : cfg.marginShort
+        return s + t.price * t.qty * (m > 0 ? m / 100 : 1)
+      }, 0),
     }
+  }
+  /** The close at which the equity just covers the margin of the open position (header formula). */
+  function liquidationPrice(pos: number): number {
+    const m = pos > 0 ? cfg.marginLong : cfg.marginShort
+    if (pos === 0 || !(m > 0)) return NaN
+    const r = m / 100
+    const q = Math.abs(pos)
+    const avg = open.reduce((s, t) => s + t.price * t.qty, 0) / open.reduce((s, t) => s + t.qty, 0)
+    const cash = cfg.initialCapital + realized
+    if (pos > 0) return r < 1 ? (avg * q - cash) / (q * (1 - r)) : NaN
+    return (cash + avg * q) / (q * (1 + r))
   }
   function snapshot(i: number) {
     if (dirty || !stats) {
@@ -762,18 +826,41 @@ export function createBroker(cfg: StrategyConfig, bars: BrokerBar[]): Broker {
     exits.clear()
   }
 
+  /**
+   * TradingView's margin call at bar i's close (the rule in the file header):
+   * closes 4 × the contracts needed to cover the shortfall, oldest trades
+   * first, and reports how many it closed (0 = no call).
+   */
+  function marginCall(i: number): number {
+    const b = bars[i]
+    const pos = netPos()
+    const m = pos > 0 ? cfg.marginLong : cfg.marginShort
+    if (pos === 0 || !(m > 0) || !(b.c > 0)) return 0
+    const r = m / 100
+    const q = Math.abs(pos)
+    const available = equityAt(b.c) - q * b.c * r
+    if (available >= 0) return 0
+    // Whole contracts for a whole-number position, else crypto-sized lots.
+    const step = open.every((t) => Number.isInteger(t.qty)) ? 1 : 1e-8
+    const cover = Math.floor(Math.abs(available) / r / b.c / step + 1e-9) * step
+    const close = Math.min(q, Math.max(step, cover * 4))
+    let left = close
+    for (const t of open.slice().sort((x, y) => x.seq - y.seq)) {
+      if (left <= EPS) break
+      const take = Math.min(left, t.qty)
+      closePart(t, take, b.c, i, 'Margin call', 'Margin call')
+      left -= take
+    }
+    dropIdleExits()
+    marginCalls++
+    return close
+  }
+
   /** strategy.risk.* and margin, judged at the bar's close. */
   function applyRisk(i: number) {
     const b = bars[i]
+    marginCall(i)
     const eq = equityAt(b.c)
-    const pos = netPos()
-    if (pos !== 0) {
-      const m = pos > 0 ? cfg.marginLong : cfg.marginShort
-      if (m > 0 && (Math.abs(pos) * b.c * m) / 100 > eq) {
-        liquidate(i, 'Margin call')
-        marginCalls++
-      }
-    }
     const dd = risk.max_drawdown
     if (dd && !halted) {
       const drop = peak - eq
@@ -859,6 +946,7 @@ export function createBroker(cfg: StrategyConfig, bars: BrokerBar[]): Broker {
     limit: opt(o.limit),
     stop: opt(o.stop),
     comment: o.comment,
+    alertMessage: o.alertMessage,
     oca: o.oca || undefined,
     ocaType: o.oca ? (o.ocaType ?? 'none') : undefined,
   })
@@ -875,6 +963,7 @@ export function createBroker(cfg: StrategyConfig, bars: BrokerBar[]): Broker {
       entryTime: bars[t.bar].t,
       entryPrice: t.price,
       entryComment: t.comment,
+      entryAlertMessage: t.alertMessage,
       profit,
       profitPct: (profit / (t.price * t.qty)) * 100,
       commission: t.commission,
@@ -887,32 +976,39 @@ export function createBroker(cfg: StrategyConfig, bars: BrokerBar[]): Broker {
     beginBar,
     endBar,
     entry(o) {
+      if (held()) return
       place(toOrder(o, 'entry'))
     },
     order(o) {
+      if (held()) return
       place(toOrder(o, 'order'))
     },
     exit(spec) {
+      if (held()) return
       const clean: ExitSpec = { id: spec.id, from: spec.from || '' }
       for (const k of ['qty', 'qtyPct', 'profit', 'loss', 'limit', 'stop', 'trailPrice', 'trailPoints', 'trailOffset'] as const) {
         const v = opt(spec[k])
         if (v != null) clean[k] = v
       }
-      for (const k of ['oca', 'comment', 'commentProfit', 'commentLoss', 'commentTrailing'] as const)
+      for (const k of ['oca', 'comment', 'commentProfit', 'commentLoss', 'commentTrailing', 'alertMessage', 'alertProfit', 'alertLoss', 'alertTrailing'] as const)
         if (spec[k]) clean[k] = spec[k]
       exits.set(spec.id, { spec: clean, done: new Set() })
     },
-    close(id, comment, qty, qtyPct, immediately) {
-      place({ id, kind: 'close', side: 1, qty: opt(qty) ?? NaN, qtyPct: opt(qtyPct), comment }, immediately)
+    close(id, comment, qty, qtyPct, immediately, alertMessage) {
+      if (held()) return
+      place({ id, kind: 'close', side: 1, qty: opt(qty) ?? NaN, qtyPct: opt(qtyPct), comment, alertMessage }, immediately)
     },
-    closeAll(comment, immediately) {
-      place({ id: '\u0000all', kind: 'close_all', side: 1, qty: NaN, comment }, immediately)
+    closeAll(comment, immediately, alertMessage) {
+      if (held()) return
+      place({ id: ' all', kind: 'close_all', side: 1, qty: NaN, comment, alertMessage }, immediately)
     },
     cancel(id) {
+      if (held()) return
       pending = pending.filter((o) => o.id !== id)
       exits.delete(id)
     },
     cancelAll() {
+      if (held()) return
       pending = []
       exits.clear()
     },

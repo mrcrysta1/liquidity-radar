@@ -83,7 +83,12 @@ const BUDGETS = [
   // as store- above (matrix.*, timestamp, plot arguments, logs): 38 KB gz measured.
   // 40 → 43 (2026-12-24, feature/pine-strategy-parity): the strategy broker
   // (see store- above), +3 KB gz on its own.
-  { match: /pine\.worker/, kb: 43 },
+  // 43 → 47 (2026-12-25, feature/pine-request-data): the request.* data
+  // universe — the TradingView→app symbol alias table (constants/instruments),
+  // the FRED field table (pine/economic), ticker.* derived bars through the
+  // chart's own Renko / Line Break / Kagi / P&F builders, and the lower-TF
+  // intrabar grouping: 46 KB gz measured.
+  { match: /pine\.worker/, kb: 47 },
   // The indicator worker (features/charts/indicators/indicators.worker.ts):
   // the catalogue's maths on its own thread, fetched when a chart has
   // indicators. It sat under the 16 KB default until the TradingView
@@ -102,6 +107,11 @@ const BUDGETS = [
   // parts, plot display / precision / format, Pine plotchar text and the
   // full shape set — 18.6 KB gz measured once the branches met.
   { match: /^render-/, kb: 20 },
+  // The Pine editor tab (components/chart/PinePanel + pine/scripts), opened
+  // on demand. It sat on the 16 KB default; the script favourites (star per
+  // row, starred-first order) took it to 16.2 KB gz (2026-12-25,
+  // feature/chart-econ-share).
+  { match: /^PinePanel-/, kb: 18 },
   // Everything else (largest: NeuralDashboard 13, engine app 12).
   { match: /.*/, kb: 16 },
 ]

@@ -173,7 +173,8 @@ export interface AlertRule {
   onClose?: boolean
   /** Whether the condition held at the last evaluation (edge detection). */
   lastState?: boolean
-  /** Watchlist "any" rules: symbols that matched last time. */
+  /** Watchlist "any" rules: symbols that matched last time. Strategy-fill
+   *  conditions rules: keys of the fills already reported (conditions.ts fillKey). */
   lastMatched?: string[]
   /** See AlertFreq; absent on rules saved before it existed. */
   freq?: AlertFreq
@@ -529,6 +530,11 @@ export interface StepResult {
  * once per bar (`barT`: open time of the bar judged) — a level that stays
  * above fires again on the next bar, as on TradingView. Without a bar time
  * they fall back to the edge rule. A rule past its expiry switches off unfired.
+ *
+ * A conditions rule on a strategy's fills passes the fills' keys as `matched`:
+ * a key not seen before is the edge (every new fill alerts, as TradingView's
+ * order-fill alerts do). Its first judgement only remembers what is there, so
+ * a rule made after a fill does not report it.
  */
 export function stepRule(
   rule: AlertRule,
@@ -540,10 +546,12 @@ export function stepRule(
   if (!rule.enabled) return { fire: false, next: rule }
   if (isExpired(rule.expires, now)) return { fire: false, next: { ...rule, enabled: false } }
   const freq = freqOf(rule)
-  const perSymbol = rule.kind === 'watchlist' && rule.condition !== 'count_above_pct' && matched != null
+  const fills = rule.kind === 'cond' && matched != null
+  const perSymbol = (rule.kind === 'watchlist' && rule.condition !== 'count_above_pct' && matched != null) || fills
   const prevMatched = rule.lastMatched || []
+  if (fills && rule.lastMatched === undefined) return { fire: false, next: { ...rule, lastState: hit, lastMatched: matched!.slice() } }
   if ((freq === 'bar' || freq === 'close') && barT != null) {
-    const fire = hit && rule.lastBar !== barT
+    const fire = hit && rule.lastBar !== barT && (!fills || matched!.some((s) => !prevMatched.includes(s)))
     const next: AlertRule = { ...rule, lastState: hit }
     if (perSymbol) next.lastMatched = matched!.slice()
     if (fire) {
@@ -554,7 +562,7 @@ export function stepRule(
     return { fire, next }
   }
   const edge = perSymbol
-    ? matched!.some((s) => !prevMatched.includes(s))
+    ? (!fills || hit) && matched!.some((s) => !prevMatched.includes(s))
     : hit && !rule.lastState
   const cdMs = cooldownOf(rule) * 60000
   const cooling = !rule.once && rule.lastTriggered != null && now - rule.lastTriggered < cdMs

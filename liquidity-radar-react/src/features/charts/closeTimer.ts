@@ -9,7 +9,7 @@ import { state } from '../../services/store'
 import { bucketEnd, tfDef } from '../../services/timeframe'
 import { exchangeNow } from '../../services/exchangeClock'
 import { getTimeframe } from './timeframes'
-import { isReplayOn } from './replay'
+import { isReplayOn, replayNow, subscribeReplay, visibleCandles } from './replay'
 import { chartPalette, mainPaneHeight } from './chartPalette'
 import { chartSettings } from './chartSettings'
 import { getChartStyle } from './chartStyle'
@@ -50,7 +50,11 @@ export function mountCloseTimer(chart: Any, series: () => Any): void {
     wrap.appendChild(el)
   }
   // Hidden page: no tick (nothing to see); the first tick on return catches up.
-  if (!timer) timer = poll(updateCloseTimer, 1000)
+  if (!timer) {
+    timer = poll(updateCloseTimer, 1000)
+    // Bar replay: every step, play tick or speed change moves the replay clock.
+    subscribeReplay(updateCloseTimer)
+  }
   updateCloseTimer()
 }
 
@@ -70,15 +74,21 @@ export function updateCloseTimer(): void {
 function paintCloseTimer(): void {
   if (!el || !deps) return
   const s = deps.series()
-  const raw = state.candles[state.candles.length - 1]
-  // Nothing to count down to while replaying history, or before data arrives.
-  if (!s || !raw || isReplayOn() || !chartSettings().countdown) {
+  // Bar replay counts down the replayed bar on the replay clock (replayNow):
+  // with an update interval the bar forms sub-bar by sub-bar and the timer
+  // shows what is left of it; stepping whole bars has nothing left to show.
+  const replaying = isReplayOn()
+  const bars = replaying ? visibleCandles() : state.candles
+  const raw = bars[bars.length - 1]
+  const now = replaying ? replayNow() : exchangeNow()
+  // Nothing to count down to before data arrives, or while the start bar is picked.
+  if (!s || !raw || now == null || !chartSettings().countdown) {
     el.style.display = 'none'
     return
   }
   // On Heikin Ashi the series (and the last-price label above this) shows the
   // HA bar, whose close and colour differ from the raw candle's.
-  const last = getChartStyle() === 'heikin' ? heikinAshiBar(state.candles, raw) : raw
+  const last = getChartStyle() === 'heikin' ? heikinAshiBar(bars, raw) : raw
   let y: number | null
   try {
     y = s.priceToCoordinate(last.c)
@@ -107,7 +117,13 @@ function paintCloseTimer(): void {
   const def = tfDef(getTimeframe())
   // The exchange's clock: a phone a few seconds off read SYNC or a wrong
   // countdown while the bars themselves were fine.
-  const left = bucketEnd(last.t, def) - exchangeNow()
+  const left = bucketEnd(last.t, def) - now
+  // Replay by whole bars: the shown bar is complete (replayNow sits 1 ms
+  // before its end), so there is no countdown; the live chart shows SYNC instead.
+  if (replaying && left <= 1000) {
+    el.style.display = 'none'
+    return
+  }
 
   el.style.display = 'block'
   // Same colour as the last-price label it hangs under (see tvLastPrice).

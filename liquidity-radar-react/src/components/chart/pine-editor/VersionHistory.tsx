@@ -11,6 +11,25 @@ import {
 } from '../../../features/charts/pine/editor/versions'
 import type { PineVersion } from '../../../features/charts/pine/editor/versions'
 
+type IntraDiff = typeof import('../../../features/charts/pine/editor/intraDiff')
+let intraDiff: IntraDiff | null = null
+/** Character-level highlighting arrives with the first diff shown, not with the panel. */
+function useIntraDiff(): IntraDiff | null {
+  const [m, setM] = useState<IntraDiff | null>(intraDiff)
+  useEffect(() => {
+    if (m) return
+    let on = true
+    void import('../../../features/charts/pine/editor/intraDiff').then((mod) => {
+      intraDiff = mod
+      if (on) setM(mod)
+    })
+    return () => {
+      on = false
+    }
+  }, [m])
+  return m
+}
+
 const fmt = (t: number) => {
   const d = new Date(t)
   return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) + ' ' + d.toLocaleTimeString()
@@ -89,7 +108,10 @@ export function VersionHistory({ savedId, current, onRestore }: Props) {
 }
 
 function Diff({ a, b }: { a: string; b: string }) {
-  const rows = lineDiff(a, b)
+  // changed line pairs get their differing characters marked (once the helper has loaded)
+  const intra = useIntraDiff()
+  const base = lineDiff(a, b)
+  const rows = intra ? intra.withIntraLine(base) : base
   const changed = rows.filter((r) => r.kind !== '=').length
   return (
     <div className="pine-diff">
@@ -103,7 +125,9 @@ function Diff({ a, b }: { a: string; b: string }) {
             <span className="pine-diff-ln">{r.a ?? ''}</span>
             <span className="pine-diff-ln">{r.b ?? ''}</span>
             <span className="pine-diff-sign">{r.kind === '=' ? ' ' : r.kind}</span>
-            {r.text || ' '}
+            {r.parts
+              ? r.parts.map((p, k) => (p.hl ? <mark key={k} className="pine-diff-hl">{p.text}</mark> : p.text))
+              : r.text || ' '}
           </div>
         ))}
       </pre>
