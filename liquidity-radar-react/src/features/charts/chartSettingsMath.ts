@@ -49,7 +49,18 @@ export interface ChartSettings {
   watermark: boolean
   /** MetaTrader's period separators (day / week / month / year lines). */
   periodSep: boolean
+  // Events (TradingView's "Economic events" flags; features/charts/econEvents).
+  econEvents: boolean
+  econImpact: EconImpactSetting
+  econCurrency: EconCurrencySetting
+  // Share: the "Liquidity Radar · BTCUSDT · 15m · time" line on a saved / copied image.
+  shotWatermark: boolean
 }
+
+/** Which calendar rows make a flag: high only, high + medium (default), or low too. */
+export type EconImpactSetting = 'high' | 'highmed' | 'all'
+/** USD plus the chart's fiat base / quote, or every currency on the calendar. */
+export type EconCurrencySetting = 'chart' | 'all'
 
 export const DEFAULT_SETTINGS: ChartSettings = {
   bodyUp: '',
@@ -81,6 +92,12 @@ export const DEFAULT_SETTINGS: ChartSettings = {
   magnet: false,
   watermark: true,
   periodSep: true,
+  // Off until asked for: the flags need a calendar fetch, and a strip under
+  // the candles changes how the chart reads.
+  econEvents: false,
+  econImpact: 'highmed',
+  econCurrency: 'chart',
+  shotWatermark: true,
 }
 
 const ENUMS: Partial<Record<keyof ChartSettings, readonly string[]>> = {
@@ -88,6 +105,8 @@ const ENUMS: Partial<Record<keyof ChartSettings, readonly string[]>> = {
   priceSource: ['spot', 'perp'],
   background: ['theme', 'solid', 'gradient'],
   crosshair: ['dashed', 'dotted', 'solid'],
+  econImpact: ['high', 'highmed', 'all'],
+  econCurrency: ['chart', 'all'],
 }
 /** The colour inputs give #rrggbb; anything else from storage is dropped. */
 const HEX = /^#[0-9a-f]{6}$/i

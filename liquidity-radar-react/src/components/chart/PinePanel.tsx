@@ -19,6 +19,7 @@ import {
   savedScripts,
   savedScriptsFull,
   subscribeSavedScripts,
+  toggleScriptFav,
 } from '../../features/charts/pine/scripts'
 import { deleteVersions, pushVersion } from '../../features/charts/pine/editor/versions'
 import { exportPine, importPine, openInNewChart, shareText } from '../../features/charts/pine/editor/files'
@@ -52,6 +53,21 @@ function groupExamples(list: PineExample[]): Array<[string, PineExample[]]> {
     else out.set(k, [x])
   }
   return [...out.entries()]
+}
+
+/** The favourite star, as drawn in the indicator catalogue (IndicatorPicker). */
+function Star({ on }: { on: boolean }) {
+  return (
+    <svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true">
+      <path
+        d="m12 3.2 2.7 5.6 6.1.8-4.5 4.2 1.1 6.1L12 17l-5.4 2.9 1.1-6.1-4.5-4.2 6.1-.8Z"
+        fill={on ? 'currentColor' : 'none'}
+        stroke="currentColor"
+        strokeWidth="1.6"
+        strokeLinejoin="round"
+      />
+    </svg>
+  )
 }
 
 /** "Line 12, col 4: msg" → a problem on that line. */
@@ -495,6 +511,17 @@ export function PinePanel({ store = mainIndicatorStore }: { store?: IndicatorSto
         {saved.map((s) => (
           <div className={'ind-item' + (s.id === savedId ? ' pine-cur' : '')} key={s.id}>
             <div className="ind-item-row">
+              {/* Starred scripts list first and show in the Indicators tab's Favourites. */}
+              <button
+                type="button"
+                className={'ind-icon ind-fav pine-fav' + (s.fav ? ' on' : '')}
+                aria-pressed={s.fav}
+                title={s.fav ? 'Remove from favourites' : 'Add to favourites'}
+                aria-label={(s.fav ? 'Unstar ' : 'Star ') + s.name}
+                onClick={() => toggleScriptFav(s.id)}
+              >
+                <Star on={s.fav} />
+              </button>
               <span className="ind-item-name" title={s.name}>
                 {s.name}
               </span>

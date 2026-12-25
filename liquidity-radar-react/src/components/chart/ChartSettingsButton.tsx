@@ -208,6 +208,9 @@ function SectionBody({ section }: { section: Section }): ReactNode {
       <Toggle k="magnet" label="Magnet crosshair" hint="The crosshair snaps to the bar’s close" />
       <Toggle k="watermark" label="Symbol watermark" hint="Symbol and interval faintly behind the chart" />
       <Toggle k="periodSep" label="Period separators" hint="Lines at each day, week, month or year, by interval" />
+      {/* Also a row in Panes & overlays, where impact and currency are set; the layer loads on demand. */}
+      <Toggle k="econEvents" label="Economic events" hint="Calendar releases flagged under the candles" />
+      <Toggle k="shotWatermark" label="Snapshot watermark" hint="Symbol, interval and time on saved images" />
     </ul>
   )
 }

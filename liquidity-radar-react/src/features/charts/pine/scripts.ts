@@ -1,5 +1,7 @@
 // "My scripts": Pine sources the user saved from the editor. Persisted (and,
 // for a signed-in user, synced to their account — the key is in SYNC_KEYS).
+// A script can be starred (TradingView's favourites): starred ones list
+// first here and show in the indicator menu's Favourites section.
 import { storageGet, storageSet } from '../../../services/storage'
 import { MAX_SCRIPT, cleanTitle } from './indicator'
 
@@ -8,13 +10,15 @@ export interface SavedScript {
   name: string
   script: string
   updatedAt: number
+  /** Starred. Missing in copies saved before stars existed — read as false. */
+  fav: boolean
 }
 
 export const PINE_SCRIPTS_KEY = 'lr-pineScripts'
 /** Enough for anyone's library, small enough to stay a cheap sync row. */
 const MAX_SAVED = 40
 
-function sanitize(raw: unknown): SavedScript[] {
+export function sanitizeScripts(raw: unknown): SavedScript[] {
   if (!Array.isArray(raw)) return []
   const out: SavedScript[] = []
   const seen = new Set<string>()
@@ -27,12 +31,18 @@ function sanitize(raw: unknown): SavedScript[] {
       name: cleanTitle(typeof r.name === 'string' ? r.name : 'Untitled'),
       script: r.script.slice(0, MAX_SCRIPT),
       updatedAt: Number(r.updatedAt) || 0,
+      fav: r.fav === true,
     })
   }
   return out
 }
 
-let list: SavedScript[] = sanitize(storageGet<unknown>(PINE_SCRIPTS_KEY, []))
+/** Starred first, otherwise in the order they were saved (newest first). */
+export function sortScripts(list: SavedScript[]): SavedScript[] {
+  return list.slice().sort((a, b) => Number(b.fav) - Number(a.fav))
+}
+
+let list: SavedScript[] = sanitizeScripts(storageGet<unknown>(PINE_SCRIPTS_KEY, []))
 const listeners: Array<() => void> = []
 export function subscribeSavedScripts(fn: () => void): () => void {
   listeners.push(fn)
@@ -47,10 +57,14 @@ function commit(): void {
 }
 
 export function savedScripts(): SavedScript[] {
-  return list
+  return sortScripts(list)
 }
 export function savedScriptsFull(): boolean {
   return list.length >= MAX_SAVED
+}
+/** The starred scripts, for the indicator menu's Favourites section. */
+export function favouriteScripts(): SavedScript[] {
+  return list.filter((s) => s.fav)
 }
 
 /** Save as new, or overwrite `id` when given and still there. Null when full. */
@@ -62,10 +76,18 @@ export function saveScript(name: string, script: string, id?: string): SavedScri
     name: cleanTitle(name),
     script: script.slice(0, MAX_SCRIPT),
     updatedAt: Date.now(),
+    fav: existing?.fav ?? false,
   }
   list = existing ? list.map((s) => (s.id === item.id ? item : s)) : [item].concat(list)
   commit()
   return item
+}
+
+/** Star or unstar a saved script. */
+export function toggleScriptFav(id: string): void {
+  if (!list.some((s) => s.id === id)) return
+  list = list.map((s) => (s.id === id ? { ...s, fav: !s.fav } : s))
+  commit()
 }
 
 export function deleteScript(id: string): void {

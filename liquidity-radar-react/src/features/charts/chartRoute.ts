@@ -16,6 +16,8 @@ import { getTimeframe, setTimeframe, subscribeTimeframe } from './timeframes'
 import { appKnown, chartUrlFor, isChartPath, parseChartUrl } from './chartUrl'
 import type { ChartRoute } from './chartUrl'
 import { isPopout } from './popout'
+import { setChartStyle } from './chartStyle'
+import type { ChartStyleId } from './chartStyle'
 
 /** The tabs the price-action chart card lives on (features/charts/chartHost). */
 const CHART_TABS = ['radar', 'multichart']
@@ -25,6 +27,10 @@ let booted = false
 let pending: ChartRoute | null = null
 
 function applyRoute(r: ChartRoute): void {
+  // A shared link's chart style (chartUrl ?style=): the picker's own setter,
+  // so it is kept like a style chosen by hand. The address itself stays
+  // coin + interval (startAddressSync): a style change is not a new address.
+  if (r.style) setChartStyle(r.style as ChartStyleId)
   if (!booted) {
     // Before the engine's first fetch: write the state the way the popout
     // does, so nothing loads twice. The tab is switched once the engine is up.
