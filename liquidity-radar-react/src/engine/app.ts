@@ -24,7 +24,14 @@ import { baseOf, coinMeta } from '../utils/coins'
 import { $, showToast, closeModal } from '../utils/dom'
 import { softFail } from '../utils/log'
 import { computeAnalytics } from '../features/analysis'
-import { fetchNews, fetchTrending, fetchBreaking, wireNewsUI, primeNewsCache } from '../features/news/newsFeed'
+// The news feed is its own chunk: nothing on the first paint needs it, so
+// the engine pulls it in once the boot sequence reaches the news steps.
+const news = () => import('../features/news/newsFeed')
+const fetchNews = () => void news().then((m) => m.fetchNews())
+const fetchTrending = () => void news().then((m) => m.fetchTrending())
+const fetchBreaking = () => void news().then((m) => m.fetchBreaking())
+const wireNewsUI = () => void news().then((m) => m.wireNewsUI())
+const primeNewsCache = () => void news().then((m) => m.primeNewsCache())
 
 import { state } from '../services/store'
 import { restoreSnapshot, startSnapshots } from '../services/snapshot'

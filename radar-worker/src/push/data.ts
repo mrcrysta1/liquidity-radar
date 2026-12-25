@@ -15,7 +15,7 @@ import type { AlertRule, AlertState, Candle, JudgeData, Market, Quote } from './
 import { DerivFeed } from './deriv.ts'
 import type { MarketData } from './market.ts'
 import { PineRunner, condContext } from './pine.ts'
-import type { Store } from './store.ts'
+import type { PushStore as Store } from './store.ts'
 import { watchSymbols } from './watch.ts'
 import type { WatchPrefs } from './watch.ts'
 import { isInstrument } from '../../../liquidity-radar-react/src/constants/instruments.ts'

@@ -33,6 +33,13 @@ const BUDGETS = [
   { match: /vendor-react|vendor-charts/, kb: 76 },
   // Supabase is a dynamic import (only when auth is used) but keep it bounded.
   { match: /vendor-supabase/, kb: 60 },
+  // Firebase (firebase/app + firebase/auth + firebase/firestore/lite), the
+  // other account backend: a dynamic import taken only when the site runs on
+  // it (feat/firebase-auth-backend, 2026-12-25). Measured 85 KB gz
+  // + 10 %. firebase/auth is the bulk (the popup / redirect / credential
+  // flows); the lite Firestore client is used instead of the full one (REST
+  // only, no realtime listeners: a third of the size).
+  { match: /vendor-firebase/, kb: 94 },
   // The WebGL backend is not shipped: tfBackend.ts pins every model to the
   // CPU backend, and features/ml/tf.ts imports only core + layers + cpu. A
   // chunk with this name means the `@tensorflow/tfjs` umbrella crept back in.

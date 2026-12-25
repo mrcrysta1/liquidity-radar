@@ -26,6 +26,58 @@ Entry format:
 
 ---
 
+## 2026-12-25 — Supabase 402 outage: egress cuts, Firebase sign-in backend, service status
+- Asked (dictated, top priority): "resolve our big problem — the Supabase
+  storage issue; auto-update and Google sign-in must work; these two are
+  compulsory, build a better solution if needed."
+- Found: the one free Supabase project (auth + settings + push + whale +
+  bot tables) answers HTTP 402 exceed_egress_quota (5 GB/month) on Auth and
+  REST since ~2026-12-18; Google sign-in (Supabase Auth) was dead, token
+  refresh failures silently signed users out and reloaded the page, settings
+  sync failed quietly. Auto-update never touches Supabase (GitHub release
+  android-latest + Capgo; a release was published after every merge today),
+  so what looked like "update broken" was the sign-out/reload churn. Egress
+  hogs: Neural/Self Learning reads (20k–50k-row pages polled per visitor,
+  ~60 MB/h), whale history (~7 MB per BTC chart open), the full settings row
+  per boot, bot-account polled every 15 s uncached.
+- Done (3 Fable agents, branch feature/supabase-fix):
+  - Egress: /api/bot-summary?view= and /api/whales behind Vercel edge caches
+    (s-maxage 30–300 s + in-memory LRU, compact capped payloads, ETag, byte
+    headers/logs; Supabase 402 → 503 supabase_restricted + 5-min client
+    back-off); serverBot.ts and whaleFlow.ts use them (direct Supabase only
+    as a fallback, caps 2 000/5 000 rows, whale server history only for
+    BTCUSDT/PAXGUSDT); bot-account cached 15 s; SYNC_KEYS split into light
+    (boot pull) and heavy (drawings, Pine scripts, paper trades, learning
+    data — synced only on Back up / Restore, 5-min debounce); sql/018
+    user_settings_light + user_settings_merge RPCs with whole-row fallback.
+    Estimate: Neural tab ~60 MB/h per visitor → ~15 MB/h shared; whale
+    7 MB per open → ~1.8 MB/h shared.
+  - Sign-in: AuthBackend interface with two implementations — supabase
+    (today's flow) and firebase (firebase/auth Google popup/redirect on the
+    web, system-browser round trip with Google ID-token hand-off on Android,
+    email/password, Firestore users/{uid}/… for profile, light/heavy
+    settings, FCM devices, web-push subscriptions, alert state; rules in
+    /firestore.rules); backend chosen by /api/public-config (FIREBASE_WEB_
+    CONFIG + AUTH_BACKEND env). A 402/5xx during token refresh no longer
+    signs out or reloads: degraded mode with Retry and "settings are kept on
+    this device". Worker gets a Firestore PushStore (REST, service-account
+    token) selected by PUSH_STORE=firestore. New dependency: firebase
+    (lazy vendor chunk, 85 KB gz). docs/AUTH-SETUP.md has the owner steps.
+  - Status: /api/status (Supabase auth/rest probe, release, worker last run,
+    cached), StatusBanner "Accounts and sync are temporarily unavailable…",
+    Settings → Service status card (+ existing App update card), daily
+    .github/workflows/service-status.yml that opens/closes a GitHub issue
+    while the project is restricted.
+- Owner steps (cannot be done by the agent): Firebase console — enable
+  Google + Email/Password, authorized domain liquidity-radar-seven.vercel.app,
+  Firestore (Native) + paste firestore.rules, Web app config; Vercel env
+  FIREBASE_WEB_CONFIG (+ AUTH_BACKEND=firebase, FIREBASE_SERVICE_ACCOUNT_B64
+  for push-test); GitHub variables PUSH_STORE=firestore, FIREBASE_PROJECT_ID;
+  Supabase SQL editor: radar-worker/sql/018_settings_light.sql; optional
+  Vercel GITHUB_TOKEN for /api/status. Old Supabase accounts get new uids;
+  local settings are kept and uploaded on first Firebase sign-in.
+- Checks: see the PR.
+
 ## 2026-12-25 — UI round part B: simplest dashboard, design pass, indicator search, Pine libraries
 - Asked (dictated, same order as part A): simplest dashboard, remove duplicate
   sections and redundant information, smarter consistent design, TradingView-

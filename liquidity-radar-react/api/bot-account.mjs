@@ -20,6 +20,8 @@ const TIMEOUT_MS = 8_000
 const limiter = createRateLimiter({ limit: 60, windowMs: 60_000 })
 const MAX_ROWS = 50
 const MAX_FILLS = 20
+/** cache-control of a good answer (public data; see handler). */
+export const CACHE_OK = 'public, s-maxage=15, stale-while-revalidate=60'
 
 /** The Supabase URL and key from the environment, or null. */
 export function dbConfig(env = process.env) {
@@ -117,6 +119,10 @@ export async function readPrivateState(keys, env = process.env) {
 export default async function handler(req, res) {
   // The Android app's preflight / CORS headers (./_cors.mjs).
   if (appCors(req, res)) return
+  // The snapshot is the same for every visitor (one bot account, nothing
+  // per-user), so the CDN may share it: one database read per 15 s however
+  // many Neural tabs poll, served stale for a minute while it refreshes.
+  // Every error path below switches back to no-store.
   res.setHeader('cache-control', 'no-store')
   res.setHeader('x-content-type-options', 'nosniff')
   if (req.method !== 'GET') return res.status(405).json({ error: 'method', message: 'GET only' })
@@ -142,6 +148,7 @@ export default async function handler(req, res) {
     }
     const rows = await r.json()
     const account = Array.isArray(rows) && rows.length ? publicAccount(rows[0]?.value) : null
+    res.setHeader('cache-control', CACHE_OK)
     return res.status(200).json({ account })
   } catch (e) {
     console.error('[api/bot-account] records read failed:', e && e.name ? e.name : 'error')
