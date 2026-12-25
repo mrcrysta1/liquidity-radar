@@ -939,7 +939,16 @@ export function IndicatorPicker({
   useFitMenu(menuRef, open && !panel, [tab])
 
   // A panel's menu is portalled away from the button: both count as inside.
-  useDismiss(open, () => setOpen(false), { inside: [wrapRef, menuRef] })
+  useDismiss(open, () => setOpen(false), {
+    inside: [wrapRef, menuRef],
+    // The Pine editor's completion list and find bar own the first Escape
+    // (they mark their box with data-esc-own while up); the next one closes the menu.
+    escape: (e) => {
+      if ((e.target as HTMLElement | null)?.closest?.('[data-esc-own]')) return
+      e.stopPropagation()
+      setOpen(false)
+    },
+  })
 
   const items = getIndicators()
   const full = indicatorCount() >= maxIndicators()

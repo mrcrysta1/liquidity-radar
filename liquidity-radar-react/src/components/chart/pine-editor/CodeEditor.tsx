@@ -243,7 +243,10 @@ export function CodeEditor({ value, onChange, problems, onRun, ref }: Props) {
         return
       }
       if (e.key === 'Escape') {
+        // Only the completion list closes; the indicator menu around the
+        // editor also binds Escape and would otherwise close as well.
         e.preventDefault()
+        e.stopPropagation()
         closePopup()
         return
       }
@@ -284,6 +287,7 @@ export function CodeEditor({ value, onChange, problems, onRun, ref }: Props) {
       return
     }
     if (e.key === 'Escape' && find.open) {
+      e.stopPropagation()
       setFind((f) => ({ ...f, open: false }))
     }
   }
@@ -318,7 +322,9 @@ export function CodeEditor({ value, onChange, problems, onRun, ref }: Props) {
   const matches = find.open ? countMatches(value, find.q) : 0
 
   return (
-    <div className="pe">
+    // data-esc-own: while the completion list or the find bar is up, the first
+    // Escape is theirs — the indicator menu's dismiss hook checks for it.
+    <div className="pe" data-esc-own={popup || find.open ? '' : undefined}>
       {find.open ? (
         <div className="pe-find" role="search">
           <input
@@ -334,6 +340,7 @@ export function CodeEditor({ value, onChange, problems, onRun, ref }: Props) {
                 findStep(find.q, e.shiftKey)
               } else if (e.key === 'Escape') {
                 e.preventDefault()
+                e.stopPropagation()
                 setFind((f) => ({ ...f, open: false }))
                 taRef.current?.focus()
               }
