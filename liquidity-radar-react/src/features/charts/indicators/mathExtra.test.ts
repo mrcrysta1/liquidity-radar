@@ -9,6 +9,8 @@ import type { CandleFlat } from '../../../services/market'
 import {
   RATING_TEXTS,
   accDist,
+  adxVote,
+  ichimokuVote,
   alignExt,
   alligator,
   alma,
@@ -48,7 +50,7 @@ import {
   vwapAnchored,
   woodiesCci,
 } from './mathExtra'
-import { cci, sma, tsi } from './math'
+import { cci, ichimoku, sma, tsi } from './math'
 import { CANDLE_LABELS, candlePatterns } from './candlePatterns'
 import { oiPeriod, toExtSeries } from './extFeed'
 import { buildTpoProfile, profileRanges } from './vprofile'
@@ -293,6 +295,26 @@ describe('technical ratings', () => {
     // TV: ≥ .5 strong buy, ≥ .1 buy, > −.1 neutral, > −.5 sell, else strong sell.
     expect([0.5, 0.1, 0, -0.1, -0.5, -0.6].map(ratingCode)).toEqual([4, 3, 2, 1, 0, 0])
     expect(RATING_TEXTS[4]).toBe('Strong buy')
+  })
+  it('ADX votes only while ADX is rising (falling for a sell), as TradingView', () => {
+    expect(adxVote(25, 24, 30, 10)).toBe(1)
+    expect(adxVote(25, 26, 30, 10)).toBe(0) // +DI leads but ADX is fading
+    expect(adxVote(18, 17, 30, 10)).toBe(0) // under 20
+    expect(adxVote(25, 26, 10, 30)).toBe(-1)
+    expect(adxVote(25, 24, 10, 30)).toBe(0)
+  })
+  it('Ichimoku votes on the documented line order (close > conversion > base > lead A > lead B)', () => {
+    expect(ichimokuVote(105, 104, 103, 102, 101)).toBe(1)
+    expect(ichimokuVote(95, 96, 97, 98, 99)).toBe(-1)
+    // Above the cloud but the conversion sits under the base: no vote.
+    expect(ichimokuVote(105, 103, 104, 102, 101)).toBe(0)
+    // A straight rise, bar 89 of 90 (hand-worked): conversion (189+181)/2 =
+    // 185, base (189+164)/2 = 176.5, the cloud drawn here is bar 64's: lead A
+    // avg(160, 151.5) = 155.75, lead B (164+113)/2 = 138.5 → a buy.
+    const up = flat(Array.from({ length: 90 }, (_, i) => 100 + i))
+    const ich = ichimoku(up, 9, 26, 52, 26)
+    expect([ich.conversion[89], ich.base[89], ich.spanA[89], ich.spanB[89]]).toEqual([185, 176.5, 155.75, 138.5])
+    expect(ichimokuVote(up[89].c, 185, 176.5, 155.75, 138.5)).toBe(1)
   })
   it('the moving averages vote buy on a straight rise, sell on a fall', () => {
     // 15 MA votes; the HMA has no lag on a line, so it sits on the price
