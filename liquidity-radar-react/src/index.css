@@ -3225,18 +3225,10 @@ body.nav-collapsed .sidenav-promo,body.nav-collapsed .sidenav-foot{display:none}
 /* ---- dashboard grid ---------------------------------------- */
 .dash-grid{display:grid;gap:14px;grid-template-columns:repeat(12,minmax(0,1fr));align-items:stretch}
 .dt{margin:0;padding:15px 16px 14px;border-radius:16px;display:flex;flex-direction:column;min-width:0}
-.dt-price,.dt-signals,.dt-liquidity,.dt-movers,.dt-venues,.dt-liqs{grid-column:span 3}
-.dt-sentiment{grid-column:span 6}
-.dt-news{grid-column:span 5}
-.dt-watch{grid-column:span 3;container-type:inline-size}
-.dt-overview{grid-column:span 4}
-/* Pro snapshot: a full-width strip under the grid; its rows flow into columns. */
-.dt-pro{grid-column:span 12}
-@media(max-width:1400px){
-  .dt-price,.dt-signals,.dt-liquidity,.dt-movers,.dt-venues,.dt-liqs,.dt-watch{grid-column:span 6}
-  .dt-sentiment,.dt-overview{grid-column:span 12}
-  .dt-news{grid-column:span 6}
-}
+/* Two rows of three, then Headlines beside the Pro strip (its rows flow into columns). */
+.dt{grid-column:span 4}
+.dt-news,.dt-pro{grid-column:span 6}
+@media(max-width:1100px){.dt{grid-column:span 6}.dt-news,.dt-pro{grid-column:span 12}}
 @media(max-width:760px){.dash-grid>.dt{grid-column:1/-1}}
 
 .dt-head{display:flex;align-items:center;gap:10px;margin-bottom:12px}
@@ -3299,7 +3291,6 @@ td .sk,b .sk{display:inline-block;vertical-align:middle}
 .pt-price span{font-family:var(--mono);font-size:13px;font-weight:700}
 .pt-price small{font-weight:500;opacity:.75}
 .pt-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:14px;align-items:end}
-.pt-spark small{display:block;font-size:11px;color:var(--muted);margin-bottom:4px}
 
 /* lists (signals, movers) */
 .dt-list button{
@@ -3333,12 +3324,6 @@ td .sk,b .sk{display:inline-block;vertical-align:middle}
 .dt-meter.mint i{background:linear-gradient(90deg,#16C79A,var(--cyan));box-shadow:0 0 12px rgb(var(--cRGB)/.5)}
 .dt-meter.fire i{background:linear-gradient(90deg,#FFB020,var(--primary));box-shadow:0 0 12px rgb(var(--pRGB)/.5)}
 
-/* cross-exchange */
-.dt-big{display:flex;align-items:baseline;gap:6px;flex-wrap:wrap;margin-bottom:12px}
-.dt-big b{font-family:var(--mono);font-size:32px;font-weight:800;color:var(--txt);line-height:1}
-.dt-big small{font-size:12px;color:var(--muted)}
-.dt-big span{font-size:11.5px;color:var(--muted)}
-
 /* liquidations */
 .lq{display:grid;grid-template-columns:1fr auto;gap:14px;align-items:end;flex:1}
 .lq-tot{display:grid;grid-template-columns:auto auto;gap:6px 12px;margin:0;font-size:12.5px;font-family:var(--mono)}
@@ -3351,10 +3336,10 @@ td .sk,b .sk{display:inline-block;vertical-align:middle}
 .hc-pair i.dn{background:linear-gradient(0deg,rgb(var(--rRGB)/.35),var(--red))}
 
 /* sentiment */
-.st{display:grid;grid-template-columns:minmax(180px,1fr) 1.3fr;gap:18px;align-items:center;flex:1}
+.st{display:flex;flex-direction:column;gap:12px;flex:1}
 .st-cls{font-weight:800;font-size:14px}
+.st-hist{margin-top:auto}
 .st-hist small{display:block;text-align:right;font-size:var(--text-xs);color:var(--dim);margin-top:4px}
-@media(max-width:520px){.st{grid-template-columns:1fr}}
 
 /* area charts */
 .hc-area{min-width:0}
@@ -3383,54 +3368,7 @@ td .sk,b .sk{display:inline-block;vertical-align:middle}
 .nw-tag.neg{color:var(--red);border-color:rgb(var(--rRGB)/.5);background:rgb(var(--rRGB)/.1)}
 .nw-tag.neu{color:var(--muted);border-color:var(--hair-2);background:var(--sunk-2)}
 
-/* watchlist */
-/* Fixed layout: the columns share the card's width and long prices truncate,
-   instead of the row growing past the card edge (it did at 1280-1600px). */
-.wl{width:100%;border-collapse:collapse;font-size:12.5px;table-layout:fixed}
-.wl th{text-align:left;font-size:11px;font-weight:600;color:var(--muted);padding:0 4px 8px}
-.wl td{padding:7px 4px;border-top:1px solid var(--hair-1);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.wl th:nth-child(1){width:18px}
-.wl th:nth-child(2){width:28%}
-.wl th:nth-child(4){width:20%}
-.wl th:nth-child(5){width:60px}
-/* The button cell never truncates: an ellipsis there showed as a stray dot. */
-.wl td:nth-child(5){overflow:visible;text-overflow:clip;padding-right:0}
-.wl th:nth-child(4),.wl td:nth-child(4),.wl th:nth-child(5),.wl td:nth-child(5){text-align:right}
-.wl-coin{display:flex;align-items:center;gap:6px;min-width:0;font-weight:700}
-.wl-sym{min-width:0;overflow:hidden;text-overflow:ellipsis}
-.wl-pin{display:inline-grid;place-items:center;flex-shrink:0;color:var(--primary);opacity:.9}
-.wl-pin-ico{display:block}
-.wl-go-ico{display:none}
-/* A narrow card drops the row number and turns "Chart" into an arrow. */
-@container (max-width:300px){
-  .wl{font-size:11.5px}
-  .wl th,.wl td{padding-inline:3px}
-  .wl th:nth-child(1),.wl td:nth-child(1){display:none}
-  .wl th:nth-child(2){width:33%}
-  .wl th:nth-child(4){width:21%}
-  .wl th:nth-child(5){width:32px}
-  .wl-coin{gap:5px}
-  .wl-go{width:26px;height:22px;padding:0}
-  .wl-go-txt{display:none}
-  .wl-go-ico{display:grid}
-}
-.wl-go{
-  display:inline-grid;place-items:center;
-  padding:3px 10px;border-radius:7px;cursor:pointer;font-size:11px;font-weight:800;
-  background:linear-gradient(180deg,#22E08A,#16B26E);color:#04210F;border:none;box-shadow:0 0 12px rgb(var(--gRGB)/.35);
-}
-
-/* market overview */
-.pt,.mo{display:flex;flex-direction:column;gap:10px;flex:1}
-.mo-ranges{display:flex;gap:4px;align-self:flex-end;margin-top:-4px;margin-bottom:8px;padding:3px;border-radius:10px;background:var(--sunk-2);border:1px solid var(--hair-2)}
-.mo-ranges button{padding:3px 10px;border-radius:7px;border:none;background:none;color:var(--muted);font-family:var(--mono);font-size:11px;font-weight:700;cursor:pointer}
-.mo-ranges button.on{background:rgb(var(--cRGB)/.15);color:var(--cyan);box-shadow:inset 0 0 0 1px rgb(var(--cRGB)/.45)}
-.mo-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
-.mo-stats div{display:flex;flex-direction:column;gap:2px;padding:8px 10px;border-radius:10px;background:var(--sunk-2);border:1px solid var(--hair-2);min-width:0}
-.mo-stats small{font-size:var(--text-xs);color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.mo-stats b{font-family:var(--mono);font-size:15px;color:var(--txt)}
-.mo-stats i{font-style:normal;font-size:11px;font-weight:700;font-family:var(--mono)}
-@media(max-width:520px){.mo-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.mo-ranges{margin-top:0;align-self:stretch;justify-content:space-between}}
+.pt{display:flex;flex-direction:column;gap:10px;flex:1}
 
 /* quick links */
 .quick-links{
@@ -3486,7 +3424,7 @@ td .sk,b .sk{display:inline-block;vertical-align:middle}
   background:linear-gradient(180deg,#22E08A,#14B06C);color:#04210F;box-shadow:0 0 16px rgb(var(--gRGB)/.3);
 }
 .rd-cta:disabled{opacity:.6;cursor:wait}
-[data-theme="light"] .wl-go,[data-theme="light"] .rd-cta{background:var(--green);color:#fff;box-shadow:none}
+[data-theme="light"] .rd-cta{background:var(--green);color:#fff;box-shadow:none}
 
 /* hero */
 .rd-hero{display:flex;align-items:center;gap:22px;flex-wrap:wrap;padding:16px 18px;margin-bottom:14px}
@@ -3561,59 +3499,24 @@ td .sk,b .sk{display:inline-block;vertical-align:middle}
 .rd-gauge-val{font-size:15px;font-weight:800;fill:var(--txt);font-family:var(--mono)}
 [data-theme="light"] .rd-gauge-track{stroke:rgba(15,27,45,.08)}
 
-/* chart row */
-.rd-chart-row{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:14px;align-items:start;margin-bottom:14px}
+/* chart row: the chart alone, full width (key levels and quick stats are in its rail) */
+.rd-chart-row{margin-bottom:14px}
 .rd-chart-row>.chart-host{min-width:0}
 .rd-chart-row #radarChartCard{margin-bottom:0}
-.rd-side,.sg-side{display:flex;flex-direction:column;gap:14px;min-width:0}
-.rd-levels dl{display:grid;grid-template-columns:auto 1fr;gap:10px 10px;margin:0;font-size:12.5px;align-items:center}
-.rd-levels dt{display:flex;align-items:center;gap:8px;color:var(--muted)}
-.rd-levels dd{margin:0;text-align:right;font-family:var(--mono);color:var(--txt);font-size:11.5px}
-.rd-levels .dot{width:8px;height:8px;border-radius:50%;background:var(--muted)}
-.rd-levels .dot.up{background:var(--green)}
-.rd-levels .dot.dn{background:var(--red)}
-.rd-stats ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:10px}
-.rd-stats li{display:grid;grid-template-columns:1fr auto 84px;align-items:center;gap:8px;font-size:12.5px}
-.rd-stats li span:first-child{color:var(--muted)}
-.rd-stats li b{font-family:var(--mono);color:var(--txt)}
-.rd-stats .rd-tag{text-align:center}
+.sg-side{display:flex;flex-direction:column;gap:14px;min-width:0}
 
 /* lower area */
 .rd-lower{display:flex;flex-direction:column;gap:14px;margin-bottom:14px}
-.rd-row{display:grid;gap:14px}
-.rd-row-2{grid-template-columns:1.7fr 1fr}
-.rd-row-2:has(>:only-child){grid-template-columns:1fr}
 .cs-wl-list,.dt-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:2px}
-.rd-spark{width:100%}
 .ci-inds li i{width:10px;height:10px;border-radius:50%}
-
-.rd-ts dl{margin:0;display:flex;flex-direction:column;gap:8px}
-.rd-ts dl div{display:flex;justify-content:space-between;align-items:baseline;padding:8px 10px;border-radius:10px;background:var(--sunk-2);border:1px solid var(--hair-2)}
-.rd-ts dt{font-size:11.5px;color:var(--muted)}
-.rd-ts dd{margin:0;font-family:var(--mono);font-size:15px;font-weight:800;color:var(--txt)}
 
 .rd-dm-body{display:grid;grid-template-columns:auto 1fr;gap:20px;align-items:center;flex:1}
 .rd-dm-ring{display:flex;flex-direction:column;align-items:center;gap:4px;min-width:140px}
 .rd-dm-ring small{font-size:11.5px;color:var(--muted)}
 .rd-dm-ring b{font-size:18px;font-weight:800}
-.rd-dm-ev{padding:12px 14px;border-radius:12px;background:var(--sunk-2);border:1px solid var(--hair-2);min-width:0}
-.rd-dm-ev h4{margin:0 0 8px;font-size:13px;color:var(--txt)}
-.rd-dm-ev ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:7px;font-size:12.5px}
-.rd-dm-ev li{display:flex;gap:9px;color:var(--txt)}
-.rd-dm-ev li span{font-weight:900}
-.rd-dm-ev li.up span{color:var(--green)}
-.rd-dm-ev li.dn span{color:var(--red)}
-.rd-mtf th,.rd-watch th{text-align:left;font-size:var(--text-xs);font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);padding:0 8px 8px}
-.rd-mtf td,.rd-watch td{padding:8px;border-top:1px solid var(--hair-1);white-space:nowrap}
-
-.rd-coin{display:inline-flex;align-items:center;gap:8px;font-weight:700}
-.rd-trendcell{width:120px}
-.rd-trendcell .hc-area{width:110px}
-.rd-go{
-  padding:3px 12px;border-radius:7px;cursor:pointer;font-size:11px;font-weight:800;border:1px solid rgb(var(--gRGB)/.6);
-  background:rgb(var(--gRGB)/.12);color:var(--green);
-}
-.rd-go:hover{background:rgb(var(--gRGB)/.22)}
+.rd-dm-foot{margin-top:0;padding-top:0;font-size:12px;line-height:1.5;color:var(--muted)}
+.rd-mtf th{text-align:left;font-size:var(--text-xs);font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);padding:0 8px 8px}
+.rd-mtf td{padding:8px;border-top:1px solid var(--hair-1);white-space:nowrap}
 /* Hero on one row where there is room, as in the reference. */
 /* Labels never break mid-phrase. */
 .rd-hero-id small,.rd-hero-stats dt,.rd-hero-stats dd,.rd-trend b{white-space:nowrap}
@@ -3642,7 +3545,7 @@ td .sk,b .sk{display:inline-block;vertical-align:middle}
 .ci .up{color:var(--green)}
 .ci .dn{color:var(--red)}
 .ci .dim{color:var(--dim)}
-.ci-tabs{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;padding:3px;border-radius:11px;background:var(--sunk-2);border:1px solid var(--hair-2)}
+.ci-tabs{display:grid;grid-template-columns:repeat(2,1fr);gap:4px;padding:3px;border-radius:11px;background:var(--sunk-2);border:1px solid var(--hair-2)}
 .ci-tabs button{padding:7px 6px;border-radius:8px;border:none;background:none;color:var(--muted);font-size:12px;font-weight:700;cursor:pointer}
 .ci-tabs button.on{background:rgb(var(--cRGB)/.14);color:var(--cyan);box-shadow:inset 0 0 0 1px rgb(var(--cRGB)/.45)}
 .ci-list{display:flex;flex-direction:column;gap:10px}
@@ -3659,16 +3562,13 @@ td .sk,b .sk{display:inline-block;vertical-align:middle}
 .ci-inds li{display:grid;grid-template-columns:10px 1fr auto;gap:8px;align-items:center;font-size:12.5px;color:var(--txt)}
 .ci-inds li em{font-style:normal;font-size:11px;color:var(--cyan)}
 .ci-none{font-size:12px;color:var(--muted)}
-.rd-mtf table,.rd-watch table,.ci-mtf{width:100%;border-collapse:collapse;font-size:12.5px}
-.ci-mtf th{text-align:left;font-size:var(--text-xs);color:var(--muted);padding:0 6px 6px}
-.ci-mtf td{padding:7px 6px;border-top:1px solid var(--hair-1);font-family:var(--mono)}
-.ci-ev{list-style:none;margin:0;padding:11px 12px;border-radius:12px;background:var(--sunk-2);border:1px solid var(--hair-2);display:flex;flex-direction:column;gap:7px;font-size:12.5px}
-.ci-ev li{display:flex;gap:8px;color:var(--txt)}
-.ci-ev li span{font-weight:900}
-.ci-ev li.up span{color:var(--green)}
-.ci-ev li.dn span{color:var(--red)}
+.rd-mtf table{width:100%;border-collapse:collapse;font-size:12.5px}
+.ci-qs li{grid-template-columns:1fr auto 84px}
+.ci-qs li b{font-family:var(--mono)}
+.ci-qs .rd-tag{text-align:center}
 .ci-foot{font-size:var(--text-xs);color:var(--dim)}
-@media(max-width:1100px) and (min-width:641px){.ci-list{display:grid;grid-template-columns:1fr 1fr}.ci-inds,.ci-ev,.ci-mtf{grid-column:1/-1}}
+.ci-foot .rd-link{font-size:inherit}
+@media(max-width:1100px) and (min-width:641px){.ci-list{display:grid;grid-template-columns:1fr 1fr}.ci-inds{grid-column:1/-1}}
 
 /* workspace */
 .ws-card{padding:14px;border-radius:16px}
@@ -3948,7 +3848,6 @@ td .sk,b .sk{display:inline-block;vertical-align:middle}
 .an-row{display:grid;gap:14px;margin-bottom:14px;align-items:stretch}
 .an-row-top{grid-template-columns:minmax(0,1fr) 300px}
 .an-row-mid{grid-template-columns:minmax(0,1.05fr) minmax(0,1fr) minmax(0,1.1fr) minmax(0,.85fr)}
-.an-row-low{grid-template-columns:minmax(0,1.9fr) minmax(0,1.1fr) minmax(0,.8fr)}
 .an-row>*{min-width:0}
 .an-card{margin:0;padding:14px;border-radius:16px;display:flex;flex-direction:column;gap:8px;min-width:0}
 .coin-cell,.an-head{display:flex;align-items:center;gap:9px}
@@ -3987,29 +3886,10 @@ td .sk,b .sk{display:inline-block;vertical-align:middle}
 .an-zlist li.r .an-zi{color:var(--red);background:rgb(var(--rRGB)/.15)}
 .an-zlist li.a .an-zi{color:var(--amber);background:rgb(var(--aRGB)/.15)}
 .an-zlist li.p .an-zi{color:#b99bff;background:rgba(150,110,255,.16)}
-.an-live.on,.an-zlist li.g .an-tag,.an-tfc.g .an-tag{color:var(--green);border-color:rgb(var(--gRGB)/.45);background:rgb(var(--gRGB)/.1)}
-.an-zlist li.r .an-tag,.an-tfc.r .an-tag{color:var(--red);border-color:rgb(var(--rRGB)/.45);background:rgb(var(--rRGB)/.1)}
-.an-zlist li.a .an-tag,.an-tfc.a .an-tag{color:var(--amber);border-color:rgb(var(--aRGB)/.45);background:rgb(var(--aRGB)/.1)}
+.an-live.on,.an-zlist li.g .an-tag{color:var(--green);border-color:rgb(var(--gRGB)/.45);background:rgb(var(--gRGB)/.1)}
+.an-zlist li.r .an-tag{color:var(--red);border-color:rgb(var(--rRGB)/.45);background:rgb(var(--rRGB)/.1)}
+.an-zlist li.a .an-tag{color:var(--amber);border-color:rgb(var(--aRGB)/.45);background:rgb(var(--aRGB)/.1)}
 .an-zlist li.p .an-tag{color:#c9b6ff;border-color:rgba(150,110,255,.5);background:rgba(150,110,255,.12)}
-
-/* stats */
-.an-stats{display:grid;grid-template-columns:1.3fr repeat(4,minmax(0,1fr)) 1.15fr 1.15fr;gap:12px;margin-bottom:14px}
-.an-stat{margin:0;display:flex;align-items:center;gap:11px;padding:12px 14px;border-radius:14px;min-width:0}
-.an-insight>span:last-child,.an-stat>span:last-child,.an-sent>span:first-child{display:flex;flex-direction:column;gap:2px;min-width:0}
-.an-stat small{font-size:11.5px;color:var(--muted)}
-.an-stat b{font-family:var(--mono);font-size:15px;font-weight:800;color:var(--txt);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.an-stat em{font-style:normal;font-size:var(--text-xs);color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.an-stat i{font-style:normal;font-family:var(--mono);font-size:11.5px;font-weight:700}
-.an-cur b{font-size:19px}
-.an-si{display:grid;place-items:center;width:36px;height:36px;border-radius:10px;flex-shrink:0;color:#2EE6B8;background:rgba(46,230,184,.1)}
-.an-si.g{color:var(--green);background:rgb(var(--gRGB)/.12)}
-.an-si.r{color:var(--red);background:rgb(var(--rRGB)/.12)}
-.an-si.a{color:var(--amber);background:rgb(var(--aRGB)/.12)}
-.an-si.p{color:#b99bff;background:rgba(150,110,255,.14)}
-.an-si.c{color:var(--cyan);background:rgb(var(--cRGB)/.12)}
-.an-sent{justify-content:space-between}
-.an-sent em{font-size:12px;font-weight:700;color:var(--txt)}
-.an-gv{font-family:var(--mono);font-size:14px;font-weight:800}
 
 /* volume profile */
 .an-vpl{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:3px}
@@ -4063,19 +3943,6 @@ td .sk,b .sk{display:inline-block;vertical-align:middle}
 .an-fibl li.p b{color:var(--amber)}
 .an-fibl li.near{border-color:rgba(46,230,184,.55);box-shadow:0 0 12px rgba(46,230,184,.15)}
 
-/* mtf */
-.an-tfc{display:flex;flex-direction:column;gap:3px;padding:10px;border-radius:12px;background:var(--sunk-2);border:1px solid var(--hair-2);min-width:0}
-.an-tfc.g{color:var(--green)}
-.an-tfc.r{color:var(--red)}
-.an-tfc.a{color:var(--amber)}
-.an-tfh{display:flex;align-items:center;justify-content:space-between;gap:6px}
-.an-tfh b{font-family:var(--mono);font-size:14px;color:var(--txt)}
-.an-tfc small{font-size:var(--text-xs);color:var(--muted)}
-.an-mtfg{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;flex:1}
-.an-tff{display:flex;flex-direction:column;gap:6px;margin-top:auto;padding-top:8px}
-.an-tff span{font-family:var(--mono);font-size:11px;color:var(--txt);white-space:nowrap}
-.an-tff svg{display:block;width:100%;height:42px}
-
 /* ai */
 .an-ail{margin:0;padding-left:16px;display:flex;flex-direction:column;gap:5px;font-size:12px;color:var(--txt);flex:1}
 .an-ail li::marker{color:#2EE6B8}
@@ -4084,18 +3951,12 @@ td .sk,b .sk{display:inline-block;vertical-align:middle}
 
 /* quick tools */
 
-@media(max-width:1500px){
-  .an-stats{grid-template-columns:repeat(4,minmax(0,1fr))}
-  .an-cur{grid-column:span 2}
-}
 @media(max-width:1280px){
   .an-row-mid{grid-template-columns:repeat(2,minmax(0,1fr))}
-  .an-row-low{grid-template-columns:1fr 1fr}
-  .an-row-low>*:first-child{grid-column:1/-1}
 }
 @media(max-width:1100px){
   .an-row-top{grid-template-columns:1fr}
-  .an-zlist{display:grid;grid-template-columns:1fr 1fr}.rd-hero-act{margin-left:0}.rd-chart-row{grid-template-columns:1fr}.rd-side{display:grid;grid-template-columns:1fr 1fr}.rd-row-3{grid-template-columns:1fr 1fr}.rd-row-2{grid-template-columns:1fr}.rd-strat-grid{display:flex;flex-wrap:wrap}.ch-top{grid-template-columns:1fr}
+  .an-zlist{display:grid;grid-template-columns:1fr 1fr}.rd-hero-act{margin-left:0}.rd-row-3{grid-template-columns:1fr 1fr}.rd-strat-grid{display:flex;flex-wrap:wrap}.ch-top{grid-template-columns:1fr}
   .sg-body{grid-template-columns:1fr}
 }
 @media(max-width:760px){
@@ -6427,28 +6288,6 @@ html.native-app :is(input,textarea,select,[contenteditable="true"]){-webkit-user
   .bb-item{display:grid;grid-template-columns:auto minmax(0,1fr);column-gap:10px;row-gap:2px}
   .bb-item .ni-time{grid-column:2}
   .bb-item a+.ni-time{margin-top:-4px}}
-
-/* ---- Radar on wide desktops: no hole beside the chart ---------------------
-   Key Levels + Quick Stats (~300px) left the right column empty for the
-   lower half of a 589px chart card, while five metric tiles took a 120px
-   row under it. The tab becomes a four-column grid: the chart spans the
-   first three (three rows tall); the side cards, then Funding and Open
-   Interest, stack in the fourth; Long/Short, Sentiment and Volatility sit
-   under the chart as three wide tiles. .rd-chart-row and .rd-metrics are
-   display:contents so their children are the grid items; everything else
-   spans the row. Below 1101px the old layout stands (the side cards already
-   drop under the chart there). */
-@media(min-width:1101px){
-  #tab-radar.active{display:grid;grid-template-columns:repeat(3,minmax(0,1fr)) 300px;gap:14px;align-items:start}
-  #tab-radar>*{grid-column:1 / -1;margin-bottom:0}
-  #tab-radar>.rd-chart-row,#tab-radar>.rd-metrics{display:contents}
-  #tab-radar .rd-chart-row>.chart-host{grid-column:1 / 4;grid-row:span 3}
-  #tab-radar .rd-chart-row>.rd-side{grid-column:4}
-  #tab-radar .rd-metrics>.rd-m:nth-child(-n+2){grid-column:4}
-  #tab-radar .rd-metrics>.rd-m:nth-child(3){grid-column:1}
-  #tab-radar .rd-metrics>.rd-m:nth-child(4){grid-column:2}
-  #tab-radar .rd-metrics>.rd-m:nth-child(5){grid-column:3}
-}
 
 /* ---- Android app: self-update banner and Settings card (src/native.ts) ---- */
 .upd-banner{

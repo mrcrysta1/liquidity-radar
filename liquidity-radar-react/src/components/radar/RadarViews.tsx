@@ -1,29 +1,26 @@
-// The Radar tab, laid out after the owner's reference design: a hero with
-// the focused coin, a strip of derivatives metrics, the chart flanked by key
-// levels and quick stats, then the paper-trade summary, the direction model,
-// multi-timeframe analysis and a market watch table.
+// The Radar tab: a hero with the focused coin, the chart at full width, a
+// strip of derivatives metrics, then the direction model's headline and the
+// multi-timeframe analysis (this page owns both). Key levels and quick stats
+// moved into the chart's own rail (Structure / Chart Intelligence), the
+// watchlist to the Market tab and the paper-trade summary to Self Learning,
+// so nothing here repeats another page.
 //
 // Every figure is read from live state the engine already keeps (tickers,
-// candles, funding, open interest, long/short, fear & greed, the ML model,
-// multi-timeframe confluence and the paper-trade ledger). Nothing here is
-// estimated for show: where the app has no data for a reference element, the
-// element says what it does have instead.
+// candles, funding, open interest, long/short, fear & greed, the ML model
+// and multi-timeframe confluence). Nothing here is estimated for show: where
+// the app has no data for a reference element, the element says what it
+// does have instead.
 import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
 import { state } from '../../services/store'
-import { COINS } from '../../constants/market'
 import { coinMeta, venueOf } from '../../utils/coins'
 import { cfmt, pfmt } from '../../utils/format'
-import { calcATR, calcBB, calcMACD, calcRSI } from '../../utils/indicators'
 import { useTick } from '../useTick'
 import { synthTicker } from '../../services/synthQuote'
 import { currentChip } from '../../features/charts/freshness'
-import { useFavorites, watchList } from '../../features/favorites/favorites'
 import { AreaChart } from '../home/charts'
 import { HomeIcon } from '../home/icons'
 import type { HomeIconId } from '../home/icons'
-import { getSeries, refreshSeries } from '../../features/home/homeData'
-import { evidence, pivots } from '../../features/analysis/insights'
 import {
   INDICATORS,
   INDICATOR_LABEL,
@@ -36,7 +33,6 @@ import {
 import type { ConfluenceRow, IndicatorId, Verdict } from '../../features/analysis/confluence'
 import { getMLState, onMLChange, trainForSymbol } from '../../features/ml/store'
 import { directionCall, holdoutSummary, plattApply } from '../../features/ml/edge'
-import { getOverallStats, onPaperTradingChange } from '../../features/ml/paperTrading'
 import {
   getShowConfluence,
   getShowMLPrediction,
@@ -47,12 +43,8 @@ import { Loading } from '../common/State'
 
 const w = window as unknown as { switchTab?: (t: string) => void; setSymbol?: (s: string) => void }
 const go = (tab: string) => w.switchTab?.(tab)
-const open = (sym: string) => w.setSymbol?.(sym)
 const pct = (v: number | undefined | null, d = 2) =>
   v == null || !isFinite(v) ? '—' : (v >= 0 ? '+' : '') + v.toFixed(d) + '%'
-/** Compact number for indicator readouts: 2 decimals, or 3 significant figures when tiny. */
-const short = (v: number) =>
-  Math.abs(v) >= 100 ? v.toFixed(0) : Math.abs(v) >= 1 ? v.toFixed(2) : v.toPrecision(3)
 const RADAR = ['radar']
 
 function useBump(sub: (fn: () => void) => () => void) {
@@ -320,142 +312,8 @@ export function RadarMetrics() {
   )
 }
 
-// ---- beside the chart ------------------------------------------------------------
-
-export function RadarSide() {
-  useTick(2000, RADAR)
-  const p = pivots()
-  const cs = candles()
-  const closes = cs.map((c) => c.c)
-  const enough = closes.length >= 30
-  const rsi = enough ? calcRSI(closes) : null
-  const macd = enough ? calcMACD(closes) : null
-  const bb = enough ? calcBB(closes) : null
-  const atr = cs.length > 15 ? calcATR(cs) : null
-  const last = closes[closes.length - 1]
-  const bbw = bb && bb.mid ? ((bb.up - bb.lo) / bb.mid) * 100 : null
-  const atrPct = atr && last ? (atr / last) * 100 : null
-  const tag = (txt: string, tone: 'up' | 'dn' | 'mid' | 'dim') => (
-    <span className={'rd-tag ' + tone}>{txt}</span>
-  )
-  const lv = (v: number[]) => v.map((x) => pfmt(x)).join(' / ')
-  return (
-    <aside className="rd-side">
-      <Card title="Key Levels" icon="radar" className="rd-levels">
-        {p ? (
-          <dl>
-            <dt>
-              <i className="dot dn" />
-              Resistance
-            </dt>
-            <dd>{lv(p.R)}</dd>
-            <dt>
-              <i className="dot up" />
-              Support
-            </dt>
-            <dd>{lv(p.S)}</dd>
-            <dt>
-              <i className="dot" />
-              Pivot
-            </dt>
-            <dd>{pfmt(p.P)}</dd>
-          </dl>
-        ) : (
-          <Loading className="rd-empty">Waiting for the 24h range…</Loading>
-        )}
-        <small className="rd-foot">Classic floor pivots from the 24h high, low and last</small>
-      </Card>
-      <Card title="Quick Stats" icon="overview" className="rd-stats">
-        <ul>
-          <li>
-            <span>RSI (14)</span>
-            <b>{rsi != null ? rsi.toFixed(1) : '—'}</b>
-            {rsi != null &&
-              (rsi >= 70
-                ? tag('Overbought', 'dn')
-                : rsi >= 55
-                  ? tag('Bullish', 'up')
-                  : rsi <= 30
-                    ? tag('Oversold', 'up')
-                    : rsi <= 45
-                      ? tag('Bearish', 'dn')
-                      : tag('Neutral', 'dim'))}
-          </li>
-          <li>
-            <span>MACD</span>
-            <b>{macd ? (macd.hist >= 0 ? '+' : '') + short(macd.hist) : '—'}</b>
-            {macd && (macd.hist >= 0 ? tag('Bullish', 'up') : tag('Bearish', 'dn'))}
-          </li>
-          <li>
-            <span>BB Width</span>
-            <b>{bbw != null ? bbw.toFixed(2) + '%' : '—'}</b>
-            {bbw != null &&
-              (bbw < 1.5
-                ? tag('Squeeze', 'mid')
-                : bbw > 5
-                  ? tag('Wide', 'mid')
-                  : tag('Normal', 'dim'))}
-          </li>
-          <li>
-            <span>ATR (14)</span>
-            <b>{atr != null ? short(atr) : '—'}</b>
-            {atrPct != null &&
-              (atrPct > 1.5
-                ? tag('High', 'dn')
-                : atrPct > 0.6
-                  ? tag('Medium', 'mid')
-                  : tag('Low', 'dim'))}
-          </li>
-        </ul>
-      </Card>
-    </aside>
-  )
-}
-
 // ---- below the chart -------------------------------------------------------------
 
-function Spark({ sym }: { sym: string }) {
-  const v = getSeries(sym, '1D').map((p) => p[1])
-  return <AreaChart values={v} height={28} className="rd-spark" />
-}
-
-function TradeSummary() {
-  useBump(onPaperTradingChange)
-  const s = getOverallStats()
-  return (
-    <Card title="Trade Summary" icon="overview" className="rd-ts">
-      <dl>
-        <div>
-          <dt>Closed paper trades</dt>
-          <dd>{s.count}</dd>
-        </div>
-        <div>
-          <dt>Win rate</dt>
-          <dd className={s.winRate >= 0.5 ? 'up' : s.count ? 'dn' : ''}>
-            {s.count ? (s.winRate * 100).toFixed(0) + '%' : '—'}
-          </dd>
-        </div>
-        <div>
-          <dt>Average trade</dt>
-          <dd className={s.avgReturn >= 0 ? 'up' : 'dn'}>
-            {s.count ? pct(s.avgReturn * 100) : '—'}
-          </dd>
-        </div>
-        <div>
-          <dt>Compounded</dt>
-          <dd className={s.totalReturn >= 0 ? 'up' : 'dn'}>
-            {s.count ? pct(s.totalReturn * 100) : '—'}
-          </dd>
-        </div>
-      </dl>
-    </Card>
-  )
-}
-
-const when = (t: number | undefined) =>
-  t
-    ? new Date(t).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
-    : '—'
 const p1 = (v: number) => (v * 100).toFixed(1) + '%'
 
 function DirectionModel() {
@@ -543,71 +401,19 @@ function DirectionModel() {
             </button>
           )}
         </div>
-        <div className="rd-dm-side">
-          {tr && (
-            <dl className="rd-dm-stats" aria-label="Holdout evidence">
-              <div>
-                <dt>Holdout hit rate</dt>
-                <dd>
-                  <b className={tr.backtestAccuracy > tr.baselineAccuracy ? 'up' : 'dn'}>{p1(tr.backtestAccuracy)}</b>{' '}
-                  vs {p1(tr.baselineAccuracy)} always-guess · n={tr.backtestN}
-                </dd>
-              </div>
-              <div>
-                <dt>Brier score</dt>
-                <dd>
-                  {tr.backtestBrier != null && tr.baseRateBrier != null ? (
-                    <>
-                      <b className={tr.backtestBrier < tr.baseRateBrier ? 'up' : 'dn'}>{tr.backtestBrier.toFixed(3)}</b> vs{' '}
-                      {tr.baseRateBrier.toFixed(3)} base rate (lower is better)
-                    </>
-                  ) : (
-                    '—'
-                  )}
-                </dd>
-              </div>
-              <div>
-                <dt>Calibration</dt>
-                <dd>{tr.ece != null ? 'ECE ' + p1(tr.ece) + ' on the holdout' : '—'}</dd>
-              </div>
-              <div>
-                <dt>Holdout window</dt>
-                <dd>
-                  {when(tr.holdoutFrom)} → {when(tr.holdoutTo)}
-                  {tr.bars ? ' · trained on ' + tr.bars + ' bars' : ''}
-                </dd>
-              </div>
-              <div>
-                <dt>Last trained</dt>
-                <dd>{when(tr.trainedAt)}</dd>
-              </div>
-            </dl>
-          )}
-          <div className="rd-dm-ev">
-            <h4>Rule checklist</h4>
-            <small className="rd-dm-note">Separate rule-based read, not the model&apos;s reasons</small>
-            <ul>
-              {evidence().map((e) => (
-                <li key={e.text} className={e.ok ? 'up' : 'dn'}>
-                  <span aria-hidden="true">{e.ok ? '✓' : '✗'}</span>
-                  {e.text}
-                </li>
-              ))}
-            </ul>
-          </div>
-          {tr && (
-            <small className="rd-foot">
-              {holdoutSummary({
-                accuracy: tr.backtestAccuracy,
-                baseline: tr.baselineAccuracy,
-                n: tr.backtestN,
-                brier: tr.backtestBrier,
-                baseRateBrier: tr.baseRateBrier,
-              })}{' '}
-              Not a guarantee. Not financial advice.
-            </small>
-          )}
-        </div>
+        {tr && (
+          <small className="rd-foot rd-dm-foot">
+            {holdoutSummary({
+              accuracy: tr.backtestAccuracy,
+              baseline: tr.baselineAccuracy,
+              n: tr.backtestN,
+              brier: tr.backtestBrier,
+              baseRateBrier: tr.baseRateBrier,
+            })}{' '}
+            Not a guarantee. Not financial advice. Calibration, the holdout window and the rule checklist are
+            under Details.
+          </small>
+        )}
       </div>
     </Card>
   )
@@ -740,82 +546,11 @@ function MultiTimeframe() {
   )
 }
 
-function MarketWatch({ now }: { now: number }) {
-  useFavorites()
-  const WATCH = watchList()
-  const key = WATCH.join()
-  useEffect(() => {
-    key.split(',').forEach((k) => COINS[k] && void refreshSeries(COINS[k].sym, '1D'))
-  }, [now, key])
-  return (
-    <Card
-      title="Market Watch"
-      icon="bubbles"
-      className="rd-watch"
-      right={
-        <button type="button" className="rd-link" onClick={() => go('market')}>
-          View All →
-        </button>
-      }
-    >
-      <div className="table-scroll">
-        <table>
-          <thead>
-            <tr>
-              <th>#</th>
-              <th>Symbol</th>
-              <th>Price</th>
-              <th>24h Change</th>
-              <th>Volume</th>
-              <th>Trend</th>
-              <th aria-label="Open chart" />
-            </tr>
-          </thead>
-          <tbody>
-            {WATCH.filter((k) => COINS[k]).map((k, i) => {
-              const sym = COINS[k].sym
-              const t = state.tickers[sym] as
-                { last?: number; pct?: number; qvol?: number } | undefined
-              return (
-                <tr key={k}>
-                  <td className="dim">{i + 1}</td>
-                  <td>
-                    <span className="rd-coin">
-                      <CoinBadge sym={sym} size={20} />
-                      {k}
-                    </span>
-                  </td>
-                  <td className="mono">{t?.last ? '$' + pfmt(t.last) : '—'}</td>
-                  <td className={'mono ' + ((t?.pct ?? 0) >= 0 ? 'up' : 'dn')}>{pct(t?.pct)}</td>
-                  <td className="mono">{t?.qvol ? cfmt(t.qvol).replace('$', '') : '—'}</td>
-                  <td className="rd-trendcell">
-                    <Spark sym={sym} />
-                  </td>
-                  <td>
-                    <button type="button" className="rd-go" onClick={() => open(sym)}>
-                      Chart
-                    </button>
-                  </td>
-                </tr>
-              )
-            })}
-          </tbody>
-        </table>
-      </div>
-    </Card>
-  )
-}
-
 export function RadarLower() {
-  const now = useTick(3000, RADAR)
   return (
     <div className="rd-lower">
-      <div className="rd-row rd-row-2">
-        <TradeSummary />
-        <DirectionModel />
-      </div>
+      <DirectionModel />
       <MultiTimeframe />
-      <MarketWatch now={now} />
     </div>
   )
 }

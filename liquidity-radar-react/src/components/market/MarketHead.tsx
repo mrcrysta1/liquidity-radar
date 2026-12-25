@@ -1,6 +1,7 @@
 // Market tab chrome in the same style as the Signals / Self Learning pages:
 // a page header with live stats, quick-jump chips, and card headers with an
-// icon, a title and a one-line explanation. The numbers inside the stats and
+// icon, a title and a one-line explanation. Fear & Greed is on the Dashboard
+// and the Radar, so it is not repeated here. The numbers inside the stats and
 // tables are still written by the engine (features/snapshots) into the same
 // element ids as before — only the markup around them changed.
 import type { ReactNode } from 'react'
@@ -57,10 +58,6 @@ export function MarketHead() {
           <div className="sg-stat">
             <span className="sg-stat-ico mk-ico-cyan"><MkIco d={MK_ICONS.breadth} size={20} /></span>
             <span><small>Market breadth</small><b><span className="up" id="moAdv">—</span> <i className="mk-vs">vs</i> <span className="dn" id="moDec">—</span></b><em>advancing vs declining</em></span>
-          </div>
-          <div className="sg-stat">
-            <span className="sg-stat-ico"><MkIco d={MK_ICONS.gauge} size={20} /></span>
-            <span><small>Fear &amp; Greed</small><b id="moFG">—</b><em id="moFGc" className="mk-wrap">market sentiment</em></span>
           </div>
         </div>
       </header>

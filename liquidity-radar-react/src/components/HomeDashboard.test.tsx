@@ -47,6 +47,10 @@ vi.mock('../features/home/homeData', () => ({
 vi.mock('../features/home/proSnapshot', () => ({
   loadProSnapshot: () => new Promise(() => {}),
 }))
+const pro = { open: vi.fn() }
+vi.mock('../features/home/openPro', () => ({
+  openProSection: (id: string) => pro.open(id),
+}))
 
 import { state } from '../services/store'
 import { HomeDashboard, HomeHero } from './HomeDashboard'
@@ -160,6 +164,7 @@ describe('HomeDashboard', () => {
     home.series.clear()
     w.switchTab = vi.fn()
     w.setSymbol = vi.fn()
+    pro.open.mockClear()
   })
   afterEach(() => {
     clearState()
@@ -173,19 +178,33 @@ describe('HomeDashboard', () => {
     expect(screen.getByText(/Scanner is warming up/)).toBeInTheDocument()
     expect(screen.getByText('Waiting for the deep order book…')).toBeInTheDocument()
     expect(screen.getByText('Loading the tracked set…')).toBeInTheDocument()
-    expect(screen.getByText('Polling public venues…')).toBeInTheDocument()
     expect(screen.getByText(/No forced orders yet/)).toBeInTheDocument()
     expect(screen.getByText('Fetching the sentiment index…')).toBeInTheDocument()
     expect(screen.getByText('Loading the wire…')).toBeInTheDocument()
-    // Dashboard-only data is requested on mount.
-    expect(home.refreshGlobal).toHaveBeenCalled()
+    // The one piece of dashboard-only data is requested on mount; the market
+    // overview's global stats are not (that tile lives on the Market tab now).
     expect(home.refreshFgHistory).toHaveBeenCalled()
-    expect(home.refreshSeries).toHaveBeenCalledWith('BTCUSDT', '1D')
+    expect(home.refreshGlobal).not.toHaveBeenCalled()
   })
 
-  it('renders eleven tiles and the shortcut row', async () => {
+  it('renders seven tiles plus the Pro strip, every one linking to its owner page, and four shortcuts', async () => {
     render(<HomeDashboard />)
-    expect(document.querySelectorAll('.dash-grid > .dt')).toHaveLength(11)
+    expect(document.querySelectorAll('.dash-grid > .dt')).toHaveLength(8)
+    expect([...document.querySelectorAll('.dash-grid > .dt')].map((t) => t.getAttribute('aria-label'))).toEqual([
+      'BTC Price',
+      'Top Signals',
+      'Liquidity',
+      'Biggest Movers',
+      'Liquidations 1h',
+      'Sentiment',
+      'Headlines',
+      'Pro Snapshot',
+    ])
+    // One header link per tile, all the way through.
+    expect(document.querySelectorAll('.dash-grid > .dt .dt-cta')).toHaveLength(8)
+    // Nothing the owner pages already show: no venues, watchlist or market overview tile.
+    for (const gone of ['Cross-Exchange', 'Quick Watchlist', 'Market Overview'])
+      expect(screen.queryByRole('region', { name: gone })).toBeNull()
     // The Pro snapshot tile is lazy-loaded: let its chunk resolve (fake timers
     // are on, so findBy* polling would never tick).
     await act(async () => {
@@ -194,7 +213,7 @@ describe('HomeDashboard', () => {
     })
     expect(screen.getByText(/Reading funding, open interest and options/)).toBeInTheDocument()
     const links = screen.getByRole('navigation', { name: 'Shortcuts' })
-    expect(within(links).getAllByRole('button')).toHaveLength(7)
+    expect(within(links).getAllByRole('button')).toHaveLength(4)
     fireEvent.click(within(links).getByRole('button', { name: /Economic Calendar/ }))
     expect(w.switchTab).toHaveBeenCalledWith('news')
     fireEvent.click(within(links).getByRole('button', { name: /Pro Desk/ }))
@@ -269,39 +288,24 @@ describe('HomeDashboard', () => {
     ).toBeInTheDocument()
   })
 
-  it('venues tile: spread in bps across venues with a price, cheapest and dearest named', () => {
-    fillState()
-    render(<HomeDashboard />)
-    const t = tile('Cross-Exchange')
-    // (65465.4 - 65400) / 65400 * 1e4 = 10.00 bps; Kraken has no price and is skipped.
-    expect(within(t).getByText('10.00')).toBeInTheDocument()
-    expect(within(t).getByText('spread across 2 venues')).toBeInTheDocument()
-    expect(within(t).getByText(/Binance 65,400\.00/)).toBeInTheDocument()
-    expect(within(t).getByText(/Coinbase 65,465\.40/)).toBeInTheDocument()
-  })
-
-  it('venues and liquidity tiles: a market no venue lists says so instead of waiting forever', () => {
+  it('liquidity tile: a market with no Binance book says so instead of waiting forever', () => {
     state.symbol = 'EURUSD'
-    state.crossEx = [
-      { id: 'binance', name: 'Binance', kind: 'spot', usd: false, err: 'no market' },
-      { id: 'coinbase', name: 'Coinbase', kind: 'spot', usd: true, err: 'no market' },
-    ] as unknown as typeof state.crossEx
     render(<HomeDashboard />)
-    expect(within(tile('Cross-Exchange')).getByText('No public venue lists EURUSD.')).toBeInTheDocument()
     expect(within(tile('Liquidity')).getByText('No order book on Binance for EURUSD.')).toBeInTheDocument()
-    expect(screen.queryByText('Polling public venues…')).toBeNull()
   })
 
-  it('liquidations tile: last-hour totals by side', () => {
+  it('liquidations tile: last-hour totals by side, header link opens the Pro liquidation map', () => {
     fillState()
     render(<HomeDashboard />)
-    const t = tile('Liquidations')
+    const t = tile('Liquidations 1h')
     const dds = [...t.querySelectorAll('dd')].map((d) => d.textContent)
     // Shorts: BUY 1 × 65000 = $65.0K; Longs: SELL 2 × 65000 = $130.0K; the 3h-old one is outside the window.
-    expect(dds).toEqual(['$65.0K', '$130.0K', '1h'])
+    expect(dds).toEqual(['$65.0K', '$130.0K'])
     // Twelve five-minute buckets, each with a short and a long bar.
     expect(t.querySelectorAll('.hc-pair')).toHaveLength(12)
     expect(t.querySelectorAll('.hc-pair i.up')).toHaveLength(12)
+    fireEvent.click(within(t).getByRole('button', { name: /Liq\. map/ }))
+    expect(pro.open).toHaveBeenCalledWith('liqmap')
   })
 
   it('liquidity tile: a score out of 100 with spread and depth', () => {
@@ -353,40 +357,6 @@ describe('HomeDashboard', () => {
     expect(
       within(tile('Headlines')).getByText('No headlines in the feeds right now.'),
     ).toBeInTheDocument()
-  })
-
-  it('watchlist tile: the default five coins with live prices, chart buttons open them', () => {
-    fillState()
-    render(<HomeDashboard />)
-    const t = tile('Quick Watchlist')
-    const rows = t.querySelectorAll('tbody tr')
-    expect(rows).toHaveLength(5)
-    expect([...rows].map((r) => r.querySelector('.wl-sym')!.textContent)).toEqual([
-      'BTC',
-      'ETH',
-      'SOL',
-      'DOGE',
-      'XRP',
-    ])
-    expect(rows[1]).toHaveTextContent('$3,500.00')
-    expect(rows[1]).toHaveTextContent('-4.25%')
-    fireEvent.click(within(t).getByRole('button', { name: 'Open SOL chart' }))
-    expect(w.setSymbol).toHaveBeenCalledWith('SOLUSDT')
-    expect(w.switchTab).toHaveBeenCalledWith('radar')
-  })
-
-  it('market overview: global stats and a range switch that fetches the new range', () => {
-    fillState()
-    render(<HomeDashboard />)
-    const t = tile('Market Overview')
-    expect(within(t).getByText('$2.50T')).toBeInTheDocument()
-    expect(within(t).getByText('-1.23%')).toHaveClass('dn')
-    expect(within(t).getByText('55.0%')).toBeInTheDocument()
-    expect(within(t).getByText(/12.345/)).toBeInTheDocument()
-    expect(within(t).getByRole('tab', { name: '1D' })).toHaveAttribute('aria-selected', 'true')
-    fireEvent.click(within(t).getByRole('tab', { name: '1M' }))
-    expect(within(t).getByRole('tab', { name: '1M' })).toHaveAttribute('aria-selected', 'true')
-    expect(home.refreshSeries).toHaveBeenCalledWith('BTCUSDT', '1M')
   })
 
   it('re-renders on the tick so a new price lands without a remount', () => {

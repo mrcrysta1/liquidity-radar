@@ -1,23 +1,21 @@
-// The Analysis tab, laid out after the owner's reference design: a heatmap
-// header with timeframe and symbol pickers and an insight card; key liquidity
-// zones beside the heatmap; a stats row; volume profile, order flow,
-// liquidation levels and Fibonacci pivots; then multi-timeframe reads and the
-// takeaways.
+// The Analysis tab: a heatmap header with timeframe and symbol pickers and an
+// insight card; key liquidity zones beside the heatmap; volume profile, order
+// flow, liquidation levels and Fibonacci pivots; then the takeaways. The
+// price / funding / sentiment stats row and the multi-timeframe cards that
+// used to sit here repeated the Radar tab, which owns them.
 //
 // The zone, level and profile cards read the heatmap's own map (shared via
 // liqHeatmap/shared), so they always agree with what the heatmap draws. Order
-// flow is the exchange's last 1,000 public trades; the multi-timeframe cards
-// fetch their own candles. Everything else is live engine state.
+// flow is the exchange's last 1,000 public trades. Everything else is live
+// engine state.
 import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
 import { state } from '../../services/store'
 import { instrumentOf, isInstrument } from '../../constants/instruments'
 import { isSynthetic, RATIO_NA } from '../../services/syntheticSymbol'
 import { baseOf } from '../../utils/coins'
-import { cfmt, fmtUsd, pfmt } from '../../utils/format'
-import { calcMACD, calcRSI, emaArr } from '../../utils/indicators'
+import { fmtUsd, pfmt } from '../../utils/format'
 import { tradeTape } from '../../services/tradeTape'
-import { loadCandleWindow } from '../../services/marketData'
 import { poll } from '../../services/pollScheduler'
 import { getActiveTab, subscribeActiveTab } from '../../features/actions/userActions'
 import { RANGES } from '../../features/analysis/liqHeatmap/engine'
@@ -31,11 +29,9 @@ import {
 } from '../../features/analysis/liqHeatmap/shared'
 import { confluenceSummary, getConfluenceRows, onConfluenceChange } from '../../features/analysis/confluence'
 import { useTick } from '../useTick'
-import { CoinBadge } from '../common/CoinBadge'
 import { Empty, Loading } from '../common/State'
 import { CoinPicker } from '../chart/CoinPicker'
 
-type Candle = { t: number; o: number; h: number; l: number; c: number; v: number }
 const ANALYSIS = ['analysis']
 const w = window as unknown as {
   switchTab?: (t: string) => void
@@ -74,11 +70,6 @@ const I = {
   down: 'M12 5v14M5 12l7 7 7-7',
   wall: 'M4 20V8l8-4 8 4v12M9 20v-6h6v6',
   bolt: 'M13 2 3 14h9l-1 8 10-12h-9l1-8z',
-  high: 'M3 17l6-6 4 4 8-8M15 7h6v6',
-  low: 'M3 7l6 6 4-4 8 8M15 17h6v-6',
-  liq: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zM12 6v6l4 2',
-  fund: 'M12 3v18M7 8l5-5 5 5M7 16l5 5 5-5',
-  trend: 'M3 17l6-6 4 4 8-8',
   bars: 'M4 20V10M10 20V4M16 20v-8M22 20H2',
   flow: 'M3 12h4l3-8 4 16 3-8h4',
   target: 'M12 2a10 10 0 1 0 10 10M12 6a6 6 0 1 0 6 6M12 10a2 2 0 1 0 2 2',
@@ -146,7 +137,6 @@ export function AnalysisHead() {
   const SECS: Array<[string, string, () => void]> = [
     ['liq', 'Liquidity', () => { setView('liq'); scrollTo('anHeatmap') }],
     ['ob', 'Order Blocks', () => { setView('fvg'); scrollTo('anHeatmap') }],
-    ['fund', 'Funding', () => scrollTo('anStats')],
     ['vol', 'Volume', () => scrollTo('anVolume')],
   ]
   return (
@@ -218,79 +208,6 @@ export function LiqZones() {
         </ul>
       ) : <Loading className="an-empty">Building the heatmap…</Loading>}
     </Card>
-  )
-}
-
-// ---- stats row ------------------------------------------------------------------
-
-function Gauge({ v }: { v: number | null }) {
-  const r = 30
-  const arc = Math.PI * r
-  const col = v == null ? 'var(--dim)' : v >= 55 ? 'var(--green)' : v <= 45 ? 'var(--red)' : 'var(--amber)'
-  return (
-    <svg width="78" height="46" viewBox="0 0 78 46" aria-hidden="true">
-      <path d="M9 40a30 30 0 0 1 60 0" fill="none" stroke="var(--hair-2)" strokeWidth="7" strokeLinecap="round" />
-      <path d="M9 40a30 30 0 0 1 60 0" fill="none" stroke={col} strokeWidth="7" strokeLinecap="round"
-        strokeDasharray={`${arc * ((v ?? 0) / 100)} ${arc}`} />
-      <text x="39" y="40" textAnchor="middle" className="an-gv" fill={col}>{v == null ? '—' : Math.round(v) + '%'}</text>
-    </svg>
-  )
-}
-
-function trendOf(cs: Candle[]) {
-  if (cs.length < 40) return null
-  const a = cs.slice(-20)
-  const b = cs.slice(-40, -20)
-  const hh = Math.max(...a.map((c) => c.h)) > Math.max(...b.map((c) => c.h))
-  const hl = Math.min(...a.map((c) => c.l)) > Math.min(...b.map((c) => c.l))
-  if (hh && hl) return { k: 'UPTREND', s: 'Higher highs & higher lows', up: true }
-  if (!hh && !hl) return { k: 'DOWNTREND', s: 'Lower highs & lower lows', up: false }
-  return { k: 'RANGE', s: hh ? 'Higher high, lower low' : 'Lower high, higher low', up: null }
-}
-
-export function AnalysisStats() {
-  const now = useTick(1000, ANALYSIS)
-  const sym = state.symbol
-  const t = ticker()
-  const fr = state.fr as { lastFundingRate?: string | number; nextFundingTime?: number } | null
-  const rate = fr?.lastFundingRate != null ? Number(fr.lastFundingRate) : null
-  const left = fr?.nextFundingTime ? Math.max(0, fr.nextFundingTime - now) : null
-  const mine = state.liqs.filter((l) => l.symbol === sym)
-  const src = mine.length ? mine : state.liqs
-  const liqUsd = src.reduce((a, l) => a + l.price * l.qty, 0)
-  const fg = state.fg as { value?: string | number; value_classification?: string } | null
-  const fgv = fg?.value != null ? Number(fg.value) : null
-  const tr = trendOf(state.candles as Candle[])
-  const hms = (ms: number) => {
-    const h = Math.floor(ms / 3.6e6)
-    const m = Math.floor((ms % 3.6e6) / 6e4)
-    return h ? `${h}h ${m}m` : `${m}m`
-  }
-  return (
-    <div className="an-stats" id="anStats">
-      <div className="card an-stat an-cur">
-        <CoinBadge sym={sym} size={36} />
-        <span><small>Current Price</small><b>{t?.last ? '$' + pfmt(t.last) : '—'}</b><i className={(t?.pct ?? 0) >= 0 ? 'up' : 'dn'}>{pct(t?.pct)}</i></span>
-      </div>
-      <div className="card an-stat"><span className="an-si g"><Ico d={I.high} /></span><span><small>24h High</small><b>{t?.high ? '$' + pfmt(t.high) : '—'}</b></span></div>
-      <div className="card an-stat"><span className="an-si r"><Ico d={I.low} /></span><span><small>24h Low</small><b>{t?.low ? '$' + pfmt(t.low) : '—'}</b></span></div>
-      <div className="card an-stat" title={mine.length ? 'Forced orders on this market since the page opened' : 'Forced orders across all futures markets since the page opened'}>
-        <span className="an-si p"><Ico d={I.liq} /></span>
-        <span><small>Liquidations</small><b>{src.length ? '$' + cfmt(liqUsd).replace(/^\$/, '') : '—'}</b><em>{src.length} {mine.length ? 'on ' + baseOf(sym) : 'all pairs'} · session</em></span>
-      </div>
-      <div className="card an-stat">
-        <span className="an-si c"><Ico d={I.fund} /></span>
-        <span><small>Funding Rate</small><b className={rate == null ? '' : rate >= 0 ? 'up' : 'dn'}>{rate == null ? '—' : (rate * 100).toFixed(4) + '%'}</b><em>{left != null ? 'next in ' + hms(left) : isSynthetic(sym) ? 'n/a for ratios' : isInstrument(sym) ? 'no perpetual' : 'loading'}</em></span>
-      </div>
-      <div className="card an-stat an-sent">
-        <span><small>Market Sentiment</small><em>{fg?.value_classification ?? 'Fear & Greed'}</em></span>
-        <Gauge v={fgv} />
-      </div>
-      <div className="card an-stat">
-        <span className={'an-si ' + (tr?.up ? 'g' : tr?.up === false ? 'r' : 'a')}><Ico d={tr?.up === false ? I.low : I.trend} /></span>
-        <span><small>Trend</small><b className={tr?.up ? 'up' : tr?.up === false ? 'dn' : ''}>{tr?.k ?? '—'}</b><em>{tr?.s ?? 'needs 40 bars'}</em></span>
-      </div>
-    </div>
   )
 }
 
@@ -503,83 +420,6 @@ export function TopZones() {
         </ul>
       ) : <Loading className="an-empty">Needs the 24h range…</Loading>}
       <p className="an-note">Fibonacci pivots from the 24h high, low and last price</p>
-    </Card>
-  )
-}
-
-// ---- multi-timeframe -------------------------------------------------------------------
-
-const MTF: Array<[string, string]> = [
-  ['1m', 'Short term'],
-  ['5m', 'Momentum'],
-  ['15m', 'Intraday'],
-  ['1h', 'Structure'],
-  ['4h', 'Big picture'],
-]
-type TfRead = { tf: string; rsi: number; verdict: 'Bullish' | 'Bearish' | 'Neutral'; closes: number[] }
-
-export function MultiTf() {
-  useTick(10000, ANALYSIS)
-  const sym = state.symbol
-  const [data, setData] = useState<{ sym: string; rows: TfRead[] } | null>(null)
-  useEffect(() => {
-    let alive = true
-    const load = () => {
-      if (getActiveTab() !== 'analysis') return
-      Promise.all(MTF.map(([tf]) =>
-        loadCandleWindow(sym, tf, 80)
-          .then((cs) => {
-            const closes = cs.map((c) => c.c)
-            if (closes.length < 30) return null
-            const rsi = calcRSI(closes)
-            const m = calcMACD(closes)
-            const e = emaArr(closes, 20)
-            const last = closes[closes.length - 1]
-            const votes = (rsi > 50 ? 1 : -1) + ((m?.hist ?? 0) > 0 ? 1 : -1) + (last > e[e.length - 1] ? 1 : -1)
-            const verdict: TfRead['verdict'] = votes >= 2 ? 'Bullish' : votes <= -2 ? 'Bearish' : 'Neutral'
-            return { tf, rsi, verdict, closes: closes.slice(-40) }
-          })
-          .catch(() => null),
-      )).then((rows) => {
-        if (alive) setData({ sym, rows: rows.filter(Boolean) as TfRead[] })
-      })
-    }
-    load()
-    const stop = poll(load, 60000)
-    const off = subscribeActiveTab((t) => {
-      if (t === 'analysis') load()
-    })
-    return () => {
-      alive = false
-      stop()
-      off()
-    }
-  }, [sym])
-  const rows = data?.sym === sym ? data.rows : []
-  return (
-    <Card title="Multi-Timeframe Analysis" icon={I.layers} className="an-mtf">
-      <div className="an-mtfg">
-        {MTF.map(([tf, l]) => {
-          const r = rows.find((x) => x.tf === tf)
-          const cls = r?.verdict === 'Bullish' ? 'g' : r?.verdict === 'Bearish' ? 'r' : 'a'
-          let pts = ''
-          if (r) {
-            const lo = Math.min(...r.closes)
-            const hi = Math.max(...r.closes)
-            pts = r.closes.map((c, i) => `${(i / (r.closes.length - 1)) * 90},${26 - ((c - lo) / (hi - lo || 1)) * 24}`).join(' ')
-          }
-          return (
-            <div key={tf} className={'an-tfc ' + cls}>
-              <div className="an-tfh"><b>{tf}</b><span className="an-tag">{r?.verdict ?? '…'}</span></div>
-              <small>{l}</small>
-              <div className="an-tff">
-                <span>RSI {r ? r.rsi.toFixed(1) : '—'}</span>
-                <svg viewBox="0 0 90 28" preserveAspectRatio="none" aria-hidden="true"><polyline points={pts} fill="none" stroke="currentColor" strokeWidth="1.6" /></svg>
-              </div>
-            </div>
-          )
-        })}
-      </div>
     </Card>
   )
 }
