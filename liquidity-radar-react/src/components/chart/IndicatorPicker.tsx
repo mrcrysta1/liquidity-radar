@@ -1,6 +1,10 @@
 // Indicator dropdown for the price-action chart: everything active on the left
-// with its settings, the full catalogue on the right to add from — and a Pine
-// tab with the script editor and "My scripts" (see PinePanel).
+// with its settings, and on the right TradingView's indicator dialog — one
+// search across the built-in catalogue, the Pine examples, the TradingView
+// ports and "My scripts" (features/charts/indicators/search), with
+// Favourites / Built-ins / Community / My scripts tabs, a Recent section,
+// a description per row and an info popover — plus a Pine editor tab (see
+// PinePanel).
 //
 // It works against one chart's store: the main chart's by default, or a
 // multi-chart panel's (variant 'panel': a small header button whose menu
@@ -10,17 +14,11 @@
 // source), Style (per-output colour / width / line style / visibility,
 // precision, levels) and Visibility (interval groups). Templates save and
 // re-apply a whole set; the star on a catalogue row makes it a favourite.
-import { Fragment, lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import type { CSSProperties } from 'react'
+import { Fragment, lazy, Suspense, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import type { CSSProperties, RefObject } from 'react'
 import { revealLegend } from '../../features/charts/legendState'
 import { createPortal } from 'react-dom'
-import {
-  INDICATORS,
-  INDICATOR_GROUPS,
-  SOURCES,
-  instanceLabel,
-  takesMtf,
-} from '../../features/charts/indicators/registry'
+import { SOURCES, instanceLabel, takesMtf, valueOutputs } from '../../features/charts/indicators/registry'
 import { MTF_OPTIONS } from '../../features/charts/indicators/mtf'
 import type { IndicatorDef } from '../../features/charts/indicators/registry'
 import { STATUS_PARTS, TF_GROUPS, instanceDef, mainIndicatorStore } from '../../features/charts/indicators/store'
@@ -36,14 +34,29 @@ import {
   deleteTemplate,
   favourites,
   listTemplates,
+  pushRecent,
+  recents,
   saveTemplate,
   subscribeTemplates,
   toggleFavourite,
 } from '../../features/charts/indicators/templates'
+import {
+  EXAMPLES_GROUP,
+  buildIndex,
+  highlight,
+  inputsSummary,
+  pineInputTitles,
+  search,
+} from '../../features/charts/indicators/search'
+import type { SearchHit, SearchItem } from '../../features/charts/indicators/search'
 import { PINE_TYPE, pineStatus, subscribePine } from '../../features/charts/pine/indicator'
-// Starred Pine scripts (PinePanel's stars) join the catalogue's Favourites;
-// scripts.ts is light — the Pine entry module above is already imported here.
-import { favouriteScripts, subscribeSavedScripts } from '../../features/charts/pine/scripts'
+// Saved Pine scripts (PinePanel's "My scripts", with their stars) are in the
+// dialog's index; scripts.ts is light — the Pine entry module above is
+// already imported here. The bundled examples are a few KB of source; the
+// TradingView ports (~110 KB) load on demand when the dialog opens.
+import { savedScripts, subscribeSavedScripts, toggleScriptFav } from '../../features/charts/pine/scripts'
+import { PINE_EXAMPLES } from '../../features/charts/pine/examples'
+import type { PineExample } from '../../features/charts/pine/examples'
 import type { PineInput } from '../../features/charts/pine/runtime'
 import { editPineInstance } from '../../features/charts/pine/draft'
 import { onIndicatorSettingsRequest } from '../../features/charts/indicators/settingsRequest'
@@ -531,6 +544,296 @@ function Eye({ on }: { on: boolean }) {
   )
 }
 
+type Scope = 'all' | 'fav' | 'builtin' | 'community' | 'mine'
+const SCOPES: Array<[Scope, string]> = [
+  ['fav', 'Favourites'],
+  ['builtin', 'Built-ins'],
+  ['community', 'Community'],
+  ['mine', 'My scripts'],
+]
+
+/** The TradingView ports, once their chunk has arrived (shared by every picker). */
+let tvCache: PineExample[] | null = null
+
+const inScope = (it: SearchItem, scope: Scope, favs: string[]): boolean => {
+  switch (scope) {
+    case 'all':
+      return true
+    case 'fav':
+      return favs.indexOf(it.key) !== -1
+    case 'builtin':
+      return it.kind === 'builtin'
+    case 'community':
+      return it.kind === 'example' || it.kind === 'tv'
+    default:
+      return it.kind === 'mine'
+  }
+}
+
+/** Hits bucketed under their group label, groups in order of their best hit. */
+function groupHits(hits: SearchHit[]): Array<[string, SearchHit[]]> {
+  const out = new Map<string, SearchHit[]>()
+  for (const h of hits) {
+    const arr = out.get(h.item.group)
+    if (arr) arr.push(h)
+    else out.set(h.item.group, [h])
+  }
+  return [...out.entries()]
+}
+
+function Info() {
+  return (
+    <svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true">
+      <circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" strokeWidth="1.7" />
+      <path d="M12 11v6M12 7.6v.2" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+    </svg>
+  )
+}
+
+/**
+ * The catalogue column: TradingView's indicator dialog. One search box over
+ * everything, scope tabs with counts, grouped and ranked rows (star, name
+ * with the match highlighted, one-line description, kind), an info popover
+ * per row and a Recent section. Up / Down / Enter pick from the keyboard.
+ */
+function SearchCatalogue({
+  store,
+  full,
+  searchRef,
+  focusKey,
+}: {
+  store: IndicatorStore
+  full: boolean
+  searchRef: RefObject<HTMLInputElement | null>
+  /** Changes when the dialog opens from its button or "/": focus the search. */
+  focusKey: number
+}) {
+  const [query, setQuery] = useState('')
+  const [scope, setScope] = useState<Scope>('builtin')
+  const [active, setActive] = useState(-1)
+  const [info, setInfo] = useState<string | null>(null)
+  const [tv, setTv] = useState<PineExample[] | null>(tvCache)
+  const [savedGen, setSavedGen] = useState(0)
+  const listId = useId()
+  const listRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => subscribeSavedScripts(() => setSavedGen((n) => n + 1)), [])
+  useEffect(() => {
+    if (tv) return
+    let on = true
+    import('../../features/charts/pine/tvExamples')
+      .then((m) => {
+        tvCache = m.TV_EXAMPLES
+        if (on) setTv(tvCache)
+      })
+      .catch(() => {
+        /* the rest of the catalogue still works */
+      })
+    return () => {
+      on = false
+    }
+  }, [tv])
+  useEffect(() => {
+    if (focusKey) searchRef.current?.focus()
+  }, [focusKey, searchRef])
+
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- savedGen stands for the saved-scripts list
+  const index = useMemo(() => buildIndex({ examples: PINE_EXAMPLES, tv: tv || [], mine: savedScripts() }), [tv, savedGen])
+  // Starred: built-ins and community items in templates' favourites, saved scripts by their own star.
+  const favs = favourites().concat(savedScripts().filter((s) => s.fav).map((s) => 'my:' + s.id))
+  const q = query.trim()
+  const hits = useMemo(() => search(index, query), [index, query])
+  const counts = SCOPES.map(([s]) => hits.filter((h) => inScope(h.item, s, favs)).length)
+  const shown = hits.filter((h) => inScope(h.item, scope, favs))
+  // Recent (no query): the last eight added, whichever tab is open.
+  const byKey = new Map(index.map((it) => [it.key, it]))
+  const recent: SearchHit[] = q
+    ? []
+    : recents()
+        .map((k) => byKey.get(k))
+        .filter((it): it is SearchItem => !!it)
+        .map((item) => ({ item, score: 0, ranges: [] }))
+  const sections: Array<[string, SearchHit[]]> = recent.length ? [['Recent', recent], ...groupHits(shown)] : groupHits(shown)
+  // The flat row order, for the keyboard.
+  const rows = sections.flatMap(([, list]) => list)
+
+  const add = (item: SearchItem) => {
+    if (full) return
+    if (item.def) store.addIndicator(item.def.id)
+    // Pine: the same call PinePanel's "Add to chart" makes; the engine compiles it.
+    else if (item.script && !store.addPineIndicator(item.script, item.name)) return
+    pushRecent(item.key)
+    // A folded legend showed nothing for the new one.
+    if (store === mainIndicatorStore) revealLegend()
+  }
+  const star = (item: SearchItem) => {
+    if (item.kind === 'mine') toggleScriptFav(item.key.slice(3))
+    else toggleFavourite(item.key)
+  }
+  const move = (d: number) => {
+    if (!rows.length) return
+    const next = active < 0 ? (d > 0 ? 0 : rows.length - 1) : (active + d + rows.length) % rows.length
+    setActive(next)
+    listRef.current?.querySelector(`[data-row="${next}"]`)?.scrollIntoView?.({ block: 'nearest' })
+  }
+  const rowId = (i: number) => listId + 'r' + i
+
+  return (
+    <div className="ind-catalog">
+      <input
+        ref={searchRef}
+        className="ind-search"
+        type="search"
+        placeholder="Search indicators, scripts…"
+        value={query}
+        role="combobox"
+        aria-expanded="true"
+        aria-controls={listId}
+        aria-autocomplete="list"
+        aria-activedescendant={active >= 0 && rows[active] ? rowId(active) : undefined}
+        onChange={(e) => {
+          const v = e.target.value
+          // Typing searches everything; clearing goes back to a tab.
+          if (v.trim() && !q) setScope('all')
+          else if (!v.trim() && scope === 'all') setScope('builtin')
+          setQuery(v)
+          setActive(-1)
+          setInfo(null)
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+            e.preventDefault()
+            move(e.key === 'ArrowDown' ? 1 : -1)
+          } else if (e.key === 'Enter') {
+            const hit = rows[active] || (q ? rows[0] : undefined)
+            if (hit) add(hit.item)
+          }
+        }}
+        aria-label="Search indicators"
+      />
+      <div className="ind-tabs ind-stabs" role="tablist" aria-label="Indicator sources">
+        {q && (
+          <button type="button" role="tab" aria-selected={scope === 'all'} className={scope === 'all' ? 'on' : ''} onClick={() => setScope('all')}>
+            All<span>{hits.length}</span>
+          </button>
+        )}
+        {SCOPES.map(([s, label], i) => (
+          <button
+            key={s}
+            type="button"
+            role="tab"
+            aria-selected={scope === s}
+            className={scope === s ? 'on' : ''}
+            onClick={() => {
+              setScope(s)
+              setActive(-1)
+            }}
+          >
+            {label}
+            <span>{counts[i]}</span>
+          </button>
+        ))}
+      </div>
+      <div className="ind-list" ref={listRef} id={listId} role="listbox" aria-label="Indicators">
+        {!rows.length && (
+          <div className="ind-empty">
+            {q
+              ? 'Nothing matches "' + q + '".'
+              : scope === 'fav'
+                ? 'Star an indicator or script to keep it here.'
+                : scope === 'mine'
+                  ? 'Nothing saved yet — the Pine editor’s Save keeps scripts here.'
+                  : 'Nothing here yet.'}
+          </div>
+        )}
+        {(() => {
+          let i = -1
+          return sections.map(([group, list]) => (
+            <div key={group}>
+              <div className="ind-group-lbl">{group}</div>
+              {list.map((h) => {
+                i++
+                const it = h.item
+                const idx = i
+                const fav = favs.indexOf(it.key) !== -1
+                const open = info === it.key
+                return (
+                  <Fragment key={group + '/' + it.key}>
+                    <div className={'ind-add-row' + (active === idx ? ' kb' : '')} data-row={idx}>
+                      <button
+                        type="button"
+                        id={rowId(idx)}
+                        role="option"
+                        aria-selected={active === idx}
+                        className="ind-add"
+                        disabled={full}
+                        title={full ? 'Limit reached' : 'Add ' + it.name}
+                        onClick={() => add(it)}
+                        onMouseEnter={() => setActive(idx)}
+                      >
+                        <span className={'ind-dot' + (it.def ? '' : ' ind-dot-pine')} style={it.def ? { background: it.def.outputs[0]?.color } : undefined} />
+                        <span className="ind-add-txt">
+                          <span className="ind-add-name">
+                            {highlight(it.name, h.ranges).map((p, k) =>
+                              p.hit ? <mark key={k}>{p.text}</mark> : <Fragment key={k}>{p.text}</Fragment>,
+                            )}
+                            {h.via && <i className="ind-alias"> {h.via}</i>}
+                          </span>
+                          {it.desc && <span className="ind-add-desc">{it.desc}</span>}
+                        </span>
+                        <span className="ind-add-kind">{it.tag}</span>
+                      </button>
+                      <button
+                        type="button"
+                        className={'ind-icon ind-infob' + (open ? ' active' : '')}
+                        aria-expanded={open}
+                        aria-label={'About ' + it.name}
+                        title="Details"
+                        onClick={() => setInfo(open ? null : it.key)}
+                      >
+                        <Info />
+                      </button>
+                      <button
+                        type="button"
+                        className={'ind-icon ind-fav' + (fav ? ' on' : '')}
+                        aria-pressed={fav}
+                        aria-label={(fav ? 'Unstar ' : 'Star ') + it.name}
+                        title={fav ? 'Remove from favourites' : 'Add to favourites'}
+                        onClick={() => star(it)}
+                      >
+                        <Star on={fav} />
+                      </button>
+                    </div>
+                    {open && (
+                      <div className="ind-info-pop">
+                        {it.desc && <div>{it.desc}</div>}
+                        <div>
+                          <b>Inputs</b>{' '}
+                          {it.def ? inputsSummary(it.def) : pineInputTitles(it.script || '').join(' · ') || 'none'}
+                        </div>
+                        {it.def && (
+                          <div>
+                            <b>Plots</b> {valueOutputs(it.def).slice(0, 5).map((o) => o.label).join(' · ') || '—'}
+                          </div>
+                        )}
+                        <div>
+                          <b>{it.def ? (it.def.placement === 'pane' ? 'Own pane' : 'Price overlay') : 'Pine script'}</b>
+                          {it.def ? '' : ' · ' + (it.group === EXAMPLES_GROUP ? 'bundled example' : it.group)}
+                          {it.script && /^\s*strategy\s*\(/m.test(it.script) ? ' · strategy' : ''}
+                        </div>
+                      </div>
+                    )}
+                  </Fragment>
+                )
+              })}
+            </div>
+          ))
+        })()}
+      </div>
+    </div>
+  )
+}
+
 interface PickerProps {
   /** The chart's indicator set; the main chart's by default. */
   store?: IndicatorStore
@@ -546,7 +849,6 @@ export function IndicatorPicker({
   chartLabel,
 }: PickerProps = {}) {
   const {
-    addIndicator,
     getIndicators,
     indicatorCount,
     maxIndicators,
@@ -562,12 +864,20 @@ export function IndicatorPicker({
   const [, force] = useState(0)
   const [open, setOpen] = useState(false)
   const [tab, setTab] = useState<'catalog' | 'pine'>('catalog')
-  const [query, setQuery] = useState('')
+  // Bumped when the dialog opens to search (button, "/"): the search box takes focus.
+  const [focusKey, setFocusKey] = useState(0)
   const [editing, setEditing] = useState<string | null>(null)
   const [settingsTab, setSettingsTab] = useState<'inputs' | 'style' | 'vis'>('inputs')
   const [pos, setPos] = useState<CSSProperties | null>(null)
   const wrapRef = useRef<HTMLDivElement>(null)
   const menuRef = useRef<HTMLDivElement>(null)
+  const searchRef = useRef<HTMLInputElement>(null)
+  const openToSearch = () => {
+    setTab('catalog')
+    setEditing(null)
+    setOpen(true)
+    setFocusKey((n) => n + 1)
+  }
 
   useEffect(() => store.subscribe(() => force((n) => n + 1)), [store])
   useEffect(() => subscribePine(() => force((n) => n + 1)), [])
@@ -596,11 +906,7 @@ export function IndicatorPicker({
   // "/" on the chart (features/keyboard) opens the main chart's picker, as on TradingView.
   useEffect(() => {
     if (store !== mainIndicatorStore || panel) return
-    const onOpen = () => {
-      setTab('catalog')
-      setEditing(null)
-      setOpen(true)
-    }
+    const onOpen = () => openToSearch()
     window.addEventListener('lr:chart-indicators', onOpen)
     return () => window.removeEventListener('lr:chart-indicators', onOpen)
   }, [store, panel])
@@ -637,18 +943,20 @@ export function IndicatorPicker({
 
   const items = getIndicators()
   const full = indicatorCount() >= maxIndicators()
-  const q = query.trim().toLowerCase()
-  const matches = (n: string) => !q || n.toLowerCase().includes(q)
-  const favs = favourites()
 
   // The engine's global key handler owns Escape and the letter shortcuts.
   const onKeyDown = (e: React.KeyboardEvent) => {
+    e.stopPropagation()
     if (e.key === 'Escape') {
-      e.stopPropagation()
       setOpen(false)
       return
     }
-    e.stopPropagation()
+    // "/" anywhere in the dialog (outside a field) jumps to the search, as on TradingView.
+    const t = e.target as HTMLElement
+    if (e.key === '/' && tab === 'catalog' && !/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) && !t.isContentEditable) {
+      e.preventDefault()
+      searchRef.current?.focus()
+    }
   }
 
   const menu = open ? (
@@ -676,7 +984,7 @@ export function IndicatorPicker({
             className={tab === 'pine' ? 'on' : ''}
             onClick={() => setTab('pine')}
           >
-            Pine scripts
+            Pine editor
           </button>
         </div>
         {tab === 'catalog' && (
@@ -915,85 +1223,7 @@ export function IndicatorPicker({
             <TemplateBar store={store} count={items.length} />
           </div>
 
-          <div className="ind-catalog">
-            <input
-              className="ind-search"
-              type="text"
-              placeholder="Search indicators…"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              aria-label="Search indicators"
-            />
-            <div className="ind-list">
-              {/* Favourites first, then the catalogue by group (a favourite
-                  stays in its group too). */}
-              {(['Favourites', ...INDICATOR_GROUPS] as const).map((group) => {
-                const list = INDICATORS.filter(
-                  (d) =>
-                    (group === 'Favourites' ? favs.indexOf(d.id) !== -1 : d.group === group) &&
-                    matches(d.name),
-                )
-                // Starred Pine scripts (the Pine tab's stars) sit in Favourites too.
-                const pineFavs = group === 'Favourites' ? favouriteScripts().filter((s) => matches(s.name)) : []
-                if (!list.length && !pineFavs.length) return null
-                return (
-                  <div key={group}>
-                    <div className="ind-group-lbl">{group}</div>
-                    {pineFavs.map((s) => (
-                      <div className="ind-add-row" key={'pine:' + s.id}>
-                        <button
-                          type="button"
-                          className="ind-add"
-                          disabled={full}
-                          title={full ? 'Limit reached' : 'Add ' + s.name}
-                          onClick={() => {
-                            if (store.addPineIndicator(s.script, s.name) && store === mainIndicatorStore) revealLegend()
-                          }}
-                        >
-                          <span className="ind-dot ind-dot-pine" />
-                          <span className="ind-add-name">{s.name}</span>
-                          <span className="ind-add-kind">Pine</span>
-                        </button>
-                      </div>
-                    ))}
-                    {list.map((d) => {
-                      const fav = favs.indexOf(d.id) !== -1
-                      return (
-                        <div className="ind-add-row" key={d.id}>
-                          <button
-                            type="button"
-                            className="ind-add"
-                            disabled={full}
-                            title={full ? 'Limit reached' : 'Add ' + d.name}
-                            onClick={() => {
-                              addIndicator(d.id)
-                              // A folded legend showed nothing for the new one.
-                              if (store === mainIndicatorStore) revealLegend()
-                            }}
-                          >
-                            <span className="ind-dot" style={{ background: d.outputs[0]?.color }} />
-                            <span className="ind-add-name">{d.name}</span>
-                            <span className="ind-add-kind">
-                              {d.placement === 'pane' ? 'pane' : 'overlay'}
-                            </span>
-                          </button>
-                          <button
-                            type="button"
-                            className={'ind-icon ind-fav' + (fav ? ' on' : '')}
-                            aria-pressed={fav}
-                            title={fav ? 'Remove from favourites' : 'Add to favourites'}
-                            onClick={() => toggleFavourite(d.id)}
-                          >
-                            <Star on={fav} />
-                          </button>
-                        </div>
-                      )
-                    })}
-                  </div>
-                )
-              })}
-            </div>
-          </div>
+          <SearchCatalogue store={store} full={full} searchRef={searchRef} focusKey={focusKey} />
         </div>
       )}
     </div>
@@ -1011,7 +1241,7 @@ export function IndicatorPicker({
             'Indicators' + (chartLabel ? ' for ' + chartLabel : '') + ' (' + items.length + ')'
           }
           title="Indicators"
-          onClick={() => setOpen((o) => !o)}
+          onClick={() => (open ? setOpen(false) : openToSearch())}
         >
           <svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true">
             <path
@@ -1033,7 +1263,7 @@ export function IndicatorPicker({
             aria-haspopup="dialog"
             aria-expanded={open}
             aria-label={'Indicators (' + items.length + ')'}
-            onClick={() => setOpen((o) => !o)}
+            onClick={() => (open ? setOpen(false) : openToSearch())}
           >
             {/* TradingView's "fx": an italic f and an x. */}
             <svg viewBox="0 0 28 28" width="20" height="20" aria-hidden="true">
