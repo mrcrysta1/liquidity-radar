@@ -6550,7 +6550,87 @@ if bar_index == 0
     strategy.entry("L", strategy.long, qty=10)
 plot(close)`, [flat(0, 10), flat(1, 10), flat(2, 8), flat(3, 9)]).strategy
   eq('strategy: no margin call while equity covers the margin', mg.summary.marginCalls, 0)
-  eq('strategy: margin call closes the position at the bar close', [tr(mgR), mgR.summary.marginCalls], [[['L', 'Margin call', 10, 10, 8, -20, false]], 1])
+  // TradingView's stepwise rule: close 8 → equity 30, margin 40, available −10,
+  // loss −20, cover trunc(20 / 8) = 2 → 4 × 2 = 8 contracts close; 2 stay open.
+  eq('strategy: margin call closes 4× the shortfall at the bar close', [tr(mgR), mgR.summary.marginCalls], [[['L', 'Margin call', 8, 10, 8, -16, false], ['L', null, 2, 10, null, -2, true]], 1])
+  eq('strategy: equity after the partial margin call', mgR.equity, [50, 50, 30, 32])
+  const mgAllR = runPine(`strategy("m", initial_capital=50, margin_long=50)
+if bar_index == 0
+    strategy.entry("L", strategy.long, qty=10)
+plot(close)`, [flat(0, 10), flat(1, 10), flat(2, 5)]).strategy
+  eq('strategy: margin call takes the whole position when 4× the cover exceeds it', tr(mgAllR), [['L', 'Margin call', 10, 10, 5, -50, false]])
+  const mgStep = runPine(`strategy("m", initial_capital=50, margin_long=50)
+if bar_index == 0
+    strategy.entry("L", strategy.long, qty=10)
+plot(close)`, [flat(0, 10), flat(1, 10), flat(2, 9.95)]).strategy
+  eq('strategy: a margin call closes at least one contract', [mgStep.trades[0].qty, mgStep.trades[1].qty], [1, 9])
+  // margin_liquidation_price: long (avg·q − cash) / (q(1 − r)) = (100 − 80) / 5 = 4; short (cash + avg·q) / (q(1 + r)) = 180 / 15 = 12.
+  const liqBars = [flat(0, 10), flat(1, 10), flat(2, 10)]
+  const liqL = runPine(`strategy("m", initial_capital=80, margin_long=50)
+if bar_index == 0
+    strategy.entry("L", strategy.long, qty=10)
+plot(strategy.margin_liquidation_price)
+plot(strategy.opentrades.capital_held)
+plot(strategy.closedtrades.first_index)`, liqBars)
+  eq('strategy: margin_liquidation_price for a long, na before the position', liqL.plots[0].values, [null, 4, 4])
+  eq('strategy: opentrades.capital_held is the margin share of the entry value; closedtrades.first_index 0', [liqL.plots[1].values, liqL.plots[2].values], [[0, 50, 50], [0, 0, 0]])
+  const liqS = runPine(`strategy("m", initial_capital=80, margin_short=50)
+if bar_index == 0
+    strategy.entry("S", strategy.short, qty=10)
+plot(strategy.margin_liquidation_price)`, liqBars)
+  eq('strategy: margin_liquidation_price for a short', lastOf(liqS.plots[0].values), 12)
+  // Capital 200 covers the 100 % margin of 10 × 10, so the position stays whole.
+  const liq100 = runPine(`strategy("m", initial_capital=200, margin_long=100)
+if bar_index == 0
+    strategy.entry("L", strategy.long, qty=10)
+plot(strategy.margin_liquidation_price)
+plot(strategy.opentrades.capital_held)`, liqBars)
+  eq('strategy: margin_liquidation_price is na at 100 % margin; capital_held the full entry value', [lastOf(liq100.plots[0].values), lastOf(liq100.plots[1].values)], [null, 100])
+
+  // Live bar: orders on the forming bar wait for its close unless calc_on_every_tick.
+  const onLast = (head, opts) => strat(`if bar_index == last_bar_index
+    strategy.entry("L", strategy.long)`, steps, ', process_orders_on_close=true' + head, opts).trades.length
+  eq('strategy: an entry on the forming bar is held until the bar closes', [onLast('', {}), onLast('', { forming: true }), onLast(', calc_on_every_tick=true', { forming: true })], [1, 0, 1])
+  const every = (opts) => strat(`strategy.entry("L", strategy.long)
+if bar_index == last_bar_index
+    strategy.close("L")`, steps, ', process_orders_on_close=true', opts)
+  eq('strategy: entry every bar — the close on the forming bar waits, earlier bars fill', [tr(every({})), tr(every({ forming: true }))], [[['L', 'L', 1, 10, 13, 3, false]], [['L', null, 1, 10, null, 3, true]]])
+  const heldPrev = strat(`if bar_index == 2
+    strategy.entry("L", strategy.long)`, steps, '', { forming: true }).trades
+  eq('strategy: an order from the bar before still fills at the forming bar open', [heldPrev[0].entryBar, heldPrev[0].entryPrice], [3, 13])
+
+  // chart.is_*: from the chart style; a strategy on derived bars is warned.
+  const RT = await import(src('features/charts/pine/runtime.ts'))
+  const isStyle = (style) => {
+    const r = runPine('indicator("s")\nplot(chart.is_standard ? 1 : 0)\nplot(chart.is_heikinashi ? 1 : 0)\nplot(chart.is_renko ? 1 : 0)\nplot(chart.is_kagi ? 1 : 0)\nplot(chart.is_linebreak ? 1 : 0)\nplot(chart.is_pnf ? 1 : 0)\nplot(chart.is_range ? 1 : 0)', steps, {}, style ? { chartStyle: style } : {})
+    return r.plots.map((p) => lastOf(p.values))
+  }
+  eq('pine chart.is_*: standard by default and for hollow/line styles', [isStyle(''), isStyle('hollow'), isStyle('line')], [[1, 0, 0, 0, 0, 0, 0], [1, 0, 0, 0, 0, 0, 0], [1, 0, 0, 0, 0, 0, 0]])
+  eq('pine chart.is_*: heikin / renko / kagi / linebreak / pnf / range', [isStyle('heikin'), isStyle('renko'), isStyle('kagi'), isStyle('linebreak'), isStyle('pnf'), isStyle('range')], [[0, 1, 0, 0, 0, 0, 0], [0, 0, 1, 0, 0, 0, 0], [0, 0, 0, 1, 0, 0, 0], [0, 0, 0, 0, 1, 0, 0], [0, 0, 0, 0, 0, 1, 0], [0, 0, 0, 0, 0, 0, 1]])
+  const haStrat = runPine('strategy("h")\nplot(close)', steps, {}, { chartStyle: 'heikin' })
+  const stdStrat = runPine('strategy("h")\nplot(close)', steps, {}, { chartStyle: 'candle' })
+  eq('pine chart.is_*: a strategy on derived bars gets one warning, none on candles', [haStrat.warnings.length, /^Strategy on heikin bars/.test(haStrat.warnings[0]), stdStrat.warnings], [1, true, []])
+
+  // barstate.*: the forming last bar, the realtime start, isnew across tick re-runs.
+  RT.resetVarip()
+  const bsSrc = 'indicator("b")\nplot(barstate.isconfirmed ? 1 : 0)\nplot(barstate.isrealtime ? 1 : 0)\nplot(barstate.ishistory ? 1 : 0)\nplot(barstate.isnew ? 1 : 0)\nplot(barstate.islastconfirmedhistory ? 1 : 0)\nplot(barstate.islast ? 1 : 0)'
+  const bs = (bars, opts) => runPine(bsSrc, bars, {}, { ticker: 'X', period: '1', ...opts }).plots.map((p) => p.values)
+  const bs1 = bs(steps, {})
+  eq('pine barstate: closed last bar — confirmed everywhere, realtime/history split at the last bar', bs1, [[1, 1, 1, 1], [0, 0, 0, 1], [1, 1, 1, 0], [1, 1, 1, 1], [0, 0, 0, 1], [0, 0, 0, 1]])
+  const bs2 = bs(steps, { forming: true })
+  eq('pine barstate: forming last bar — not confirmed, not new on the re-run, islastconfirmedhistory one back', bs2, [[1, 1, 1, 0], [0, 0, 0, 1], [1, 1, 1, 0], [1, 1, 1, 0], [0, 0, 1, 0], [0, 0, 0, 1]])
+  const bs3 = bs(steps, { forming: true, liveFirstBar: 2 })
+  eq('pine barstate: realtime from liveFirstBar, history before it', [bs3[1], bs3[2]], [[0, 0, 1, 1], [1, 1, 0, 0]])
+  const bs4 = bs(steps.concat([flat(4, 14)]), { forming: true, liveFirstBar: 2 })
+  eq('pine barstate: a new last bar is new again; the bar before it is now confirmed', [bs4[3], bs4[0], bs4[4]], [[1, 1, 1, 1, 1], [1, 1, 1, 1, 0], [0, 0, 0, 1, 0]])
+  eq('pine barstate: another chart has its own bar-seen mark', bs(steps, { forming: true, ticker: 'Y' })[3], [1, 1, 1, 1])
+  RT.resetVarip()
+  eq('pine barstate: resetVarip forgets the bar-seen mark', bs(steps, { forming: true })[3], [1, 1, 1, 1])
+  eq('pine barstate: a security sub-run does not mark the bar', bs(steps, { forming: true, securityCtx: { key: 'k', captures: new Map() } })[3], [1, 1, 1, 1])
+
+  // indicator.ts live-edge helpers.
+  eq('pine live: liveFirstIndex by time', [P.liveFirstIndex([{ t: 0 }, { t: 1 }, { t: 2 }], 1), P.liveFirstIndex([{ t: 0 }, { t: 1 }, { t: 2 }], 5), P.liveFirstIndex([{ t: 0 }, { t: 1 }, { t: 2 }], 0), P.liveFirstIndex([], 0)], [1, 2, 0, -1])
+  eq('pine live: isForming while the close time is ahead of the clock', [P.isForming(100, 50, 140), P.isForming(100, 50, 150), P.isForming(100, 0, 0)], [true, false, false])
 
   // Summary extras and the trade list rows.
   eq('strategy: summary max run-up and contracts held', [px.summary.maxRunup, px.summary.maxContractsHeld], [12, 4])

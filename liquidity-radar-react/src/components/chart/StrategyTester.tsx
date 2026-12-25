@@ -297,7 +297,8 @@ function Properties({ rep }: { rep: StrategyReport }) {
     ['Pyramiding', (Math.max(1, Math.floor(c.pyramiding) || 0)) + ' orders'],
     ['Commission', commission],
     ['Slippage', c.slippage + ' ticks (' + fmt(c.slippage * c.mintick, c.mintick < 1 ? 4 : 2) + ')'],
-    ['Margin long / short', (c.marginLong || 0) + '% / ' + (c.marginShort || 0) + '%' + (c.marginLong || c.marginShort ? ' (margin calls modelled)' : '')],
+    ['Margin long / short', (c.marginLong || 0) + '% / ' + (c.marginShort || 0) + '%' + (c.marginLong || c.marginShort ? ' (stepwise margin calls, 4× the shortfall)' : '')],
+    ['Margin calls', String(rep.summary.marginCalls)],
     ['Recalculate', [c.calcOnEveryTick ? 'on every tick' : '', c.calcOnOrderFills ? 'after order is filled' : ''].filter(Boolean).join(', ') || 'once per bar close'],
     ['Fill orders', c.processOnClose ? 'on bar close' : 'at the next bar open'],
     ['Close entries', c.closeEntriesRule],
@@ -319,8 +320,10 @@ function Properties({ rep }: { rep: StrategyReport }) {
         </table>
       </div>
       <div className="st-note">
-        Bars are the only ticks here: calc_on_every_tick and calc_on_order_fills are accepted but the script runs once
-        per bar. Date range is the history the chart has fetched; scroll back for more.
+        Orders placed on the forming bar wait for its close, as on TradingView; with calc_on_every_tick they are placed
+        on every tick instead. calc_on_order_fills is accepted but bars are the only fill points. A margin call closes
+        four times the contracts the shortfall needs (TradingView&apos;s rule). Date range is the history the chart has
+        fetched; scroll back for more.
       </div>
     </>
   )

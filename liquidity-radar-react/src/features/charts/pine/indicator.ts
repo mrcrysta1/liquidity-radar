@@ -26,6 +26,9 @@ import type { InputValue, PineInput, PineResult, PineShape, RunOptions, Strategy
 import { onSecurityData, requestSecurity, securityData } from './securityFeed.ts'
 import { clearPineLogs, pushPineLogs } from './logs.ts'
 import { isLibraryLoading, librariesFor, loadLibraries, onLibrariesLoaded } from './libraries.ts'
+import { tfMs } from './security.ts'
+import { getChartStyle } from '../chartStyle.ts'
+import { heikinAshiOf } from '../series/heikinAshi.ts'
 
 export const PINE_TYPE = 'pine'
 /** Longest script kept (characters) — it is persisted with the chart. 32000 → 48000 for
@@ -548,13 +551,62 @@ export function mintickOf(candles: CandleFlat[]): number {
   const d = a >= 100 ? 2 : a >= 1 ? 4 : a >= 0.01 ? 5 : a >= 0.0001 ? 6 : 8
   return Number((10 ** -d).toFixed(d))
 }
-function runOpts(candles: CandleFlat[], uid?: string, script = '', sources?: PineSources): RunOptions {
+// ---- the live edge: barstate.* and chart.is_* (RunOptions forming / liveFirstBar / chartStyle) ----
+type LiveOpts = Pick<RunOptions, 'forming' | 'liveFirstBar' | 'chartStyle'>
+/** Derived styles whose last bar is always in progress (synthetic times, no clock interval). */
+const DERIVED_STYLES = new Set(['range', 'renko', 'linebreak', 'kagi', 'pnf', 'tick'])
+/** Whether a bar opened at `lastT` is still forming: its close time is ahead of the clock. */
+export function isForming(lastT: number, periodMs: number, now = Date.now()): boolean {
+  return periodMs > 0 && lastT + periodMs > now
+}
+/**
+ * Index of the first bar at or after time `t` — where this chart session's
+ * realtime bars start; the last bar when `t` is past them all. By time, not
+ * index: history paging in shifts indices, and so does the newest-bars window.
+ */
+export function liveFirstIndex(bars: ArrayLike<{ t: number }>, t: number): number {
+  let i = bars.length - 1
+  while (i > 0 && bars[i - 1].t >= t) i--
+  return i
+}
+/** Per instance: the chart it ran on and the time of the first bar it saw live. */
+const liveStart = new Map<string, { sym: string; period: string; t: number }>()
+function liveOpts(uid: string, bars: CandleFlat[], style: string): LiveOpts {
+  const n = bars.length
+  const last = bars[n - 1]
+  let s = liveStart.get(uid)
+  // First run on this chart (or the chart changed under the instance): realtime starts at the last bar.
+  if (!s || s.sym !== chartSym || s.period !== chartPeriod || s.t > last.t) {
+    s = { sym: chartSym, period: chartPeriod, t: last.t }
+    liveStart.set(uid, s)
+  }
+  const periodMs = tfMs(chartPeriod) || (n > 1 ? last.t - bars[n - 2].t : 0)
+  // Derived bars have no clock: their last bar is in progress until the price moves on.
+  const forming = DERIVED_STYLES.has(style) || isForming(last.t, periodMs)
+  return { forming, liveFirstBar: liveFirstIndex(bars, s.t), chartStyle: style }
+}
+/**
+ * The bars a script runs over on this chart style: Heikin Ashi is derived
+ * here (the chart derives it at draw time), range/renko/line break/kagi/pnf
+ * bars already arrive derived (series/rangeView displayCandles), as on
+ * TradingView where a script sees the chart's bars.
+ */
+const styleBars = (style: string, candles: CandleFlat[]): CandleFlat[] =>
+  style === 'heikin' ? heikinAshiOf(candles) : candles
+
+function runOpts(
+  candles: CandleFlat[],
+  uid?: string,
+  script = '',
+  sources?: PineSources,
+  live?: LiveOpts,
+): RunOptions {
   const keys = uid ? secKeys.get(uid) : undefined
   const security =
     keys && candles.length ? securityData(keys, candles[0].t, candles[candles.length - 1].t) : undefined
   // Throws while an imported library is still downloading (see ./libraries).
   const libraries = librariesFor(script)
-  return { ticker: chartSym, period: chartPeriod, mintick: mintickOf(candles), security, libraries, sources }
+  return { ticker: chartSym, period: chartPeriod, mintick: mintickOf(candles), security, libraries, sources, ...live }
 }
 /**
  * Worker budget: scripts built on TradingView libraries (pattern scanners
@@ -609,6 +661,9 @@ interface Job {
   shape: string
   last: string
   candles: CandleFlat[]
+  /** The bars the script ran over: `candles`, or their Heikin Ashi form (styleBars). */
+  bars: CandleFlat[]
+  live: LiveOpts
   /** The input overrides as bound (bindInputs) and the indicator outputs they name. */
   inputs: Record<string, InputValue>
   sources?: PineSources
@@ -705,16 +760,18 @@ function onWorkerResult(msg: {
       const n = Math.max(WINDOW_MIN, Math.floor(job.candles.length / 2))
       windowOf.set(job.inst.uid, { sig: job.sig, n })
       const slice = job.candles.slice(-n)
+      const bars = job.bars.slice(-n)
+      const edge = liveOpts(job.inst.uid, bars, job.live.chartStyle ?? getChartStyle())
       const id = ++jobSeq
       const sources = job.sources ? sliceSources(job.sources, job.candles.length - n) : undefined
-      jobs.set(id, { ...job, candles: slice, sources, window: n })
+      jobs.set(id, { ...job, candles: slice, bars, live: edge, sources, window: n })
       inFlight.set(job.inst.uid, id)
       w.postMessage({
         id,
         script: job.inst.script || '',
-        candles: slice.map((k) => ({ t: k.t, o: k.o, h: k.h, l: k.l, c: k.c, v: k.v })),
+        candles: bars.map((k) => ({ t: k.t, o: k.o, h: k.h, l: k.l, c: k.c, v: k.v })),
         inputs: job.inputs,
-        opts: { ...runOpts(slice, job.inst.uid, job.inst.script, sources), maxMs: workerMs(job.inst.script || '') },
+        opts: { ...runOpts(slice, job.inst.uid, job.inst.script, sources, edge), maxMs: workerMs(job.inst.script || '') },
       })
       return
     }
@@ -754,7 +811,9 @@ export function pineLive(inst: PineInstance, candles: CandleFlat[], sources?: Pi
   const sig = signature(inst) + '\u0000' + (inst.title || '')
   const lc = candles[n - 1]
   const [srcShape, srcLast] = sourcesShape(sources)
-  const shape = [n, candles[0].t, candles[0].c, lc.t, n > 1 ? candles[n - 2].c : ''].join(':') + srcShape
+  // The chart style is part of the shape: Heikin Ashi runs over other bars, chart.is_* changes.
+  const style = getChartStyle()
+  const shape = [n, candles[0].t, candles[0].c, lc.t, n > 1 ? candles[n - 2].c : '', style].join(':') + srcShape
   const last = [lc.o, lc.h, lc.l, lc.c, lc.v].join(':') + srcLast
   const inputs = bindInputs(inst, sources)
   const prev = live.get(inst.uid)
@@ -780,10 +839,12 @@ export function pineLive(inst: PineInstance, candles: CandleFlat[], sources?: Pi
     const windowed = !!win && win.sig === sig && candles.length > win.n
     const run = windowed ? candles.slice(-win!.n) : candles
     const runSources = windowed && sources ? sliceSources(sources, candles.length - win!.n) : sources
-    const bars = run.map((k) => ({ t: k.t, o: k.o, h: k.h, l: k.l, c: k.c, v: k.v }))
+    const runBars = styleBars(style, run)
+    const edge = liveOpts(inst.uid, runBars, style)
+    const bars = runBars.map((k) => ({ t: k.t, o: k.o, h: k.h, l: k.l, c: k.c, v: k.v }))
     let opts: RunOptions
     try {
-      opts = runOpts(run, inst.uid, inst.script, runSources)
+      opts = runOpts(run, inst.uid, inst.script, runSources, edge)
     } catch (e) {
       // An imported library is still downloading (or failed): say so until it lands.
       const m = pineMeta(inst)
@@ -796,6 +857,8 @@ export function pineLive(inst: PineInstance, candles: CandleFlat[], sources?: Pi
       shape,
       last,
       candles: run,
+      bars: runBars,
+      live: edge,
       inputs,
       sources: runSources,
       window: run.length < candles.length ? run.length : undefined,
@@ -813,7 +876,9 @@ export function pineLive(inst: PineInstance, candles: CandleFlat[], sources?: Pi
   const t0 = Date.now()
   let b: Built
   try {
-    const r = runPine(inst.script || '', candles, inputs, runOpts(candles, inst.uid, inst.script, sources))
+    // The script sees the style's bars; the result is kept against the chart's candles (alignByTime).
+    const bars = styleBars(style, candles)
+    const r = runPine(inst.script || '', bars, inputs, runOpts(candles, inst.uid, inst.script, sources, liveOpts(inst.uid, bars, style)))
     b = build(inst, r, candles)
     afterRun(inst.uid, r, candles)
   } catch (e) {
@@ -834,6 +899,7 @@ export function pineStatus(inst: PineInstance): PineStatus {
 /** Drop the cached run for an instance (it was removed). */
 export function forgetPine(uid: string): void {
   live.delete(uid)
+  liveStart.delete(uid)
   windowOf.delete(uid)
   secKeys.delete(uid)
   if (inFlight.delete(uid)) removed.add(uid)
