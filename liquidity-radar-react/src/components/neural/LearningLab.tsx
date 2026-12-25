@@ -48,7 +48,8 @@ import { CoinPicker } from '../chart/CoinPicker'
 import { Guard } from '../ErrorBoundary'
 import { CoinBadge, EquityCurve, Ico, NnCard } from './parts'
 import { NI } from './icons'
-import { Brain } from './Brain'
+import { DashHead } from '../DashHead'
+import { Empty } from '../common/State'
 
 const LAB = ['selflearn']
 const short = marketLabel
@@ -65,17 +66,15 @@ function LabHead() {
     const next = on ? sl.config.strats.filter((x) => x !== s) : [...sl.config.strats, s]
     if (next.length) setConfig({ strats: next })
   }
+  // The page heading is the shared DashHead at the top of LearningLab (the
+  // big Brain lives on the Neural Net tab); this card keeps the controls
+  // under the same card header every other card uses.
+  const status = sl.status === 'running' ? 'Engine running' : sl.status === 'warming' ? 'Engine warming up' : 'Engine idle'
   return (
     <header className="card nn-card lab-head">
-      <div className="lab-brand">
-        <Brain busy={!!sl.busy} size={96} />
-        <span>
-          <h2>Self-Learning Lab</h2>
-          <p>
-            {sl.status === 'running' ? 'Engine running' : sl.status === 'warming' ? 'Engine warming up' : 'Engine idle'}
-            {sl.busy ? ` · training ${sl.busy}` : ''} · paper trading on live Binance futures prices, no exchange orders
-          </p>
-        </span>
+      <div className="sec-head">
+        <h3 className="sec-title"><span className="nn-ico"><Ico d={NI.cpu} size={16} /></span>Learning engine</h3>
+        <span className="badge b-cyan">{status}{sl.busy ? ` · training ${sl.busy}` : ''}</span>
       </div>
       <div className="lab-ctl">
         <button type="button" className={'lab-tog' + (sl.config.auto ? ' on' : '')} onClick={() => setConfig({ auto: !sl.config.auto })}>
@@ -131,7 +130,7 @@ function ModelCard({ m, open, now }: { m: SLModel; open?: SLTrade; now: number }
           <span className={l.evShort > l.evLong ? 'lead' : ''}><small>Short</small><b>{Math.round(l.pShort * 100)}%</b><i className={l.evShort >= 0 ? 'up' : 'dn'}>EV {sgn(l.evShort)}R</i></span>
           <span><small>Bar to trade</small><b>{minEVFor(m.key).toFixed(2)}R</b><i>read {ago(l.at, now)}</i></span>
         </div>
-      ) : <p className="nn-empty">First read on the next closed {st.tf} bar.</p>}
+      ) : <Empty as="p" className="nn-empty">First read on the next closed {st.tf} bar.</Empty>}
       {open && (
         <div className={'lab-open ' + (open.side === 1 ? 'g' : 'r')}>
           <b>{open.side === 1 ? 'LONG' : 'SHORT'} open</b>
@@ -153,7 +152,7 @@ function Models() {
       <div className="lab-mgrid">
         {keys.map((k) => {
           const m = sl.models[k]
-          if (!m) return <div key={k} className="lab-model pending"><b>{short(k.split('|')[0])} · {STRATS[k.split('|')[1] as StratId].label}</b><p className="nn-empty">{sl.busy ? 'Queued for training…' : 'Trains on the next scan.'}</p></div>
+          if (!m) return <div key={k} className="lab-model pending"><b>{short(k.split('|')[0])} · {STRATS[k.split('|')[1] as StratId].label}</b><Empty as="p" className="nn-empty">{sl.busy ? 'Queued for training…' : 'Trains on the next scan.'}</Empty></div>
           return <ModelCard key={k} m={m} now={now} open={sl.trades.find((t) => t.closedAt == null && t.sym === m.sym && t.strat === m.strat)} />
         })}
       </div>
@@ -287,7 +286,7 @@ function Records() {
             })}
           </tbody>
         </table>
-        {!rows.length && <p className="nn-empty">No trades match. Records are kept in this browser, up to the last 600.</p>}
+        {!rows.length && <Empty as="p" className="nn-empty">No trades match. Records are kept in this browser, up to the last 600.</Empty>}
       </div>
       {pages > 1 && (
         <div className="lab-pager">
@@ -391,7 +390,7 @@ function BacktestLab() {
           )}
         </>
       ) : !sl.bt.running && (
-        <p className="nn-empty">Pick a market and style, then run. The replay uses the live engine’s exact code: train on the first part, trade the rest bar by bar, with fees.</p>
+        <Empty as="p" className="nn-empty">Pick a market and style, then run. The replay uses the live engine’s exact code: train on the first part, trade the rest bar by bar, with fees.</Empty>
       )}
     </NnCard>
   )
@@ -419,7 +418,7 @@ function FullLog() {
             <em title={dt(e.t)}>{ago(e.t, now)}</em>
           </li>
         ))}
-        {!list.length && <li className="nn-empty">Nothing logged yet.</li>}
+        {!list.length && <Empty as="li" className="nn-empty">Nothing logged yet.</Empty>}
       </ul>
     </NnCard>
   )
@@ -473,7 +472,7 @@ function BotActivity() {
             <em>{dt(Date.parse(e.t))}</em>
           </li>
         ))}
-        {!d.events.length && <li className="nn-empty">No bot activity yet.</li>}
+        {!d.events.length && <Empty as="li" className="nn-empty">No bot activity yet.</Empty>}
       </ul>
     </>
   )
@@ -515,6 +514,7 @@ export function LearningLab() {
   }
   return (
     <div className="nn-page lab-page">
+      <DashHead zone="analytics" name="Self Learning" sub="Paper trading on live Binance futures prices: the server bot's record and the on-device learning engine, no exchange orders" />
       <Guard name="Bot status"><BotStatusBar /></Guard>
       <nav className="lab-tabs" aria-label="Self Learning sections">
         <div className="nn-seg" role="tablist">

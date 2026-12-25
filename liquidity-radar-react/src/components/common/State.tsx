@@ -10,7 +10,7 @@
 import type { ReactNode } from 'react'
 import './State.css'
 
-type Tag = 'div' | 'p' | 'small'
+type Tag = 'div' | 'p' | 'small' | 'li'
 
 interface StateProps {
   children?: ReactNode

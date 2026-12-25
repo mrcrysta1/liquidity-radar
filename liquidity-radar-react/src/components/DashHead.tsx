@@ -1,9 +1,12 @@
-// Zone heading for the dashboard.
+// The one page / zone heading.
 //
-// The Radar tab is a long column of cards; without labelled groups it reads as
-// one undifferentiated list. These split it into what you look at first (the
-// price), what you trade on (the chart), what you reason with (the analytics)
-// and what the rest of the market is doing.
+// Every tab opens on this: an icon, a name, a one-line sub and a rule that
+// runs to the right edge. The Radar tab also uses it between its groups
+// (overview, chart, analytics, flow). Pages that carry live figures beside
+// the title (Signals, Bubbles) put them in `right`. Home and Radar keep
+// their own price hero instead, so this would only repeat it there.
+import type { ReactNode } from 'react'
+
 type Zone = 'overview' | 'chart' | 'analytics' | 'flow'
 
 const S = {
@@ -46,17 +49,30 @@ function ZoneIcon({ zone }: { zone: Zone }) {
   )
 }
 
-export function DashHead({ zone, name, sub }: { zone: Zone; name: string; sub: string }) {
+export function DashHead({
+  zone = 'analytics',
+  name,
+  sub,
+  icon,
+  right,
+}: {
+  zone?: Zone
+  name: string
+  sub: string
+  /** Replaces the zone glyph — a page's own icon, 16–18px. */
+  icon?: ReactNode
+  /** Live figures or controls beside the title; wraps under it on phones. */
+  right?: ReactNode
+}) {
   return (
-    <div className="dash-head">
-      <span className="dash-ico">
-        <ZoneIcon zone={zone} />
-      </span>
+    <header className="dash-head">
+      <span className="dash-ico">{icon ?? <ZoneIcon zone={zone} />}</span>
       <span className="dash-txt">
-        <span className="dash-name">{name}</span>
+        <h2 className="dash-name">{name}</h2>
         <span className="dash-sub">{sub}</span>
       </span>
       <span className="dash-rule" />
-    </div>
+      {right != null && <div className="dash-right">{right}</div>}
+    </header>
   )
 }
