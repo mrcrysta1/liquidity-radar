@@ -2,12 +2,14 @@
 // as alias` pulls in a published library's source, and this file links it
 // into the script so the runtime sees one program.
 //
-// Each library's own top-level names (functions, types, enums, variables)
-// are renamed to `Author/Library/Version::name`, so two libraries never
-// clash and `alias.name` in the importing code points at exactly one of
-// them. Methods keep their names: Pine makes an imported library's methods
-// callable on its objects (`zigzag.calculate(…)`), and the runtime picks
-// between same-named methods by their declared parameter types.
+// Each library's own top-level names (functions, methods, types, enums,
+// variables) are renamed to `Author/Library/Version::name`, so two libraries
+// never clash and `alias.name` in the importing code points at exactly one of
+// them. A method keeps working as `x.name(…)`: the runtime also registers it
+// under its short name, and every call site carries the module prefixes it
+// can see (`mods`), so `x.push(…)` inside library A resolves to A's push and
+// a script importing two libraries with a same-named method gets the one
+// whose declared receiver type fits (its own module first on a tie).
 //
 // Sources come from the caller (./libraries fetches them through
 // /api/pine-lib); a missing one is a LibraryMissingError naming every path
@@ -18,8 +20,8 @@
 import { parse, PineError } from './parser.ts'
 import type { Expr, Stmt } from './parser.ts'
 
-/** `import Author/Library/Version [as alias]` lines in a source, in order. */
-const IMPORT_RE = /^[ \t]*import[ \t]+([A-Za-z_]\w*)\/([A-Za-z_]\w*)\/(\d+)/gm
+/** `import Author/Library/Version [as alias]` lines in a source, in order (authors may start with a digit: `0xjc`). */
+const IMPORT_RE = /^[ \t]*import[ \t]+(\w+)\/(\w+)\/(\d+)/gm
 
 /** The library paths (`Author/Library/Version`) a source imports. */
 export function importsOf(src: string): string[] {
@@ -34,7 +36,7 @@ export function importsOf(src: string): string[] {
 /** `import A/B/N [as alias]` lines with the alias each one binds (the library name by default). */
 export function importAliases(src: string): Array<{ alias: string; path: string }> {
   const out: Array<{ alias: string; path: string }> = []
-  const re = /^[ \t]*import[ \t]+([A-Za-z_]\w*)\/([A-Za-z_]\w*)\/(\d+)(?:[ \t]+as[ \t]+([A-Za-z_]\w*))?/gm
+  const re = /^[ \t]*import[ \t]+(\w+)\/(\w+)\/(\d+)(?:[ \t]+as[ \t]+([A-Za-z_]\w*))?/gm
   for (const m of src.matchAll(re)) out.push({ alias: m[4] || m[2], path: m[1] + '/' + m[2] + '/' + m[3] })
   return out
 }
@@ -140,35 +142,59 @@ export function missingLibraries(src: string, libs: LibrarySource): string[] {
 interface Module {
   path: string
   prefix: string
-  /** alias → the imported module's prefix. */
-  aliases: Map<string, string>
-  /** Top-level names this module declares (renamed with its prefix). */
+  /** alias → the imported module. */
+  aliases: Map<string, Module>
+  /** Aliases that are also built-in namespaces (`as ta`): the library wins only for names it exports. */
+  shadowing: Set<string>
+  /** Top-level types, enums and variables this module declares (renamed with its prefix). */
   own: Set<string>
+  /** Top-level functions and methods it declares (renamed too; a dotted `fn.x` is a namespace, not a field). */
+  fns: Set<string>
+  /** The module prefixes whose methods code in this module can call: its own first, then its imports'. */
+  mods: string[]
   stmts: Stmt[]
 }
 
 /** Library paths are typed by people: refuse anything but the documented shape. */
-const PATH_RE = /^[A-Za-z_]\w*\/[A-Za-z_]\w*\/\d+$/
+const PATH_RE = /^\w+\/\w+\/\d+$/
 const MAX_LIBRARIES = 24
+
+/** Pine's built-in namespaces: an import alias spelt like one is ambiguous. */
+export const BUILTIN_NAMESPACES = new Set(
+  'ta math str array matrix map color input request ticker timeframe syminfo barstate line label box table linefill polyline strategy chart log runtime display plot shape location size format xloc yloc extend text font position order currency session dayofweek adjustment alert scale splits dividends earnings hline barmerge'.split(
+    ' ',
+  ),
+)
 
 /**
  * The program `prog` (parsed from the main script) with its imported
  * libraries linked in front of it. A program without imports comes back
- * as is.
+ * as is. `warn` receives advice that does not stop the run (an alias that
+ * shadows a built-in namespace, a library pulled in twice in two versions).
  */
-export function linkProgram(prog: Stmt[], libs: LibrarySource = {}): Stmt[] {
+export function linkProgram(prog: Stmt[], libs: LibrarySource = {}, warn?: (msg: string) => void): Stmt[] {
   if (!prog.some((s) => s.k === 'import')) return prog
   const get = typeof libs === 'function' ? libs : (p: string) => libs[p]
   const modules = new Map<string, Module>()
   const order: Module[] = []
   const missing: string[] = []
   const loading = new Set<string>()
+  /** author/library (lower-case) → the first version seen and who imported it. */
+  const versions = new Map<string, { version: string; via: string }>()
 
-  const load = (path: string, line: number): Module | null => {
+  const load = (path: string, line: number, via: string): Module | null => {
     const done = modules.get(path)
     if (done) return done
     if (!PATH_RE.test(path)) throw new PineError(`Bad library path '${path}'`, line)
     if (loading.has(path)) throw new PineError(`Library ${path} imports itself`, line)
+    const [author, lib, version] = path.split('/')
+    const key = (author + '/' + lib).toLowerCase()
+    const first = versions.get(key)
+    if (!first) versions.set(key, { version, via })
+    else if (first.version !== version)
+      warn?.(
+        `Library ${author}/${lib} is used in two versions: ${first.version} (${first.via}) and ${version} (${via}); objects of one version cannot be passed to the other`,
+      )
     const src = get(path)
     if (src == null) {
       if (!missing.includes(path)) missing.push(path)
@@ -182,7 +208,7 @@ export function linkProgram(prog: Stmt[], libs: LibrarySource = {}): Stmt[] {
     } catch (e) {
       throw new PineError(`In library ${path}: ${e instanceof Error ? e.message : String(e)}`, line)
     }
-    const m = module(path + '::', stmts)
+    const m = module(path + '::', stmts, `library ${path}`)
     loading.delete(path)
     modules.set(path, m)
     order.push(m)
@@ -191,24 +217,46 @@ export function linkProgram(prog: Stmt[], libs: LibrarySource = {}): Stmt[] {
   }
 
   /** Resolve a module's imports (loading them first) and collect its names. */
-  const module = (prefix: string, stmts: Stmt[]): Module => {
-    const aliases = new Map<string, string>()
+  const module = (prefix: string, stmts: Stmt[], who: string): Module => {
+    const aliases = new Map<string, Module>()
+    const shadowing = new Set<string>()
     const own = new Set<string>()
+    const fns = new Set<string>()
+    const mods = [prefix]
+    /** author/library → the version this module imports: two versions in one module is a mistake. */
+    const mine = new Map<string, { version: string; line: number }>()
     for (const s of stmts) {
       if (s.k === 'import') {
-        const dep = load(s.path, s.line)
-        if (dep) aliases.set(s.alias, dep.prefix)
-        else aliases.set(s.alias, s.path + '::')
+        const [author, lib, version] = s.path.split('/')
+        const key = (author + '/' + lib).toLowerCase()
+        const earlier = mine.get(key)
+        if (earlier && earlier.version !== version)
+          throw new PineError(
+            `Library ${author}/${lib} is imported twice, as version ${earlier.version} (line ${earlier.line}) and version ${version}: keep one import line`,
+            s.line,
+          )
+        mine.set(key, { version, line: s.line })
+        const dep = load(s.path, s.line, who)
+        if (!dep) continue
+        aliases.set(s.alias, dep)
+        if (!mods.includes(dep.prefix)) mods.push(dep.prefix)
+        if (BUILTIN_NAMESPACES.has(s.alias)) {
+          shadowing.add(s.alias)
+          warn?.(
+            `Library alias '${s.alias}' (import ${s.path}) is also a built-in namespace: '${s.alias}.x' means the library's export when it has one, the built-in otherwise — write 'import ${s.path} as ${s.alias}Lib' to keep them apart`,
+          )
+        }
       } else if (prefix) {
-        if ((s.k === 'fn' && !s.method) || s.k === 'type' || s.k === 'enum') own.add(s.name)
+        if (s.k === 'fn') fns.add(s.name)
+        else if (s.k === 'type' || s.k === 'enum') own.add(s.name)
         else if (s.k === 'assign' && s.mode !== 'reassign') own.add(s.name)
         else if (s.k === 'tassign') s.names.forEach((n) => own.add(n))
       }
     }
-    return { path: '', prefix, aliases, own, stmts }
+    return { path: '', prefix, aliases, shadowing, own, fns, mods, stmts }
   }
 
-  const main = module('', prog)
+  const main = module('', prog, 'your script')
   if (missing.length) throw new LibraryMissingError(missing)
   const out: Stmt[] = []
   for (const m of order) out.push(...rename(m, true))
@@ -234,9 +282,21 @@ function rename(m: Module, isLib: boolean): Stmt[] {
     if (shadow.has(head)) return name
     if (dot > 0) {
       const target = m.aliases.get(head)
-      if (target !== undefined) return target + name.slice(dot + 1)
+      if (target !== undefined) {
+        const rest = name.slice(dot + 1)
+        const exported = rest.split('.')[0]
+        // `ta.sma` with `import TradingView/ta/7` (alias `ta`): the library's
+        // own export when it has one, else the built-in of that name.
+        if (m.shadowing.has(head) && !target.own.has(exported) && !target.fns.has(exported)) return name
+        return target.prefix + rest
+      }
+      // A field, `.new` or an enum member of this module's own type/enum/variable.
+      if (m.own.has(head)) return m.prefix + name
+      // An own *function* name before a dot is a namespace it shadows
+      // (`display(show) => …` then `display.data_window`): leave it.
+      return name
     }
-    if (m.own.has(head)) return m.prefix + name
+    if (m.own.has(head) || m.fns.has(head)) return m.prefix + name
     return name
   }
   const NONE: ReadonlySet<string> = new Set()
@@ -263,6 +323,7 @@ function rename(m: Module, isLib: boolean): Stmt[] {
           recv: e.recv ? expr(e.recv, sh) : undefined,
           args: e.args.map((x) => expr(x, sh)),
           named,
+          mods: m.mods,
         }
       }
       case 'idx':
@@ -316,7 +377,8 @@ function rename(m: Module, isLib: boolean): Stmt[] {
         declared(s.body, local)
         return {
           ...s,
-          name: s.method ? s.name : ref(s.name, NONE),
+          // A method is prefixed like a function (the runtime also knows it by its short name).
+          name: m.prefix + s.name,
           types: s.types?.map((t) => (t ? ref(t, NONE) : t)),
           defaults: s.defaults?.map((d) => d && expr(d, sh)),
           body: body(s.body, local),
@@ -340,13 +402,136 @@ function rename(m: Module, isLib: boolean): Stmt[] {
   }
 
   const out: Stmt[] = []
+  // An imported library contributes its declarations only. Its global-scope
+  // code is the example that runs when the library is opened on its own —
+  // plots, inputs, tables — and Pine does not run it for importers (library
+  // functions may only read const globals). So: functions, types, enums, and
+  // the globals those actually reference.
+  const used = isLib ? globalsUsed(m.stmts) : null
   for (const s of m.stmts) {
     if (s.k === 'import') continue
-    // A library's own declaration is not an indicator() for the run.
-    if (isLib && s.k === 'expr' && s.e.k === 'call' && s.e.f === 'library') continue
+    if (isLib) {
+      if (s.k === 'assign') {
+        if (s.mode === 'reassign' || !used!.has(s.name)) continue
+      } else if (s.k === 'tassign') {
+        if (!s.names.some((n) => used!.has(n))) continue
+      } else if (s.k !== 'fn' && s.k !== 'type' && s.k !== 'enum') continue
+    }
     out.push(stmt(s, NONE))
   }
   return out
+}
+
+/**
+ * The global names a library's functions and type defaults read, closed over
+ * the globals those globals read in turn (a constant built from a constant).
+ */
+function globalsUsed(stmts: Stmt[]): Set<string> {
+  const byName = new Map<string, Expr>()
+  for (const s of stmts) {
+    if (s.k === 'assign' && s.mode !== 'reassign') byName.set(s.name, s.e)
+    else if (s.k === 'tassign') s.names.forEach((n) => byName.set(n, s.e))
+  }
+  const used = new Set<string>()
+  const seen = new Set<string>()
+  const expr = (e: Expr | null | undefined): void => {
+    if (!e) return
+    switch (e.k) {
+      case 'id':
+        name(e.v)
+        break
+      case 'un':
+        expr(e.e)
+        break
+      case 'bin':
+        expr(e.l)
+        expr(e.r)
+        break
+      case 'tern':
+        expr(e.c)
+        expr(e.a)
+        expr(e.b)
+        break
+      case 'call':
+        name(e.f)
+        expr(e.recv)
+        e.args.forEach(expr)
+        for (const k in e.named) expr(e.named[k])
+        break
+      case 'idx':
+        expr(e.e)
+        expr(e.i)
+        break
+      case 'get':
+        expr(e.e)
+        break
+      case 'tuple':
+        e.items.forEach(expr)
+        break
+      case 'block':
+        body([e.s])
+        break
+    }
+  }
+  const name = (v: string) => {
+    const dot = v.indexOf('.')
+    const head = dot < 0 ? v : v.slice(0, dot)
+    if (!byName.has(head) || seen.has(head)) return
+    seen.add(head)
+    used.add(head)
+    expr(byName.get(head))
+  }
+  const body = (ss: Stmt[]): void => {
+    for (const s of ss) {
+      switch (s.k) {
+        case 'assign':
+          expr(s.e)
+          break
+        case 'tassign':
+          expr(s.e)
+          break
+        case 'expr':
+          expr(s.e)
+          break
+        case 'if':
+          s.branches.forEach((b) => {
+            expr(b.c)
+            body(b.body)
+          })
+          break
+        case 'for':
+          expr(s.from)
+          expr(s.to)
+          expr(s.step)
+          body(s.body)
+          break
+        case 'forin':
+          expr(s.coll)
+          body(s.body)
+          break
+        case 'while':
+          expr(s.c)
+          body(s.body)
+          break
+        case 'switch':
+          expr(s.subj)
+          s.cases.forEach((c) => {
+            expr(c.c)
+            body(c.body)
+          })
+          break
+        case 'fn':
+          s.defaults?.forEach(expr)
+          body(s.body)
+          break
+        case 'type':
+          s.fields.forEach((f) => expr(f.def))
+          break
+      }
+    }
+  }
+  body(stmts.filter((s) => s.k === 'fn' || s.k === 'type'))
+  return used
 }
 
 /** Names a function body declares (`x = …`, `var x`, loop variables), any depth. */

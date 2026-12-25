@@ -3,15 +3,35 @@
 // localStorage (a library version never changes) and handed to runPine as
 // opts.libraries — the worker runs in its own thread, so the sources travel
 // with each run. ./link turns them into one program.
+//
+// Failures are remembered per path with a time limit, not for the session:
+// a 429 / 5xx / network error is retried with a growing back-off, a 403 /
+// 404 is re-checked after a while, and retryLibraries() clears them at once
+// (the editor's "Retry" action).
 import { importsOf, LibraryMissingError } from './link.ts'
 
 const BASE: string =
   (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_PROXY_BASE ?? ''
 const CACHE_PREFIX = 'lr-pineLib:'
+/** Back-off before a transient failure (429, 5xx, offline) is tried again, by attempt. */
+export const BACKOFF_MS = [2_000, 5_000, 15_000, 60_000]
+/** A 400 / 403 / 404 is final for a while — the library may be published or opened later. */
+export const PERMANENT_TTL_MS = 10 * 60_000
+
+/** Why a library could not be loaded, and when it may be tried again. */
+export interface LibraryFailure {
+  path: string
+  reason: string
+  status: number
+  /** Trying again may help (TradingView was slow, rate-limited or unreachable). */
+  retry: boolean
+  attempts: number
+  /** Epoch ms after which the loader fetches again on its own. */
+  until: number
+}
 
 const sources = new Map<string, string>()
-/** Paths that could not be loaded, with why (shown as the script's error). */
-const failures = new Map<string, string>()
+const failures = new Map<string, LibraryFailure>()
 const inFlight = new Map<string, Promise<void>>()
 const listeners: Array<() => void> = []
 
@@ -33,6 +53,12 @@ function cached(path: string): string | undefined {
 /** A library's source when it is already on the page (memory or localStorage); never fetches. */
 export const librarySource = (path: string): string | undefined => cached(path)
 
+/** The failure still in force for `path`; an expired one no longer blocks (the path fetches again) but keeps its attempt count. */
+function activeFailure(path: string): LibraryFailure | undefined {
+  const f = failures.get(path)
+  return f && Date.now() < f.until ? f : undefined
+}
+
 /** Called once every library a script needed has arrived (or failed). */
 export function onLibrariesLoaded(fn: () => void): () => void {
   listeners.push(fn)
@@ -40,6 +66,14 @@ export function onLibrariesLoaded(fn: () => void): () => void {
     const i = listeners.indexOf(fn)
     if (i !== -1) listeners.splice(i, 1)
   }
+}
+
+function noteFailure(path: string, status: number, reason: string, retry: boolean, retryAfterS?: number): void {
+  const attempts = (failures.get(path)?.attempts ?? 0) + 1
+  const wait = retry
+    ? Math.max(retryAfterS ? retryAfterS * 1000 : 0, BACKOFF_MS[Math.min(attempts - 1, BACKOFF_MS.length - 1)])
+    : PERMANENT_TTL_MS
+  failures.set(path, { path, reason, status, retry, attempts, until: Date.now() + wait })
 }
 
 function fetchOne(path: string): Promise<void> {
@@ -51,6 +85,7 @@ function fetchOne(path: string): Promise<void> {
       const body = (await r.json().catch(() => null)) as {
         source?: unknown
         error?: unknown
+        retry?: unknown
       } | null
       if (r.ok && typeof body?.source === 'string') {
         sources.set(path, body.source)
@@ -60,15 +95,21 @@ function fetchOne(path: string): Promise<void> {
         } catch {
           /* full or unavailable: the memory copy still serves this session */
         }
-      } else
-        failures.set(
+      } else {
+        const transient = r.status === 429 || r.status >= 500 || body?.retry === true
+        const retryAfter = Number(r.headers.get('retry-after')) || undefined
+        noteFailure(
           path,
+          r.status,
           typeof body?.error === 'string'
             ? body.error
             : `Library ${path} could not be loaded (HTTP ${r.status})`,
+          transient,
+          retryAfter,
         )
+      }
     } catch {
-      failures.set(path, `Library ${path} could not be loaded (offline?)`)
+      noteFailure(path, 0, `Library ${path} could not be loaded: no connection to the library service (offline?)`, true)
     } finally {
       inFlight.delete(path)
     }
@@ -84,11 +125,26 @@ function fetchOne(path: string): Promise<void> {
 export async function loadLibraries(script: string): Promise<void> {
   for (let round = 0; round < 8; round++) {
     const { missing } = walk(script)
-    const todo = missing.filter((p) => !failures.has(p))
+    const todo = missing.filter((p) => !activeFailure(p))
     if (!todo.length) break
     await Promise.all(todo.map(fetchOne))
   }
   listeners.slice().forEach((fn) => fn())
+}
+
+/** Forget every failure behind `script`'s imports and fetch them again now (the editor's Retry). */
+export function retryLibraries(script: string): Promise<void> {
+  for (const p of walk(script).missing) failures.delete(p)
+  return loadLibraries(script)
+}
+
+/** The first import of `script` (nested ones included) that failed to load, with why. */
+export function libraryFailure(script: string): LibraryFailure | undefined {
+  for (const p of walk(script).missing) {
+    const f = activeFailure(p)
+    if (f) return f
+  }
+  return undefined
 }
 
 function walk(script: string): { found: Record<string, string>; missing: string[] } {
@@ -121,8 +177,8 @@ export function librariesFor(script: string): Record<string, string> | undefined
   if (!/^[ \t]*import[ \t]/m.test(script)) return undefined
   const { found, missing } = walk(script)
   if (!missing.length) return found
-  const failed = missing.find((p) => failures.has(p))
-  if (failed) throw new Error(failures.get(failed)!)
+  const failed = libraryFailure(script)
+  if (failed) throw new Error(failed.reason)
   void loadLibraries(script)
   throw new LibraryMissingError(missing)
 }

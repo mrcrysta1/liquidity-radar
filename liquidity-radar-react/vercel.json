@@ -2,7 +2,8 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "functions": {
     "api/chat.mjs": { "includeFiles": "api/_knowledge.json" },
-    "api/discord.mjs": { "includeFiles": "api/_knowledge.json" }
+    "api/discord.mjs": { "includeFiles": "api/_knowledge.json" },
+    "api/pine-lib.mjs": { "maxDuration": 30 }
   },
   "rewrites": [
     { "source": "/c/:path*", "destination": "/index.html" },

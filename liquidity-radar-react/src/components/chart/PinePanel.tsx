@@ -13,6 +13,7 @@ import {
   subscribePine,
 } from '../../features/charts/pine/indicator'
 import { parse } from '../../features/charts/pine/parser'
+import { libraryFailure, retryLibraries } from '../../features/charts/pine/libraries'
 import {
   deleteScript,
   saveScript,
@@ -108,12 +109,21 @@ function liveCheck(code: string): Problem[] {
     }
     const r = checkScript(code)
     if (r.loading) return [] // libraries downloading: Compile reports the outcome
-    if (r.error) return [errorProblem(r.error)]
+    if (r.error) return [libraryProblem(code) ?? errorProblem(r.error)]
     return warningProblems(code, r.result!.warnings)
   } catch (e) {
     return [errorProblem(e instanceof Error ? e.message : String(e))]
   }
 }
+
+/** An import that failed to load → a "Library check" problem on its import line (the strip adds a Retry). */
+function libraryProblem(code: string): Problem | null {
+  const f = libraryFailure(code)
+  if (!f) return null
+  const i = code.split('\n').findIndex((l) => l.includes('import ' + f.path))
+  return { level: 'error', msg: LIB_CHECK + f.reason, line: i === -1 ? undefined : i + 1 }
+}
+const LIB_CHECK = 'Library check: '
 
 /** `store` is the chart the scripts go onto (the main chart by default). */
 export function PinePanel({ store = mainIndicatorStore }: { store?: IndicatorStore } = {}) {
@@ -187,6 +197,11 @@ export function PinePanel({ store = mainIndicatorStore }: { store?: IndicatorSto
   const inst = uid ? getIndicators().find((i) => i.uid === uid) : undefined
   const live = inst ? pineStatus(inst) : null
 
+  /** The problems strip's Retry: forget the failed imports, fetch again, compile again. */
+  const retryLibs = () => {
+    setMsg({ kind: 'ok', text: 'Retrying TradingView libraries…' })
+    void retryLibraries(code).then(() => compile())
+  }
   /** The last compile was a strategy() (Add then opens the tester). */
   const isStrategy = useRef(false)
   /** `retry` runs again once the TradingView libraries the script imports have downloaded. */
@@ -198,7 +213,7 @@ export function PinePanel({ store = mainIndicatorStore }: { store?: IndicatorSto
       return false
     }
     if (r.error) {
-      const p = errorProblem(r.error)
+      const p = libraryProblem(code) ?? errorProblem(r.error)
       setProblems([p])
       setMsg({ kind: 'err', text: r.error, line: p.line })
       return false
@@ -372,19 +387,30 @@ export function PinePanel({ store = mainIndicatorStore }: { store?: IndicatorSto
           <CodeEditor ref={editor} value={code} onChange={setCode} problems={problems} onRun={run} />
           {problems.length ? (
             <div className="pine-problems" role="list">
-              {problems.slice(0, 6).map((p, i) => (
-                <button
-                  key={i}
-                  type="button"
-                  role="listitem"
-                  className={'pine-problem ' + p.level}
-                  onClick={() => (p.line ? jumpTo(p.line) : undefined)}
-                  title={p.line ? 'Go to line ' + p.line : undefined}
-                >
-                  <span className="pine-problem-ln">{p.line ? 'L' + p.line : '—'}</span>
-                  {p.msg}
-                </button>
-              ))}
+              {problems.slice(0, 6).map((p, i) =>
+                p.msg.startsWith(LIB_CHECK) ? (
+                  // A failed import: the reason plus a Retry (fetch again, compile again).
+                  <div key={i} role="listitem" className={'pine-problem ' + p.level}>
+                    <span className="pine-problem-ln">{p.line ? 'L' + p.line : '—'}</span>
+                    <span>{p.msg}</span>
+                    <button type="button" className="pine-btn sm" onClick={retryLibs}>
+                      Retry
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    key={i}
+                    type="button"
+                    role="listitem"
+                    className={'pine-problem ' + p.level}
+                    onClick={() => (p.line ? jumpTo(p.line) : undefined)}
+                    title={p.line ? 'Go to line ' + p.line : undefined}
+                  >
+                    <span className="pine-problem-ln">{p.line ? 'L' + p.line : '—'}</span>
+                    {p.msg}
+                  </button>
+                ),
+              )}
               {problems.length > 6 ? <div className="pine-problem">+{problems.length - 6} more</div> : null}
             </div>
           ) : null}
