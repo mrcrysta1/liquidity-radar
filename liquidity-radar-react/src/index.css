@@ -5126,17 +5126,16 @@ html[data-palette="glass"] .acct-card{background:linear-gradient(145deg,rgba(255
 /* ---- light theme: hard-coded neon accents --------------------------------
    These were tuned for a navy page; on white they fell to 1.3-2:1. Each maps
    to the theme token that carries the same hue at >= 4.5:1 on a light card. */
-[data-theme="light"] .an-zlist li.g .an-tag,[data-theme="light"] .an-tfc.g .an-tag{background:rgb(var(--gRGB)/.05)}
-[data-theme="light"] .an-zlist li.r .an-tag,[data-theme="light"] .an-tfc.r .an-tag{background:rgb(var(--rRGB)/.05)}
-[data-theme="light"] .an-zlist li.a .an-tag,[data-theme="light"] .an-tfc.a .an-tag{background:rgb(var(--aRGB)/.05)}
+[data-theme="light"] .an-zlist li.g .an-tag{background:rgb(var(--gRGB)/.05)}
+[data-theme="light"] .an-zlist li.r .an-tag{background:rgb(var(--rRGB)/.05)}
+[data-theme="light"] .an-zlist li.a .an-tag{background:rgb(var(--aRGB)/.05)}
 [data-theme="light"] .liqhm-views button.on{color:var(--green);background:rgb(var(--gRGB)/.07);box-shadow:inset 0 0 0 1px rgb(var(--gRGB)/.5)}
-[data-theme="light"] .liqhm-icon.on,[data-theme="light"] .an-zi,[data-theme="light"] .an-si{color:var(--green)}
+[data-theme="light"] .liqhm-icon.on,[data-theme="light"] .an-zi{color:var(--green)}
 [data-theme="light"] .an-zlist li.p .an-tag{color:var(--purple);border-color:rgb(var(--uRGB)/.45);background:rgb(var(--uRGB)/.07)}
 [data-theme="light"] .liqhm-lev button.on{color:var(--purple);border-color:var(--purple);background:rgb(var(--uRGB)/.07)}
 [data-theme="light"] .nn-page{--nn-c:var(--cyan);--nn-p:var(--purple)}
 [data-theme="light"] .nn-link,[data-theme="light"] .nn-chip-btn{border-color:rgb(var(--cRGB)/.45);background:rgb(var(--cRGB)/.05)}
 [data-theme="light"] .nn-tabs button.on{color:#fff;border-color:transparent;background:linear-gradient(135deg,#2f66e8,#6a48e8);box-shadow:0 4px 12px rgba(60,80,220,.22)}
-[data-theme="light"] .mo-ranges button.on{background:rgb(var(--cRGB)/.07)}
 /* Solid green fills: light mode's deeper green carries white (5.5:1); the
    near-black label that suits dark mode's neon green was 3.5:1 here. */
 [data-theme="light"] .sg-chips button.on,[data-theme="light"] .sg-chips button.on i,
@@ -5151,7 +5150,6 @@ html[data-palette="glass"] .acct-card{background:linear-gradient(145deg,rgba(255
 @media(pointer:coarse){
   .theme-btn.icon-btn{min-width:40px;min-height:40px}
   .dt-cta{min-height:40px;padding-inline:12px}
-  .mo-ranges button{min-width:40px;min-height:40px}
   .sg-chips button,.sig-chip,.sc-chip{min-height:40px}
   .an-tfs button,.an-secs button,.nn-tfs button,.liqhm-views button{min-height:40px}
   .sidenav-collapse{width:40px;height:40px}
@@ -6026,10 +6024,6 @@ a:focus-visible,[role="button"]:focus-visible,[tabindex]:not([tabindex="-1"]):fo
   #mkMeme .coins-table th:nth-child(4),#mkMeme .coins-table td:nth-child(4),
   #mkMeme .coins-table th:nth-child(6),#mkMeme .coins-table td:nth-child(6),#mkMeme .coin-ci{display:none}
   /* Wishlist: no rank or volume; priority and pin stay. */
-  /* Radar market watch: no volume or trend line. */
-  .rd-watch th,.rd-watch td{padding-left:5px;padding-right:5px}
-  .rd-watch th:nth-child(5),.rd-watch td:nth-child(5),
-  .rd-watch th:nth-child(6),.rd-watch td:nth-child(6){display:none}
   .fc-table th,.fc-table td{padding-left:4px;padding-right:4px}
   .fc-table td{font-size:var(--text-sm)}
   /* ML forecast: no σ range; liquidations: no fill price; venues: no volume
@@ -6040,10 +6034,10 @@ a:focus-visible,[role="button"]:focus-visible,[tabindex]:not([tabindex="-1"]):fo
 }
 /* Small phones (≤340px): drop the rank column and coin icons, smaller digits. */
 @media(max-width:340px){
-  .coins-table td,.fc-table td,.rd-watch td{font-size:var(--text-xs)}
+  .coins-table td,.fc-table td{font-size:var(--text-xs)}
   .cmc-price{font-size:11.5px}
-  .coins-table th,.coins-table td,.rd-watch th,.rd-watch td{padding-left:3px;padding-right:3px}
-  .coins-table .cmc-rank,.rd-watch th:first-child,.rd-watch td:first-child{display:none}
+  .coins-table th,.coins-table td{padding-left:3px;padding-right:3px}
+  .coins-table .cmc-rank{display:none}
   .coins-table .coin-ci,.coins-table .cmc-ci{display:none}
   #mkMeme .coins-table td:nth-child(5) .badge{font-size:9px}
 }
@@ -6083,7 +6077,6 @@ html.native-app :is(input,textarea,select,[contenteditable="true"]){-webkit-user
    the dense ones (table stars, chips, link-buttons) get an invisible larger
    hit area instead, so rows and chip strips keep their compact look. */
 @media(pointer:coarse) and (max-width:900px){
-  .wl-go,.rd-go{min-height:32px;padding-left:12px;padding-right:12px}
   #tab-home li>button{min-height:36px}
   .lk-opt,.coin-picker.compact .cp-trigger,.ws-ctl select,.mc-controls select,.nn-kv select,.nn-chip-btn{min-height:32px}
   .mc-x{min-width:32px;min-height:32px}
@@ -6188,12 +6181,8 @@ html.native-app :is(input,textarea,select,[contenteditable="true"]){-webkit-user
   .an-logo{width:46px;height:46px}
   .quick-links,.an-tfs,.an-secs{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}
   .an-tfs::-webkit-scrollbar,.an-secs::-webkit-scrollbar{display:none}
-  .an-stats{grid-template-columns:1fr 1fr;gap:10px}
-  .an-cur{grid-column:1/-1}
-  .an-sent{flex-direction:column;align-items:flex-start;gap:4px}
   .an-row-mid,.an-row-low{grid-template-columns:1fr}
   .an-zlist{grid-template-columns:1fr}
-  .an-mtfg{grid-template-columns:repeat(5,minmax(120px,1fr));overflow-x:auto;scrollbar-width:none}
   .an-ofb{flex-direction:column}
   .an-ofs{width:100%}
   .nn-row-a{grid-template-columns:1fr;grid-template-areas:"chart" "pred" "sent" "ins"}
@@ -6286,8 +6275,6 @@ html.native-app :is(input,textarea,select,[contenteditable="true"]){-webkit-user
   .cwl .coins-table th:nth-child(1),.cwl .coins-table td:nth-child(1),
   .cwl .coins-table th:nth-child(5),.cwl .coins-table td:nth-child(5){display:none}
   .rd-strat-ico{width:32px;height:32px}
-  .an-mtfg{grid-template-columns:1fr 1fr;overflow:visible}
-  .an-mtfg>:last-child:nth-child(odd){grid-column:1/-1}
   .mc-px{flex-wrap:wrap;row-gap:0}.tsc-table th,.tsc-table td{font-size:var(--text-xs);padding-left:3px;padding-right:3px}
   .an-sym-picker .cp-quote{display:none}
   .bb-item{display:grid;grid-template-columns:auto minmax(0,1fr);column-gap:10px;row-gap:2px}
