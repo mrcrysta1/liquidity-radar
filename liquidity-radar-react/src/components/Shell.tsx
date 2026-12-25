@@ -96,7 +96,6 @@ import { NavToggle, Sidebar } from './Sidebar'
 // the first time their tab opens — see components/market/MarketTab and
 // components/news/NewsTab for how the engine's writes land once they exist.
 import { MarketTab } from './market/MarketTab'
-import { NewsTab } from './news/NewsTab'
 import { Guard } from './ErrorBoundary'
 import { HomeDashboard, HomeHero } from './HomeDashboard'
 import { RadarHero, RadarLower, RadarMetrics } from './radar/RadarViews'
@@ -144,6 +143,8 @@ const AiAssistant = lazy(() => import('./chat/AiAssistant').then((m) => ({ defau
 const OnboardingTour = lazy(() => import('./onboarding/OnboardingTour').then((m) => ({ default: m.OnboardingTour })))
 // Accounts / sync outage notice (features/status): fetched on idle, never on first paint.
 const StatusBanner = lazy(() => import('./StatusBanner').then((m) => ({ default: m.StatusBanner })))
+// The News tab carries the whole news feed module; it loads when the tab opens.
+const NewsTab = lazy(() => import('./news/NewsTab').then((m) => ({ default: m.NewsTab })))
 import { useEffect } from 'react'
 import { switchTab } from '../features/actions/userActions'
 const w = window as any
@@ -416,7 +417,7 @@ export function Shell() {
       </section>
       
       <section className="tab-section" id="tab-news">
-        <Guard name="News"><WhenTab tab="news"><NewsTab /></WhenTab></Guard>
+        <Guard name="News"><WhenTab tab="news"><Suspense fallback={<TabLoading />}><NewsTab /></Suspense></WhenTab></Guard>
       </section>
 
       <section className="tab-section" id="tab-settings">

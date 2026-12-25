@@ -14,7 +14,6 @@ import { signalData } from '../features/signals'
 import { bookMetrics, fmtUsd, liquidityScore } from '../features/charts/sidePanels/metrics'
 import { isSynthetic } from '../services/syntheticSymbol'
 import { binancePerpOf, isInstrument } from '../constants/instruments'
-import { latestNews, newsLoadPhase, retryNews } from '../features/news/newsFeed'
 import { baseOf } from '../utils/coins'
 import { cfmt, pfmt } from '../utils/format'
 import { useTick } from './useTick'
@@ -26,6 +25,24 @@ import { getFgHistory, getSeries, refreshFgHistory, refreshSeries } from '../fea
 import { openProSection } from '../features/home/openPro'
 import { CoinBadge } from './common/CoinBadge'
 import { TileSkeleton } from './home/Skeleton'
+
+// The Headlines tile brings the whole news feed with it, so it loads as its
+// own chunk (the engine fetches the wire lazily too); the skeleton holds
+// its place until then.
+const NewsTileLazy = lazy(() => import('./home/NewsTile'))
+function NewsTile({ now }: { now: number }) {
+  return (
+    <Suspense
+      fallback={
+        <TileSkeleton shape="news" rows={4}>
+          Loading the wire…
+        </TileSkeleton>
+      }
+    >
+      <NewsTileLazy now={now} />
+    </Suspense>
+  )
+}
 // Small: its fetchers import the Pro Desk parsers lazily (features/home/proSnapshot).
 // Loaded when its deferred tile comes near the viewport, not with the first screen.
 const ProSnapshotTile = lazy(() => import('./home/ProSnapshotTile').then((m) => ({ default: m.ProSnapshotTile })))
@@ -160,13 +177,6 @@ function Empty({ children }: { children: ReactNode }) {
 
 const pct = (v: number | undefined) =>
   v == null || !isFinite(v) ? '—' : (v >= 0 ? '+' : '') + v.toFixed(2) + '%'
-
-function ago(t: number, now: number): string {
-  const m = Math.max(0, Math.round((now - t) / 60_000))
-  if (m < 60) return m + 'm ago'
-  const h = Math.round(m / 60)
-  return h < 48 ? h + 'h ago' : Math.round(h / 24) + 'd ago'
-}
 
 // ---- tiles --------------------------------------------------------------
 
@@ -399,58 +409,6 @@ function SentimentTile() {
   )
 }
 
-function NewsTile({ now }: { now: number }) {
-  const items = latestNews()
-  const phase = newsLoadPhase()
-  if (!items.length && phase === 'error')
-    return (
-      <ErrorState className="dt-empty" retry={retryNews}>
-        News unavailable.
-      </ErrorState>
-    )
-  if (!items.length && phase === 'empty')
-    return <Empty>No headlines in the feeds right now.</Empty>
-  if (!items.length)
-    return (
-      <TileSkeleton shape="news" rows={4}>
-        Loading the wire…
-      </TileSkeleton>
-    )
-  return (
-    <ul className="nw">
-      {items.slice(0, 4).map((n, i) => (
-        <li key={(n.url || '') + i}>
-          <a href={n.url} target="_blank" rel="noopener noreferrer">
-            <span className="nw-thumb">
-              {n.img ? (
-                <img
-                  src={n.img}
-                  alt=""
-                  width={48}
-                  height={40}
-                  loading="lazy"
-                  decoding="async"
-                  referrerPolicy="no-referrer"
-                />
-              ) : (
-                <HomeIcon id="news" />
-              )}
-            </span>
-            <span className="nw-text">
-              <b>{n.title}</b>
-              <small>
-                <i style={{ color: n.color }}>{n.src}</i> · {ago(n.time, now)}
-              </small>
-            </span>
-            <span className={'nw-tag ' + n.sent}>
-              {n.sent === 'pos' ? 'Bullish' : n.sent === 'neg' ? 'Bearish' : 'Neutral'}
-            </span>
-          </a>
-        </li>
-      ))}
-    </ul>
-  )
-}
 
 // Four shortcuts, to pages no tile above already links to.
 const LINKS: Array<{ label: string; tab: string; icon: HomeIconId }> = [

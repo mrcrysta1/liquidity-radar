@@ -10,8 +10,10 @@
 // link landing, or the account dialog opening — so a signed-out visitor's
 // first load is unchanged.
 import type { Session, SupabaseClient, User } from '@supabase/supabase-js'
-import type { AuthBackend, AuthEvent, BackendUser, PulledSettings, RegisterRow, ServerRuleState } from './backend'
+import type { AuthBackend, AuthEvent, BackendUser, PulledSettings, PushOptions, RegisterRow, ServerRuleState } from './backend'
 import type { Profile as Settings } from './sync'
+import { heavySyncKeys, pick, pullSettings as pullLight, pushSettings as pushMerge } from './sync'
+import type { Profile, SettingsClient } from './sync'
 import type { ProfileEdit, Profile as UserProfile } from './profile'
 import { captureProfile, saveProfileEdit } from './profile'
 import type { NativeAuthReturn } from './nativeReturn'
@@ -215,17 +217,28 @@ export class SupabaseBackend implements AuthBackend {
 
   // ---- settings ------------------------------------------------------------------
 
-  async pullSettings(uid: string): Promise<PulledSettings | null> {
-    const c = await this.getClient()
-    const { data, error } = await c.from('user_settings').select('data, updated_at').eq('user_id', uid).maybeSingle()
-    if (error) throw new Error(error.message)
-    return data ? { data: (data.data || {}) as Settings, at: Date.parse(data.updated_at) } : null
+  // Only the light keys leave the database at boot (sql/018 user_settings_light,
+  // whole-row fallback when the helper is missing): the heavy ones (drawings,
+  // scripts, trade records) stay local until the user asks for a Restore.
+  async pullSettings(uid: string, o: { lightOnly?: boolean } = {}): Promise<PulledSettings | null> {
+    const c = (await this.getClient()) as unknown as SettingsClient
+    const r = await pullLight(c, uid, o.lightOnly ? 'light' : 'all')
+    if (!r) return null
+    const out: PulledSettings = { data: r.data as Settings, at: r.at }
+    if (r.scope === 'light') out.heavyKeys = [...heavySyncKeys()]
+    return out
   }
 
-  async pushSettings(uid: string, data: Settings): Promise<void> {
-    const c = await this.getClient()
-    const { error } = await c.from('user_settings').upsert({ user_id: uid, data, updated_at: new Date().toISOString() })
-    if (error) throw new Error(error.message)
+  async pushSettings(uid: string, data: Settings, o: PushOptions = {}): Promise<void> {
+    const c = (await this.getClient()) as unknown as SettingsClient
+    let patch: Profile = o.lightOnly ? pick(data as Profile, 'light') : (data as Profile)
+    if (o.changed?.length) {
+      const only: Profile = {}
+      for (const k of o.changed) if (patch[k] != null) only[k] = patch[k]
+      patch = only
+    }
+    // Merge RPC (sql/018) sends just the patch; without it the whole row goes up.
+    await pushMerge(c, uid, patch, new Date())
   }
 
   // ---- profile -------------------------------------------------------------------
