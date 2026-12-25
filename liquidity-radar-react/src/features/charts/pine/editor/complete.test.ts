@@ -1,6 +1,92 @@
 import { describe, expect, it } from 'vitest'
-import { complete, completionContext, insertion, matchScore, userNames } from './complete'
+import {
+  complete,
+  completionContext,
+  insertion,
+  libraryItems,
+  matchScore,
+  typeItems,
+  userNames,
+  userTypes,
+} from './complete'
 import { BUILTIN_DOCS, PINE_BUILTINS } from '../builtinsList'
+
+const ZZ = `library("ZigZag")
+// @function Finds the pivots.
+export calculate(series float src, int left = 5) =>
+    src
+export type Pivot
+    float price
+export method isHigh(Pivot this) =>
+    true
+`
+
+describe('Pine autocomplete: imported libraries', () => {
+  const src = 'import user/ZigZag/3 as zz\nimport other/Lib/1\np = zz.'
+  it('offers "alias." members with the library signature', () => {
+    let calls = 0
+    const get = (p: string) => {
+      calls++
+      return p === 'user/ZigZag/3' ? ZZ : undefined
+    }
+    const items = libraryItems(src, get)
+    expect(items.map((i) => i.name)).toEqual(['zz.calculate', 'zz.Pivot', 'zz.isHigh'])
+    expect(items[0].doc).toBe('zz.calculate(series float src, int left = 5) — Finds the pivots.')
+    expect(items[1].doc).toContain('zz.Pivot.new(')
+    expect(items[2].doc).toContain('— method')
+    // the still-missing library adds nothing; the loaded one is parsed once per path
+    libraryItems(src, get)
+    expect(calls).toBe(4)
+  })
+  it('ranks them in the popup and inserts "(" for functions', () => {
+    const items = libraryItems(src, (p) => (p === 'user/ZigZag/3' ? ZZ : undefined))
+    const names = complete('zz.', [...userNames(src), ...items]).map((i) => i.name)
+    expect(names.slice(0, 3)).toEqual(['zz.Pivot', 'zz.isHigh', 'zz.calculate'])
+    const calc = complete('zz.ca', items)[0]
+    expect(calc.user).toBe(true)
+    expect(insertion(calc, '')).toBe('zz.calculate(')
+    expect(insertion(complete('zz.Pi', items)[0], '')).toBe('zz.Pivot')
+  })
+})
+
+describe('Pine autocomplete: user-defined types', () => {
+  const src = `//@version=5
+indicator("t")
+type Zone
+    float top
+    float bottom = na
+    int   bars
+method width(Zone this) =>
+    this.top - this.bottom
+method shift(Zone this, int by) =>
+    this.bars + by
+var Zone z = Zone.new(high, low, 0)
+q = Zone.new(1, 2, 3)
+x = z.
+`
+  it('reads type fields and methods', () => {
+    const t = userTypes(src).get('Zone')!
+    expect(t.fields.map((f) => f.name)).toEqual(['top', 'bottom', 'bars'])
+    expect(t.methods.map((m) => [m.name, m.params])).toEqual([
+      ['width', ''],
+      ['shift', 'int by'],
+    ])
+  })
+  it('completes "obj." with fields and methods, and Name.new', () => {
+    const items = typeItems(src)
+    const names = items.map((i) => i.name)
+    expect(names).toContain('Zone.new')
+    expect(names).toEqual(expect.arrayContaining(['z.top', 'z.bottom', 'z.bars', 'z.width', 'z.shift', 'q.top']))
+    expect(items.find((i) => i.name === 'Zone.new')!.doc).toBe('Zone.new(top, bottom, bars) → Zone')
+    const picks = complete('z.', items).map((i) => i.name)
+    expect(picks.slice(0, 5)).toEqual(['z.top', 'z.bars', 'z.shift', 'z.width', 'z.bottom'])
+    expect(insertion(complete('z.wi', items)[0], '')).toBe('z.width(')
+    expect(insertion(complete('z.to', items)[0], '')).toBe('z.top')
+  })
+  it('is empty for a script without types', () => {
+    expect(typeItems('indicator("x")\nplot(close)')).toEqual([])
+  })
+})
 
 describe('Pine autocomplete: context', () => {
   it('opens after a namespace dot or two identifier characters', () => {

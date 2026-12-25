@@ -4998,6 +4998,10 @@ html[data-palette="glass"] .acct-card{background:linear-gradient(145deg,rgba(255
 .pine-diff-sign{display:inline-block;width:12px;user-select:none}
 .pine-diff-add{background:rgb(var(--gRGB)/.14);color:var(--green)}
 .pine-diff-del{background:rgb(var(--rRGB)/.14);color:var(--red)}
+/* intra-line diff: the characters that changed inside a paired line */
+.pine-diff-hl{color:inherit;background:transparent;border-radius:2px}
+.pine-diff-add .pine-diff-hl{background:rgb(var(--gRGB)/.38)}
+.pine-diff-del .pine-diff-hl{background:rgb(var(--rRGB)/.38)}
 @media (max-width:640px){.pine-logs,.pine-hist{height:200px}.pine-problems{max-height:54px}}
 
 /* ---- Per-panel indicators: the button in each multi-chart panel header and

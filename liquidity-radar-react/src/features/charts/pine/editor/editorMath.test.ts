@@ -9,6 +9,30 @@ import {
   opensBlock,
   toggleComment,
 } from './editorMath'
+import { formatDocument } from './format'
+
+describe('format document', () => {
+  it('leaves a 4-space script alone except trailing spaces', () => {
+    const src = '//@version=5\nindicator("t")  \nf(x) =>\n    if x > 1\n        x\n    else\n        0\nplot(f(close))\n'
+    expect(formatDocument(src)).toBe(src.replace('indicator("t")  ', 'indicator("t")'))
+  })
+  it('turns 2-space and tab indentation into 4 spaces per level', () => {
+    const two = 'f(x) =>\n  if x > 1\n    x\n  else\n    0\nplot(1)'
+    const tabs = 'f(x) =>\n\tif x > 1\n\t\tx\n\telse\n\t\t0\nplot(1)'
+    const want = 'f(x) =>\n    if x > 1\n        x\n    else\n        0\nplot(1)'
+    expect(formatDocument(two)).toBe(want)
+    expect(formatDocument(tabs)).toBe(want)
+    // idempotent
+    expect(formatDocument(want)).toBe(want)
+  })
+  it('keeps line continuations offset from their statement', () => {
+    const src = 'x = ta.sma(close,\n     14) +\n     open\nif x > 0\n  plot(x,\n       color = color.red)\n'
+    expect(formatDocument(src)).toBe('x = ta.sma(close,\n     14) +\n     open\nif x > 0\n    plot(x,\n         color = color.red)\n')
+  })
+  it('blank lines come back empty', () => {
+    expect(formatDocument('a\n   \n  b')).toBe('a\n\n    b')
+  })
+})
 
 describe('Pine editor keys', () => {
   it('Tab inserts four spaces at the caret and indents a selection', () => {

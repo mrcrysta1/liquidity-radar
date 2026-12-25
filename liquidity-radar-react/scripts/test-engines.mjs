@@ -2694,6 +2694,137 @@ if barstate.islast
   )
 }
 
+// ------------------------------------------------- pine: drawings round 2 + str formats
+// table.merge_cells spans, polyline curved/filled, text font family / wrap /
+// formatting setters, chart.point setters, and str.tostring / str.format
+// number patterns (grouping, zero padding, negative sub-pattern, currency).
+{
+  const { runPine } = await import(src('features/charts/pine/runtime.ts'))
+  const { catmullRom } = await import(src('features/charts/pine/drawings.ts'))
+  const c = Array.from({ length: 120 }, (_, i) => {
+    const o = 100 + Math.sin(i / 7) * 10
+    const cl = o + Math.cos(i / 3) * 2
+    return { t: 1_700_000_000_000 + i * 900_000, o, h: Math.max(o, cl) + 1, l: Math.min(o, cl) - 1, c: cl, v: 100 }
+  })
+  const run = (s) => runPine('//@version=5\n' + s, c, {}, { period: '15' })
+  const lastOf = (r, i = 0) => r.plots[i].values[r.plots[i].values.length - 1]
+  const throws = (fn) => {
+    try {
+      fn()
+      return null
+    } catch (e) {
+      return e
+    }
+  }
+
+  // merge_cells: a header spanning three columns above two data rows, plus a 2-row span.
+  const rt = run(`indicator("t")
+var t = table.new(position.top_right, 3, 3)
+if barstate.islast
+    table.cell(t, 0, 0, "Header", text_formatting = text.format_bold, text_font_family = font.family_monospace)
+    table.merge_cells(t, 0, 0, 2, 0)
+    table.cell(t, 0, 1, "a")
+    table.cell(t, 1, 1, "b")
+    table.cell(t, 2, 1, "c")
+    table.cell(t, 0, 2, "d", text_formatting = text.format_bold + text.format_italic)
+    table.merge_cells(t, 1, 1, 2, 2)
+plot(close)`)
+  const tb = rt.drawings.tables[0]
+  eq('pine draw2: merged header spans the three columns', [tb.rows, tb.columns, tb.cells[0][0].colspan, tb.cells[0][0].rowspan, tb.cells[0][0].text], [3, 3, 3, 1, 'Header'])
+  eq('pine draw2: covered cells are marked, not rendered', [tb.cells[0][1].covered, tb.cells[0][2].covered, tb.cells[1][2].covered, tb.cells[2][1].covered, tb.cells[2][2].covered], [true, true, true, true, true])
+  eq('pine draw2: a 2×2 span keeps its own text and size', [tb.cells[1][1].text, tb.cells[1][1].colspan, tb.cells[1][1].rowspan, tb.cells[1][0].covered, tb.cells[1][0].text], ['b', 2, 2, undefined, 'a'])
+  eq('pine draw2: cell font family and formatting flags', [tb.cells[0][0].font, tb.cells[0][0].formatting, tb.cells[2][0].formatting], ['monospace', 'bold', 'bolditalic'])
+  eq('pine draw2: merge ranges may not overlap', /overlap/.test(throws(() => run('indicator("o")\nvar t = table.new(position.top_right, 3, 3)\ntable.merge_cells(t, 0, 0, 1, 0)\ntable.merge_cells(t, 1, 0, 2, 0)'))?.message || ''), true)
+  // A span over rows no cell was set in still keeps those rows (rowspan needs them).
+  const rt2 = run('indicator("t2")\nvar t = table.new(position.top_right, 2, 3)\nif barstate.islast\n    table.cell(t, 0, 0, "x")\n    table.merge_cells(t, 0, 0, 0, 2)\n    table.cell(t, 1, 0, "y")\nplot(1)')
+  eq('pine draw2: rowspan keeps otherwise-empty rows', [rt2.drawings.tables[0].rows, rt2.drawings.tables[0].cells[0][0].rowspan], [3, 3])
+
+  // polyline: curved, closed and filled — the runtime hands the renderer the points.
+  const rp = run(`indicator("p", overlay = true)
+if barstate.islast
+    pts = array.new<chart.point>()
+    array.push(pts, chart.point.from_index(bar_index - 30, low))
+    array.push(pts, chart.point.from_index(bar_index - 20, high + 5))
+    array.push(pts, chart.point.from_index(bar_index - 10, low - 2))
+    array.push(pts, chart.point.from_index(bar_index, high))
+    polyline.new(pts, curved = true, closed = true, line_color = color.red, fill_color = color.new(color.red, 80), line_width = 2)
+    polyline.new(pts, false, false, xloc.bar_index, color.blue)
+plot(close)`)
+  const pl = rp.drawings.polylines
+  eq('pine draw2: polylines carry curved / closed / fill', [pl.length, pl[0].curved, pl[0].closed, pl[0].fill !== '', pl[0].pts.length, pl[0].width, pl[1].curved, pl[1].closed, pl[1].fill], [2, true, true, true, 4, 2, false, false, ''])
+  eq('pine draw2: polyline points are times over the bars', pl[0].pts.map((p) => p.t), [c[89].t, c[99].t, c[109].t, c[119].t])
+  eq('pine draw2: no stray line segments, no warnings', [rp.drawings.lines.length, rp.warnings], [0, []])
+  const sq = [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 10 }, { x: 0, y: 10 }]
+  const open = catmullRom(sq, 8, false)
+  const closed = catmullRom(sq, 8, true)
+  eq('pine draw2: open curve has (n-1)·steps+1 points through the controls', [open.length, open[0], open[8], open[16], open[24]], [25, sq[0], sq[1], sq[2], sq[3]])
+  eq('pine draw2: closed curve wraps around and ends where it starts', [closed.length, closed[32], closed[24]], [33, sq[0], sq[3]])
+  ok('pine draw2: the curve bulges between control points', open[4].y < 0 && open[4].x > 0 && open[4].x < 10, open[4])
+  eq('pine draw2: two points are not curved', catmullRom(sq.slice(0, 2), 8, false), sq.slice(0, 2))
+
+  // label / box text setters, chart.point setters, box corners, linefill colour.
+  const rl = run(`indicator("l", overlay = true)
+var label lb = na
+var box bx = na
+var line ln = na
+var linefill lf = na
+if barstate.isfirst
+    lb := label.new(bar_index, close, "hi", text_font_family = font.family_monospace)
+    bx := box.new(bar_index, high, bar_index + 5, low, text = "a long sentence that wraps")
+    ln := line.new(bar_index, close, bar_index + 1, close)
+    l2 = line.new(bar_index, close, bar_index + 1, close + 1)
+    lf := linefill.new(ln, l2, color.red)
+if barstate.islast
+    label.set_text_formatting(lb, text.format_italic)
+    label.set_textalign(lb, text.align_left)
+    box.set_text_wrap(bx, text.wrap_auto)
+    box.set_text_font_family(bx, font.family_monospace)
+    box.set_text_formatting(bx, text.format_bold)
+    box.set_lefttop(bx, bar_index - 10, high + 1)
+    box.set_rightbottom(bx, bar_index, low - 1)
+    line.set_first_point(ln, chart.point.from_index(bar_index - 5, 50))
+    line.set_second_point(ln, chart.point.from_index(bar_index, 60))
+    linefill.set_color(lf, color.rgb(0, 0, 255))
+plot(close)`)
+  const d = rl.drawings
+  eq('pine draw2: label font / formatting / align setters', [d.labels[0].font, d.labels[0].formatting, d.labels[0].textalign], ['monospace', 'italic', 'left'])
+  eq('pine draw2: box wrap / font / formatting setters', [d.boxes[0].text_wrap, d.boxes[0].font, d.boxes[0].formatting], ['auto', 'monospace', 'bold'])
+  eq('pine draw2: box.set_lefttop / set_rightbottom move the corners', [d.boxes[0].t1, d.boxes[0].t2, d.boxes[0].top > d.boxes[0].bottom], [c[109].t, c[119].t, true])
+  eq('pine draw2: line.set_first_point / set_second_point', [d.lines[0].t1, d.lines[0].y1, d.lines[0].t2, d.lines[0].y2], [c[114].t, 50, c[119].t, 60])
+  eq('pine draw2: linefill.set_color updates the fill', [d.linefills.length, /0, ?0, ?255|#0000ff/i.test(d.linefills[0].color)], [1, true])
+  eq('pine draw2: no warnings for the new setters', rl.warnings, [])
+
+  // str.tostring / str.format number patterns.
+  const rs = run(`indicator("s")
+s1 = str.tostring(1234567.891, "#,###.##")
+s2 = str.tostring(5, "0.00")
+s3 = str.tostring(7.5, "00.0")
+s4 = str.tostring(-3.14159, "#.##;(#.##)")
+s5 = str.tostring(3.14159, "#.##;(#.##)")
+s6 = str.tostring(0.256, "#.#%")
+s7 = str.format("{0,number,currency}|{1,number,percent}", 1234.5, 0.256)
+s8 = str.tostring(-1234.5, "#,##0.0")
+s9 = str.tostring(-0.001, "#.##")
+s10 = str.tostring(0.5, "#.##")
+s11 = str.tostring(1234, "#,###")
+s12 = str.tostring(12.3456, format.percent)
+s13 = str.tostring(42, "$#.00")
+plot(s1 == "1,234,567.89" ? 1 : 0)
+plot(s2 == "5.00" and s3 == "07.5" ? 1 : 0)
+plot(s4 == "(3.14)" and s5 == "3.14" ? 1 : 0)
+plot(s6 == "25.6%" ? 1 : 0)
+plot(s7 == "1,234.50|26%" ? 1 : 0)
+plot(s8 == "-1,234.5" and s9 == "0" and s10 == "0.5" ? 1 : 0)
+plot(s11 == "1,234" and s12 == "12.35%" and s13 == "$42.00" ? 1 : 0)`)
+  eq('pine fmt: "#,###.##" groups thousands', lastOf(rs, 0), 1)
+  eq('pine fmt: "0.00" / "00.0" zero-pad', lastOf(rs, 1), 1)
+  eq('pine fmt: "#.##;(#.##)" negative sub-pattern', lastOf(rs, 2), 1)
+  eq('pine fmt: "#.#%" scales by 100', lastOf(rs, 3), 1)
+  eq('pine fmt: str.format currency / percent styles', lastOf(rs, 4), 1)
+  eq('pine fmt: grouping keeps the sign; a rounded zero has none', lastOf(rs, 5), 1)
+  eq('pine fmt: integer grouping, format.percent, literal prefix', lastOf(rs, 6), 1)
+}
+
 // ------------------------------------------------- pine: TradingView libraries
 // `import Author/Library/N as alias`: library sources come from the page
 // (stubbed here), are linked in front of the script, and their functions,
@@ -2830,10 +2961,11 @@ if barstate.islast
     polyline.new(array.from(a, z, chart.point.from_index(bar_index - 5, close)), line_color = color.blue)`,
     c,
   )
+  // the polyline is its own drawing (3 points), not flattened into line segments
   eq(
-    'pine lib: chart.point line/label and polyline segments',
-    [rd.drawings?.lines.length, rd.drawings?.labels.length, rd.drawings?.labels[0].text, rd.warnings],
-    [3, 1, 'Z', []],
+    'pine lib: chart.point line/label and polyline points',
+    [rd.drawings?.lines.length, rd.drawings?.polylines?.[0].pts.length, rd.drawings?.labels.length, rd.drawings?.labels[0].text, rd.warnings],
+    [1, 3, 1, 'Z', []],
   )
 
   // Inline inputs titled '' each keep their own value.
