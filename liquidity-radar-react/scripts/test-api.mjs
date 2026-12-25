@@ -749,7 +749,7 @@ ok(!feed.allowedUrl('https://api.allorigins.win/raw?url=x'), 'api allow: allorig
   ok(!('notional' in a.positions[0]) && !('isolatedWallet' in a.positions[0]) && !('asset' in a), 'bot-account: fields the card does not show are stripped')
   ok(!('orderId' in a.orders[0]) && !('clientOrderId' in a.orders[0]) && a.orders[0].reduceOnly === true, 'bot-account: order ids stripped, flags kept')
   ok(a.fills.length === 20 && !('orderId' in a.fills[0]), 'bot-account: fills capped at the 20 the card shows')
-  ok(res.headers['cache-control'] === 'no-store', 'bot-account: no-store')
+  ok(res.headers['cache-control'] === acct.CACHE_OK && /s-maxage=15/.test(acct.CACHE_OK), 'bot-account: good answer is CDN-cacheable for 15 s (one bot account, nothing per-user)')
 
   process.env.SUPABASE_SERVICE_ROLE_KEY = 'sb_secret_abc'
   mockFetch({ [READ]: () => new Response('[]', { headers: { 'content-type': 'application/json' } }) })
@@ -785,6 +785,247 @@ ok(!feed.allowedUrl('https://api.allorigins.win/raw?url=x'), 'api allow: allorig
   priv = await acct.readPrivateState(['account'])
   ok(JSON.stringify(priv) === '{}' && calls.length === 0, 'bot-account: readPrivateState unconfigured -> {} without a request')
   for (const k of ['SUPABASE_URL', 'SUPABASE_SERVICE_ROLE_KEY', 'VITE_WHALE_DB_URL']) delete process.env[k]
+}
+
+// -------------------------------------------------------- bot-summary + whales (api/_egress.mjs)
+{
+  const summary = await import(mod('api/bot-summary.mjs'))
+  const whales = await import(mod('api/whales.mjs'))
+  const egress = await import(mod('api/_egress.mjs'))
+  const URL0 = 'https://abcd.supabase.co'
+  const ANON = 'eyJ.anon-KEY'
+  const SERVICE = 'eyJ.service-SECRET'
+  const jsonRes = (o, status = 200) => new Response(typeof o === 'string' ? o : JSON.stringify(o), { status, headers: { 'content-type': 'application/json' } })
+  /** fetch by predicate: fn(url: URL, href) → Response | Error | undefined (undefined = unexpected). */
+  function mockBy(fn) {
+    calls = []
+    globalThis.fetch = async (input, init) => {
+      const href = typeof input === 'string' ? input : input.href || input.url
+      calls.push({ href, init })
+      const out = fn(new URL(href), href)
+      if (out === undefined) throw new Error('unexpected fetch ' + href)
+      if (out instanceof Error) throw out
+      return out
+    }
+  }
+  const logged = []
+  const realLog = console.log
+  console.log = (s) => logged.push(String(s))
+  const run = async (handler, query, headers = {}) => {
+    const res = mockRes()
+    await handler({ method: 'GET', query, headers }, res)
+    return res
+  }
+  const body = (res) => JSON.parse(res.body)
+
+  // ---- egress helpers
+  ok(egress.supaConfig({}) === null, 'egress: nothing configured -> null')
+  ok(egress.supaConfig({ VITE_WHALE_DB_URL: URL0 + '/rest/v1/', VITE_WHALE_DB_KEY: ANON })?.role === 'anon', 'egress: anon pair from the site build vars, /rest/v1 suffix trimmed')
+  ok(egress.supaConfig({ VITE_WHALE_DB_URL: URL0, VITE_WHALE_DB_KEY: ANON, SUPABASE_SERVICE_ROLE_KEY: SERVICE }).key === SERVICE, 'egress: service key preferred when set')
+  ok(egress.supaHeaders('sb_secret_x').authorization === undefined && egress.supaHeaders(SERVICE).authorization === 'Bearer ' + SERVICE, 'egress: JWT keys also go in Authorization, sb_secret keys do not')
+  {
+    const rows = egress.compactRows([{ a: 1.123456789, b: null, c: 'x', d: 0.000012345678, f: { x: 1.00000001, y: null } }])
+    ok(rows[0].a === 1.123457 && !('b' in rows[0]) && rows[0].c === 'x' && rows[0].d === 0.0000123457 && rows[0].f.x === 1 && !('y' in rows[0].f), 'egress: compactRows rounds (6 decimals / 6 significant), drops nulls, one level deep')
+    ok(egress.compactRows([{ a: 1, b: 2 }], ['a'])[0].b === undefined, 'egress: compactRows keeps only the named columns')
+    ok(egress.etagOf('abc') === egress.etagOf('abc') && egress.etagOf('abc') !== egress.etagOf('abd') && /^W\//.test(egress.etagOf('')), 'egress: weak ETag is stable and content-sensitive')
+    ok(egress.cacheHeader(300, 3600) === 'public, s-maxage=300, stale-while-revalidate=3600', 'egress: cache header')
+    ok(egress.intParam('5000', 1, 1, 2000) === 2000 && egress.intParam('x', 7, 1, 10) === 7, 'egress: intParam clamps and defaults')
+  }
+
+  // ---- bot-summary
+  summary.clearCache()
+  mockBy(() => undefined)
+  let res = await run(summary.default, { view: 'bot' })
+  ok(res.statusCode === 503 && body(res).error === 'not_configured' && calls.length === 0, 'bot-summary: no env -> 503 not_configured, no upstream call')
+  process.env.VITE_WHALE_DB_URL = URL0
+  process.env.VITE_WHALE_DB_KEY = ANON
+  res = await run(summary.default, { view: 'nope' })
+  ok(res.statusCode === 400 && body(res).views.includes('journal'), 'bot-summary: unknown view -> 400 listing the views')
+  res = await run(summary.default, {})
+  ok(res.statusCode === 400, 'bot-summary: no view -> 400')
+
+  const TRADES = [{ id: 2, symbol: 'BTCUSDT', side: 1, status: 'closed', opened_at: '2026-12-01T00:00:00Z', closed_at: null, entry: 90000.123456789, exit: null, sl: 89000, tp: null, exit_reason: null, pnl_usd: null, r_multiple: 0.123456789, p_win: 0.61, mode: 'explore' }]
+  const EVENTS = [{ id: 9, t: '2026-12-01T00:00:00Z', symbol: null, level: 'info', msg: 'hi' }]
+  mockBy((u) => (u.pathname.endsWith('/bot_trades') ? jsonRes(TRADES) : u.pathname.endsWith('/bot_events') ? jsonRes(EVENTS) : undefined))
+  logged.length = 0
+  res = await run(summary.default, { view: 'bot' })
+  let b = body(res)
+  ok(res.statusCode === 200 && b.view === 'bot' && b.trades.length === 1 && b.events.length === 1, 'bot-summary: bot view -> trades + events')
+  ok(b.trades[0].entry === 90000.123457 && b.trades[0].r_multiple === 0.123457 && !('closed_at' in b.trades[0]) && !('symbol' in b.events[0]), 'bot-summary: numbers rounded, nulls dropped (compact)')
+  ok(res.headers['cache-control'] === 'public, s-maxage=60, stale-while-revalidate=240', 'bot-summary: bot view cached 60 s at the CDN, stale 4 min')
+  ok(/^W\//.test(res.headers.etag) && res.headers['x-lr-cache'] === 'miss', 'bot-summary: ETag set, first answer is a miss')
+  const upstreamBytes = Buffer.byteLength(JSON.stringify(TRADES)) + Buffer.byteLength(JSON.stringify(EVENTS))
+  ok(Number(res.headers['x-lr-upstream-bytes']) === upstreamBytes, 'bot-summary: x-lr-upstream-bytes = bytes read from Supabase')
+  ok(calls.length === 2 && calls[0].init.headers.apikey === ANON && calls[0].init.headers.authorization === 'Bearer ' + ANON, 'bot-summary: two upstream reads with the anon key')
+  ok(logged.length === 1 && JSON.parse(logged[0]).route === 'bot-summary/bot' && JSON.parse(logged[0]).bytes === upstreamBytes && JSON.parse(logged[0]).cache === 'miss', 'bot-summary: one {route, bytes, cache} log line')
+  const etag = res.headers.etag
+  mockBy(() => undefined)
+  res = await run(summary.default, { view: 'bot' })
+  ok(res.statusCode === 200 && calls.length === 0 && res.headers['x-lr-cache'] === 'hit' && res.headers['x-lr-upstream-bytes'] === '0' && res.headers.etag === etag, 'bot-summary: repeat within the TTL -> LRU hit, no upstream read, 0 bytes')
+  res = await run(summary.default, { view: 'bot' }, { 'if-none-match': etag })
+  ok(res.statusCode === 304 && res.body === '' && res.headers.etag === etag, 'bot-summary: If-None-Match -> 304')
+
+  // Service key wins over the anon key.
+  summary.clearCache()
+  process.env.SUPABASE_SERVICE_ROLE_KEY = SERVICE
+  mockBy((u) => (u.pathname.endsWith('/bot_trades') ? jsonRes(TRADES) : u.pathname.endsWith('/bot_events') ? jsonRes(EVENTS) : undefined))
+  res = await run(summary.default, { view: 'bot' })
+  ok(res.statusCode === 200 && calls[0].init.headers.apikey === SERVICE, 'bot-summary: service-role key used when set')
+  ok(!res.body.includes(SERVICE) && !res.body.includes(ANON), 'bot-summary: no key in the answer')
+  delete process.env.SUPABASE_SERVICE_ROLE_KEY
+
+  // status view: 30 s, heartbeat + strategies + today's R.
+  summary.clearCache()
+  mockBy((u) =>
+    u.pathname.endsWith('/bot_state')
+      ? jsonRes([{ key: 'heartbeat', value: { t: 1, mode: 'hybrid' } }, { key: 'strategy:f1', value: { id: 'f1', state: 'live' } }])
+      : u.pathname.endsWith('/bot_trades') && u.searchParams.get('select') === 'r_multiple'
+        ? jsonRes([{ r_multiple: 1.5 }, { r_multiple: null }])
+        : undefined,
+  )
+  res = await run(summary.default, { view: 'status' })
+  b = body(res)
+  ok(res.statusCode === 200 && b.heartbeat.mode === 'hybrid' && b.strategies[0].id === 'f1' && b.todayR.length === 1 && b.todayR[0] === 1.5, 'bot-summary: status view -> heartbeat, strategies, today R')
+  ok(res.headers['cache-control'] === 'public, s-maxage=30, stale-while-revalidate=120', 'bot-summary: status cached 30 s')
+  ok(/closed_at=gte\.\d{4}-\d\d-\d\dT00:00:00/.test(decodeURIComponent(calls.find((c) => c.href.includes('bot_trades')).href)), 'bot-summary: today = since UTC midnight')
+
+  // metrics view: at most 2 000 rows a table (two pages), never a third page.
+  summary.clearCache()
+  const page = (n, offset) => Array.from({ length: n }, (_, i) => ({ id: offset + i, symbol: 'X', status: 'closed', r_multiple: 0.1 }))
+  mockBy((u) => {
+    if (u.pathname.endsWith('/bot_models')) return jsonRes([{ id: 1, version: 3 }])
+    const limit = Number(u.searchParams.get('limit'))
+    const offset = Number(u.searchParams.get('offset'))
+    if (offset >= 2000) return new Error('page past the cap requested: offset ' + offset)
+    return jsonRes(page(limit, offset))
+  })
+  res = await run(summary.default, { view: 'metrics' })
+  b = body(res)
+  ok(res.statusCode === 200 && b.real.length === 2000 && b.shadow.length === 2000 && b.models.length === 1, 'bot-summary: metrics capped at 2 000 rows a table')
+  ok(calls.filter((c) => c.href.includes('bot_trades')).length === 2 && calls.every((c) => Number(new URL(c.href).searchParams.get('limit')) <= 1000), 'bot-summary: two 1000-row pages each, no third request')
+  ok(b.real[0].id === 0 && b.real[1999].id === 1999, 'bot-summary: metrics rows kept in the database order (newest first)')
+  ok(res.headers['cache-control'] === 'public, s-maxage=300, stale-while-revalidate=1200', 'bot-summary: history views cached 5 min, stale 20 min')
+
+  // ledger view: capped too, and the cap keeps the newest rows handed back oldest-first.
+  summary.clearCache()
+  calls = []
+  res = await run(summary.default, { view: 'ledger' })
+  b = body(res)
+  ok(res.statusCode === 200 && b.real.length === 2000 && b.real[0].id === 1999 && b.real[1999].id === 0, 'bot-summary: ledger reads newest-first (id.desc) and hands back oldest-first')
+  ok(calls.every((c) => /order=id\.desc/.test(c.href)) && calls.some((c) => c.href.includes('opened_at=gte.2026-10-31T06')), 'bot-summary: ledger since STRATEGY_SINCE, newest first')
+
+  // newsintel view: 5 000-row cap, category filter, a missing table reads as empty.
+  summary.clearCache()
+  mockBy((u) => {
+    if (u.pathname.endsWith('/econ_events')) return jsonRes('{"message":"relation does not exist"}', 404)
+    const limit = Number(u.searchParams.get('limit'))
+    const offset = Number(u.searchParams.get('offset'))
+    if (u.pathname.endsWith('/econ_reactions')) return offset >= 5000 ? new Error('past the news cap') : jsonRes(Array.from({ length: limit }, (_, i) => ({ event_time: '2026-01-01T00:00:00Z', asset: 'BTCUSDT', horizon_min: 60, ret_pct: 0.1, z: null, range_pct: 1, id: offset + i })))
+    return jsonRes([])
+  })
+  res = await run(summary.default, { view: 'newsintel', cats: 'cpi,nfp' })
+  b = body(res)
+  ok(res.statusCode === 200 && b.missing.includes('econ_events') && b.events.length === 0 && b.reactions.length === 5000, 'bot-summary: news tables capped at 5 000 rows, a missing table listed in `missing`')
+  ok(calls.some((c) => c.href.includes('econ_events') && c.href.includes('category=in.(cpi,nfp)')), 'bot-summary: category filter passed through')
+  ok(!('z' in b.reactions[0]), 'bot-summary: news rows compact (null z dropped)')
+
+  // state view: allow-listed keys only.
+  summary.clearCache()
+  mockBy((u) => (u.pathname.endsWith('/bot_state') ? jsonRes([{ value: { ok: 1 } }]) : undefined))
+  res = await run(summary.default, { view: 'state', key: 'audit:latest' })
+  ok(res.statusCode === 200 && body(res).value.ok === 1 && body(res).key === 'audit:latest', 'bot-summary: state view returns one allow-listed key')
+  res = await run(summary.default, { view: 'state', key: 'account' })
+  ok(res.statusCode === 400 && calls.length === 1, 'bot-summary: a key outside the allow-list -> 400, not read')
+  ok(summary.cacheKey('state', { key: 'a', view: 'state' }) === 'state?key=a' && summary.cacheKey('bot', {}) === 'bot', 'bot-summary: cache key carries only the parameters that matter')
+
+  // 402 (egress quota) -> 503 supabase_restricted, not cached, with retry-after.
+  summary.clearCache()
+  logged.length = 0
+  mockBy(() => jsonRes('{"message":"exceed_egress_quota"}', 402))
+  res = await run(summary.default, { view: 'bot' })
+  b = body(res)
+  ok(res.statusCode === 503 && b.reason === 'supabase_restricted' && res.headers['cache-control'] === 'no-store' && res.headers['retry-after'] === '300', 'bot-summary: Supabase 402 -> 503 supabase_restricted, no-store, retry-after')
+  ok(logged.length === 1 && JSON.parse(logged[0]).error === 'supabase_restricted', 'bot-summary: the 402 is logged with the route')
+  mockBy(() => jsonRes('oops', 500))
+  res = await run(summary.default, { view: 'bot' })
+  ok(res.statusCode === 502 && body(res).error === 'upstream' && res.headers['cache-control'] === 'no-store', 'bot-summary: other upstream failure -> 502 generic')
+  mockBy(() => new Error('getaddrinfo ENOTFOUND'))
+  res = await run(summary.default, { view: 'journal', limit: '9999' })
+  ok(res.statusCode === 502 && !res.body.includes('ENOTFOUND'), 'bot-summary: network error -> 502 generic')
+  // A failed build is not cached: the next request reads again.
+  mockBy((u) => (u.pathname.endsWith('/bot_trades') ? jsonRes(TRADES) : u.pathname.endsWith('/bot_events') ? jsonRes(EVENTS) : undefined))
+  res = await run(summary.default, { view: 'bot' })
+  ok(res.statusCode === 200 && calls.length === 2, 'bot-summary: a failure is not cached')
+  // journal view: limit clamped to 500, named columns (no select=*), features kept.
+  summary.clearCache()
+  mockBy((u) => (u.pathname.endsWith('/bot_models') ? jsonRes([]) : jsonRes([{ id: 1, symbol: 'X', features: { f1: 0.123456789, f2: null }, notes: null }])))
+  res = await run(summary.default, { view: 'journal', limit: '9999' })
+  b = body(res)
+  ok(res.statusCode === 200 && calls.every((c) => !c.href.includes('select=*')) && calls.some((c) => c.href.includes('limit=500')), 'bot-summary: journal selects named columns, limit clamped to 500')
+  ok(b.real[0].features.f1 === 0.123457 && !('f2' in b.real[0].features) && !('notes' in b.real[0]), 'bot-summary: journal features rounded and nulls dropped')
+  const post = mockRes()
+  await summary.default({ method: 'POST', query: { view: 'bot' }, headers: {} }, post)
+  ok(post.statusCode === 405, 'bot-summary: POST -> 405')
+
+  // ---- whales
+  whales.clearCache()
+  mockBy(() => undefined)
+  res = await run(whales.default, { sym: 'ETHUSDT', from: '1' })
+  ok(res.statusCode === 404 && body(res).error === 'untracked' && calls.length === 0 && /s-maxage=3600/.test(res.headers['cache-control']), 'whales: untracked symbol -> cacheable 404, no database read')
+  ok(whales.TRACKED.join(',') === 'BTCUSDT,PAXGUSDT', 'whales: the collector\'s two markets')
+  delete process.env.VITE_WHALE_DB_URL
+  res = await run(whales.default, { sym: 'BTCUSDT' })
+  ok(res.statusCode === 503 && body(res).error === 'not_configured', 'whales: no env -> 503')
+  process.env.VITE_WHALE_DB_URL = URL0
+
+  mockBy((u) =>
+    u.pathname.endsWith('/whale_symbols')
+      ? jsonRes([{ floor: 250000, auto: 1000000, updated: '2026-12-25T10:00:00Z' }])
+      : u.pathname.endsWith('/whale_coverage')
+        ? jsonRes([{ a0: 1, a1: 100, t0: '2026-12-01T00:00:00Z', t1: '2026-12-02T00:00:00Z' }])
+        : undefined,
+  )
+  res = await run(whales.default, { sym: 'btcusdt' })
+  b = body(res)
+  ok(res.statusCode === 200 && b.symbol.floor === 250000 && b.symbol.updated === Date.parse('2026-12-25T10:00:00Z') && b.coverage[0][0] === 1 && b.coverage[0][3] === Date.parse('2026-12-02T00:00:00Z'), 'whales: meta -> symbol row (ms) + coverage arrays, symbol upper-cased')
+  ok(res.headers['cache-control'] === 'public, s-maxage=60, stale-while-revalidate=300' && res.headers['x-lr-cache'] === 'miss', 'whales: cached 60 s, stale 5 min')
+  mockBy(() => undefined)
+  res = await run(whales.default, { sym: 'BTCUSDT' })
+  ok(res.statusCode === 200 && res.headers['x-lr-cache'] === 'hit' && calls.length === 0, 'whales: repeat meta -> LRU hit')
+
+  const FROM = Date.parse('2026-12-20T00:00:00Z')
+  const TO = Date.parse('2026-12-21T00:00:00Z')
+  mockBy((u) => (u.pathname.endsWith('/whale_orders') ? jsonRes([{ a0: 5, a1: 7, t: '2026-12-20T01:00:00Z', price: 90000.5, usd: 1234567.89, qty: 13.7174, side: -1, fills: 3 }]) : undefined))
+  res = await run(whales.default, { sym: 'BTCUSDT', from: String(FROM), to: String(TO), min: '500000' })
+  b = body(res)
+  ok(res.statusCode === 200 && b.more === false && b.orders.length === 1, 'whales: orders in range -> compact rows, more=false under a page')
+  ok(JSON.stringify(b.orders[0]) === JSON.stringify([5, 7, Date.parse('2026-12-20T01:00:00Z'), 90000.5, 1234568, 13.7174, -1, 3]), 'whales: order packed as [a0, a1, t, price, usd(rounded), qty, side, fills]')
+  {
+    const q = new URL(calls[0].href)
+    ok(q.searchParams.get('symbol') === 'eq.BTCUSDT' && q.searchParams.get('t') === 'gte.2026-12-20T00:00:00.000Z' && q.searchParams.get('usd') === 'gte.500000' && q.searchParams.get('limit') === '1000' && q.searchParams.get('offset') === '0', 'whales: upstream query carries symbol, range, floor, 1000-row page')
+    ok(calls[0].href.includes('t=lt.' + encodeURIComponent('2026-12-21T00:00:00.000Z')) || /t=lt\./.test(decodeURIComponent(calls[0].href)), 'whales: `to` becomes t=lt.')
+  }
+  // Page cap: a full page every time -> exactly 10 requests and more=true.
+  whales.clearCache()
+  const full = Array.from({ length: 1000 }, (_, i) => ({ a0: i, a1: i, t: '2026-12-20T00:00:00Z', price: 1, usd: 1, qty: 1, side: 1, fills: 1 }))
+  mockBy((u) => (u.pathname.endsWith('/whale_orders') ? jsonRes(full) : undefined))
+  res = await run(whales.default, { sym: 'BTCUSDT', from: String(FROM), min: '0' })
+  b = body(res)
+  ok(res.statusCode === 200 && calls.length === whales.MAX_PAGES && b.orders.length === 10_000 && b.more === true, 'whales: at most 10 pages a request, more=true when the range continues')
+  ok(new URL(calls[9].href).searchParams.get('offset') === '9000', 'whales: pages advance by offset')
+  ok(Number(res.headers['x-lr-upstream-bytes']) === 10 * Buffer.byteLength(JSON.stringify(full)), 'whales: upstream bytes counted across pages')
+  // 402 -> 503.
+  whales.clearCache()
+  mockBy(() => jsonRes('{"message":"exceed_egress_quota"}', 402))
+  res = await run(whales.default, { sym: 'PAXGUSDT' })
+  ok(res.statusCode === 503 && body(res).reason === 'supabase_restricted' && res.headers['cache-control'] === 'no-store', 'whales: Supabase 402 -> 503 supabase_restricted')
+  mockBy(() => jsonRes('x', 500))
+  res = await run(whales.default, { sym: 'PAXGUSDT' })
+  ok(res.statusCode === 502, 'whales: upstream 500 -> 502')
+  ok(whales.packOrder({ a0: '1', a1: '2', t: '2026-01-01T00:00:00Z', price: '3', usd: '4.6', qty: '5', side: '1', fills: null })[4] === 5 && whales.packOrder({ a0: 1, a1: 2, t: '2026-01-01T00:00:00Z', price: 3, usd: 4, qty: 5, side: 1, fills: null })[7] === 1, 'whales: packOrder coerces strings, rounds usd, defaults fills to 1')
+
+  console.log = realLog
+  for (const k of ['SUPABASE_URL', 'SUPABASE_SERVICE_ROLE_KEY', 'VITE_WHALE_DB_URL', 'VITE_WHALE_DB_KEY']) delete process.env[k]
 }
 
 // ---- Android app CORS (api/_cors.mjs) ----

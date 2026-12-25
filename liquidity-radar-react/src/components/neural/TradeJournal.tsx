@@ -87,7 +87,7 @@ export function TradeJournal() {
   const [shown, setShown] = useState(PER)
   usePolled(
     (alive) => loadJournal().then((x) => { if (alive()) { setRows(x); setErr('') } }).catch((e) => alive() && setErr(String(e))),
-    2 * 60_000,
+    5 * 60_000,
     LAB,
     { enabled: SERVER_BOT },
   )
