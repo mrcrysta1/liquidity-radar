@@ -73,7 +73,10 @@ const BUDGETS = [
   // (36 defs, mathExtra, candlePatterns, the open-interest feed): 71 KB gz
   // measured.
   { match: /^store-/, kb: 74 },
-  { match: /AiAssistant/, kb: 41 },
+  // 41 → 42 (2026-12-25, fix/qa-followups): the launcher now checks what lies
+  // under it once the page is still and lifts or parks (components/chat
+  // AiAssistant) — 41.9 KB gz measured.
+  { match: /AiAssistant/, kb: 42 },
   { match: /BubblesCanvas/, kb: 33 },
   // The Pine Script worker (its own thread, fetched when a script runs). It sat
   // at 28 KB; the v6 value casts (color(na), string(x)…) tipped it to 29.

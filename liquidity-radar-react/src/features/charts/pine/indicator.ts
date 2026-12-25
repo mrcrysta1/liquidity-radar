@@ -606,7 +606,8 @@ function runOpts(
     keys && candles.length ? securityData(keys, candles[0].t, candles[candles.length - 1].t) : undefined
   // Throws while an imported library is still downloading (see ./libraries).
   const libraries = librariesFor(script)
-  return { ticker: chartSym, period: chartPeriod, mintick: mintickOf(candles), security, libraries, sources, ...live }
+  // uid: two copies of one script keep separate varip / barstate.isnew state (runtime varipKey).
+  return { ticker: chartSym, period: chartPeriod, mintick: mintickOf(candles), security, libraries, sources, uid, ...live }
 }
 /**
  * Worker budget: scripts built on TradingView libraries (pattern scanners

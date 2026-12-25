@@ -350,7 +350,7 @@ function renderNewsList(): void {
         '<div class="news-item-body">' +
         '<div class="ni-meta">' +
         sentTag +
-        '<span class="ni-src-badge" style="background:' +
+        '<span class="ni-src-badge" style="background-color:' +
         n.color +
         '">' +
         esc(n.src) +

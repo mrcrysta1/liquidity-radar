@@ -19,6 +19,11 @@ describe('TradingView symbol resolution', () => {
     expect(['BINANCE:BTCUSDT', 'BTCUSDT.P', 'BTCUSDTPERP', 'BYBIT:BTCUSD', 'OKX:BTCUSD', 'COINBASE:BTCUSD'].map(normSymbol)).toEqual(Array(6).fill('BTCUSDT'))
     expect(resolveTvSymbol('KRAKEN:ETHUSD')).toEqual({ sym: 'ETHUSDT', source: 'binance', prefix: 'BINANCE' })
   })
+  it('keeps USD-stablecoin quotes as their own Binance pairs instead of growing a T', () => {
+    expect(['BINANCE:BTCFDUSD', 'BTCTUSD', 'BINANCE:ETHBUSD', 'BTCPYUSD', 'BTCUSDC'].map(normSymbol)).toEqual(['BTCFDUSD', 'BTCTUSD', 'ETHBUSD', 'BTCPYUSD', 'BTCUSDC'])
+    // …while a base that merely ends in B or T keeps the plain USD reading.
+    expect(['COINBASE:DOTUSD', 'BNBUSD', 'KRAKEN:APTUSD', 'ARBUSD'].map(normSymbol)).toEqual(['DOTUSDT', 'BNBUSDT', 'APTUSDT', 'ARBUSDT'])
+  })
   it('maps metals, indices, the dollar index and FX pairs onto Yahoo instruments', () => {
     expect(['OANDA:XAUUSD', 'TVC:GOLD', 'FX:XAUUSD', 'TVC:DXY', 'SP:SPX', 'SPX500USD', 'TVC:SPX', 'NASDAQ:NDX', 'TVC:NDQ', 'TVC:VIX'].map(normSymbol)).toEqual([
       'XAUUSD', 'XAUUSD', 'XAUUSD', 'DXY', 'SPX500', 'SPX500', 'SPX500', 'NAS100', 'NAS100', 'VIX',

@@ -10,6 +10,7 @@ import {
   removeIndicator,
 } from '../../features/charts/indicators/store'
 import { openIndicatorSettings } from '../../features/charts/indicators/settingsRequest'
+import { favourites, toggleFavourite } from '../../features/charts/indicators/templates'
 
 afterEach(() => {
   getIndicators().forEach((i) => removeIndicator(i.uid))
@@ -62,6 +63,21 @@ describe('IndicatorPicker: search dialog', () => {
     expect(first.querySelector('.ind-add-name')?.textContent).toBe('SMA')
     expect(first.querySelector('.ind-add-desc')?.textContent).toMatch(/Average/)
     expect(container.querySelector('.ind-group-lbl')?.textContent).toBe('Moving averages')
+  })
+
+  it('the Favourites tab counts exactly the starred items', () => {
+    favourites().forEach(toggleFavourite)
+    toggleFavourite('sma')
+    toggleFavourite('rsi')
+    try {
+      const { container } = openPicker()
+      const tabs = [...container.querySelectorAll('.ind-stabs [role="tab"]')].map((b) => b.textContent)
+      expect(tabs[0]).toBe('Favourites2')
+      fireEvent.click(container.querySelector('.ind-stabs [role="tab"]')!)
+      expect(rowNames(container)).toEqual(['SMA', 'RSI'])
+    } finally {
+      favourites().forEach(toggleFavourite)
+    }
   })
 
   it('searches everything at once, highlights the match and groups the hits', () => {

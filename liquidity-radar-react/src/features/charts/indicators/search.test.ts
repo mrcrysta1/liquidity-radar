@@ -3,6 +3,7 @@
 import { describe, expect, it } from 'vitest'
 import { INDICATORS } from './registry'
 import {
+  TV_GROUP,
   ALIASES,
   DESCRIPTIONS,
   buildIndex,
@@ -84,6 +85,19 @@ describe('search index', () => {
     const kinds = all.map((h) => h.item.kind)
     expect(kinds.lastIndexOf('builtin')).toBeLessThan(kinds.indexOf('example'))
     expect(kinds.lastIndexOf('example')).toBeLessThan(kinds.indexOf('mine'))
+  })
+
+  it('TradingView ports share one Community label, never the example list’s section names', () => {
+    const items = buildIndex({
+      tv: [
+        { id: 't1', name: 'T1', script: '', group: 'TradingView · Favourites' },
+        { id: 't2', name: 'T2', script: '', group: 'TradingView · My scripts' },
+        { id: 't3', name: 'T3', script: '' },
+      ],
+    })
+    const groups = items.filter((i) => i.kind === 'tv').map((i) => i.group)
+    expect(groups).toEqual([TV_GROUP, TV_GROUP, TV_GROUP])
+    expect(groups.join(' ')).not.toMatch(/Favourites|My scripts/)
   })
 
   it('ties keep group order then name', () => {

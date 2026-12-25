@@ -105,6 +105,20 @@ describe('Pine libraries: loading, retry and back-off', () => {
     expect(attempt(script).libs).toEqual({ 'Acme/gone/4': 'library("gone")' })
   })
 
+  it('an HTML answer (the SPA fallback, HTTP 200) is reported as a missing proxy, not as "HTTP 200"', async () => {
+    const script = 'import Acme/page/1 as p\nplot(1)'
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response('<!doctype html><html><body>app</body></html>', { status: 200, headers: { 'content-type': 'text/html' } })),
+    )
+    attempt(script)
+    await flush()
+    const failure = libraryFailure(script)!
+    expect(failure.reason).toMatch(/returned a page, not a library \(proxy missing\?\)/)
+    expect(failure.reason).not.toMatch(/HTTP 200/)
+    expect(failure.retry).toBe(false)
+  })
+
   it('a 429 honours retry-after and counts attempts; offline is retryable too', async () => {
     const script = 'import Acme/busy/2 as b\nplot(1)'
     const calls = mockLibraryApi({
