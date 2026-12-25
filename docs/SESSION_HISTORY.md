@@ -26,6 +26,32 @@ Entry format:
 
 ---
 
+## 2026-12-25 — QA sweep over the three merged rounds + fixes
+- Asked: "keep working" after the UI round; a QA pass was the right next
+  step after three fast merges (lead's call), then "merge it to production
+  when done".
+- Found (3 Fable reviewers: live chart/Pine checks in headless Chrome,
+  pages/mobile/a11y at 5 widths × 2 themes, code correctness): no P0.
+  P1: request.security_lower_tf returned na where TradingView returns an
+  empty array, so array.size() killed the script. P2: Technical Ratings
+  ADX/Ichimoku votes differed from TradingView's rules; request.economic()
+  looked ahead (FRED observation date, not release); Strategy Tester sat
+  above modals; dashboard Sentiment/Liquidity tiles never reached an error
+  state; Escape in the Pine editor closed the whole indicator menu; skip
+  link/hamburger were 16th in the tab order. P3: segmented-control contrast
+  2.6:1, phone tap targets < 40 px, chat FAB over tile links, library error
+  text on an HTML body, tester tabs hidden at 360, search group labels
+  leaking, barstate.isnew shared between identical script instances,
+  …USD aliases becoming BUSDT. Deferred: 200–860 ms frame gaps on crosshair
+  with the Data Window + 4 scripts (profile dataWindow.ts / Pine recompute).
+- Done (branch feature/qa-fixes = qa/code-correctness + qa/pages-mobile-
+  a11y + qa/chart-pine-live + fix/qa-followups): all of the above except the
+  deferred jank; --on-primary now defined per palette (contrast ≥ 4.7:1 in
+  all 20 palette/theme combinations); FRED series re-dated by one period
+  (release-date proxy) and documented; lower-TF arrays empty instead of na;
+  modal overlay z 1250; FAB lifts/parks when it covers a control.
+- Checks: see the PR.
+
 ## 2026-12-25 — UI round part B: simplest dashboard, design pass, indicator search, Pine libraries
 - Asked (dictated, same order as part A): simplest dashboard, remove duplicate
   sections and redundant information, smarter consistent design, TradingView-
