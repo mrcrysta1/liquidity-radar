@@ -34,6 +34,7 @@
     "@tensorflow/tfjs-backend-cpu": "4.22.0",
     "@tensorflow/tfjs-core": "4.22.0",
     "@tensorflow/tfjs-layers": "4.22.0",
+    "firebase": "^13.5.1",
     "lightweight-charts": "^5.2.1",
     "matter-js": "^0.20.0",
     "react": "^19.2.8",

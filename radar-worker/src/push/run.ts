@@ -13,7 +13,7 @@ import type { Timings } from './data.ts'
 import type { Fcm, SendResult } from './fcm.ts'
 import type { MarketData } from './market.ts'
 import { PineRunner } from './pine.ts'
-import type { Store, WebSub } from './store.ts'
+import type { PushStore as Store, WebSub } from './store.ts'
 import type { WebPush } from './webpush.ts'
 
 /** The app's notification channel (liquidity-radar-react/src/features/alerts/nativeNotify.ts). */

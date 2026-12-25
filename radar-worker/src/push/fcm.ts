@@ -46,11 +46,11 @@ export function serviceAccountFrom(env: Record<string, string | undefined>): Ser
 
 const b64url = (b: Buffer | string) => Buffer.from(b).toString('base64url')
 
-/** The signed assertion Google's token endpoint takes (RFC 7523). */
-export function makeJwt(sa: ServiceAccount, nowSec: number): string {
+/** The signed assertion Google's token endpoint takes (RFC 7523). `scope` defaults to FCM's; ./firestore.ts asks for Datastore's. */
+export function makeJwt(sa: ServiceAccount, nowSec: number, scope: string = SCOPE): string {
   const head = b64url(JSON.stringify({ alg: 'RS256', typ: 'JWT' }))
   const claims = b64url(
-    JSON.stringify({ iss: sa.client_email, scope: SCOPE, aud: sa.token_uri, iat: nowSec, exp: nowSec + 3600 }),
+    JSON.stringify({ iss: sa.client_email, scope, aud: sa.token_uri, iat: nowSec, exp: nowSec + 3600 }),
   )
   const data = head + '.' + claims
   const sig = createSign('RSA-SHA256').update(data).end().sign(sa.private_key)

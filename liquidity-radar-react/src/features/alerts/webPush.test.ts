@@ -9,7 +9,10 @@ import { serverJudged } from './serverJudged'
 vi.mock('../auth/session', () => ({
   getAuth: () => ({ status: 'user', user: { id: 'u1' } }),
   subscribeAuth: () => () => {},
-  authClient: () => null,
+  getAccessToken: async () => null,
+  registerWebPush: async () => {},
+  unregisterWebPush: async () => {},
+  loadAlertStates: async () => [],
 }))
 
 const KEY = 'B' + 'A'.repeat(86)
