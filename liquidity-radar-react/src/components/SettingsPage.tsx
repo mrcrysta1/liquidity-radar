@@ -27,6 +27,10 @@ const LearningLibrary = lazy(() =>
 const BackgroundAlertsCard = lazy(() =>
   import('./alerts/BackgroundAlertsCard').then((m) => ({ default: m.BackgroundAlertsCard })),
 )
+// Accounts / sync / alert worker / release health (features/status, /api/status).
+const ServiceStatusCard = lazy(() =>
+  import('./settings/ServiceStatusCard').then((m) => ({ default: m.ServiceStatusCard })),
+)
 
 const AGO = (ms: number): string => {
   if (!ms) return 'never'
@@ -304,6 +308,10 @@ export function SettingsPage() {
           <BackgroundAlertsCard />
         </Suspense>
       )}
+      {/* Above the tabs: the banner's "Details" lands here whichever tab was last open. */}
+      <Suspense fallback={null}>
+        <ServiceStatusCard />
+      </Suspense>
       <div className="set-tabs" role="tablist" aria-label="Settings sections">
         <button type="button" role="tab" aria-selected={tab === 'learning'} className={tab === 'learning' ? 'on' : ''} onClick={() => pick('learning')}>
           Learning

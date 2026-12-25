@@ -142,6 +142,8 @@ const SettingsPage = lazy(() => loadSettings().then((m) => ({ default: m.Setting
 const Screener = lazy(() => loadScreener().then((m) => ({ default: m.Screener })))
 const AiAssistant = lazy(() => import('./chat/AiAssistant').then((m) => ({ default: m.AiAssistant })))
 const OnboardingTour = lazy(() => import('./onboarding/OnboardingTour').then((m) => ({ default: m.OnboardingTour })))
+// Accounts / sync outage notice (features/status): fetched on idle, never on first paint.
+const StatusBanner = lazy(() => import('./StatusBanner').then((m) => ({ default: m.StatusBanner })))
 import { useEffect } from 'react'
 import { switchTab } from '../features/actions/userActions'
 const w = window as any
@@ -194,6 +196,7 @@ export function Shell() {
       </header>
       
       <div className="container">
+      <Guard name="Service status"><WhenIdle><Suspense fallback={null}><StatusBanner /></Suspense></WhenIdle></Guard>
       <main id="main" tabIndex={-1}>
       
       <section className="tab-section active" id="tab-home">

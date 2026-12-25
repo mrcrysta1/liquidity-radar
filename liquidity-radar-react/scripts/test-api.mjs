@@ -1015,6 +1015,103 @@ ok(!feed.allowedUrl('https://api.allorigins.win/raw?url=x'), 'api allow: allorig
   ok(r.statusCode === 400 && /Author\/Library\/Version/.test(JSON.parse(r.body).error), 'pine-lib: bad path explains the shape')
 }
 
+// ------------------------------------------------------------- api/status
+{
+  const st = await import(mod('api/status.mjs'))
+  const env = { VITE_WHALE_DB_URL: 'https://db.test', VITE_WHALE_DB_KEY: 'anon-key' }
+  const resp = (status, body = '') => () => new Response(body, { status })
+  const release = {
+    tag_name: 'android-latest',
+    name: 'Liquidity Radar (build 92) (native f1621f66)',
+    published_at: '2026-12-13T08:00:00Z',
+    html_url: 'https://github.com/mrcrysta1/liquidity-radar/releases/tag/android-latest',
+    assets: [
+      { name: 'LiquidityRadar.apk', size: 12900000 },
+      { name: 'web-abcdef1234.zip', size: 5000 },
+    ],
+  }
+  const runs = { workflow_runs: [{ run_started_at: '2026-12-25T09:55:00Z', status: 'completed', conclusion: 'success', html_url: 'https://github.com/mrcrysta1/liquidity-radar/actions/runs/1' }] }
+  const REL = 'https://api.github.com/repos/mrcrysta1/liquidity-radar/releases/tags/android-latest'
+  const RUNS = 'https://api.github.com/repos/mrcrysta1/liquidity-radar/actions/workflows/push-alerts.yml/runs?per_page=1&exclude_pull_requests=true'
+  const gh = { [REL]: resp(200, JSON.stringify(release)), [RUNS]: resp(200, JSON.stringify(runs)) }
+
+  ok(st.classifyStatus(200) === 'ok' && st.classifyStatus(402) === 'restricted' && st.classifyStatus(540) === 'restricted' && st.classifyStatus(500) === 'down' && st.classifyStatus(401) === 'down', 'status: classifyStatus')
+
+  // The real outage: both Supabase endpoints answer 402 → restricted; GitHub answers.
+  st.resetStatusCache()
+  mockFetch({ 'https://db.test/auth/v1/health': resp(402, '{"message":"exceed_egress_quota"}'), 'https://db.test/rest/v1/': resp(402), ...gh })
+  let out = await st.buildStatus({ env, fetchImpl: globalThis.fetch, now: Date.parse('2026-12-25T10:00:00Z') })
+  ok(out.supabase.auth === 'restricted' && out.supabase.rest === 'restricted' && out.supabase.reason === 'quota' && out.supabase.authHttp === 402, 'status: 402 → restricted (quota)')
+  ok(out.supabase.checkedAt === '2026-12-25T10:00:00.000Z' && out.checkedAt === out.supabase.checkedAt, 'status: checkedAt is the probe time')
+  ok(out.release && out.release.tag === 'android-latest' && out.release.apkSize === 12900000 && out.release.webZip === 'web-abcdef1234.zip' && out.release.publishedAt === '2026-12-13T08:00:00Z', 'status: release trimmed from the GitHub release')
+  ok(out.worker && out.worker.conclusion === 'success' && out.worker.lastRunAt === '2026-12-25T09:55:00Z' && /actions\/runs\/1/.test(out.worker.url), 'status: worker = last push-alerts run')
+  ok(out.firebase.configured === false, 'status: firebase unconfigured without the env flag')
+  const authCall = calls.find((c) => c.href === 'https://db.test/auth/v1/health')
+  ok(authCall && authCall.init.headers.apikey === 'anon-key' && authCall.init.headers.authorization === 'Bearer anon-key', 'status: probes carry the anon key')
+  ok(!calls.find((c) => c.href === REL).init.headers.authorization, 'status: no GitHub auth header without GITHUB_TOKEN')
+
+  // Healthy, plus the GitHub token and the Firebase flag.
+  st.resetStatusCache()
+  mockFetch({ 'https://db.test/auth/v1/health': resp(200, '{}'), 'https://db.test/rest/v1/': resp(200, '{}'), ...gh })
+  out = await st.buildStatus({ env: { ...env, GITHUB_TOKEN: 'ghp_x', FIREBASE_CONFIGURED: '1' }, fetchImpl: globalThis.fetch })
+  ok(out.supabase.auth === 'ok' && out.supabase.rest === 'ok' && !out.supabase.reason && out.firebase.configured === true, 'status: 200 → ok')
+  ok(calls.find((c) => c.href === REL).init.headers.authorization === 'Bearer ghp_x', 'status: GITHUB_TOKEN used for GitHub reads')
+
+  // GitHub answers are remembered: a second build within the TTL does not ask again.
+  const before = calls.length
+  out = await st.buildStatus({ env, fetchImpl: globalThis.fetch })
+  ok(calls.slice(before).every((c) => !c.href.startsWith('https://api.github.com')) && out.release && out.worker, 'status: release + worker served from memory within the TTL')
+  // …and after the TTL they are asked again (release 10 min, worker 5 min).
+  const later = Date.now() + 11 * 60_000
+  const b2 = calls.length
+  await st.buildStatus({ env, fetchImpl: globalThis.fetch, now: later })
+  ok(calls.slice(b2).filter((c) => c.href.startsWith('https://api.github.com')).length === 2, 'status: GitHub re-read after the TTL')
+
+  // A GitHub failure keeps the last known answer; a cold failure gives null / omitted.
+  mockFetch({ 'https://db.test/auth/v1/health': resp(200), 'https://db.test/rest/v1/': resp(200), [REL]: resp(403), [RUNS]: new Error('offline') })
+  out = await st.buildStatus({ env, fetchImpl: globalThis.fetch, now: later + 11 * 60_000 })
+  ok(out.release && out.release.tag === 'android-latest' && out.worker && out.worker.conclusion === 'success', 'status: stale GitHub answers kept when GitHub fails')
+  st.resetStatusCache()
+  out = await st.buildStatus({ env, fetchImpl: globalThis.fetch })
+  ok(out.release === null && out.worker === undefined, 'status: no GitHub answer → release null, worker omitted')
+
+  // Timeout → unknown (the probe never answers; the 4 s deadline is shortened here).
+  st.resetStatusCache()
+  const hang = (_url, init) => new Promise((_, reject) => init.signal.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' }))))
+  out = await st.buildStatus({ env, fetchImpl: hang, timeoutMs: 20 })
+  ok(out.supabase.auth === 'unknown' && out.supabase.rest === 'unknown' && out.supabase.reason === 'timeout' && out.release === null && out.worker === undefined, 'status: timeout → unknown, never throws')
+  // Network error → unknown with the reason.
+  out = await st.buildStatus({ env, fetchImpl: async () => { throw new TypeError('getaddrinfo ENOTFOUND') } })
+  ok(out.supabase.auth === 'unknown' && /ENOTFOUND/.test(out.supabase.reason), 'status: network error → unknown with reason')
+  // Not configured → unknown with the reason, and no probe is sent.
+  out = await st.buildStatus({ env: {}, fetchImpl: async () => { throw new Error('must not probe') } })
+  ok(out.supabase.auth === 'unknown' && out.supabase.reason === 'not_configured', 'status: no Supabase env → not_configured')
+
+  // The handler: GET only, always 200, five-minute CDN cache, app CORS.
+  st.resetStatusCache()
+  process.env.VITE_WHALE_DB_URL = 'https://db.test'
+  process.env.VITE_WHALE_DB_KEY = 'anon-key'
+  mockFetch({ 'https://db.test/auth/v1/health': resp(402), 'https://db.test/rest/v1/': resp(402), ...gh })
+  let r = mockRes()
+  await st.default({ method: 'GET', headers: {} }, r)
+  const body = JSON.parse(r.body)
+  ok(r.statusCode === 200 && body.supabase.auth === 'restricted' && body.release.tag === 'android-latest', 'status handler: 200 with the payload')
+  ok(r.headers['cache-control'] === 'public, s-maxage=300, stale-while-revalidate=600', 'status handler: public 5-minute cache, 10-minute stale')
+  ok(/application\/json/.test(r.headers['content-type']), 'status handler: json content-type')
+  r = mockRes()
+  await st.default({ method: 'GET', headers: { origin: 'https://localhost' } }, r)
+  ok(r.headers['access-control-allow-origin'] === 'https://localhost', 'status handler: CORS for the Android app')
+  r = mockRes()
+  await st.default({ method: 'POST', headers: {} }, r)
+  ok(r.statusCode === 405 && r.headers.allow === 'GET, HEAD', 'status handler: POST → 405')
+  r = mockRes()
+  await st.default({ method: 'HEAD', headers: {} }, r)
+  ok(r.statusCode === 200 && r.body === '' && r.headers['cache-control'].startsWith('public'), 'status handler: HEAD has headers, no body')
+  delete process.env.VITE_WHALE_DB_URL
+  delete process.env.VITE_WHALE_DB_KEY
+  st.resetStatusCache()
+}
+
 globalThis.fetch = realFetch
 console.error = realError
 
