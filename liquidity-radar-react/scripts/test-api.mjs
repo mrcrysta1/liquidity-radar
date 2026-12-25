@@ -1087,6 +1087,86 @@ ok(!feed.allowedUrl('https://api.allorigins.win/raw?url=x'), 'api allow: allorig
   )
   ok(!('vapidPublicKey' in (pc.publicConfig({ VITE_SUPABASE_URL: url, VITE_SUPABASE_ANON_KEY: jwt('anon'), VAPID_PRIVATE_KEY: 'q'.repeat(43) }) || {})), 'public-config: the private key is never a source')
   Object.assign(process.env, saved)
+
+  // Firebase: the web config rides along with the backend switch (api/_firebase.mjs).
+  const FB = { apiKey: 'AIzaSyTest', authDomain: 'lr-test.firebaseapp.com', projectId: 'lr-test', appId: '1:2:web:3', messagingSenderId: '2' }
+  const fbEnv = { FIREBASE_WEB_CONFIG: JSON.stringify({ ...FB, storageBucket: 'dropped' }) }
+  let cfg = pc.publicConfig({ VITE_SUPABASE_URL: url, VITE_SUPABASE_ANON_KEY: jwt('anon'), ...fbEnv })
+  ok(JSON.stringify(cfg.firebase) === JSON.stringify(FB) && cfg.authBackend === 'firebase', 'public-config: firebase config + authBackend=firebase by default when present')
+  ok(Object.keys(cfg).join() === 'supabaseUrl,supabaseAnonKey,firebase,authBackend', 'public-config: field order keeps the Supabase pair first')
+  cfg = pc.publicConfig({ VITE_SUPABASE_URL: url, VITE_SUPABASE_ANON_KEY: jwt('anon'), ...fbEnv, AUTH_BACKEND: 'supabase' })
+  ok(cfg.authBackend === 'supabase' && cfg.firebase, 'public-config: AUTH_BACKEND=supabase keeps Supabase while Firebase is still served')
+  cfg = pc.publicConfig(fbEnv)
+  ok(cfg && !('supabaseUrl' in cfg) && cfg.authBackend === 'firebase', 'public-config: Firebase alone is a complete config (no 503)')
+  ok(pc.publicConfig({ FIREBASE_WEB_CONFIG: '{"apiKey":"x"}' }) === null, 'public-config: an incomplete Firebase config is ignored')
+  ok(pc.publicConfig({ FIREBASE_WEB_CONFIG: 'not json', VITE_SUPABASE_URL: url, VITE_SUPABASE_ANON_KEY: jwt('anon') }).firebase === undefined, 'public-config: bad Firebase JSON never breaks the Supabase answer')
+  ok(pc.publicConfig({ VITE_SUPABASE_URL: url, VITE_SUPABASE_ANON_KEY: jwt('anon'), AUTH_BACKEND: 'firebase' }).authBackend === 'supabase', 'public-config: AUTH_BACKEND=firebase without a config falls back to supabase')
+  process.env.FIREBASE_WEB_CONFIG = fbEnv.FIREBASE_WEB_CONFIG
+  r = mockRes()
+  pc.default({ method: 'GET', headers: {} }, r)
+  ok(r.statusCode === 200 && JSON.parse(r.body).firebase.projectId === 'lr-test' && JSON.parse(r.body).authBackend === 'firebase', 'public-config: GET serves the Firebase config')
+  delete process.env.FIREBASE_WEB_CONFIG
+  Object.assign(process.env, saved)
+}
+
+// ---- api/_firebase.mjs: ID tokens, service-account tokens, Firestore reads ----
+{
+  const fb = await import(mod('api/_firebase.mjs'))
+  const { generateKeyPairSync, createSign } = await import('node:crypto')
+  const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 })
+  const jwk = { ...publicKey.export({ format: 'jwk' }), kid: 'k1', alg: 'RS256', use: 'sig' }
+  const b64u = (o) => Buffer.from(typeof o === 'string' ? o : JSON.stringify(o)).toString('base64url')
+  const sec = 1_800_000_000
+  const idToken = (claims, kid = 'k1') => {
+    const data = b64u({ alg: 'RS256', kid, typ: 'JWT' }) + '.' + b64u({ iss: 'https://securetoken.google.com/lr-test', aud: 'lr-test', sub: 'uid-1', iat: sec - 60, exp: sec + 3000, auth_time: sec - 60, ...claims })
+    return data + '.' + createSign('RSA-SHA256').update(data).end().sign(privateKey).toString('base64url')
+  }
+  const now = sec * 1000
+  fb.resetJwks()
+  mockFetch({ 'https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com': async () => new Response(JSON.stringify({ keys: [jwk] }), { status: 200, headers: { 'cache-control': 'public, max-age=3600' } }) })
+  ok(fb.looksLikeFirebaseToken(idToken({})) && !fb.looksLikeFirebaseToken('a.b.c') && !fb.looksLikeFirebaseToken(''), 'firebase: an ID token is told apart from a Supabase one')
+  ok((await fb.verifyFirebaseIdToken(idToken({}), 'lr-test', globalThis.fetch, now))?.uid === 'uid-1', 'firebase: a well-signed ID token for the project verifies')
+  ok(calls.length === 1 && (await fb.verifyFirebaseIdToken(idToken({ sub: 'uid-2' }), 'lr-test', globalThis.fetch, now))?.uid === 'uid-2' && calls.length === 1, 'firebase: the JWKS is cached')
+  ok((await fb.verifyFirebaseIdToken(idToken({ aud: 'other' }), 'lr-test', globalThis.fetch, now)) === null, 'firebase: wrong audience refused')
+  ok((await fb.verifyFirebaseIdToken(idToken({ iss: 'https://securetoken.google.com/other' }), 'lr-test', globalThis.fetch, now)) === null, 'firebase: wrong issuer refused')
+  ok((await fb.verifyFirebaseIdToken(idToken({ exp: sec - 1 }), 'lr-test', globalThis.fetch, now)) === null, 'firebase: expired token refused')
+  ok((await fb.verifyFirebaseIdToken(idToken({ sub: '' }), 'lr-test', globalThis.fetch, now)) === null, 'firebase: empty subject refused')
+  const forged = idToken({}).replace(/\.[^.]+$/, '.' + b64u('not a signature'))
+  ok((await fb.verifyFirebaseIdToken(forged, 'lr-test', globalThis.fetch, now)) === null, 'firebase: a bad signature is refused')
+  const other = generateKeyPairSync('rsa', { modulusLength: 2048 })
+  const dataX = b64u({ alg: 'RS256', kid: 'k1', typ: 'JWT' }) + '.' + b64u({ iss: 'https://securetoken.google.com/lr-test', aud: 'lr-test', sub: 'uid-1', iat: sec - 60, exp: sec + 3000 })
+  const wrongKey = dataX + '.' + createSign('RSA-SHA256').update(dataX).end().sign(other.privateKey).toString('base64url')
+  ok((await fb.verifyFirebaseIdToken(wrongKey, 'lr-test', globalThis.fetch, now)) === null, 'firebase: signed by another key → refused')
+  ok((await fb.verifyFirebaseIdToken(idToken({}, 'k-unknown'), 'lr-test', globalThis.fetch, now)) === null && calls.length === 2, 'firebase: an unknown kid refetches the JWKS once, then refuses')
+  const alg = b64u({ alg: 'HS256', kid: 'k1' }) + '.' + b64u({ iss: 'https://securetoken.google.com/lr-test', aud: 'lr-test', sub: 'u', iat: sec, exp: sec + 10 }) + '.sig'
+  ok((await fb.verifyFirebaseIdToken(alg, 'lr-test', globalThis.fetch, now)) === null, 'firebase: only RS256 is accepted')
+
+  // Service account + Firestore REST.
+  const sa = { project_id: 'lr-test', client_email: 'push@lr-test.iam.gserviceaccount.com', private_key: privateKey.export({ type: 'pkcs8', format: 'pem' }).toString(), token_uri: 'https://oauth2.test/token' }
+  ok(fb.serviceAccountFrom({ FIREBASE_SERVICE_ACCOUNT_B64: Buffer.from(JSON.stringify(sa)).toString('base64') })?.client_email === sa.client_email, 'firebase: service account read from base64 (FIREBASE_ or FCM_ name)')
+  ok(fb.serviceAccountFrom({}) === null, 'firebase: no service account → null')
+  let threw = false
+  try {
+    fb.serviceAccountFrom({ FCM_SERVICE_ACCOUNT_JSON: '{"project_id":"x"}' })
+  } catch {
+    threw = true
+  }
+  ok(threw, 'firebase: an incomplete service account is loud')
+  ok(fb.firebaseWebConfigFrom({ FIREBASE_WEB_CONFIG: JSON.stringify({ apiKey: 'a', authDomain: 'd.firebaseapp.com', projectId: 'p', appId: 'i' }) })?.projectId === 'p', 'firebase: web config parsed')
+  ok(fb.authBackendFrom({}, false, true) === 'supabase' && fb.authBackendFrom({}, true, true) === 'firebase' && fb.authBackendFrom({ AUTH_BACKEND: 'supabase' }, true, true) === 'supabase' && fb.authBackendFrom({}, false, false) === null, 'firebase: backend choice')
+  fb.resetTokenCache()
+  const FS = 'https://firestore.test/v1/projects/lr-test/databases/(default)/documents'
+  const subDoc = (id, endpoint, enabled = true) => ({ name: FS.replace('https://firestore.test/v1/', '') + '/users/uid-1/webpush/' + id, fields: { endpoint: { stringValue: endpoint }, p256dh: { stringValue: 'p' }, auth: { stringValue: 'a' }, enabled: { booleanValue: enabled }, last_seen: { integerValue: '5' } } })
+  mockFetch({
+    'https://oauth2.test/token': async () => new Response(JSON.stringify({ access_token: 'sa-token', expires_in: 3600 }), { status: 200 }),
+    [FS + '/users/uid-1/webpush?pageSize=300']: async () => new Response(JSON.stringify({ documents: [subDoc('h1', 'https://push.example/one'), subDoc('h2', 'https://push.example/off', false)] }), { status: 200 }),
+    ['https://firestore.test/v1/' + subDoc('h1', '').name]: async () => new Response('{}', { status: 200 }),
+  })
+  const docs = await fb.listUserDocs({ sa, projectId: 'lr-test', uid: 'uid-1', collection: 'webpush', fetchFn: globalThis.fetch, apiBase: 'https://firestore.test' })
+  ok(docs.length === 2 && docs[0].endpoint === 'https://push.example/one' && docs[0].last_seen === 5 && docs[1].enabled === false, 'firebase: user documents listed and decoded')
+  ok(calls[0].href === 'https://oauth2.test/token' && /grant_type=urn/.test(calls[0].init.body) && calls[1].init.headers.authorization === 'Bearer sa-token', 'firebase: the service account token is minted once and used as the bearer')
+  await fb.deleteDoc({ sa, name: docs[0].name, fetchFn: globalThis.fetch, apiBase: 'https://firestore.test' })
+  ok(calls.at(-1).init.method === 'DELETE' && calls.filter((c) => c.href === 'https://oauth2.test/token').length === 1, 'firebase: delete by document name, token reused')
 }
 
 // ---- /api/push-test: one Web Push to the signed-in user's browsers ----
@@ -1152,6 +1232,45 @@ ok(!feed.allowedUrl('https://api.allorigins.win/raw?url=x'), 'api allow: allorig
   ok(r.statusCode === 200 && JSON.parse(r.body).sent === 1 && sent.length === 1, 'push-test: signed-in POST sends one test push: ' + r.body)
   for (const k of ['SUPABASE_URL', 'SUPABASE_SERVICE_ROLE_KEY', ...Object.keys(VAPID)]) delete process.env[k]
   Object.assign(process.env, saved)
+
+  // The Firebase backend: an ID token is verified against Google's JWKS and
+  // the subscriptions come from users/{uid}/webpush (api/_firebase.mjs).
+  {
+    const fb = await import(mod('api/_firebase.mjs'))
+    const { generateKeyPairSync, createSign } = await import('node:crypto')
+    const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 })
+    const jwk = { ...publicKey.export({ format: 'jwk' }), kid: 'kA', alg: 'RS256', use: 'sig' }
+    const b64u = (o) => Buffer.from(JSON.stringify(o)).toString('base64url')
+    const sec = Math.floor(Date.now() / 1000)
+    const data = b64u({ alg: 'RS256', kid: 'kA', typ: 'JWT' }) + '.' + b64u({ iss: 'https://securetoken.google.com/lr-test', aud: 'lr-test', sub: 'fb-user', iat: sec - 10, exp: sec + 3000 })
+    const token = data + '.' + createSign('RSA-SHA256').update(data).end().sign(privateKey).toString('base64url')
+    const sa = { project_id: 'lr-test', client_email: 'push@lr-test.iam.gserviceaccount.com', private_key: privateKey.export({ type: 'pkcs8', format: 'pem' }).toString() }
+    const FSB = 'https://firestore.test'
+    const FS = FSB + '/v1/projects/lr-test/databases/(default)/documents'
+    const docName = 'projects/lr-test/databases/(default)/documents/users/fb-user/webpush/h1'
+    fb.resetJwks()
+    fb.resetTokenCache()
+    mockFetch({
+      'https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com': async () => new Response(JSON.stringify({ keys: [jwk] }), { status: 200 }),
+      'https://oauth2.googleapis.com/token': async () => new Response(JSON.stringify({ access_token: 'sa', expires_in: 3600 }), { status: 200 }),
+      [FS + '/users/fb-user/webpush?pageSize=300']: async () =>
+        new Response(JSON.stringify({ documents: [{ name: docName, fields: { endpoint: { stringValue: gone }, p256dh: { stringValue: 'p' }, auth: { stringValue: 'a' }, enabled: { booleanValue: true } } }] }), { status: 200 }),
+      [FSB + '/v1/' + docName]: async () => new Response('{}', { status: 200 }),
+    })
+    Object.assign(process.env, { FIREBASE_SERVICE_ACCOUNT_B64: Buffer.from(JSON.stringify(sa)).toString('base64'), FIREBASE_PROJECT_ID: 'lr-test', ...VAPID })
+    ok(pt.firebaseConfig()?.projectId === 'lr-test', 'push-test: Firebase server config from the service account + project id')
+    sent.length = 0
+    r = mockRes()
+    await pt.default({ method: 'POST', headers: { ...same, 'x-forwarded-for': '203.0.113.90', authorization: 'Bearer ' + token } }, r, { sender, firestoreBase: FSB })
+    const out = JSON.parse(r.body)
+    ok(r.statusCode === 200 && out.total === 1 && out.dropped === 1 && sent.length === 1, 'push-test: Firebase ID token accepted, Firestore subscriptions used: ' + r.body)
+    ok(calls.some((c) => c.href === FSB + '/v1/' + docName && c.init.method === 'DELETE'), 'push-test: the gone Firestore subscription is deleted')
+    r = mockRes()
+    await pt.default({ method: 'POST', headers: { ...same, 'x-forwarded-for': '203.0.113.91', authorization: 'Bearer ' + data + '.bad' } }, r, { sender, firestoreBase: FSB })
+    ok(r.statusCode === 401, 'push-test: a badly signed Firebase token → 401')
+    for (const k of ['FIREBASE_SERVICE_ACCOUNT_B64', 'FIREBASE_PROJECT_ID', ...Object.keys(VAPID)]) delete process.env[k]
+    Object.assign(process.env, saved)
+  }
 }
 
 // ------------------------------------------------- pine-lib: library loader

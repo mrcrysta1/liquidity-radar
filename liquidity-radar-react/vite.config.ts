@@ -100,6 +100,9 @@ const vendorGroups = [
   { name: 'vendor-react', test: nm('react|react-dom|scheduler'), priority: 30 },
   { name: 'vendor-charts', test: nm('lightweight-charts|fancy-canvas'), priority: 30 },
   { name: 'vendor-supabase', test: nm('@supabase|iceberg-js'), priority: 30 },
+  // Firebase (features/auth/firebase): a dynamic import like Supabase, taken
+  // only when the site runs on the Firebase account backend.
+  { name: 'vendor-firebase', test: nm('firebase|@firebase|idb|tslib'), priority: 30 },
   { name: 'tfjs-core', test: nm('@tensorflow[\\\\/]tfjs-core'), priority: 25 },
   { name: 'tfjs-backend-webgl', test: nm('@tensorflow[\\\\/]tfjs-backend-webgl'), priority: 20 },
   { name: 'tfjs-backend-cpu', test: nm('@tensorflow[\\\\/]tfjs-backend-cpu'), priority: 20 },

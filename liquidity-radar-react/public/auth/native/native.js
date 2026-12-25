@@ -1,6 +1,7 @@
-// Forwards a Google sign-in landing (?code=… or #error=…) to the Android app
-// through its custom URL scheme. Kept as a separate file: the site's CSP
-// allows only same-origin scripts, no inline ones. See native.html.
+// Forwards a Google sign-in landing (?code=… for Supabase, ?id_token=… for
+// Firebase, or #error=…) to the Android app through its custom URL scheme.
+// Kept as a separate file: the site's CSP allows only same-origin scripts, no
+// inline ones. See native.html and src/features/auth/nativeReturn.ts.
 ;(function () {
   var search = location.search || ''
   var hash = location.hash ? location.hash.slice(1) : ''
@@ -16,7 +17,7 @@
     var m = /(?:^|&)error_description=([^&]*)/.exec(query)
     msg.textContent = m ? decodeURIComponent(m[1].replace(/\+/g, ' ')) : 'Google reported an error.'
     msg.className = 'err'
-  } else if (!/(^|&)code=/.test(query)) {
+  } else if (!/(^|&)(code|id_token)=/.test(query)) {
     title.textContent = 'Nothing to hand over'
     msg.textContent = 'Open this page from the sign-in flow in the Liquidity Radar app.'
     return

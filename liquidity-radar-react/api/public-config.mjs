@@ -1,4 +1,4 @@
-// GET /api/public-config → { supabaseUrl, supabaseAnonKey, vapidPublicKey? }
+// GET /api/public-config → { supabaseUrl?, supabaseAnonKey?, vapidPublicKey?, firebase?, authBackend? }
 //
 // The PUBLIC sign-in values the website is built with (the Supabase project
 // URL and its anon / publishable key — both ship in the site's own
@@ -10,6 +10,16 @@
 // with sign-in switched off ("the owner needs to add the Supabase project URL
 // and public key").
 //
+// firebase (env FIREBASE_WEB_CONFIG, a JSON string pasted from the Firebase
+// console; only when set): the Firebase web app config — apiKey, authDomain,
+// projectId, appId, messagingSenderId. Public by design (every Firebase web
+// app ships it); Firestore rules and the authorized-domains list decide what
+// it can do. authBackend ('firebase' | 'supabase', env AUTH_BACKEND; default
+// 'firebase' when the Firebase config is present) tells the clients which
+// account system to use — the website follows it without a rebuild and the
+// Android app without a new APK (features/auth/config.ts fetches this and
+// caches it for an hour).
+//
 // vapidPublicKey (env VAPID_PUBLIC_KEY, only when set): the Web Push
 // application server key the browser subscribes with for background alerts
 // (features/alerts/webPush.ts). It is the public half of the pair the
@@ -19,6 +29,7 @@
 // Never returns a secret: a key that is (or decodes to) a service-role /
 // secret key is refused, and only these public fields are ever sent.
 import { appCors } from './_cors.mjs'
+import { authBackendFrom, firebaseWebConfigFrom } from './_firebase.mjs'
 
 /** The VAPID public key from the environment (a 65-byte P-256 point, base64url), or null. */
 export function vapidPublicKeyFrom(env = process.env) {
@@ -43,16 +54,35 @@ export function isSecretKey(key) {
   return false
 }
 
-/** The public sign-in config from the environment, or null when not set (or unsafe). */
-export function publicConfig(env = process.env) {
+/** The Supabase pair from the environment, or null when not set (or unsafe). */
+export function supabaseConfig(env = process.env) {
   const url = String(env.VITE_SUPABASE_URL || env.VITE_WHALE_DB_URL || '')
     .trim()
     .replace(/\/+$/, '')
   const key = String(env.VITE_SUPABASE_ANON_KEY || env.VITE_WHALE_DB_KEY || '').trim()
   if (!/^https:\/\/[^/\s]+$/i.test(url) || !key || /\s/.test(key)) return null
   if (isSecretKey(key)) return null
+  return { supabaseUrl: url, supabaseAnonKey: key }
+}
+
+/**
+ * The public sign-in config from the environment, or null when neither
+ * backend is set (or the Supabase key is unsafe). Field order: the Supabase
+ * pair, vapidPublicKey, then firebase + authBackend — the last two only when
+ * Firebase is configured or AUTH_BACKEND is set, so a Supabase-only
+ * deployment answers exactly what it always did.
+ */
+export function publicConfig(env = process.env) {
+  const supabase = supabaseConfig(env)
+  const firebase = firebaseWebConfigFrom(env)
+  if (!supabase && !firebase) return null
+  const out = { ...(supabase || {}) }
   const vapidPublicKey = vapidPublicKeyFrom(env)
-  return vapidPublicKey ? { supabaseUrl: url, supabaseAnonKey: key, vapidPublicKey } : { supabaseUrl: url, supabaseAnonKey: key }
+  if (vapidPublicKey) out.vapidPublicKey = vapidPublicKey
+  if (firebase) out.firebase = firebase
+  const backend = authBackendFrom(env, !!firebase, !!supabase)
+  if (firebase || String(env.AUTH_BACKEND || '').trim()) out.authBackend = backend
+  return out
 }
 
 export default function handler(req, res) {
