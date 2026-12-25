@@ -20,7 +20,7 @@ import { PINE_TYPE, mintickOf, pineDefOf, pinePeriod } from '../../../liquidity-
 import { runPine } from '../../../liquidity-radar-react/src/features/charts/pine/runtime.ts'
 import type { InputValue, PineBar, PineResult } from '../../../liquidity-radar-react/src/features/charts/pine/runtime.ts'
 import { importsOf } from '../../../liquidity-radar-react/src/features/charts/pine/link.ts'
-import { COINGECKO_GLOBAL, appTf, cryptocapValue, normSymbol } from '../../../liquidity-radar-react/src/features/charts/pine/security.ts'
+import { COINGECKO_GLOBAL, appTf, cryptocapValue } from '../../../liquidity-radar-react/src/features/charts/pine/security.ts'
 import type { CoinGeckoGlobal } from '../../../liquidity-radar-react/src/features/charts/pine/security.ts'
 import { fetchEconomicBars } from '../../../liquidity-radar-react/src/features/charts/pine/economic.ts'
 import { instrumentOf, isInstrument } from '../../../liquidity-radar-react/src/constants/instruments.ts'
