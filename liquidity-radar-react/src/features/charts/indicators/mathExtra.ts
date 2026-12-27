@@ -557,6 +557,19 @@ export const RATING_TEXTS = ['Strong sell', 'Sell', 'Neutral', 'Buy', 'Strong bu
 /** TradingView's bands: ≥ 0.5 strong buy, ≥ 0.1 buy, > −0.1 neutral, > −0.5 sell, else strong sell. */
 export const ratingCode = (r: number): number => (r >= 0.5 ? 4 : r >= 0.1 ? 3 : r > -0.1 ? 2 : r > -0.5 ? 1 : 0)
 
+/** +1 / −1 / 0 as TradingView's Technical Ratings cast each vote. */
+const vote = (cond: boolean, anti: boolean): number => (cond ? 1 : anti ? -1 : 0)
+/** ADX (14, 14): buy when +DI > −DI, ADX > 20 and ADX rising; sell the mirror. */
+export const adxVote = (adx: number, prevAdx: number, plus: number, minus: number): number =>
+  vote(plus > minus && adx > 20 && adx > prevAdx, plus < minus && adx > 20 && adx < prevAdx)
+/**
+ * Ichimoku (9, 26, 52, 26), TradingView's documented rule: buy when lead A >
+ * lead B, base > lead A, conversion > base and close > conversion (the whole
+ * stack in order above the cloud drawn under this bar); sell the mirror.
+ */
+export const ichimokuVote = (close: number, conv: number, base: number, leadA: number, leadB: number): number =>
+  vote(leadA > leadB && base > leadA && conv > base && close > conv, leadA < leadB && base < leadA && conv < base && close < conv)
+
 /**
  * Technical Ratings as TradingView computes them: the MA group (SMA / EMA
  * 10…200, HMA 9, VWMA 20, Ichimoku) votes by the close against each line;
@@ -567,7 +580,6 @@ export const ratingCode = (r: number): number => (r >= 0.5 ? 4 : r >= 0.1 ? 3 : 
 export function technicalRatings(c: CandleFlat[]): { total: Series; ma: Series; osc: Series; code: Series } {
   const n = c.length
   const close = c.map((k) => k.c)
-  const vote = (cond: boolean, anti: boolean) => (cond ? 1 : anti ? -1 : 0)
   // --- moving averages
   const maLines: Series[] = []
   for (const p of [10, 20, 30, 50, 100, 200]) maLines.push(sma(close, p), ema(close, p))
@@ -605,9 +617,7 @@ export function technicalRatings(c: CandleFlat[]): { total: Series; ma: Series; 
     const bs = ich.base[i]
     if (a != null && b != null && cv != null && bs != null) {
       mk++
-      const top = Math.max(a, b)
-      const bot = Math.min(a, b)
-      mv += vote(close[i] > top && cv > bs, close[i] < bot && cv < bs)
+      mv += ichimokuVote(close[i], cv, bs, a, b)
     }
     let ov = 0
     let ok = 0
@@ -626,12 +636,10 @@ export function technicalRatings(c: CandleFlat[]): { total: Series; ma: Series; 
       ov += vote(k < 20 && d < 20 && k > d, k > 80 && d > 80 && k < d)
     }
     add(cc[i], at(cc, i - 1), (x, p) => x < -100 && x > p, (x, p) => x > 100 && x < p)
-    if (dm.adx[i] != null && dm.plus[i] != null && dm.minus[i] != null) {
+    const adxPrev = at(dm.adx, i - 1)
+    if (dm.adx[i] != null && adxPrev != null && dm.plus[i] != null && dm.minus[i] != null) {
       ok++
-      const adx = dm.adx[i] as number
-      const pl = dm.plus[i] as number
-      const mi = dm.minus[i] as number
-      ov += vote(adx > 20 && pl > mi, adx > 20 && mi > pl)
+      ov += adxVote(dm.adx[i] as number, adxPrev, dm.plus[i] as number, dm.minus[i] as number)
     }
     const ao0 = ao[i]
     const ao1 = at(ao, i - 1)

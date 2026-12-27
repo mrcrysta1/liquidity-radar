@@ -5,6 +5,7 @@
 import { jget } from '../../api/client'
 import { fetchKlineRows } from '../../services/failover'
 import { fearGreed } from '../../services/fearGreed'
+import type { FngRow } from '../../services/fearGreed'
 
 export interface GlobalStats {
   totalMcapUsd: number
@@ -33,11 +34,14 @@ let global: GlobalStats | null = null
 let globalAt = 0
 let fgHist: FgPoint[] = []
 let fgAt = 0
+/** Today's row of the same answer, for the Sentiment tile when the header's own fetch (marketData.fetchFG) has not landed. */
+let fgToday: FngRow | null = null
 const series = new Map<string, { at: number; pts: Array<[number, number]> }>()
 const inflight = new Set<string>()
 
 export const getGlobal = () => global
 export const getFgHistory = () => fgHist
+export const getFgToday = () => fgToday
 export function getSeries(sym: string, r: Range): Array<[number, number]> {
   return series.get(sym + '|' + r)?.pts ?? []
 }
@@ -97,8 +101,17 @@ export function refreshFgHistory(): Promise<void> {
       .map((x) => ({ t: Number(x.timestamp) * 1000, v: Number(x.value) }))
       .filter((x) => isFinite(x.v))
       .sort((a, b) => a.t - b.t)
+    fgToday = rows[0] ?? null
     fgAt = Date.now()
   })
+}
+/** The last Fear & Greed fetch failed and nothing is cached — the tile shows an error instead of a skeleton. */
+export const fgHistoryFailed = (): boolean => !fgHist.length && failedAt.has('fg')
+/** The tile's Retry: forget the back-off and ask again at once. */
+export function retryFgHistory(): Promise<void> {
+  failedAt.delete('fg')
+  fgAt = 0
+  return refreshFgHistory()
 }
 
 /** Close prices for a range; refreshed at most once a minute. */

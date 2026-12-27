@@ -82,11 +82,20 @@ function fetchOne(path: string): Promise<void> {
   const p = (async () => {
     try {
       const r = await fetch(BASE + '/api/pine-lib?path=' + encodeURIComponent(path))
-      const body = (await r.json().catch(() => null)) as {
-        source?: unknown
-        error?: unknown
-        retry?: unknown
-      } | null
+      const text = await r.text().catch(() => '')
+      // A dev server or host without the API answers /api/pine-lib with the
+      // app's index.html (HTTP 200): a page is not a library, and "HTTP 200"
+      // sent the reader looking in the wrong place.
+      if (/^\s*</.test(text) || /text\/html/i.test(r.headers.get('content-type') || '')) {
+        noteFailure(path, r.status, `Library ${path}: the server returned a page, not a library (proxy missing?)`, false)
+        return
+      }
+      let body: { source?: unknown; error?: unknown; retry?: unknown } | null = null
+      try {
+        body = JSON.parse(text)
+      } catch {
+        body = null
+      }
       if (r.ok && typeof body?.source === 'string') {
         sources.set(path, body.source)
         failures.delete(path)

@@ -36,7 +36,7 @@ export function NewsTab() {
         <div className="card">
           <div className="sec-head"><div className="sec-title">Latest Crypto News</div><span className="badge b-cyan" id="newsCount">—</span></div>
           <div className="news-toolbar">
-            <input type="text" id="newsSearch" className="news-search" placeholder="🔍 Search news…" autoComplete="off" />
+            <input type="text" id="newsSearch" className="news-search" placeholder="🔍 Search news…" aria-label="Search news" autoComplete="off" />
             <button className="news-src-clear" id="newsSrcClear" style={{ 'display': 'none' }} title="Clear source filter">✕ <span id="newsSrcName"></span></button>
           </div>
           <div className="news-sent-row" id="newsSentRow" style={{ 'display': 'none' }}>
