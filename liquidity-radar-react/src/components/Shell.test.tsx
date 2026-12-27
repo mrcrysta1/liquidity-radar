@@ -111,7 +111,7 @@ describe('Shell', () => {
   // The Market tables and the News wire are the first screen's largest
   // subtrees for nobody: they are built when their tab is first opened, and
   // the engine's renderers tolerate the ids being absent until then.
-  it('builds the Market tables and the News wire on first open, not at boot', () => {
+  it('builds the Market tables and the News wire on first open, not at boot', async () => {
     render(<Shell />)
     for (const id of ['coinsBody', 'futuresBody', 'memeBody', 'celebGrid', 'moVol', 'newsList', 'newsSearch', 'trendingList'])
       expect(document.getElementById(id), id).toBeNull()
@@ -119,6 +119,11 @@ describe('Shell', () => {
     for (const id of ['coinsBody', 'futuresBody', 'memeBody', 'celebGrid', 'moVol', 'topCoinsUpd'])
       expect(document.getElementById(id), id).not.toBeNull()
     act(() => switchTab('news'))
+    // The News tab is a lazy chunk: let the import land before looking.
+    await act(async () => {
+      await import('./news/NewsTab')
+      await vi.advanceTimersByTimeAsync(0)
+    })
     for (const id of ['newsList', 'newsSearch', 'newsMore', 'newsSrcClear', 'trendingList', 'breakingBox'])
       expect(document.getElementById(id), id).not.toBeNull()
     // Still there after leaving: the engine keeps writing into them.

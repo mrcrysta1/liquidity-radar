@@ -402,6 +402,82 @@ async function quoteVolume(s: string): Promise<number> {
 }
 
 // ---- history server -----------------------------------------------------------
+//
+// The collector's rows are read through the website's own function
+// /api/whales (api/whales.mjs), which Vercel's CDN caches for a minute and
+// serves stale for five while it refreshes: every BTC chart visitor used to
+// page up to 60 x 1000 rows (about 7 MB) straight out of Supabase with the
+// anon key, which spent the free tier's data-out quota (HTTP 402). The direct
+// read below stays as the fallback for a deployment without the function (the
+// Vite dev server) and is capped at 20 pages.
+
+/** Markets the collector records (radar-worker/.env.example SYMBOLS; api/whales.mjs TRACKED). Others never ask the server. */
+export const SERVER_SYMBOLS = ['BTCUSDT', 'PAXGUSDT']
+const HOUR = 3_600_000
+/** Range edges rounded to the hour so every visitor's request for the same stretch shares one cached answer. */
+export const quantizeFrom = (t: number) => Math.floor(t / HOUR) * HOUR
+export const quantizeTo = (t: number) => Math.ceil(t / HOUR) * HOUR
+/** Requests per range: each answers up to 10 000 rows (api/whales.mjs MAX_PAGES). */
+const API_REQUESTS = 3
+const DIRECT_PAGES = 20
+/** After a 404 (no function: dev server) the database is read for this long without asking again. */
+const API_MISSING_MS = 10 * 60_000
+/** After a 503 supabase_restricted (database over quota) nothing is asked for this long. */
+const API_RESTRICTED_MS = 5 * 60_000
+let apiMissingUntil = 0
+let apiRestrictedUntil = 0
+
+/** The one line shown while the database is over quota (the same wording as the Neural cards). */
+export const WHALE_HISTORY_UNAVAILABLE = 'Whale history is temporarily unavailable (database quota).'
+
+/**
+ * GET /api/whales?query -> its JSON; null when the function is not usable
+ * here (missing, not configured, failing) so the caller reads the database
+ * instead. A quota 503 throws and is remembered for five minutes.
+ */
+async function apiGet<T>(query: string): Promise<T | null> {
+  const now = Date.now()
+  if (now < apiRestrictedUntil) throw new Error(WHALE_HISTORY_UNAVAILABLE)
+  if (now < apiMissingUntil) return null
+  let r: Response
+  try {
+    r = await fetch('/api/whales?' + query, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(15_000) })
+  } catch {
+    return null
+  }
+  if (r.status === 404) {
+    apiMissingUntil = Date.now() + API_MISSING_MS
+    return null
+  }
+  if (r.status === 503) {
+    let reason = ''
+    try {
+      reason = String(((await r.json()) as { reason?: string }).reason || '')
+    } catch {
+      /* not JSON */
+    }
+    if (reason === 'supabase_restricted') {
+      apiRestrictedUntil = Date.now() + API_RESTRICTED_MS
+      throw new Error(WHALE_HISTORY_UNAVAILABLE)
+    }
+    return null
+  }
+  if (!r.ok) return null
+  return (await r.json()) as T
+}
+
+/** The function's compact rows [a0, a1, t, price, usd, qty, side, fills] -> orders. */
+export function unpackOrders(rows: unknown): WhaleOrder[] {
+  if (!Array.isArray(rows)) return []
+  const out: WhaleOrder[] = []
+  for (const r of rows) {
+    if (!Array.isArray(r) || r.length < 8) continue
+    const [a0, a1, t, p, usd, q, side, n] = r.map(Number)
+    if (!Number.isFinite(a0) || !Number.isFinite(t) || !Number.isFinite(usd)) continue
+    out.push({ a0, a1, t, p, usd, q, side: side > 0 ? 'buy' : 'sell', n: n || 1 })
+  }
+  return out
+}
 
 async function rest<T>(path: string): Promise<T> {
   const r = await fetch(DB_URL + '/rest/v1/' + path, {
@@ -423,57 +499,92 @@ type OrderRow = {
   fills: number
 }
 
+/** Orders in [from, to) of at least `min` USD through the function; false when it is not available here. */
+async function apiOrders(g: number, s: string, from: number, to: number | undefined, min: number): Promise<boolean> {
+  let start = quantizeFrom(from)
+  const end = to ? quantizeTo(to) : 0
+  for (let i = 0; i < API_REQUESTS; i++) {
+    const r = await apiGet<{ orders: unknown; more: boolean }>(`sym=${s}&from=${start}${end ? '&to=' + end : ''}&min=${Math.round(min)}`)
+    if (!r) return i > 0
+    if (g !== gen) return true
+    const list = unpackOrders(r.orders)
+    addOrders(list)
+    emit()
+    if (!r.more || !list.length) break
+    // Continue from the last row seen (rows at the same ms are deduplicated by id).
+    start = list[list.length - 1].t
+  }
+  return true
+}
+
 async function loadServerOrders(g: number, s: string, from: number, to?: number): Promise<void> {
   const min = Math.max(floor, auto * mult)
-  const base =
-    'whale_orders?symbol=eq.' +
-    s +
-    '&t=gte.' +
-    encodeURIComponent(new Date(from).toISOString()) +
-    (to ? '&t=lt.' + encodeURIComponent(new Date(to).toISOString()) : '') +
-    '&usd=gte.' +
-    min +
-    '&select=a0,a1,t,price,usd,qty,side,fills&order=t.asc&limit=1000&offset='
-  // Supabase returns at most 1000 rows a request.
-  for (let off = 0; off < 60_000; off += 1000) {
-    const rows = await rest<OrderRow[]>(base + off)
-    if (g !== gen) return
-    addOrders(
-      rows.map((r) => ({
-        a0: r.a0,
-        a1: r.a1,
-        t: Date.parse(r.t),
-        p: r.price,
-        usd: r.usd,
-        q: r.qty,
-        side: r.side > 0 ? 'buy' : 'sell',
-        n: r.fills,
-      })),
-    )
-    emit()
-    if (rows.length < 1000) break
+  if (!(await apiOrders(g, s, from, to, min))) {
+    const base =
+      'whale_orders?symbol=eq.' +
+      s +
+      '&t=gte.' +
+      encodeURIComponent(new Date(from).toISOString()) +
+      (to ? '&t=lt.' + encodeURIComponent(new Date(to).toISOString()) : '') +
+      '&usd=gte.' +
+      min +
+      '&select=a0,a1,t,price,usd,qty,side,fills&order=t.asc&limit=1000&offset='
+    // Supabase returns at most 1000 rows a request.
+    for (let page = 0; page < DIRECT_PAGES; page++) {
+      const rows = await rest<OrderRow[]>(base + page * 1000)
+      if (g !== gen) return
+      addOrders(
+        rows.map((r) => ({
+          a0: r.a0,
+          a1: r.a1,
+          t: Date.parse(r.t),
+          p: r.price,
+          usd: r.usd,
+          q: r.qty,
+          side: r.side > 0 ? 'buy' : 'sell',
+          n: r.fills,
+        })),
+      )
+      emit()
+      if (rows.length < 1000) break
+    }
   }
+  if (g !== gen) return
   serverMin = Math.min(serverMin, min)
   if (!to) serverFrom = Math.min(serverFrom, from)
 }
 
 /** Settings, coverage and orders from the collector. False if it is not usable. */
 async function loadServer(g: number, s: string, from: number): Promise<boolean> {
-  const [set] = await rest<Array<{ floor: number; auto: number; updated: string }>>(
-    'whale_symbols?symbol=eq.' + s + '&select=floor,auto,updated',
-  )
-  if (g !== gen || !set) return false
-  // The server's floor wins: every row it holds was kept under it.
-  floor = set.floor
-  auto = flooredAuto(set.auto, s)
-  serverUpdated = Date.parse(set.updated)
-  const cov = await rest<Array<{ a0: number; a1: number; t0: string; t1: string }>>(
-    'whale_coverage?symbol=eq.' + s + '&select=a0,a1,t0,t1&order=a0',
-  )
+  // The collector tracks two markets: any other symbol has no history to ask for.
+  if (!SERVER_SYMBOLS.includes(s)) return false
+  const meta = await apiGet<{ symbol: { floor: number; auto: number; updated: number } | null; coverage: unknown }>('sym=' + s)
   if (g !== gen) return false
-  cov.forEach((c) =>
-    addCoverage({ a0: c.a0, a1: c.a1, t0: Date.parse(c.t0), t1: Date.parse(c.t1) }),
-  )
+  if (meta) {
+    if (!meta.symbol) return false
+    // The server's floor wins: every row it holds was kept under it.
+    floor = meta.symbol.floor
+    auto = flooredAuto(meta.symbol.auto, s)
+    serverUpdated = meta.symbol.updated
+    for (const c of Array.isArray(meta.coverage) ? meta.coverage : []) {
+      if (Array.isArray(c) && c.length >= 4) addCoverage({ a0: Number(c[0]), a1: Number(c[1]), t0: Number(c[2]), t1: Number(c[3]) })
+    }
+  } else {
+    const [set] = await rest<Array<{ floor: number; auto: number; updated: string }>>(
+      'whale_symbols?symbol=eq.' + s + '&select=floor,auto,updated',
+    )
+    if (g !== gen || !set) return false
+    floor = set.floor
+    auto = flooredAuto(set.auto, s)
+    serverUpdated = Date.parse(set.updated)
+    const cov = await rest<Array<{ a0: number; a1: number; t0: string; t1: string }>>(
+      'whale_coverage?symbol=eq.' + s + '&select=a0,a1,t0,t1&order=a0',
+    )
+    if (g !== gen) return false
+    cov.forEach((c) =>
+      addCoverage({ a0: c.a0, a1: c.a1, t0: Date.parse(c.t0), t1: Date.parse(c.t1) }),
+    )
+  }
   serverLoaded = true
   await loadServerOrders(g, s, from)
   return g === gen

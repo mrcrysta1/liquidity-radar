@@ -172,6 +172,8 @@ const listeners = new Set<(s: UpdateState) => void>()
 export function updateState(): UpdateState {
   return state
 }
+/** The last update check's outcome ({ phase, checkedAt, error, … }); same store as updateState(). */
+export const getUpdateState = updateState
 export function onUpdateState(fn: (s: UpdateState) => void): () => void {
   listeners.add(fn)
   return () => {

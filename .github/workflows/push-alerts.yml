@@ -51,10 +51,18 @@ jobs:
           S_URL: ${{ secrets.SUPABASE_URL }}
           S_URL2: ${{ secrets.VITE_WHALE_DB_URL }}
           S_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          # Repository VARIABLE (not a secret): "firestore" when the accounts
+          # live in Firebase (docs/AUTH-SETUP.md); the store is then read with
+          # the FCM service account and Supabase is not needed at all.
+          STORE: ${{ vars.PUSH_STORE }}
         run: |
           missing=""
-          [ -z "$S_URL" ] && [ -z "$S_URL2" ] && missing="$missing SUPABASE_URL"
-          [ -z "$S_KEY" ] && missing="$missing SUPABASE_SERVICE_ROLE_KEY"
+          if [ "$STORE" = "firestore" ]; then
+            [ -z "$FCM" ] && missing="$missing FCM_SERVICE_ACCOUNT_B64 (PUSH_STORE=firestore reads Firestore with it)"
+          else
+            [ -z "$S_URL" ] && [ -z "$S_URL2" ] && missing="$missing SUPABASE_URL"
+            [ -z "$S_KEY" ] && missing="$missing SUPABASE_SERVICE_ROLE_KEY"
+          fi
           web=true
           [ -z "$VAPID_PUB" ] || [ -z "$VAPID_PRIV" ] || [ -z "$VAPID_SUB" ] && web=false
           if [ -z "$FCM" ] && [ "$web" = false ]; then
@@ -95,3 +103,5 @@ jobs:
           VAPID_SUBJECT: ${{ secrets.VAPID_SUBJECT }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL || secrets.VITE_WHALE_DB_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          PUSH_STORE: ${{ vars.PUSH_STORE }}
+          FIREBASE_PROJECT_ID: ${{ vars.FIREBASE_PROJECT_ID }}

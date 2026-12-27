@@ -56,7 +56,33 @@ export interface UserAlerts {
   alerts: string | null
 }
 
-export class Store {
+/** The synced favourites of one user, still as the saved strings (features/favorites). */
+export interface UserPrefs {
+  user_id: string
+  favs: string | null
+  pin: string | null
+  lists: string | null
+}
+
+/**
+ * What the evaluator needs from wherever the accounts live: this Supabase
+ * store, or ./firestore.ts (chosen in src/push.ts by PUSH_STORE).
+ */
+export interface PushStore {
+  devices(): Promise<Device[]>
+  alerts(userIds: string[]): Promise<UserAlerts[]>
+  prefs(userIds: string[]): Promise<UserPrefs[]>
+  states(userIds: string[]): Promise<AlertState[]>
+  saveStates(rows: AlertState[]): Promise<void>
+  dropStates(userId: string, alertIds: string[]): Promise<void>
+  dropDevice(token: string): Promise<void>
+  webSubs(): Promise<WebSub[]>
+  dropWebSub(endpoint: string): Promise<void>
+  meta(key: string): Promise<{ value: unknown; updated_at: string } | null>
+  setMeta(key: string, value: unknown): Promise<void>
+}
+
+export class Store implements PushStore {
   private cfg: SupaCfg
   private fetchFn: FetchFn
   constructor(cfg: SupaCfg, fetchFn: FetchFn = fetch) {
@@ -106,8 +132,8 @@ export class Store {
    * these three keys travel, as with alerts(). PostgREST reads a hyphenated
    * JSON key as written; the quoted spelling is the fallback should it not.
    */
-  async prefs(userIds: string[]): Promise<Array<{ user_id: string; favs: string | null; pin: string | null; lists: string | null }>> {
-    type Row = { user_id: string; favs: string | null; pin: string | null; lists: string | null }
+  async prefs(userIds: string[]): Promise<UserPrefs[]> {
+    type Row = UserPrefs
     const out: Row[] = []
     const q = (quoted: boolean) => {
       const k = (name: string) => (quoted ? '"' + name + '"' : name)

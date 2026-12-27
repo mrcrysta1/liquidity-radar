@@ -13,7 +13,10 @@
 // Browser access goes through PushEnv / PushIo so the flow is unit-tested
 // with stand-ins (webPush.test.ts).
 import { isNativeApp } from '../../nativeDetect'
-import { authClient, getAuth, subscribeAuth } from '../auth/session'
+import { getAccessToken, getAuth, loadAlertStates, registerWebPush, subscribeAuth, unregisterWebPush } from '../auth/session'
+import type { RegisterRow, ServerRuleState } from '../auth/backend'
+
+export type { RegisterRow, ServerRuleState } from '../auth/backend'
 
 export type PushState = 'unsupported' | 'denied' | 'off' | 'on'
 
@@ -33,14 +36,6 @@ export interface PushIo {
   vapidKey: () => Promise<string | null>
   register: (row: RegisterRow) => Promise<void>
   unregister: (endpoint: string) => Promise<void>
-}
-
-/** The arguments of register_web_push (sql/016_web_push.sql). */
-export interface RegisterRow {
-  p_endpoint: string
-  p_p256dh: string
-  p_auth: string
-  p_ua: string
 }
 
 export const NOT_SIGNED_IN = 'Sign in to get background alerts'
@@ -129,17 +124,10 @@ export function defaultIo(): PushIo {
   return {
     signedIn: () => getAuth().status === 'user',
     vapidKey: () => fetchVapidKey(),
-    register: async (row) => {
-      const c = await authClient()
-      if (!c) throw new Error('sign-in is off')
-      const { error } = await c.rpc('register_web_push', row)
-      if (error) throw new Error(error.message)
-    },
-    unregister: async (endpoint) => {
-      const c = await authClient()
-      if (!c) return
-      await c.from('push_web_subscriptions').delete().eq('endpoint', endpoint)
-    },
+    // Saved for the signed-in account by whichever backend is in use
+    // (features/auth/session.ts → register_web_push or users/{uid}/webpush).
+    register: (row) => registerWebPush(row),
+    unregister: (endpoint) => unregisterWebPush(endpoint),
   }
 }
 
@@ -273,10 +261,9 @@ export interface TestResult {
 
 /** One test push to every browser of the account (api/push-test.mjs). */
 export async function sendTest(fetchFn: typeof fetch = fetch): Promise<TestResult> {
-  const c = await authClient()
-  if (!c) throw new Error(NOT_SIGNED_IN)
-  const { data } = await c.auth.getSession()
-  const token = data.session?.access_token
+  // The backend's bearer token: a Supabase access token or a Firebase ID
+  // token — api/push-test.mjs checks whichever the site is configured for.
+  const token = await getAccessToken()
   if (!token) throw new Error(NOT_SIGNED_IN)
   const r = await fetchFn('/api/push-test', { method: 'POST', headers: { authorization: 'Bearer ' + token }, signal: AbortSignal.timeout(20_000) })
   const j = (await r.json().catch(() => ({}))) as Partial<TestResult> & { error?: string; missing?: string[] }
@@ -287,25 +274,10 @@ export async function sendTest(fetchFn: typeof fetch = fetch): Promise<TestResul
   return { sent: j.sent || 0, dropped: j.dropped || 0, total: j.total || 0, errors: j.errors }
 }
 
-/** What the server remembers per rule (push_alert_state, readable by its owner). */
-export interface ServerRuleState {
-  alert_id: string
-  last_checked_at: string | null
-  last_fired_at: string | null
-  last_message: string | null
-  fire_count: number
-}
-
+/** What the server remembers per rule (push_alert_state / users/{uid}/alertState, readable by its owner). */
 export async function loadServerState(): Promise<Map<string, ServerRuleState>> {
   const out = new Map<string, ServerRuleState>()
-  const c = await authClient()
-  const uid = getAuth().user?.id
-  if (!c || !uid) return out
-  const { data, error } = await c
-    .from('push_alert_state')
-    .select('alert_id,last_checked_at,last_fired_at,last_message,fire_count')
-    .eq('user_id', uid)
-  if (error || !Array.isArray(data)) return out
-  for (const row of data as ServerRuleState[]) out.set(row.alert_id, { ...row, fire_count: Number(row.fire_count) || 0 })
+  if (!getAuth().user) return out
+  for (const row of await loadAlertStates()) out.set(row.alert_id, { ...row, fire_count: Number(row.fire_count) || 0 })
   return out
 }

@@ -8,11 +8,13 @@
 //                       every ~5-15 min); skipped while the always-on worker's
 //                       heartbeat is fresh, so the two never double up
 //
-// Env: SUPABASE_URL (or VITE_WHALE_DB_URL), SUPABASE_SERVICE_ROLE_KEY, and at
-// least one channel: FCM_SERVICE_ACCOUNT_JSON or FCM_SERVICE_ACCOUNT_B64
-// (phones), VAPID_PUBLIC_KEY + VAPID_PRIVATE_KEY + VAPID_SUBJECT (browsers).
-// Without them it logs "push disabled" and exits 0: nothing else in the
-// worker depends on it.
+// Env: the store — SUPABASE_URL (or VITE_WHALE_DB_URL) + SUPABASE_SERVICE_ROLE_KEY,
+// or PUSH_STORE=firestore (+ FIREBASE_PROJECT_ID, else the service account's
+// project) when the accounts live in Firebase (src/push/firestore.ts) — and
+// at least one channel: FCM_SERVICE_ACCOUNT_JSON or FCM_SERVICE_ACCOUNT_B64
+// (phones; also the Firestore credential), VAPID_PUBLIC_KEY +
+// VAPID_PRIVATE_KEY + VAPID_SUBJECT (browsers). Without them it logs "push
+// disabled" and exits 0: nothing else in the worker depends on it.
 // Optional (all have defaults): PINE_LIB_BASE (site URL whose /api/pine-lib
 // relays TradingView libraries for Pine scripts that import them),
 // PUSH_PINE_MAX_RUNS (Pine runs per pass, 40), PUSH_PINE_MAX_MS (budget per
@@ -23,7 +25,9 @@ import { Fcm, serviceAccountFrom } from './push/fcm.ts'
 import { MarketData } from './push/market.ts'
 import { PineRunner } from './push/pine.ts'
 import { newMemory, runPass } from './push/run.ts'
+import { FirestoreStore, firestoreFrom } from './push/firestore.ts'
 import { Store, supaFrom } from './push/store.ts'
+import type { PushStore } from './push/store.ts'
 import { WebPush, vapidFrom } from './push/webpush.ts'
 import { existsSync } from 'node:fs'
 
@@ -51,20 +55,27 @@ async function main(): Promise<void> {
   } catch (e) {
     console.error('[push] web push disabled:', e instanceof Error ? e.message : e)
   }
-  const supa = supaFrom(process.env)
-  if (!supa || (!sa && !vapid)) {
+  // Where the accounts live: Firestore when asked for (needs the service account), else Supabase.
+  const fsCfg = firestoreFrom(process.env, sa)
+  const supa = fsCfg ? null : supaFrom(process.env)
+  const wantFirestore = String(process.env.PUSH_STORE || '').toLowerCase() === 'firestore'
+  if ((!supa && !fsCfg) || (!sa && !vapid)) {
     console.log(
       '[push] push disabled: missing ' +
-        [!supa && 'SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY', !sa && !vapid && 'FCM_SERVICE_ACCOUNT_JSON / _B64 or VAPID_PUBLIC_KEY + VAPID_PRIVATE_KEY + VAPID_SUBJECT']
+        [
+          !supa && !fsCfg && (wantFirestore ? 'FCM_SERVICE_ACCOUNT_JSON / _B64 (PUSH_STORE=firestore reads Firestore with it)' : 'SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY'),
+          !sa && !vapid && 'FCM_SERVICE_ACCOUNT_JSON / _B64 or VAPID_PUBLIC_KEY + VAPID_PRIVATE_KEY + VAPID_SUBJECT',
+        ]
           .filter(Boolean)
           .join(' and '),
     )
     return
   }
+  const store: PushStore = fsCfg ? new FirestoreStore(fsCfg, fetch, Date.now, process.env.FIRESTORE_API_BASE || undefined) : new Store(supa!)
   const market = new MarketData(fetch, { spot: hostsFrom(process.env.PUSH_SPOT_REST), perp: hostsFrom(process.env.PUSH_PERP_REST) })
   const num = (v: string | undefined) => (v && Number(v) > 0 ? Number(v) : undefined)
   const deps = {
-    store: new Store(supa),
+    store,
     market,
     fcm: sa ? new Fcm(sa, fetch, Date.now, process.env.FCM_API_BASE || undefined) : null,
     web: vapid ? new WebPush(vapid) : null,
@@ -77,7 +88,10 @@ async function main(): Promise<void> {
     }),
     deriv: new DerivFeed(fetch, { fapi: process.env.PUSH_FAPI_REST, bybit: process.env.PUSH_BYBIT_REST, hl: process.env.PUSH_HL_REST }),
   }
-  const channels = [sa && 'fcm (project ' + sa.project_id + ')', vapid && 'web push (' + vapid.subject + ')'].filter(Boolean).join(', ')
+  const channels =
+    [sa && 'fcm (project ' + sa.project_id + ')', vapid && 'web push (' + vapid.subject + ')'].filter(Boolean).join(', ') +
+    ' · store: ' +
+    (fsCfg ? 'firestore (' + fsCfg.projectId + ')' : 'supabase')
   const mem = newMemory()
 
   if (once) {

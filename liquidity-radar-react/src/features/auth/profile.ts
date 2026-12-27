@@ -1,11 +1,13 @@
-// Profile details for a signed-in user, stored in `user_profiles`.
+// Profile details for a signed-in user, stored in `user_profiles` (Supabase)
+// or at users/{uid} (Firestore) — see ./backend.ts for who writes where.
 //
 // Google sign-in asks only for name, email and photo — Google's non-sensitive
 // scopes — so there is no "unverified app" screen. Everything else (phone,
 // birthday, gender, address, work) the user fills in themselves in the
 // account dialog. A Google sign-in refreshes only the fields Google provides
 // and never overwrites what the user typed.
-import type { SupabaseClient, User } from '@supabase/supabase-js'
+import type { SupabaseClient } from '@supabase/supabase-js'
+import type { BackendUser } from './backend'
 
 export interface Profile {
   user_id: string
@@ -51,14 +53,13 @@ const FIELDS = 'names,emailAddresses,photos,locales'
 const primary = <T extends { metadata?: { primary?: boolean } }>(a?: T[]) => a?.find((x) => x.metadata?.primary) ?? a?.[0]
 
 /** The Google-provided part of the profile: from the People API when it answers, else the sign-in data. */
-async function googleBasics(u: User, token: string | null): Promise<{ row: Partial<Profile>; raw: Person | null }> {
-  const m = (u.user_metadata || {}) as Record<string, string>
+async function googleBasics(u: BackendUser, token: string | null): Promise<{ row: Partial<Profile>; raw: Person | null }> {
   const row: Partial<Profile> = {
     provider: 'google',
-    name: m.full_name || m.name || null,
-    email: u.email ?? null,
-    email_verified: !!u.email_confirmed_at || null,
-    photo_url: m.avatar_url || m.picture || null,
+    name: u.name || null,
+    email: u.email || null,
+    email_verified: u.emailVerified || null,
+    photo_url: u.avatar,
   }
   if (!token) return { row, raw: null }
   try {
@@ -88,37 +89,44 @@ async function googleBasics(u: User, token: string | null): Promise<{ row: Parti
   }
 }
 
-function basics(u: User): Partial<Profile> {
-  const m = (u.user_metadata || {}) as Record<string, string>
+function basics(u: BackendUser): Partial<Profile> {
   return {
-    provider: (u.app_metadata?.provider as string) || 'email',
-    name: m.full_name || m.name || null,
-    email: u.email ?? null,
-    email_verified: !!u.email_confirmed_at,
-    photo_url: m.avatar_url || m.picture || null,
+    provider: u.provider || 'email',
+    name: u.name || null,
+    email: u.email || null,
+    email_verified: u.emailVerified,
+    photo_url: u.avatar,
   }
 }
 
 /**
- * Create or refresh the signed-in user's profile. Only the account fields are
- * written (a partial upsert updates just the columns it names), so anything
- * the user entered themselves is kept.
+ * The account fields a sign-in refreshes, as a patch: only non-empty values,
+ * and never the name when the profile already has one (it may be the user's
+ * own edit). Shared by both backends.
+ */
+export async function profilePatch(u: BackendUser, googleToken: string | null, existingName: string | null | undefined): Promise<Record<string, unknown>> {
+  const google = u.provider === 'google'
+  const { row, raw } = google ? await googleBasics(u, googleToken) : { row: basics(u), raw: null }
+  // Empty provider values never blank a field.
+  const patch: Record<string, unknown> = Object.fromEntries(Object.entries(row).filter(([, v]) => v != null && v !== ''))
+  if (existingName) delete patch.name
+  if (raw) patch.raw = raw
+  return patch
+}
+
+/**
+ * Create or refresh the signed-in user's profile (Supabase). Only the account
+ * fields are written (a partial upsert updates just the columns it names), so
+ * anything the user entered themselves is kept.
  */
 export async function captureProfile(
   c: SupabaseClient,
-  u: User,
+  u: BackendUser,
   googleToken: string | null,
 ): Promise<{ profile: Profile | null; error: string }> {
-  const google = (u.app_metadata?.provider as string) === 'google'
-  const { row, raw } = google ? await googleBasics(u, googleToken) : { row: basics(u), raw: null }
   const { data: existing } = await c.from('user_profiles').select('*').eq('user_id', u.id).maybeSingle()
-  // Empty provider values never blank a field.
-  const patch = Object.fromEntries(Object.entries(row).filter(([, v]) => v != null && v !== ''))
-  // A name already on the profile may be the user's own edit: keep it.
-  if (existing?.name) delete patch.name
-  const { error } = await c
-    .from('user_profiles')
-    .upsert({ user_id: u.id, ...patch, ...(raw ? { raw } : {}), updated_at: new Date().toISOString() })
+  const patch = await profilePatch(u, googleToken, (existing as Profile | null)?.name)
+  const { error } = await c.from('user_profiles').upsert({ user_id: u.id, ...patch, updated_at: new Date().toISOString() })
   const { data } = await c.from('user_profiles').select('*').eq('user_id', u.id).maybeSingle()
   return { profile: (data as Profile) ?? null, error: error ? error.message : '' }
 }
@@ -139,10 +147,10 @@ export function toEdit(p: Profile | null): ProfileEdit {
   }
 }
 
-/** Save the details the user typed. Empty fields clear. */
-export async function saveProfileEdit(c: SupabaseClient, uid: string, e: ProfileEdit): Promise<Profile> {
+/** The row an edit of the dialog's fields becomes (both backends). Empty fields clear. */
+export function editRow(uid: string, e: ProfileEdit): Record<string, unknown> {
   const t = (s: string) => s.trim()
-  const row = {
+  return {
     user_id: uid,
     name: t(e.name) || null,
     phones: t(e.phone) ? [{ value: t(e.phone), type: 'Mobile' }] : [],
@@ -155,7 +163,36 @@ export async function saveProfileEdit(c: SupabaseClient, uid: string, e: Profile
     organizations: t(e.title) || t(e.organization) ? [{ title: t(e.title) || undefined, name: t(e.organization) || undefined }] : [],
     updated_at: new Date().toISOString(),
   }
-  const { data, error } = await c.from('user_profiles').upsert(row).select('*').single()
+}
+
+/** Save the details the user typed (Supabase). */
+export async function saveProfileEdit(c: SupabaseClient, uid: string, e: ProfileEdit): Promise<Profile> {
+  const { data, error } = await c.from('user_profiles').upsert(editRow(uid, e)).select('*').single()
   if (error) throw new Error(error.message)
   return data as Profile
+}
+
+/** A stored document (either backend) → the Profile shape the dialog shows. */
+export function profileFrom(uid: string, d: Record<string, unknown> | null | undefined): Profile | null {
+  if (!d) return null
+  const s = (k: string) => (typeof d[k] === 'string' ? (d[k] as string) : null)
+  const arr = <T>(k: string) => (Array.isArray(d[k]) ? (d[k] as T[]) : [])
+  return {
+    user_id: uid,
+    provider: s('provider') || 'email',
+    name: s('name'),
+    given_name: s('given_name'),
+    family_name: s('family_name'),
+    email: s('email'),
+    email_verified: typeof d.email_verified === 'boolean' ? d.email_verified : null,
+    phones: arr('phones'),
+    photo_url: s('photo_url'),
+    birthday: s('birthday'),
+    gender: s('gender'),
+    addresses: arr('addresses'),
+    organizations: arr('organizations'),
+    locale: s('locale'),
+    scopes: arr('scopes'),
+    updated_at: s('updated_at') ?? undefined,
+  }
 }

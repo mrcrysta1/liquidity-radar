@@ -31,7 +31,7 @@ export function BinanceAccount({ children }: { children?: ReactNode }) {
           setErr('')
         })
         .catch((e) => alive() && setErr(String(e))),
-    15_000,
+    30_000,
     LAB,
     { enabled: SERVER_BOT },
   )

@@ -8,13 +8,16 @@ import type { FormEvent } from 'react'
 import { timeAgo } from '../../utils/format'
 import { createPortal } from 'react-dom'
 import {
+  pushHeavyNow,
   resetPassword,
+  retryAuth,
   saveNow,
   setNewPassword,
   signIn,
   signInWithGoogle,
   signOut,
   signUp,
+  skipHeavy,
   updateProfile,
   useAuth,
   warmAuth,
@@ -57,6 +60,69 @@ function Avatar({ src, name, size = 30 }: { src: string | null; name: string; si
 }
 
 const ago = (t: number | null, now: number) => (t ? timeAgo(t, now, 'recent') : 'not yet')
+
+/** The account service is refusing (quota / outage): shown in both the signed-in and the sign-in views. */
+export const OUTAGE_SIGNED_IN = 'Accounts are temporarily unavailable (service quota). Your settings are kept on this device.'
+export const OUTAGE_SIGN_IN = 'Sign-in is temporarily unavailable (service quota). Everything still works, saved in this browser — try again in a few minutes.'
+
+function RetryButton({ label = 'Retry' }: { label?: string }) {
+  const [busy, setBusy] = useState(false)
+  return (
+    <button
+      type="button"
+      className="acct-btn ghost"
+      disabled={busy}
+      onClick={async () => {
+        setBusy(true)
+        try {
+          await retryAuth()
+        } finally {
+          setBusy(false)
+        }
+      }}
+    >
+      {busy ? 'Checking…' : label}
+    </button>
+  )
+}
+
+/** First sign-in to the new account system on a device that had settings: what was kept, and the heavy upload to confirm. */
+function MigrationNotice() {
+  const a = useAuth()
+  const m = a.migration
+  const [busy, setBusy] = useState(false)
+  if (!m) return null
+  return (
+    <div className="acct-sync" role="status">
+      <i />
+      <span>
+        Signed in with the new account system; your settings on this device were kept.
+        {m.heavyPending && (
+          <>
+            {' '}
+            Also upload your drawings, scripts and trade records (~{m.heavyKb} KB)?{' '}
+            <button
+              type="button"
+              className="acct-edit"
+              disabled={busy}
+              onClick={async () => {
+                setBusy(true)
+                try {
+                  await pushHeavyNow()
+                } finally {
+                  setBusy(false)
+                }
+              }}
+            >
+              {busy ? 'Uploading…' : 'Upload now'}
+            </button>{' '}
+            <button type="button" className="acct-edit" onClick={skipHeavy}>Not now</button>
+          </>
+        )}
+      </span>
+    </div>
+  )
+}
 
 const GENDERS = ['', 'Male', 'Female', 'Non-binary', 'Prefer not to say']
 
@@ -163,10 +229,19 @@ function SignedIn({ close }: { close: () => void }) {
           <em>{u.provider === 'google' ? 'Google account' : 'Email account'}</em>
         </span>
       </div>
-      <div className={'acct-sync' + (a.error ? ' err' : '')}>
-        <i />
-        {a.error ? a.error : a.saving ? 'Saving your settings…' : `Settings saved to your account · ${ago(a.syncedAt, now)}`}
-      </div>
+      {a.degraded ? (
+        <div className="acct-sync err" role="status">
+          <i />
+          <span>{OUTAGE_SIGNED_IN}</span>
+          <RetryButton />
+        </div>
+      ) : (
+        <div className={'acct-sync' + (a.error ? ' err' : '')}>
+          <i />
+          {a.error ? a.error : a.saving ? 'Saving your settings…' : `Settings saved to your account · ${ago(a.syncedAt, now)}`}
+        </div>
+      )}
+      <MigrationNotice />
       <ProfileCard />
       <ul className="acct-list">
         <li><b>{ind}</b><span>chart indicator{ind === 1 ? '' : 's'}</span></li>
@@ -206,8 +281,11 @@ function SignInForm() {
   const [pw, setPw] = useState('')
   const [name, setName] = useState('')
   const [busy, setBusy] = useState(false)
+  // The service refused recently (quota): the buttons say why instead of failing quietly.
+  const restricted = a.service === 'restricted'
   const submit = async (e: FormEvent) => {
     e.preventDefault()
+    if (restricted) return
     setBusy(true)
     try {
       if (mode === 'in') await signIn(email.trim(), pw)
@@ -225,9 +303,16 @@ function SignInForm() {
           <button type="button" role="tab" aria-selected={mode === 'up'} className={mode === 'up' ? 'on' : ''} onClick={() => setMode('up')}>Create account</button>
         </div>
       )}
+      {restricted && (
+        <div className="acct-sync err" role="status">
+          <i />
+          <span>{OUTAGE_SIGN_IN}</span>
+          <RetryButton />
+        </div>
+      )}
       {mode !== 'forgot' && (
         <>
-          <button type="button" className="acct-google" onClick={() => void signInWithGoogle()}>
+          <button type="button" className="acct-google" disabled={restricted} title={restricted ? OUTAGE_SIGN_IN : undefined} onClick={() => void signInWithGoogle()}>
             <GoogleG /> Continue with Google
           </button>
           <p className="acct-note acct-perm">Google shares only your name, email and profile photo.</p>
@@ -248,7 +333,7 @@ function SignInForm() {
         )}
         {a.error && <p className="acct-err">{a.error}</p>}
         {a.notice && <p className="acct-ok">{a.notice}</p>}
-        <button type="submit" className="acct-btn primary" disabled={busy}>
+        <button type="submit" className="acct-btn primary" disabled={busy || restricted} title={restricted ? OUTAGE_SIGN_IN : undefined}>
           {busy ? 'Please wait…' : mode === 'in' ? 'Sign in' : mode === 'up' ? 'Create account' : 'Send reset link'}
         </button>
       </form>
@@ -301,8 +386,9 @@ function Dialog({ close }: { close: () => void }) {
         {a.status === 'off' ? (
           <div className="acct-body">
             <p className="acct-note">
-              Sign-in is not switched on for this site yet. The owner needs to add the Supabase project URL and
-              public key (<code>VITE_SUPABASE_URL</code>, <code>VITE_SUPABASE_ANON_KEY</code>) to the deployment.
+              Sign-in is not switched on for this site yet. The owner needs to add the Firebase web config
+              (<code>FIREBASE_WEB_CONFIG</code>) or the Supabase project URL and public key
+              (<code>VITE_SUPABASE_URL</code>, <code>VITE_SUPABASE_ANON_KEY</code>) to the deployment — see docs/AUTH-SETUP.md.
               Until then everything still works, saved in this browser.
             </p>
           </div>

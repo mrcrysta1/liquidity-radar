@@ -1,0 +1,41 @@
+/* Service status: the outage banner under the header (components/StatusBanner)
+   and the Settings → "Service status" card (components/settings/ServiceStatusCard).
+   Loaded with those lazy chunks, never on first paint. */
+
+.svc-banner{
+  display:flex;align-items:center;gap:10px;flex-wrap:wrap;
+  margin:10px 0 0;padding:9px 12px;border-radius:12px;
+  background:rgb(var(--aRGB)/.1);border:1px solid rgb(var(--aRGB)/.4);color:var(--txt);
+  font-size:var(--text-sm);line-height:1.45;
+}
+.svc-banner .svc-dot{flex:none}
+.svc-banner>span{flex:1 1 240px;min-width:0}
+.svc-banner .svc-acts{display:flex;align-items:center;gap:6px;margin-left:auto}
+.svc-banner button{border:1px solid var(--border2);background:var(--card);color:var(--txt);border-radius:8px;padding:5px 10px;font:inherit;font-size:var(--text-xs);font-weight:700;cursor:pointer}
+.svc-banner button:hover{border-color:var(--primary)}
+.svc-banner .svc-x{border-color:transparent;background:transparent;color:var(--muted);font-size:17px;line-height:1;padding:2px 7px;font-weight:400}
+@media(max-width:600px){.svc-banner{padding:8px 10px}.svc-banner .svc-acts{margin-left:0;width:100%;justify-content:flex-end}}
+
+.svc-dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--dim);flex:none}
+.svc-dot.ok{background:var(--green);box-shadow:0 0 0 3px rgb(var(--gRGB)/.18)}
+.svc-dot.warn{background:var(--amber);box-shadow:0 0 0 3px rgb(var(--aRGB)/.18)}
+.svc-dot.bad{background:var(--red);box-shadow:0 0 0 3px rgb(var(--rRGB)/.18)}
+.svc-dot.off{background:var(--dim)}
+
+.svc-card .svc-rows{display:flex;flex-direction:column;gap:0;margin:0;padding:0;list-style:none}
+.svc-card .svc-row{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:6px 12px;padding:9px 0;border-top:1px solid var(--hair-2)}
+.svc-card .svc-row:first-child{border-top:0}
+.svc-card .svc-row b{font-size:var(--text-sm);display:block}
+.svc-card .svc-row small{display:block;color:var(--muted);font-size:var(--text-xs);line-height:1.4;margin-top:1px}
+.svc-card .svc-row .svc-val{font-family:var(--mono);font-size:var(--text-xs);color:var(--txt);text-align:right;white-space:nowrap}
+.svc-card .svc-row .svc-val.bad{color:var(--red)}
+.svc-card .svc-row .svc-val.warn{color:var(--amber)}
+.svc-card .svc-row .svc-val.ok{color:var(--green)}
+.svc-card .svc-row .svc-val.off{color:var(--muted)}
+.svc-card .svc-row a{color:inherit;text-decoration:underline dotted;text-underline-offset:3px}
+.svc-card .svc-row a:hover{text-decoration-style:solid}
+.svc-card .svc-foot{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-top:10px}
+.svc-card .svc-foot small{color:var(--muted);font-size:var(--text-xs)}
+.svc-card .btn-sm{border:1px solid var(--border2);background:var(--sunk-2);color:var(--txt);border-radius:8px;padding:7px 12px;font:inherit;font-size:12.5px;cursor:pointer}
+.svc-card .btn-sm:disabled{opacity:.5;cursor:default}
+@media(max-width:420px){.svc-card .svc-row{grid-template-columns:auto minmax(0,1fr)}.svc-card .svc-row .svc-val{grid-column:2;text-align:left;white-space:normal}}

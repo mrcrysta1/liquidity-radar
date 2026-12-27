@@ -1,0 +1,129 @@
+# Service status, probed daily: is the Supabase project behind accounts and
+# sync answering, or is it restricted (HTTP 402 "exceed_egress_quota", the free
+# plan's monthly egress spent)? The same probe the website runs through
+# api/status.mjs, from GitHub, once a day — so an outage is on record even
+# when nobody opens the app.
+#
+# Restricted → one issue titled "Supabase restricted (egress quota)" is opened
+# (or, if already open, gets a dated comment). Healthy again → that issue is
+# commented and closed. Nothing else is touched.
+#
+# Secrets (both optional): VITE_WHALE_DB_URL / VITE_WHALE_DB_KEY (the public
+# project URL and anon key, as android-apk.yml uses; SUPABASE_URL is accepted
+# for the URL too). When they are not set the probe reads the same public
+# values from the website's /api/public-config, exactly as the APK build does.
+# The anon key is public (it ships in the website's JavaScript); no secret of
+# any kind is needed here, and GITHUB_TOKEN (issues: write) does the rest.
+name: Service status
+
+on:
+  schedule:
+    - cron: '23 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: service-status
+  cancel-in-progress: false
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      ISSUE_TITLE: 'Supabase restricted (egress quota)'
+      SITE: 'https://liquidity-radar-seven.vercel.app'
+    steps:
+      - name: Resolve the public project URL and anon key
+        id: cfg
+        env:
+          S_URL: ${{ secrets.VITE_WHALE_DB_URL || secrets.SUPABASE_URL }}
+          S_KEY: ${{ secrets.VITE_WHALE_DB_KEY }}
+        run: |
+          set -u
+          url="$S_URL"; key="$S_KEY"
+          if [ -z "$url" ] || [ -z "$key" ]; then
+            echo "Secrets not set: reading the public config from $SITE/api/public-config"
+            cfg=$(curl -sS --max-time 20 "$SITE/api/public-config" || true)
+            url=$(printf '%s' "$cfg" | jq -r '.supabaseUrl // empty')
+            key=$(printf '%s' "$cfg" | jq -r '.supabaseAnonKey // empty')
+          fi
+          if [ -z "$url" ] || [ -z "$key" ]; then
+            echo "::warning::No Supabase URL / anon key available (secrets unset and /api/public-config did not answer); nothing to probe"
+            echo on=false >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # The key is public, but keep it out of the log all the same.
+          echo "::add-mask::$key"
+          echo "url=${url%/}" >> "$GITHUB_OUTPUT"
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+          echo on=true >> "$GITHUB_OUTPUT"
+
+      - name: Probe auth and REST
+        id: probe
+        if: steps.cfg.outputs.on == 'true'
+        env:
+          URL: ${{ steps.cfg.outputs.url }}
+          KEY: ${{ steps.cfg.outputs.key }}
+        run: |
+          set -u
+          code() { curl -s -o /dev/null -w '%{http_code}' --max-time 10 -H "apikey: $KEY" -H "Authorization: Bearer $KEY" "$1" || echo 000; }
+          auth=$(code "$URL/auth/v1/health")
+          rest=$(code "$URL/rest/v1/")
+          classify() { case "$1" in 2??) echo ok;; 402|540) echo restricted;; 000) echo unknown;; *) echo down;; esac; }
+          a=$(classify "$auth"); r=$(classify "$rest")
+          if [ "$a" = restricted ] || [ "$r" = restricted ]; then state=restricted
+          elif [ "$a" = ok ] && [ "$r" = ok ]; then state=ok
+          elif [ "$a" = unknown ] && [ "$r" = unknown ]; then state=unknown
+          else state=down; fi
+          line="Supabase $(date -u +%Y-%m-%d\ %H:%MZ): auth=$auth ($a) rest=$rest ($r) → $state"
+          echo "$line"
+          echo "$line" >> "$GITHUB_STEP_SUMMARY"
+          { echo "state=$state"; echo "auth=$auth"; echo "rest=$rest"; echo "line=$line"; } >> "$GITHUB_OUTPUT"
+          [ "$state" = restricted ] && echo "::warning::$line" || true
+
+      - name: Open, update or close the tracking issue
+        if: steps.cfg.outputs.on == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          STATE: ${{ steps.probe.outputs.state }}
+          LINE: ${{ steps.probe.outputs.line }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -u
+          today=$(date -u +%Y-%m-%d)
+          # The one open issue with this exact title, if any.
+          num=$(gh issue list --repo "$REPO" --state open --search "in:title \"$ISSUE_TITLE\"" --json number,title \
+            | jq -r --arg t "$ISSUE_TITLE" '[.[] | select(.title == $t)][0].number // empty')
+          if [ "$STATE" = restricted ]; then
+            if [ -z "$num" ]; then
+              body=$(printf '%s\n\n%s\n\n%s\n%s\n\n%s\n%s' \
+                "The free Supabase project behind accounts and sync is restricted (HTTP 402 \`exceed_egress_quota\`) as of **$today**." \
+                "$LINE" \
+                "While restricted: Google sign-in fails, stored sessions stop refreshing (users are signed out), settings do not sync, push devices cannot register. Charts, data and on-device alerts keep working; the website shows a banner and Settings → Service status explains." \
+                "What to do (free tier): wait for the monthly reset (Supabase dashboard → Settings → Billing → Usage shows the date), or cut egress (whale history pages, Self Learning reads, full user_settings pulls) so it stops recurring. See docs/PUSH-ALERTS.md → Service status." \
+                "This issue was opened by the daily [Service status]($RUN_URL) workflow; it closes itself when the probe is healthy again." \
+                "")
+              gh issue create --repo "$REPO" --title "$ISSUE_TITLE" --body "$body" --label "ops" 2>/dev/null \
+                || gh issue create --repo "$REPO" --title "$ISSUE_TITLE" --body "$body"
+              echo "Opened the tracking issue."
+            else
+              gh issue comment "$num" --repo "$REPO" --body "Still restricted on $today — $LINE ([run]($RUN_URL))"
+              echo "Updated issue #$num."
+            fi
+          elif [ "$STATE" = ok ]; then
+            if [ -n "$num" ]; then
+              gh issue comment "$num" --repo "$REPO" --body "Healthy again on $today — $LINE ([run]($RUN_URL)). Closing."
+              gh issue close "$num" --repo "$REPO" --reason completed
+              echo "Closed issue #$num."
+            else
+              echo "Healthy; no issue to update."
+            fi
+          else
+            # down / unknown: a transient blip must not open a quota issue; the log line is enough.
+            echo "State is $STATE: left the issue (${num:-none}) as it is."
+          fi

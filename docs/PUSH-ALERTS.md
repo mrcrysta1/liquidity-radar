@@ -113,8 +113,57 @@ tab: the next evaluator pass delivers it.
 - `push_alert_state` is the evaluator's memory. Deleting a rule in the app
   deletes its state on the next pass.
 
+## Service status
+
+The one free Supabase project behind accounts, settings sync and push devices
+answers **HTTP 402 `exceed_egress_quota`** once the plan's 5 GB/month egress
+is spent (auth and REST both; storage keeps answering). Sign-in then fails,
+stored sessions stop refreshing after about an hour (users are signed out),
+settings do not sync and new devices cannot register for push. Charts, market
+data and on-device alerts never touch Supabase and keep working — as does the
+Android app's self-update, which reads GitHub only.
+
+What makes it visible:
+
+- `GET /api/status` (`api/status.mjs`) probes `/auth/v1/health` and
+  `/rest/v1/` with the public anon key (4 s timeouts, never throws), reads the
+  `android-latest` release (10 min memory) and the last **Push alerts** run
+  (5 min memory), and answers with `cache-control: public, s-maxage=300,
+  stale-while-revalidate=600` — so visitors cost Supabase at most a few tiny
+  requests an hour. Fields: `supabase.auth` / `supabase.rest` ∈ `ok |
+  restricted | down | unknown`, `firebase.configured`, `release`, `worker`.
+- The website shows a slim banner under the header while `supabase.auth` is
+  not `ok` ("Accounts and sync are temporarily unavailable…"); **Details**
+  opens Settings → **Service status**; × hides it for 6 hours
+  (`localStorage` `lr-statusBannerDismissed`). It re-checks every 5 minutes.
+- Settings → **Service status**: Accounts, Sync, Background alerts (last
+  scheduled run + result, linked), App release (tag, date, APK size), with
+  coloured dots and **Re-check**. The Android app's **App update** card
+  above it shows the running build, the last update check and its result,
+  with **Check now** / **Restart into update**.
+- `.github/workflows/service-status.yml` runs the same probe daily (and on
+  demand). Restricted → it opens one issue, **"Supabase restricted (egress
+  quota)"**, or comments on it with the date; healthy → it comments and
+  closes it. It reads the project URL and anon key from the secrets
+  `VITE_WHALE_DB_URL` / `VITE_WHALE_DB_KEY` (same names as the APK build),
+  or, when those are not set, from the website's `/api/public-config`.
+
+Optional Vercel env: `GITHUB_TOKEN` (any fine-grained token with public
+read) lifts GitHub's anonymous 60 requests/hour limit on the release and
+worker reads; `FIREBASE_CONFIGURED=1` tells the card that phone pushes are
+set up (the Firebase secrets live in GitHub, not on Vercel). Nothing else
+is needed.
+
+Getting out of a restriction on the free tier: wait for the monthly reset
+(Supabase → Settings → Billing → Usage shows the date), and cut the egress
+that caused it — the whale-history pages, the Self Learning table reads and
+the full `user_settings` pull at every boot are the largest readers.
+
 ## Files
 
+- Status: `api/status.mjs`, `src/features/status/{status,banner}.ts`,
+  `src/components/StatusBanner.tsx`, `src/components/settings/ServiceStatusCard.tsx`,
+  `.github/workflows/service-status.yml`
 - Evaluator: `radar-worker/src/push.ts`, `src/push/{run,engine,market,fcm,webpush,store}.ts`
 - SQL: `radar-worker/sql/014_push_alerts.sql`, `016_web_push.sql`
 - Website: `public/sw.js` (push + click handlers), `src/features/alerts/webPush.ts`,
