@@ -197,11 +197,21 @@ export async function buildStatus({ env = process.env, fetchImpl = globalThis.fe
     releaseInfo(o).catch(() => null),
     workerInfo(o).catch(() => undefined),
   ])
+  const fbWeb = !!String(env.FIREBASE_WEB_CONFIG || '').trim()
+  const wanted = String(env.AUTH_BACKEND || '').trim().toLowerCase()
+  const authBackend = wanted === 'supabase' ? 'supabase' : fbWeb || wanted === 'firebase' ? 'firebase' : 'supabase'
   const out = {
     supabase,
     // The phone channel (Firebase) lives in GitHub secrets, not on Vercel; the
     // owner can mirror a flag here so the card can say so.
-    firebase: { configured: !!(env.FCM_SERVICE_ACCOUNT_B64 || env.GOOGLE_SERVICES_JSON_B64 || env.FIREBASE_CONFIGURED) },
+    firebase: {
+      configured: !!(env.FCM_SERVICE_ACCOUNT_B64 || env.GOOGLE_SERVICES_JSON_B64 || env.FIREBASE_CONFIGURED),
+      // Web sign-in on Firebase: the same FIREBASE_WEB_CONFIG public-config serves.
+      auth: fbWeb,
+    },
+    // Which backend signs users in (mirrors api/public-config): the banner and
+    // the Accounts row must judge that one, not whichever project is restricted.
+    authBackend,
     release,
     checkedAt: new Date(now).toISOString(),
   }

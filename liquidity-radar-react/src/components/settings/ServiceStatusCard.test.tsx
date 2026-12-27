@@ -7,7 +7,8 @@ import { ServiceStatusCard } from './ServiceStatusCard'
 
 const restricted = {
   supabase: { auth: 'restricted', rest: 'restricted', checkedAt: '2026-12-25T10:00:00.000Z', reason: 'quota', authHttp: 402, restHttp: 402 },
-  firebase: { configured: true },
+  firebase: { configured: true, auth: false },
+  authBackend: 'supabase',
   release: { tag: 'android-latest', publishedAt: '2026-12-13T08:00:00Z', apkSize: 12_900_000, webZip: 'web-abcdef1234.zip', url: 'https://github.com/x/y/releases/tag/android-latest' },
   worker: { lastRunAt: new Date(Date.now() - 3 * 60_000).toISOString(), conclusion: 'failure', status: 'completed', url: 'https://github.com/x/y/actions/runs/1' },
   checkedAt: '2026-12-25T10:00:00.000Z',

@@ -1417,6 +1417,20 @@ ok(!feed.allowedUrl('https://api.allorigins.win/raw?url=x'), 'api allow: allorig
   ok(out.supabase.auth === 'ok' && out.supabase.rest === 'ok' && !out.supabase.reason && out.firebase.configured === true, 'status: 200 → ok')
   ok(calls.find((c) => c.href === REL).init.headers.authorization === 'Bearer ghp_x', 'status: GITHUB_TOKEN used for GitHub reads')
 
+  // The sign-in backend: FIREBASE_WEB_CONFIG switches it (AUTH_BACKEND can pin it back).
+  st.resetStatusCache()
+  mockFetch({ 'https://db.test/auth/v1/health': resp(402), 'https://db.test/rest/v1/': resp(402), ...gh })
+  out = await st.buildStatus({ env: { ...env, FIREBASE_WEB_CONFIG: '{"apiKey":"k","projectId":"p"}' }, fetchImpl: globalThis.fetch })
+  ok(out.authBackend === 'firebase' && out.firebase.auth === true && out.supabase.auth === 'restricted', 'status: FIREBASE_WEB_CONFIG → authBackend firebase, firebase.auth true (Supabase still reported)')
+  st.resetStatusCache()
+  mockFetch({ 'https://db.test/auth/v1/health': resp(200, '{}'), 'https://db.test/rest/v1/': resp(200, '{}'), ...gh })
+  out = await st.buildStatus({ env: { ...env, FIREBASE_WEB_CONFIG: '{"apiKey":"k"}', AUTH_BACKEND: 'supabase' }, fetchImpl: globalThis.fetch })
+  ok(out.authBackend === 'supabase' && out.firebase.auth === true, 'status: AUTH_BACKEND=supabase pins the backend')
+  st.resetStatusCache()
+  mockFetch({ 'https://db.test/auth/v1/health': resp(200, '{}'), 'https://db.test/rest/v1/': resp(200, '{}'), ...gh })
+  out = await st.buildStatus({ env, fetchImpl: globalThis.fetch })
+  ok(out.authBackend === 'supabase' && out.firebase.auth === false, 'status: no Firebase web config → supabase')
+
   // GitHub answers are remembered: a second build within the TTL does not ask again.
   const before = calls.length
   out = await st.buildStatus({ env, fetchImpl: globalThis.fetch })
