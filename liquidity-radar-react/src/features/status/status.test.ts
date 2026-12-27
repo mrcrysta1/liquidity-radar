@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   REFRESH_MS,
   WORKER_STALE_MS,
+  accountsDegraded,
   ago,
   fmtBytes,
   getStatusSnapshot,
@@ -17,7 +18,8 @@ import {
 
 const payload = {
   supabase: { auth: 'restricted', rest: 'restricted', checkedAt: '2026-12-25T10:00:00.000Z', reason: 'quota', authHttp: 402, restHttp: 402 },
-  firebase: { configured: true },
+  firebase: { configured: true, auth: false },
+  authBackend: 'supabase',
   release: { tag: 'android-latest', name: 'Liquidity Radar (build 92)', publishedAt: '2026-12-13T08:00:00Z', apkSize: 12_900_000, webZip: 'web-abcdef1234.zip', url: 'https://github.com/x/y/releases/tag/android-latest' },
   worker: { lastRunAt: '2026-12-25T09:55:00Z', conclusion: 'success', status: 'completed', url: 'https://github.com/x/y/actions/runs/1' },
   checkedAt: '2026-12-25T10:00:00.000Z',
@@ -31,6 +33,17 @@ describe('normalizeStatus', () => {
     expect(s.release?.apkSize).toBe(12_900_000)
     expect(s.worker?.conclusion).toBe('success')
     expect(s.firebase.configured).toBe(true)
+    expect(s.authBackend).toBe('supabase')
+  })
+  it('reads the auth backend and the Firebase web flag; judges accounts by that backend', () => {
+    const fb = normalizeStatus({ ...payload, authBackend: 'firebase', firebase: { configured: false, auth: true } })!
+    expect(fb.authBackend).toBe('firebase')
+    expect(fb.firebase.auth).toBe(true)
+    // Supabase is restricted in the payload, but sign-in runs on Firebase: not degraded.
+    expect(accountsDegraded(fb)).toBe(false)
+    expect(accountsDegraded(normalizeStatus({ ...payload, authBackend: 'firebase', firebase: { auth: false } }))).toBe(true)
+    expect(accountsDegraded(normalizeStatus(payload))).toBe(true)
+    expect(accountsDegraded(normalizeStatus({ ...payload, supabase: { ...payload.supabase, auth: 'ok' } }))).toBe(false)
   })
   it('fills gaps with unknown and drops junk', () => {
     const s = normalizeStatus({ supabase: { auth: 'maybe' }, release: 'nope', worker: 7 })!

@@ -19,7 +19,9 @@ export interface ServiceStatus {
     authHttp?: number
     restHttp?: number
   }
-  firebase: { configured: boolean }
+  firebase: { configured: boolean; auth: boolean }
+  /** Which backend signs users in; the banner and the Accounts row judge that one. */
+  authBackend: 'firebase' | 'supabase'
   release: {
     tag: string
     name?: string
@@ -62,7 +64,8 @@ export function normalizeStatus(raw: unknown): ServiceStatus | null {
       ...(typeof sb.authHttp === 'number' ? { authHttp: sb.authHttp } : {}),
       ...(typeof sb.restHttp === 'number' ? { restHttp: sb.restHttp } : {}),
     },
-    firebase: { configured: fb.configured === true },
+    firebase: { configured: fb.configured === true, auth: fb.auth === true },
+    authBackend: r.authBackend === 'firebase' ? 'firebase' : 'supabase',
     release: rel
       ? {
           tag: typeof rel.tag === 'string' ? rel.tag : 'android-latest',
@@ -157,8 +160,13 @@ export function resetStatusStore(): void {
 
 // ---- presentation helpers (shared by the banner and the card) ---------------
 
-/** Accounts or sync in trouble: anything but a confirmed ok. */
-export const accountsDegraded = (s: ServiceStatus | null): boolean => !!s && s.supabase.auth !== 'ok'
+/**
+ * Accounts or sync in trouble: on the Firebase backend only a missing web
+ * config counts (a restricted Supabase project no longer touches sign-in);
+ * on Supabase anything but a confirmed ok.
+ */
+export const accountsDegraded = (s: ServiceStatus | null): boolean =>
+  !!s && (s.authBackend === 'firebase' ? !s.firebase.auth : s.supabase.auth !== 'ok')
 
 export const stateLabel = (st: ServiceState): string =>
   st === 'ok' ? 'Working' : st === 'restricted' ? 'Restricted (quota)' : st === 'down' ? 'Not answering' : 'Unknown'

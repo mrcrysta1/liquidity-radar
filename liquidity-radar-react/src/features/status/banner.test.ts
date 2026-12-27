@@ -6,7 +6,8 @@ import type { ServiceStatus } from './status'
 
 const status = (auth: ServiceStatus['supabase']['auth'], rest = auth): ServiceStatus => ({
   supabase: { auth, rest, checkedAt: '2026-12-25T10:00:00.000Z' },
-  firebase: { configured: false },
+  firebase: { configured: false, auth: false },
+  authBackend: 'supabase',
   release: null,
   checkedAt: '2026-12-25T10:00:00.000Z',
 })
@@ -25,6 +26,11 @@ describe('bannerVisible', () => {
     expect(bannerVisible(status('restricted'), 0, now)).toBe(true)
     expect(bannerVisible(status('down'), 0, now)).toBe(true)
     expect(bannerVisible(status('unknown'), 0, now)).toBe(true)
+  })
+  it('on the Firebase backend only a missing web config shows it', () => {
+    const fb = (auth: boolean): ServiceStatus => ({ ...status('restricted'), authBackend: 'firebase', firebase: { configured: false, auth } })
+    expect(bannerVisible(fb(true), 0, now)).toBe(false)
+    expect(bannerVisible(fb(false), 0, now)).toBe(true)
   })
   it('stays hidden for six hours after a dismissal, then returns', () => {
     const dismissed = now - 1000

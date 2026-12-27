@@ -12,7 +12,8 @@ import { StatusBanner } from './StatusBanner'
 
 const payload = (auth: string) => ({
   supabase: { auth, rest: auth, checkedAt: '2026-12-25T10:00:00.000Z' },
-  firebase: { configured: false },
+  firebase: { configured: false, auth: false },
+  authBackend: 'supabase',
   release: null,
   checkedAt: '2026-12-25T10:00:00.000Z',
 })

@@ -89,8 +89,17 @@ export function ServiceStatusCard() {
         <span className={'badge ' + badge.cls}>{badge.text}</span>
       </div>
       <ul className="svc-rows">
-        <StatusRow tone={s ? stateTone(s.supabase.auth) : 'off'} name="Accounts" note={authNote} value={s ? stateLabel(s.supabase.auth) : '…'} />
-        <StatusRow tone={s ? stateTone(s.supabase.rest) : 'off'} name="Sync" note={restNote} value={s ? stateLabel(s.supabase.rest) : '…'} />
+        {s?.authBackend === 'firebase' ? (
+          <>
+            <StatusRow tone={s.firebase.auth ? 'ok' : 'bad'} name="Accounts" note={s.firebase.auth ? 'Sign-in runs on Firebase; the database quota no longer affects it.' : 'Firebase sign-in is not configured on this deployment.'} value={s.firebase.auth ? 'Working (Firebase)' : 'Not configured'} />
+            <StatusRow tone={s.firebase.auth ? 'ok' : 'bad'} name="Sync" note={s.firebase.auth ? 'Settings, drawings and alerts sync through Firestore.' : 'Settings stay on this device.'} value={s.firebase.auth ? 'Working (Firestore)' : 'Off'} />
+          </>
+        ) : (
+          <>
+            <StatusRow tone={s ? stateTone(s.supabase.auth) : 'off'} name="Accounts" note={authNote} value={s ? stateLabel(s.supabase.auth) : '…'} />
+            <StatusRow tone={s ? stateTone(s.supabase.rest) : 'off'} name="Sync" note={restNote} value={s ? stateLabel(s.supabase.rest) : '…'} />
+          </>
+        )}
         <StatusRow
           tone={wk.tone}
           name="Background alerts"
