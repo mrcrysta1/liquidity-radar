@@ -592,8 +592,10 @@ async function settle(b: AuthBackend): Promise<void> {
   if (!isNativeApp && b.kind === 'firebase' && isNativeHandoffRequest(location.search)) {
     // The Android app sent its user here to sign in with Google: run it and
     // hand the result back (firebase/index.ts nativeHandoff).
-    const fb = b as unknown as { nativeHandoff?: () => Promise<void> }
-    if (fb.nativeHandoff) {
+    // Coming back from Google (the flag was set before leaving) the page must
+    // NOT leave again: start() below picks the result up and hands it over.
+    const fb = b as unknown as { nativeHandoff?: () => Promise<void>; handoffPending?: () => boolean }
+    if (fb.nativeHandoff && !fb.handoffPending?.()) {
       set({ status: 'loading', notice: 'Signing you in for the Liquidity Radar app…' })
       await fb.nativeHandoff()
       return

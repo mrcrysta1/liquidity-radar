@@ -19,7 +19,8 @@ import type { Auth, User, UserCredential } from 'firebase/auth'
 import type { Firestore } from 'firebase/firestore/lite'
 import type { AuthBackend, AuthEvent, BackendUser, PulledSettings, PushOptions, RegisterRow, ServerRuleState } from '../backend'
 import type { FirebaseWebConfig } from '../config'
-import { FIREBASE_SESSION_KEY } from '../config'
+import { FIREBASE_SESSION_KEY, withSiteAuthDomain } from '../config'
+import { isNativeApp } from '../../../nativeDetect'
 import type { NativeAuthReturn } from '../nativeReturn'
 import { NATIVE_AUTH_HANDOFF, nativeReturnError, nativeReturnUrl } from '../nativeReturn'
 import type { Profile as Settings } from '../sync'
@@ -100,7 +101,8 @@ export class FirebaseBackend implements AuthBackend {
     if (!this.loaded)
       this.loaded = Promise.all([import('firebase/app'), import('firebase/auth')])
         .then(([appMod, A]) => {
-          const app = appMod.getApps()[0] ?? appMod.initializeApp(this.cfg)
+          // On the site, Firebase's sign-in helper is served first-party (see withSiteAuthDomain).
+          const app = appMod.getApps()[0] ?? appMod.initializeApp(withSiteAuthDomain(this.cfg, isNativeApp ? '' : location.host))
           const auth = A.initializeAuth(app, {
             persistence: [A.indexedDBLocalPersistence, A.browserLocalPersistence],
             popupRedirectResolver: A.browserPopupRedirectResolver,
@@ -164,6 +166,13 @@ export class FirebaseBackend implements AuthBackend {
         return null
       }
       console.warn('[auth] redirect sign-in did not finish:', describe(e))
+    }
+    if (!redirect && this.handoffPending()) {
+      // Back from Google with nothing to hand over (cancelled, or the helper
+      // could not report): tell the app instead of leaving the website open.
+      sessionStorage.removeItem(NATIVE_HANDOFF_FLAG)
+      location.replace(nativeReturnError('Google sign-in did not finish — try again from the app'))
+      return null
     }
     const user = await new Promise<User | null>((resolve) => {
       const off = A.onAuthStateChanged(auth, (u) => {
@@ -243,7 +252,8 @@ export class FirebaseBackend implements AuthBackend {
 
   // ---- the Android hand-off, run by the website in the phone's browser ----------
 
-  private handoffPending(): boolean {
+  /** The browser left for Google on the app's behalf and is now back: start() must finish the hand-off, not begin another. */
+  handoffPending(): boolean {
     try {
       return sessionStorage.getItem(NATIVE_HANDOFF_FLAG) === '1'
     } catch {

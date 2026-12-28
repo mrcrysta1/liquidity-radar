@@ -1,7 +1,20 @@
 // Which account backend the app picks, from the build and from the live
 // /api/public-config (features/auth/config.ts).
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { RUNTIME_CFG_KEY, chooseBackend, configFrom, knownConfig, parseFirebaseConfig, resolveAuthConfig } from './config'
+import { RUNTIME_CFG_KEY, SITE_HOST, chooseBackend, configFrom, knownConfig, parseFirebaseConfig, resolveAuthConfig, withSiteAuthDomain } from './config'
+
+describe('withSiteAuthDomain', () => {
+  const cfg = { apiKey: 'k', authDomain: 'lr-test.firebaseapp.com', projectId: 'lr-test', appId: '1:2:web:3' }
+  it('makes the site its own auth domain (the /__/auth proxy serves the helper first-party)', () => {
+    expect(withSiteAuthDomain(cfg, SITE_HOST).authDomain).toBe(SITE_HOST)
+    expect(withSiteAuthDomain(cfg, SITE_HOST.toUpperCase()).authDomain).toBe(SITE_HOST)
+  })
+  it('leaves other hosts (the Android app, previews, localhost) on the config domain', () => {
+    expect(withSiteAuthDomain(cfg, '')).toBe(cfg)
+    expect(withSiteAuthDomain(cfg, 'localhost:5173')).toBe(cfg)
+    expect(withSiteAuthDomain(cfg, 'liquidity-radar-abc123.vercel.app')).toBe(cfg)
+  })
+})
 
 const FB = { apiKey: 'AIzaSyTest', authDomain: 'lr-test.firebaseapp.com', projectId: 'lr-test', appId: '1:2:web:3', messagingSenderId: '2' }
 

@@ -136,18 +136,33 @@ the same two variables in its environment.
 
 ### A6. Content-Security-Policy
 
-`liquidity-radar-react/vercel.json` already allows what the Firebase popup
-flow needs: `script-src https://apis.google.com` and `frame-src
-https://*.firebaseapp.com https://accounts.google.com`. If `authDomain` is ever
-changed to another host, add it to `frame-src`.
+`liquidity-radar-react/vercel.json` allows what the Firebase popup flow
+needs: `script-src https://apis.google.com` and `frame-src
+https://*.firebaseapp.com https://accounts.google.com`.
 
-Optional hardening for browsers that block third-party storage (Safari,
-Firefox strict mode), where the redirect flow needs `authDomain` to be the
-site itself: set `authDomain` to `liquidity-radar-seven.vercel.app` in
-`FIREBASE_WEB_CONFIG`, add it to Authentication → Authorized domains, add the
-redirect URI `https://liquidity-radar-seven.vercel.app/__/auth/handler` to the
-OAuth client, and add a rewrite to `vercel.json`:
-`{ "source": "/__/auth/:path*", "destination": "https://liquidity-radar-push.firebaseapp.com/__/auth/:path*" }`.
+### A7. The redirect flow (Android hand-off) — first-party auth domain
+
+Chrome 115+, Safari and Firefox partition third-party storage, so Firebase's
+`signInWithRedirect` loses its result when `authDomain` is another host: the
+browser came back to the website instead of handing the token to the app
+(seen 2026-12-28). The site therefore serves Firebase's sign-in helper
+itself, per Firebase's "redirect best practices", option 3:
+
+1. `vercel.json` proxies `/__/auth/:path*` to
+   `https://liquidity-radar-push.firebaseapp.com/__/auth/:path*` (a transparent
+   rewrite, not a 302) and leaves the site CSP off those paths.
+2. On the site the client initialises Firebase with
+   `authDomain = liquidity-radar-seven.vercel.app`
+   (`features/auth/config.ts` `withSiteAuthDomain`); the Android app and other
+   hosts keep the config's domain. `FIREBASE_WEB_CONFIG` stays as Firebase gave it.
+3. **Google Cloud Console → APIs & Services → Credentials → Web client (auto
+   created by Google Service) → Authorized redirect URIs** must also contain
+   `https://liquidity-radar-seven.vercel.app/__/auth/handler` (next to the
+   firebaseapp.com one). Without it Google answers `redirect_uri_mismatch`.
+4. `liquidity-radar-seven.vercel.app` is in Authentication → Authorized domains (A1).
+
+Check: open `https://liquidity-radar-seven.vercel.app/__/auth/handler` — it
+must answer Firebase's blank helper page (HTTP 200), not the app.
 
 ---
 

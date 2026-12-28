@@ -26,6 +26,25 @@ Entry format:
 
 ---
 
+## 2026-12-28 — Android Google sign-in came back to the website, not the app
+- Asked: "check Google auth is working — the app opens the browser, the site
+  loads, I pick my Google account, and it goes back to the web page, not the
+  app, so no session is created."
+- Found: two bugs in the Firebase hand-off. (1) Chrome 115+/Safari/Firefox
+  partition third-party storage, so `signInWithRedirect` with
+  `authDomain = liquidity-radar-push.firebaseapp.com` loses its result on
+  return (Firebase "redirect best practices"); the browser landed on the site
+  with nothing to hand over. (2) The hand-off page restarted the Google
+  round trip on every load of `/?nativeAuth=1`, including the return.
+- Done: `vercel.json` proxies `/__/auth/*` to the project's firebaseapp.com
+  host (no CSP on those paths) and the site initialises Firebase with its own
+  host as `authDomain` (`withSiteAuthDomain`); the hand-off resumes instead
+  of restarting when the pending flag is set, and a return without a result
+  sends `sign_in_failed` to the app. Google Cloud OAuth client: redirect URI
+  `https://liquidity-radar-seven.vercel.app/__/auth/handler` added.
+  docs/AUTH-SETUP.md §A7.
+- Open: the owner retries Google sign-in in the app after the deploy.
+
 ## 2026-12-25 — Supabase 402 outage: egress cuts, Firebase sign-in backend, service status
 - Asked (dictated, top priority): "resolve our big problem — the Supabase
   storage issue; auto-update and Google sign-in must work; these two are

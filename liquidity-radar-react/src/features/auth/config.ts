@@ -61,6 +61,22 @@ export function parseFirebaseConfig(raw: unknown): FirebaseWebConfig | null {
 /** The Firebase config baked into this build, if any. */
 export const FIREBASE_BUILD: FirebaseWebConfig | null = parseFirebaseConfig(env.VITE_FIREBASE_WEB_CONFIG)
 
+/** The host that serves the website (and proxies /__/auth/ for Firebase, see vercel.json). */
+export const SITE_HOST = 'liquidity-radar-seven.vercel.app'
+
+/**
+ * The config to initialise Firebase with on a given host. On the site itself
+ * the auth domain is the site: vercel.json proxies /__/auth/* to the project's
+ * firebaseapp.com host, so Firebase's sign-in helper is first-party and the
+ * redirect flow keeps its result in Chrome 115+, Safari and Firefox, which
+ * partition third-party storage and otherwise drop it (the Android hand-off
+ * came back to the website instead of the app). Anywhere else (the Android
+ * app's own origin, previews, localhost) the config's own domain stays.
+ */
+export function withSiteAuthDomain(cfg: FirebaseWebConfig, host: string): FirebaseWebConfig {
+  return host && host.toLowerCase() === SITE_HOST ? { ...cfg, authDomain: SITE_HOST } : cfg
+}
+
 /**
  * Which backend to use given what is configured. An explicit choice wins when
  * that backend is configured; otherwise Firebase whenever it is present, else
