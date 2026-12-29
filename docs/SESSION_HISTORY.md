@@ -26,6 +26,24 @@ Entry format:
 
 ---
 
+## 2026-12-29 — Android Google sign-in loop: PR #311 merged + OAuth redirect URI really added
+- Asked: "same issue: app → browser → site → Google account picker → site →
+  Google again, over and over, no session"; then "do it on your own".
+- Found: PR #311 (the fix) was still unmerged, so production ran the old
+  hand-off that restarts Google on every load. Also the Google Cloud OAuth
+  redirect URI for the site, recorded as done on 12-28, was NOT present:
+  Google answered redirect_uri_mismatch for
+  https://liquidity-radar-seven.vercel.app/__/auth/handler.
+- Done: merged #311 (1711de5); prod /__/auth/handler now 200 (Firebase
+  helper). Google Cloud → Auth Platform → Clients → Web client: added
+  JavaScript origin https://liquidity-radar-seven.vercel.app and redirect
+  URI https://liquidity-radar-seven.vercel.app/__/auth/handler (saved,
+  Google accepts it: createAuthUri probe no longer reports a mismatch).
+  Note: the console first opened the wrong project ("My First Project",
+  acoustic-arch-451515-k3, no consent screen); the right one is project
+  liquidity-radar-push ("Liquidity Radar").
+- Open: the owner retries Google sign-in from the Android app.
+
 ## 2026-12-28 — Android Google sign-in came back to the website, not the app
 - Asked: "check Google auth is working — the app opens the browser, the site
   loads, I pick my Google account, and it goes back to the web page, not the
