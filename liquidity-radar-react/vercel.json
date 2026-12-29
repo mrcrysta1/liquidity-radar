@@ -6,13 +6,22 @@
     "api/pine-lib.mjs": { "maxDuration": 30 }
   },
   "rewrites": [
+    { "source": "/__/auth/:path*", "destination": "https://liquidity-radar-push.firebaseapp.com/__/auth/:path*" },
     { "source": "/c/:path*", "destination": "/index.html" },
     { "source": "/chart/:path*", "destination": "/index.html" },
     { "source": "/pro/:path*", "destination": "/index.html" }
   ],
   "headers": [
     {
-      "source": "/(.*)",
+      "source": "/__/auth/(.*)",
+      "headers": [
+        { "key": "X-Robots-Tag", "value": "noindex, nofollow" },
+        { "key": "X-Content-Type-Options", "value": "nosniff" },
+        { "key": "Referrer-Policy", "value": "strict-origin-when-cross-origin" }
+      ]
+    },
+    {
+      "source": "/((?!__/auth/).*)",
       "headers": [
         { "key": "X-Robots-Tag", "value": "noindex, nofollow, noarchive, nosnippet, noimageindex" },
         { "key": "X-Content-Type-Options", "value": "nosniff" },
